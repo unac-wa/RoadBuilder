@@ -1,0 +1,937 @@
+class_name RoadMeshMarkings
+extends RoadMeshBase
+
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+#@ai:role=mesh_part2_paint|extends=road_mesh_base.gd|deps=road_mesh_base.gd,marking_row.gd,slot_geometry.gd,seam_spec.gd,edge_paint_context.gd,curve_sample.gd,node_info.gd,surface_builder.gd|next=road_mesh_junction.gd|risk=5
+#@ai:split=part2/4|next=road_mesh_junction.gd
+#@ai:tags=mesh,edge.sweep,sidewalk,selection,marking,stop.line,transition.marking,seam,anchor,crosswalk,traffic,custom.line,paint.cache
+# @AI:INVARIANT layer heights + mesh layer vars live in road_mesh_base.gd (part 1)
+# @AI:INVARIANT paint order: MARK_Y > TINT_Y > ROAD_Y, set once in part 1
+
+
+
+# @AI:BLOCK tags=edge,sweep,sidewalk,selection
+# @AI:FN <=rebuild per edge ; asphalt ribbon +/-hw, then independent left/right sidewalks
+# @AI:INVARIANT asphalt sweeps [trim-1.2, total-trim+1.2]; sidewalks sweep exact trims
+# @AI:WHY sidewalk walls only at outer edges + dead ends: junction corners get patches
+func _build_edge_surface(eid: int, curve: CurveSample, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder) -> void:
+	var edge := graph.edges[eid]
+	var half_width := curve.half_width
+	var jitter := float((eid * EDGE_JITTER_STRIDE) % EDGE_JITTER_MOD) * EDGE_JITTER_STEP
+	var road_y := ROAD_Y + jitter
+	#@!begin critical (reason=asphalt_overlap_hides_junction_seam)
+	var trim_a := maxf(0.0, curve.trim_a - ASPHALT_END_OVERLAY)
+	var trim_b := maxf(0.0, curve.trim_b - ASPHALT_END_OVERLAY)
+	var asphalt_points := RoadGeometry.clip_curve(curve, trim_a, curve.total - trim_b)
+	if asphalt_points.size() >= 2:
+		var laterals := _build_laterals(asphalt_points, curve, trim_a, curve.total - trim_b)
+		var offsets := _point_offsets(asphalt_points, trim_a, curve)
+		for i in range(asphalt_points.size() - 1):
+			var a := asphalt_points[i]
+			var b := asphalt_points[i + 1]
+			var la := laterals[i]
+			var lb := laterals[i + 1]
+			var oa := offsets[i]
+			var ob := offsets[i + 1]
+			asphalt.add_quad(
+				RoadGeometry.at_height(a + la * (oa - half_width), road_y),
+				RoadGeometry.at_height(b + lb * (ob - half_width), road_y),
+				RoadGeometry.at_height(b + lb * (ob + half_width), road_y),
+				RoadGeometry.at_height(a + la * (oa + half_width), road_y), UP)
+	#@!end critical
+	# @AI:WHY both sidewalks empty => skip wall work entirely (lane-only visual)
+	if edge.sidewalk_left <= MIN_SIDEWALK and edge.sidewalk_right <= MIN_SIDEWALK:
+		return
+	_build_sidewalk_side(curve, sidewalk, 1.0, edge.sidewalk_left)
+	_build_sidewalk_side(curve, sidewalk, -1.0, edge.sidewalk_right)
+
+
+# @AI:FN <=_build_edge_surface twice (left/right) ; one sidewalk ribbon + walls + caps
+# @AI:WHY inset per side: corner patch owns the pocket square, ribbon starts past it
+func _build_sidewalk_side(curve: CurveSample, sidewalk: SurfaceBuilder, sign: float, sw_width: float) -> void:
+	if sw_width <= MIN_SIDEWALK:
+		return
+	var from_inset := curve.inset_left_a if sign > 0.0 else curve.inset_right_a
+	var to_inset := curve.inset_left_b if sign > 0.0 else curve.inset_right_b
+	var from_s := curve.trim_a + from_inset
+	var to_s := curve.total - curve.trim_b - to_inset
+	if to_s - from_s < MIN_SIDEWALK_SPAN:
+		return
+	var points := RoadGeometry.clip_curve(curve, from_s, to_s)
+	if points.size() < 2:
+		return
+	var laterals := _build_laterals(points, curve, from_s, to_s)
+	var offsets := _point_offsets(points, from_s, curve)
+	var half_width := curve.half_width
+	for i in range(points.size() - 1):
+		var a := points[i]
+		var b := points[i + 1]
+		var la := laterals[i]
+		var lb := laterals[i + 1]
+		var oa := offsets[i]
+		var ob := offsets[i + 1]
+		var inner0 := a + la * (oa + half_width * sign)
+		var inner1 := b + lb * (ob + half_width * sign)
+		var outer0 := a + la * (oa + (half_width + sw_width) * sign)
+		var outer1 := b + lb * (ob + (half_width + sw_width) * sign)
+		sidewalk.add_quad(
+			RoadGeometry.at_height(inner0, CURB_HEIGHT), RoadGeometry.at_height(inner1, CURB_HEIGHT),
+			RoadGeometry.at_height(outer1, CURB_HEIGHT), RoadGeometry.at_height(outer0, CURB_HEIGHT), UP)
+		sidewalk.add_wall(RoadGeometry.at_height(inner0, 0.0), RoadGeometry.at_height(inner1, 0.0), CURB_HEIGHT, -la * sign)
+		sidewalk.add_wall(RoadGeometry.at_height(outer0, 0.0), RoadGeometry.at_height(outer1, 0.0), CURB_HEIGHT, la * sign)
+	# @AI:WHY dead-end caps: degree<=1 has no junction patch, the ribbon would float open
+	if graph.degree(curve.a) <= 1:
+		var lat0 := laterals[0]
+		var start := points[0]
+		var s0 := offsets[0]
+		var inner_start := start + lat0 * (s0 + half_width * sign)
+		var outer_start := start + lat0 * (s0 + (half_width + sw_width) * sign)
+		var dir0 := RoadGeometry.travel_from_lateral(lat0)
+		sidewalk.add_wall(
+			RoadGeometry.at_height(inner_start, 0.0), RoadGeometry.at_height(outer_start, 0.0),
+			CURB_HEIGHT, -dir0)
+	if graph.degree(curve.b) <= 1:
+		var lat1 := laterals[laterals.size() - 1]
+		var finish := points[points.size() - 1]
+		var s1 := offsets[offsets.size() - 1]
+		var inner_end := finish + lat1 * (s1 + half_width * sign)
+		var outer_end := finish + lat1 * (s1 + (half_width + sw_width) * sign)
+		var dir1 := RoadGeometry.travel_from_lateral(lat1)
+		sidewalk.add_wall(
+			RoadGeometry.at_height(inner_end, 0.0), RoadGeometry.at_height(outer_end, 0.0),
+			CURB_HEIGHT, dir1)
+
+
+# @AI:FN <=rebuild when selected_edge valid ; translucent ribbon inset from trims
+# @AI:WHY lift above MARK_Y: selection must read over paint and crosswalks
+func _build_selection_ribbon(curve: CurveSample, selection: SurfaceBuilder) -> void:
+	var from_s := curve.trim_a + SELECTION_INSET
+	var to_s := curve.total - curve.trim_b - SELECTION_INSET
+	var clipped := RoadGeometry.clip_curve(curve, from_s, to_s)
+	if clipped.size() < 2:
+		return
+	var half_width := curve.half_width * SELECTION_WIDTH_RATIO
+	var laterals := _build_laterals(clipped, curve, from_s, to_s)
+	var offsets := _point_offsets(clipped, from_s, curve)
+	for i in range(clipped.size() - 1):
+		var a := clipped[i]
+		var b := clipped[i + 1]
+		var la := laterals[i]
+		var lb := laterals[i + 1]
+		var oa := offsets[i]
+		var ob := offsets[i + 1]
+		selection.add_quad(
+			RoadGeometry.at_height(a + la * (oa - half_width), SELECTION_LIFT),
+			RoadGeometry.at_height(b + lb * (ob - half_width), SELECTION_LIFT),
+			RoadGeometry.at_height(b + lb * (ob + half_width), SELECTION_LIFT),
+			RoadGeometry.at_height(a + la * (oa + half_width), SELECTION_LIFT), UP)
+
+
+
+# @AI:BLOCK tags=marking,edge,stop.line,lane.tint
+# @AI:FN <=rebuild per edge ; boundaries, edge lines, stop lines, bus/bike tints
+# @AI:INVARIANT degree-2 pads=0; curb lines ignore lane_offset
+# @AI:WHY one EdgePaintContext keeps the long paint signatures short and typed
+func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, NodeInfo], white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, bus: SurfaceBuilder, bike: SurfaceBuilder) -> void:
+	var edge := graph.edges[eid]
+	var a_deg := graph.degree(curve.a)
+	var b_deg := graph.degree(curve.b)
+	var span := _marking_span(curve)
+	var s0 := span.x
+	var s1 := span.y
+	if s1 - s0 < MIN_MARKING_SPAN:
+		return
+	var half_width := curve.half_width
+	var lane_total := _lane_total(edge)
+	var lane_offset := edge.lane_offset
+	var ctx := EdgePaintContext.new()
+	ctx.edge = edge
+	ctx.curve = curve
+	ctx.white = white
+	ctx.yellow = yellow
+	ctx.orange = orange
+	ctx.s0 = s0
+	ctx.s1 = s1
+	ctx.a_deg = a_deg
+	ctx.b_deg = b_deg
+	ctx.solid_len = edge.stop_solid
+	ctx.seam_a = _seam_has_transition(info, curve.a)
+	ctx.seam_b = _seam_has_transition(info, curve.b)
+	# @AI:VAR interior boundaries: AUTO = 4-6 dashed yellow opposite, 2-4 dashed white same-way
+	var cursor := -lane_total * 0.5
+	var previous_forward := true
+	for lane_index in edge.lanes.size():
+		var lane := edge.lanes[lane_index]
+		if lane_index > 0:
+			var boundary := cursor + lane_offset
+			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half_width - EDGE_LINE_INSET:
+				var opposite := previous_forward != lane.forward
+				var auto_form := RoadEdge.MarkingForm.DASH_4_6 if opposite else RoadEdge.MarkingForm.DASH_2_4
+				var auto_color := RoadEdge.MarkingColor.YELLOW if opposite else RoadEdge.MarkingColor.WHITE
+				_paint_marking(ctx, lane_index, boundary, LINE_WIDTH, auto_form, auto_color,
+					_boundary_approach(edge, lane_index, false),
+					_boundary_approach(edge, lane_index, true), true)
+		previous_forward = lane.forward
+		cursor += lane.width
+	# @AI:WHY layout edge lines: skip when coincident with the road edge to avoid double paint
+	var layout_left := lane_total * 0.5 + lane_offset
+	var layout_right := -lane_total * 0.5 + lane_offset
+	if absf(layout_left) < half_width - EDGE_LINE_MIN_CLEAR:
+		_paint_marking(ctx, RoadEdge.SLOT_LANE_LEFT, layout_left, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, false, false, false)
+	if absf(layout_right) < half_width - EDGE_LINE_MIN_CLEAR:
+		_paint_marking(ctx, RoadEdge.SLOT_LANE_RIGHT, layout_right, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, false, false, false)
+	var edge_offset := half_width - EDGE_LINE_INSET
+	if edge_offset > MIN_EDGE_OFFSET:
+		_paint_marking(ctx, RoadEdge.SLOT_CURB_LEFT, edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, false, false, false)
+		_paint_marking(ctx, RoadEdge.SLOT_CURB_RIGHT, -edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, false, false, false)
+	# @AI:VAR special lane tints: bus red, bike green; motor skipped
+	cursor = -lane_total * 0.5 + lane_offset
+	for lane in edge.lanes:
+		if lane.kind != Lane.Kind.MOTOR:
+			var target := bus if lane.kind == Lane.Kind.BUS else bike
+			var lane_start := clampf(cursor, -half_width + LANE_TINT_CLAMP, half_width - LANE_TINT_CLAMP)
+			var lane_end := clampf(cursor + lane.width, -half_width + LANE_TINT_CLAMP, half_width - LANE_TINT_CLAMP)
+			if lane_end - lane_start >= MIN_TINT_WIDTH:
+				_build_lane_tint(lane_start, lane_end, s0, s1, curve, target)
+		cursor += lane.width
+	_build_stop_lines(curve, ctx)
+
+
+# @AI:FN <=_build_edge_markings ; paint one slot by its MarkingForm rows
+# @AI:INVARIANT offset already includes lane_offset
+func _paint_marking(ctx: EdgePaintContext, slot: int, offset: float, width: float, auto_form: int, auto_color: int, approach_a: bool, approach_b: bool, zoned: bool) -> void:
+	var edge := ctx.edge
+	var curve := ctx.curve
+	var s0 := ctx.s0
+	var s1 := ctx.s1
+	var a_deg := ctx.a_deg
+	var b_deg := ctx.b_deg
+	var solid_len := ctx.solid_len
+	var seam_a := ctx.seam_a
+	var seam_b := ctx.seam_b
+	var color := _slot_color(edge, slot, auto_color)
+	var rows := _form_rows(edge.get_marking_form(slot), offset, width, auto_form, color, edge.get_marking_pattern(slot))
+	for row in rows:
+		var builder := ctx.builder_for(row.color)
+		var row_offset := row.offset
+		var row_width := row.width
+		var dash_len := row.dash_len
+		if dash_len > 0.0:
+			if zoned and row.zoned:
+				_draw_dashed_boundary(row_offset, s0, s1, curve, builder, row_width, dash_len, row.dash_period, a_deg, b_deg, solid_len, approach_a, approach_b, seam_a, seam_b)
+			else:
+				_draw_offset_line(row_offset, s0, s1, curve, builder, row_width, true, dash_len, row.dash_period)
+		else:
+			_draw_offset_line(row_offset, s0, s1, curve, builder, row_width, false, 0.0, 0.0)
+
+
+# @AI:FN <=_build_edge_markings ; one stop line per approaching lane, always drawn
+# @AI:INVARIANT inside end = lane partition, outside end = curb line: meets the centre paint
+# @AI:WHY per lane: one skewed quad failed on asymmetric lanes and curved arms
+func _build_stop_lines(curve: CurveSample, ctx: EdgePaintContext) -> void:
+	var edge := ctx.edge
+	var form := edge.get_marking_form(RoadEdge.SLOT_STOP_LINE)
+	if form == RoadEdge.MarkingForm.NONE:
+		return
+	var color := _slot_color(edge, RoadEdge.SLOT_STOP_LINE, RoadEdge.MarkingColor.WHITE)
+	var painter := ctx.builder_for(color)
+	var a_deg := graph.degree(curve.a)
+	var b_deg := graph.degree(curve.b)
+	if a_deg < 3 and b_deg < 3:
+		return
+	var lane_total := _lane_total(edge)
+	if lane_total <= RoadGeometry.EPS:
+		return
+	var curb := curve.half_width - EDGE_LINE_INSET
+	var last := edge.lanes.size() - 1
+	var cursor := -lane_total * 0.5 + edge.lane_offset
+	for lane_index in edge.lanes.size():
+		var lane := edge.lanes[lane_index]
+		var neg := cursor
+		var pos := cursor + lane.width
+		cursor += lane.width
+		# @AI:WHY only a group edge lane reaches the curb: inner lanes stop at the partition
+		if lane_index == 0 and curb > MIN_EDGE_OFFSET:
+			neg = -curb
+		if lane_index == last and curb > MIN_EDGE_OFFSET:
+			pos = curb
+		# @AI:WHY lane_offset can push a lane past the curb: keep paint on the asphalt
+		neg = clampf(neg, -curb, curb)
+		pos = clampf(pos, -curb, curb)
+		if pos - neg <= RoadGeometry.MIN_LENGTH:
+			continue
+		if a_deg >= 3 and lane.forward:
+			_paint_stop_form(curve, painter, neg, pos, true, form)
+		if b_deg >= 3 and not lane.forward:
+			_paint_stop_form(curve, painter, neg, pos, false, form)
+
+
+# @AI:FN <=_build_stop_lines ; MarkingForm -> stop line paint, AUTO = solid band
+# @AI:WHY period = segment + gap: the stop band must not squeeze its gaps
+func _paint_stop_form(curve: CurveSample, painter: SurfaceBuilder, neg: float, pos: float, at_a: bool, form: int) -> void:
+	var resolved := RoadEdge.MarkingForm.SOLID if form == RoadEdge.MarkingForm.AUTO else form
+	var shape := _dash_shape(resolved)
+	_paint_stop_line(curve, painter, neg, pos, at_a, shape.x, shape.x + shape.y)
+
+
+# @AI:FN <=_paint_stop_form ; short cross-road band at the stop position
+# @AI:INVARIANT spans two lane-frame offsets: neighbouring lane bands stay parallel
+func _paint_stop_line(curve: CurveSample, painter: SurfaceBuilder, neg: float, pos: float, at_a: bool, dash_len: float, dash_period: float) -> void:
+	var reach := ZEBRA_START_PAD + ZEBRA_LENGTH + STOP_LINE_GAP
+	var s_lo := curve.total - curve.trim_b - reach - STOP_LINE_WIDTH
+	var s_hi := curve.total - curve.trim_b - reach
+	if at_a:
+		s_lo = curve.trim_a + reach
+		s_hi = s_lo + STOP_LINE_WIDTH
+	if s_lo < 0.0 or s_hi > curve.total:
+		return
+	var clipped := RoadGeometry.clip_curve(curve, s_lo, s_hi)
+	if clipped.size() < 2:
+		return
+	if dash_len > 0.0:
+		_draw_stop_dashes(painter, curve, clipped, s_lo, neg, pos, dash_len, dash_period)
+		return
+	_add_stop_band(painter, curve, clipped, s_lo, neg, pos)
+
+
+# @AI:FN <=_paint_stop_line dashed path ; dash the band across the carriageway
+# @AI:WHY lateral t accumulates across the band: dash phase stays continuous over lanes
+func _draw_stop_dashes(painter: SurfaceBuilder, curve: CurveSample, clipped: PackedVector3Array, s_lo: float, neg: float, pos: float, dash_len: float, dash_period: float) -> void:
+	var span := pos - neg
+	if not is_finite(span) or span <= RoadGeometry.MIN_LENGTH:
+		return
+	# @AI:WHY degenerate dash spec (NaN / zero gap) would never advance: draw the whole band
+	if not is_finite(dash_len) or not is_finite(dash_period) or dash_len <= 0.0 or dash_period <= dash_len:
+		_add_stop_band(painter, curve, clipped, s_lo, neg, pos)
+		return
+	var t := 0.0
+	var guard := 0
+	while t < span - RoadGeometry.MIN_LENGTH and guard < DASH_LOOP_LIMIT:
+		guard += 1
+		var phase := fmod(t, dash_period)
+		if phase < dash_len:
+			var run := minf(dash_len - phase, span - t)
+			if run <= RoadGeometry.MIN_LENGTH:
+				break
+			_add_stop_band(painter, curve, clipped, s_lo, neg + t, neg + t + run)
+			t += run
+		else:
+			var skip := minf(dash_period - phase, span - t)
+			if skip <= RoadGeometry.MIN_LENGTH:
+				break
+			t += skip
+
+
+# @AI:FN <=_paint_stop_line solid path, _draw_stop_dashes ; lateral sub-band quad strip
+func _add_stop_band(painter: SurfaceBuilder, curve: CurveSample, clipped: PackedVector3Array, s_lo: float, from_offset: float, to_offset: float) -> void:
+	var from_points := _offset_points(clipped, from_offset, Vector3.ZERO, Vector3.ZERO, curve, s_lo)
+	var to_points := _offset_points(clipped, to_offset, Vector3.ZERO, Vector3.ZERO, curve, s_lo)
+	var count := mini(from_points.size(), to_points.size())
+	for i in range(count - 1):
+		painter.add_quad(
+			RoadGeometry.at_height(from_points[i], MARK_Y),
+			RoadGeometry.at_height(from_points[i + 1], MARK_Y),
+			RoadGeometry.at_height(to_points[i + 1], MARK_Y),
+			RoadGeometry.at_height(to_points[i], MARK_Y), UP)
+
+
+
+# @AI:BLOCK tags=transition.marking,anchor,spec
+# @AI:FN <=_build_transition ; paint the seam by pairing both faces' marking lists
+# @AI:INVARIANT mirrors _build_edge_markings: every road line is paired here
+# @AI:WHY pair by face fraction: raw offsets belong to two different road widths
+# @AI:HAZARD unpaired lines dropped: lane layout changes have no continuation
+func _build_transition_markings(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, left_points: PackedVector3Array, right_points: PackedVector3Array, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder) -> void:
+	var painters := {"white": white, "yellow": yellow, "orange": orange}
+	var start_specs := _arm_marking_specs(start_arm, -1.0)
+	var end_specs := _arm_marking_specs(end_arm, 1.0)
+	# @AI:WHY cache from slot geometry: vertices must survive a NONE paint
+	_cache_transition_anchors(
+		nid, start_arm, end_arm,
+		_arm_anchor_specs(start_arm, -1.0), _arm_anchor_specs(end_arm, 1.0),
+		left_points, right_points)
+	if start_specs.is_empty() or end_specs.is_empty():
+		return
+	var used: Dictionary[int, bool] = {}
+	var matches: Array[Dictionary] = []
+	for spec in start_specs:
+		var best := -1
+		var best_delta := TRANSITION_MARK_MATCH
+		for j in end_specs.size():
+			if used.has(j):
+				continue
+			var other := end_specs[j]
+			# @AI:WHY pair key must agree: nearest-only pairing made parallel lines cross itself
+			if spec.pair != other.pair:
+				continue
+			var delta := absf(spec.f - other.f)
+			if delta < best_delta:
+				best_delta = delta
+				best = j
+		if best < 0:
+			continue
+		used[best] = true
+		matches.append({"from": spec, "to": end_specs[best]})
+	_uncross_matches(matches)
+	for pairing in matches:
+		var from_spec: SeamSpec = pairing["from"]
+		var to_spec: SeamSpec = pairing["to"]
+		# @AI:WHY node override: the seam style is stored on the node, never on the roads
+		var override := graph.get_transition_form(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
+		var override_color := graph.get_transition_color(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
+		var override_pattern := graph.get_transition_pattern(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
+		_draw_transition_mark(nid, left_points, right_points, from_spec, to_spec, painters, override, override_color, override_pattern)
+
+
+# @AI:FN <=_build_transition_markings ; keep the strands of one slot in lane order
+# @AI:INVARIANT row index pairing can invert when the two faces mirror: sort both sides by f
+# @AI:WHY same group = same slot: colour and width agree, so re-pairing is invisible
+func _uncross_matches(matches: Array[Dictionary]) -> void:
+	var groups: Dictionary[int, Array] = {}
+	for pairing in matches:
+		var spec: SeamSpec = pairing["from"]
+		var bucket: Array = groups.get(spec.group, [])
+		bucket.append(pairing)
+		groups[spec.group] = bucket
+	for key in groups:
+		var bucket: Array = groups[key]
+		if bucket.size() < 2:
+			continue
+		# @AI:WHY snapshot the far specs: in-place assignment would alias rows mid-loop
+		var far: Array[SeamSpec] = []
+		for pairing in bucket:
+			far.append(pairing["to"])
+		far.sort_custom(_spec_f_less)
+		bucket.sort_custom(_pairing_from_less)
+		for i in bucket.size():
+			bucket[i]["to"] = far[i]
+
+
+# @AI:FN <=_uncross_matches ; ascending start face fraction
+func _pairing_from_less(a: Dictionary, b: Dictionary) -> bool:
+	return (a["from"] as SeamSpec).f < (b["from"] as SeamSpec).f
+
+
+# @AI:FN <=_uncross_matches ; ascending far face fraction
+func _spec_f_less(a: SeamSpec, b: SeamSpec) -> bool:
+	return a.f < b.f
+
+
+# @AI:FN <=_build_transition_markings ; mirror of _build_edge_markings as face fractions
+# @AI:WHY band_sign flips the arm frame: seam left = arm right at the start face
+# @AI:INVARIANT lane_offset and marking forms follow the painted lines of both roads
+func _arm_marking_specs(arm: ArmInfo, band_sign: float) -> Array[SeamSpec]:
+	var specs: Array[SeamSpec] = []
+	var edge: RoadEdge = graph.edges[arm.edge_id]
+	var half := arm.half_width
+	if half <= RoadGeometry.EPS:
+		return specs
+	var lane_total := _lane_total(edge)
+	var lane_offset := edge.lane_offset
+	var cursor := -lane_total * 0.5
+	var previous_forward := true
+	for lane_index in edge.lanes.size():
+		var lane := edge.lanes[lane_index]
+		if lane_index > 0:
+			var boundary := cursor + lane_offset
+			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half - EDGE_LINE_INSET:
+				var opposite := previous_forward != lane.forward
+				var auto_form := RoadEdge.MarkingForm.DASH_4_6 if opposite else RoadEdge.MarkingForm.DASH_2_4
+				var auto_color := RoadEdge.MarkingColor.YELLOW if opposite else RoadEdge.MarkingColor.WHITE
+				_add_slot_specs(specs, edge, arm, band_sign, lane_index, boundary, LINE_WIDTH, auto_form, auto_color)
+		previous_forward = lane.forward
+		cursor += lane.width
+	var layout_left := lane_total * 0.5 + lane_offset
+	var layout_right := -lane_total * 0.5 + lane_offset
+	if absf(layout_left) < half - EDGE_LINE_MIN_CLEAR:
+		_add_slot_specs(specs, edge, arm, band_sign, RoadEdge.SLOT_LANE_LEFT, layout_left, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE)
+	if absf(layout_right) < half - EDGE_LINE_MIN_CLEAR:
+		_add_slot_specs(specs, edge, arm, band_sign, RoadEdge.SLOT_LANE_RIGHT, layout_right, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE)
+	var edge_offset := half - EDGE_LINE_INSET
+	if edge_offset > MIN_EDGE_OFFSET:
+		_add_slot_specs(specs, edge, arm, band_sign, RoadEdge.SLOT_CURB_LEFT, edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE)
+		_add_slot_specs(specs, edge, arm, band_sign, RoadEdge.SLOT_CURB_RIGHT, -edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE)
+	return specs
+
+
+# @AI:FN <=_arm_marking_specs ; form rows -> seam fractions, drop paint outside the band
+# @AI:INVARIANT frame = arm-space offset: b-end arms mirror the a->b lane frame
+# @AI:VAR key = slot * 8 + row: strands of one slot never cross; centre pair shares -1 - row
+func _add_slot_specs(specs: Array[SeamSpec], edge: RoadEdge, arm: ArmInfo, band_sign: float, slot: int, offset: float, width: float, auto_form: int, auto_color: int) -> void:
+	var color := _slot_color(edge, slot, auto_color)
+	var pattern := edge.get_marking_pattern(slot)
+	var rows := _form_rows(edge.get_marking_form(slot), offset, width, auto_form, color, pattern)
+	for i in rows.size():
+		var row := rows[i]
+		var frame := row.offset if arm.at_a else -row.offset
+		var f := band_sign * frame / arm.half_width
+		if absf(f) > 1.0 - TRANSITION_MARK_MARGIN:
+			continue
+		var is_centre := slot > 0 and edge.lanes[slot - 1].forward != edge.lanes[slot].forward
+		var spec := SeamSpec.new()
+		spec.f = f
+		spec.width = row.width
+		spec.color = row.color
+		spec.dash_len = row.dash_len
+		spec.dash_period = row.dash_period
+		spec.pair = (CENTRE_MARK_PAIR - i) if is_centre else slot * 8 + i
+		spec.group = CENTRE_MARK_PAIR if is_centre else slot
+		spec.edge = arm.edge_id
+		spec.slot = slot
+		spec.at_a = arm.at_a
+		specs.append(spec)
+
+
+# @AI:FN <=_cache_junction_anchors, _cache_transition_anchors ; one vertex per slot, form-independent
+# @AI:WHY lane geometry only: a deleted paint must not take its slot vertex with it
+func _arm_anchor_specs(arm: ArmInfo, band_sign: float) -> Array[SeamSpec]:
+	var specs: Array[SeamSpec] = []
+	var edge: RoadEdge = graph.edges.get(arm.edge_id)
+	if edge == null:
+		return specs
+	var half := arm.half_width
+	if half <= RoadGeometry.EPS:
+		return specs
+	var lane_total := _lane_total(edge)
+	var lane_offset := edge.lane_offset
+	var cursor := -lane_total * 0.5
+	var previous_forward := true
+	for lane_index in edge.lanes.size():
+		var lane := edge.lanes[lane_index]
+		if lane_index > 0:
+			var boundary := cursor + lane_offset
+			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half - EDGE_LINE_INSET:
+				var opposite := previous_forward != lane.forward
+				_append_anchor_spec(specs, arm, band_sign, lane_index, boundary, LINE_WIDTH, opposite)
+		previous_forward = lane.forward
+		cursor += lane.width
+	var layout_left := lane_total * 0.5 + lane_offset
+	var layout_right := -lane_total * 0.5 + lane_offset
+	if absf(layout_left) < half - EDGE_LINE_MIN_CLEAR:
+		_append_anchor_spec(specs, arm, band_sign, RoadEdge.SLOT_LANE_LEFT, layout_left, LINE_WIDTH, false)
+	if absf(layout_right) < half - EDGE_LINE_MIN_CLEAR:
+		_append_anchor_spec(specs, arm, band_sign, RoadEdge.SLOT_LANE_RIGHT, layout_right, LINE_WIDTH, false)
+	var edge_offset := half - EDGE_LINE_INSET
+	if edge_offset > MIN_EDGE_OFFSET:
+		_append_anchor_spec(specs, arm, band_sign, RoadEdge.SLOT_CURB_LEFT, edge_offset, LINE_WIDTH, false)
+		_append_anchor_spec(specs, arm, band_sign, RoadEdge.SLOT_CURB_RIGHT, -edge_offset, LINE_WIDTH, false)
+	return specs
+
+
+# @AI:FN <=_arm_anchor_specs ; slot lateral offset -> face fraction, dropped outside the band
+# @AI:INVARIANT slot index order matches _arm_marking_specs so links stay valid across rebuilds
+func _append_anchor_spec(specs: Array[SeamSpec], arm: ArmInfo, band_sign: float, slot: int, offset: float, width: float, yellow: bool) -> void:
+	var frame := offset if arm.at_a else -offset
+	var f := band_sign * frame / arm.half_width
+	if absf(f) > 1.0 - TRANSITION_MARK_MARGIN:
+		return
+	var spec := SeamSpec.new()
+	spec.f = f
+	spec.width = width
+	spec.yellow = yellow
+	spec.pair = CENTRE_MARK_PAIR if yellow else slot * 8
+	spec.edge = arm.edge_id
+	spec.slot = slot
+	specs.append(spec)
+
+
+# @AI:FN <=_build_transition_markings ; one line gliding from one face fraction to the other
+# @AI:WHY dashed if either side is dashed: the shorter band must not turn paint solid
+# @AI:INVARIANT override AUTO follows both roads; any other form paints this seam alone
+func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_points: PackedVector3Array, from: SeamSpec, to: SeamSpec, painters: Dictionary, override: int, override_color: int, override_pattern: int) -> void:
+	var auto_color := from.color
+	if auto_color == RoadEdge.MarkingColor.WHITE:
+		auto_color = to.color
+	if override_color != RoadEdge.MarkingColor.AUTO:
+		auto_color = override_color
+	var width := maxf(from.width, to.width)
+	var dash_len := from.dash_len
+	var dash_period := from.dash_period
+	if dash_len <= 0.0:
+		dash_len = to.dash_len
+		dash_period = to.dash_period
+	var f0 := from.f
+	var f1 := to.f
+	# @AI:VAR seam dash continues the start road's phase and lands on the far road's phase
+	var phase_advance := 0.0
+	var phase_target := 0.0
+	var phase_sign := 1.0
+	var phase_align := false
+	var from_edge: RoadEdge = graph.edges.get(from.edge)
+	var to_edge: RoadEdge = graph.edges.get(to.edge)
+	if from_edge != null:
+		var from_at_a := from.at_a
+		phase_advance = _road_dash_advance(from_edge, from.edge, from_at_a, from.slot)
+		# @AI:WHY A-end seams run against the road: their phase must wind backwards
+		phase_sign = -1.0 if from_at_a else 1.0
+	if to_edge != null and from_edge != null:
+		phase_target = _road_dash_advance(to_edge, to.edge, to.at_a, to.slot)
+		phase_align = true
+	# @AI:WHY cache before drawing: hovering and clicking need the polyline and both slots
+	_transition_paints.append({
+		"points": _transition_band_points(left_points, right_points, f0, f1, 0.0),
+		"width": width,
+		"dashed": dash_len > 0.0,
+		"node": nid,
+		"edge_a": from.edge,
+		"slot_a": from.slot,
+		"edge_b": to.edge,
+		"slot_b": to.slot,
+	})
+	if override != RoadEdge.MarkingForm.AUTO:
+		# @AI:WHY rows from the overlay form x pattern: one seam may be solid, dashed or hidden
+		var rows := _form_rows(override, 0.0, width, RoadEdge.MarkingForm.SOLID, auto_color, override_pattern)
+		for row in rows:
+			var painter := _paint_builder(painters, row.color)
+			var points := _transition_band_points(left_points, right_points, f0, f1, row.offset)
+			if row.dash_len > 0.0:
+				var row_period := row.dash_period
+				var row_scale := _transition_phase_scale(phase_advance, phase_target, points, row.dash_len, row_period, phase_sign, phase_align, from, to)
+				_draw_transition_dashes(painter, points, row.width, row.dash_len, row_period, phase_advance, phase_sign, row_scale)
+			else:
+				_draw_solid_polyline(painter, points, row.width)
+		return
+	# @AI:WHY AUTO draws per paired row: patterns already expanded into separate strands
+	var painter := _paint_builder(painters, auto_color)
+	var points := _transition_band_points(left_points, right_points, f0, f1, 0.0)
+	if dash_len > 0.0:
+		var seam_scale := _transition_phase_scale(phase_advance, phase_target, points, dash_len, dash_period, phase_sign, phase_align, from, to)
+		_draw_transition_dashes(painter, points, width, dash_len, dash_period, phase_advance, phase_sign, seam_scale)
+		return
+	_draw_solid_polyline(painter, points, width)
+
+
+# @AI:FN <=_draw_transition_mark ; dashed seam in the road's own phase, direction included
+# @AI:VAR phase_scale < 1 shortens the seam dash: the far face then lands on its own road's phase
+# @AI:WHY reverse the run when it opposes the road: forward-only dashes keep the pattern in step
+func _draw_transition_dashes(painter: SurfaceBuilder, points: PackedVector3Array, width: float, dash_len: float, dash_period: float, advance: float, sign: float, phase_scale: float) -> void:
+	var draw_points := points
+	var phase_start := advance / phase_scale
+	if sign < 0.0:
+		draw_points = points.duplicate()
+		draw_points.reverse()
+		phase_start -= _polyline_length(points)
+	_draw_dashed_polyline(painter, draw_points, width, dash_len / phase_scale, dash_period / phase_scale, MARK_Y, phase_start)
+
+
+# @AI:FN <=_draw_transition_mark ; phase scale that lands the seam on the far road's dash phase
+# @AI:INVARIANT 1.0 unless every dashed side shares the drawn spec
+# @AI:WHY stretch instead of resetting: a long setback band would break the far face otherwise
+func _transition_phase_scale(advance: float, target: float, points: PackedVector3Array, dash_len: float, dash_period: float, sign: float, align: bool, from: SeamSpec, to: SeamSpec) -> float:
+	if not align or dash_len <= 0.0 or dash_period <= 0.0:
+		return 1.0
+	if from.dash_len <= 0.0 and to.dash_len <= 0.0:
+		return 1.0
+	if not _dash_spec_matches(from, dash_len, dash_period) or not _dash_spec_matches(to, dash_len, dash_period):
+		return 1.0
+	var length := _polyline_length(points)
+	if length < dash_period * 0.25:
+		return 1.0
+	var delta := target - advance
+	var cycles := roundf((sign * length - delta) / dash_period)
+	var phase_scale := (delta + cycles * dash_period) / (sign * length)
+	if phase_scale < 0.65 or phase_scale > 1.55:
+		return 1.0
+	return phase_scale
+
+
+# @AI:FN <=_transition_phase_scale ; a dashed side must share the seam spec, a solid side never blocks
+func _dash_spec_matches(spec: SeamSpec, dash_len: float, dash_period: float) -> bool:
+	var side_len := spec.dash_len
+	if side_len <= 0.0:
+		return true
+	return absf(side_len - dash_len) <= TRANSITION_EPS and absf(spec.dash_period - dash_period) <= TRANSITION_EPS
+
+
+
+# @AI:BLOCK tags=crosswalk,traffic
+# @AI:FN <=rebuild ; zebra stripes per junction arm, form read from the edge's end slot
+# @AI:WHY s0=trim+0.8 clears the hull edge; stripes 2.2m long, 0.45m wide, 1.05m pitch
+# @AI:WHY stop lines live on the road segment, not in this crosswalk block
+func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder) -> void:
+	if not show_crosswalks:
+		return
+	var painters := {"white": white, "yellow": yellow, "orange": orange}
+	var yv := Vector3(0.0, MARK_Y, 0.0)
+	for nid in info:
+		var node: NodeInfo = info[nid]
+		if not node.is_junction():
+			continue
+		for arm in node.arms:
+			var edge: RoadEdge = graph.edges.get(arm.edge_id)
+			if edge == null:
+				continue
+			var slot := RoadEdge.SLOT_CROSSWALK_B if edge.b == nid else RoadEdge.SLOT_CROSSWALK_A
+			var form := edge.get_marking_form(slot)
+			if form == RoadEdge.MarkingForm.NONE:
+				continue
+			var color := edge.get_marking_color(slot)
+			if color == RoadEdge.MarkingColor.AUTO:
+				color = RoadEdge.MarkingColor.WHITE
+			var painter := _paint_builder(painters, color)
+			var dir := arm.dir
+			var lat := RoadGeometry.lateral(dir)
+			var reach := arm.half_width - ZEBRA_EDGE_PAD
+			if reach <= MIN_EDGE_OFFSET:
+				continue
+			var s0 := node.get_trim(arm.edge_id) + ZEBRA_START_PAD
+			var center := node.pos + dir * (s0 + ZEBRA_LENGTH * 0.5)
+			_crosswalk_paints.append({
+				"node": nid,
+				"edge": arm.edge_id,
+				"slot": slot,
+				"center": center,
+				"dir": dir,
+				"lat": lat,
+				"half": reach,
+			})
+			if form != RoadEdge.MarkingForm.AUTO:
+				_draw_crosswalk_form(center, dir, lat, reach, form, painters, color, yv, edge.get_marking_pattern(slot))
+				continue
+			var stripe := -arm.half_width + ZEBRA_SIDE_PAD
+			var guard := 0
+			while stripe + ZEBRA_WIDTH <= reach and guard < ZEBRA_STRIPE_LIMIT:
+				guard += 1
+				painter.add_quad(
+					node.pos + dir * s0 + lat * stripe + yv,
+					node.pos + dir * (s0 + ZEBRA_LENGTH) + lat * stripe + yv,
+					node.pos + dir * (s0 + ZEBRA_LENGTH) + lat * (stripe + ZEBRA_WIDTH) + yv,
+					node.pos + dir * s0 + lat * (stripe + ZEBRA_WIDTH) + yv, UP)
+				stripe += ZEBRA_PITCH
+
+
+# @AI:FN <=_build_crosswalks ; explicit form replaces zebra with line rows across the arm
+func _draw_crosswalk_form(center: Vector3, dir: Vector3, lat: Vector3, reach: float, form: int, painters: Dictionary, color: int, yv: Vector3, pattern := RoadEdge.MarkingPattern.AUTO) -> void:
+	for row in _form_rows(form, 0.0, CROSSWALK_LINE_WIDTH, RoadEdge.MarkingForm.SOLID, color, pattern):
+		var painter := _paint_builder(painters, row.color)
+		var shift := row.offset
+		# @AI:VAR row offset runs along the arm: strands stay parallel to the crossing line
+		var a := center + dir * shift + lat * -reach + yv
+		var b := center + dir * shift + lat * reach + yv
+		var points: PackedVector3Array = [a, b]
+		if row.dash_len > 0.0:
+			_draw_dashed_polyline(painter, points, row.width, row.dash_len, row.dash_period)
+		else:
+			_draw_solid_polyline(painter, points, row.width)
+
+
+# @AI:SYNC traffic_light_system.gd:rebuild
+# @AI:FN <=rebuild ; builds the spec list, delegates node lifecycle to the signal system
+# @AI:WHY phase=i%2: alternating arms get opposing green windows
+func _build_traffic(info: Dictionary[int, NodeInfo]) -> void:
+	if _traffic == null:
+		return
+	var specs: Array[SignalSpec] = []
+	if show_traffic_lights:
+		for nid in info:
+			var node: NodeInfo = info[nid]
+			if not node.is_junction():
+				continue
+			for i in node.arms.size():
+				var arm := node.arms[i]
+				var spec := SignalSpec.new()
+				spec.node_id = nid
+				spec.edge_id = arm.edge_id
+				spec.phase = i % 2
+				spec.pos = node.pos
+				spec.dir = arm.dir
+				spec.half_width = arm.half_width
+				spec.sidewalk = (arm.sidewalk_left + arm.sidewalk_right) * 0.5
+				spec.trim = node.get_trim(arm.edge_id)
+				specs.append(spec)
+	_traffic.rebuild(specs)
+
+
+
+# @AI:BLOCK tags=custom.line,bezier,tool
+# @AI:FN <=rebuild, set_custom_line_curve_ratio ; repaint links only
+func _rebuild_custom_layer() -> void:
+	if _custom_white == null:
+		return
+	var white := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	var yellow := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	var orange := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	_build_custom_lines(white, yellow, orange)
+	_custom_white.upload(white)
+	_custom_yellow.upload(yellow)
+	_custom_orange.upload(orange)
+
+
+# @AI:FN <=main.gd line curve slider ; handle length as a chord fraction, 0 = straight
+func set_custom_line_curve_ratio(ratio: float) -> void:
+	var clamped := clampf(ratio, 0.0, CUSTOM_LINE_CURVE_RATIO_MAX)
+	if is_equal_approx(custom_line_curve_ratio, clamped):
+		return
+	custom_line_curve_ratio = clamped
+	_rebuild_custom_layer()
+
+
+# @AI:FN <=main.gd line curve slider ; UI percent -> chord ratio with ease-in: 100 percent == 0.90
+static func curve_ratio_from_percent(percent: float) -> float:
+	var t := clampf(percent, 0.0, CUSTOM_LINE_CURVE_PERCENT_MAX) / CUSTOM_LINE_CURVE_PERCENT_MAX
+	return t * t * CUSTOM_LINE_CURVE_RATIO_MAX
+
+
+# @AI:FN <=add_custom_line, main.gd popup ; chord ratio -> UI percent, inverse of the ease-in
+static func curve_percent_from_ratio(ratio: float) -> float:
+	var t := clampf(ratio, 0.0, CUSTOM_LINE_CURVE_RATIO_MAX) / CUSTOM_LINE_CURVE_RATIO_MAX
+	return sqrt(t) * CUSTOM_LINE_CURVE_PERCENT_MAX
+
+
+# @AI:FN <=_rebuild_custom_layer ; draw every stored link, dropping those whose vertices vanished
+# @AI:INVARIANT graph.clear reuses node ids: dead links must not rebind to the new network
+func _build_custom_lines(white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder) -> void:
+	_custom_paints.clear()
+	var painters := {"white": white, "yellow": yellow, "orange": orange}
+	var kept: Array[Dictionary] = []
+	for link in graph.custom_markings:
+		var a := _resolve_anchor(link["a"])
+		var b := _resolve_anchor(link["b"])
+		if a.is_empty() or b.is_empty():
+			continue
+		kept.append(link)
+		# @AI:WHY per-link curve: editing one junction link must not bulge its siblings
+		var ratio := custom_line_curve_ratio
+		if link.has("curve"):
+			ratio = curve_ratio_from_percent(float(link["curve"]))
+		var points := _custom_line_points(a["pos"], b["pos"], a["dir"], b["dir"], ratio)
+		if points.size() < 2:
+			continue
+		_custom_paints.append({"id": int(link["id"]), "points": points})
+		var form := int(link.get("form", RoadEdge.MarkingForm.SOLID))
+		if form == RoadEdge.MarkingForm.AUTO:
+			form = RoadEdge.MarkingForm.SOLID
+		var color := int(link.get("color", RoadEdge.MarkingColor.AUTO))
+		if color == RoadEdge.MarkingColor.AUTO:
+			color = RoadEdge.MarkingColor.YELLOW if (bool(a["yellow"]) or bool(b["yellow"])) else RoadEdge.MarkingColor.WHITE
+		for row in _form_rows(form, 0.0, CUSTOM_LINE_WIDTH, RoadEdge.MarkingForm.SOLID, color, int(link.get("pattern", RoadEdge.MarkingPattern.AUTO))):
+			var target := _paint_builder(painters, row.color)
+			var row_points := _offset_polyline(points, row.offset)
+			if row_points.size() < 2:
+				continue
+			if row.dash_len > 0.0:
+				_draw_dashed_polyline(target, row_points, row.width, row.dash_len, row.dash_period, MARK_Y + CUSTOM_LINE_LIFT)
+			else:
+				_draw_solid_polyline(target, row_points, row.width, MARK_Y + CUSTOM_LINE_LIFT)
+	# @AI:WHY silent filter: rebuild is already running, emitting changed would recurse
+	if kept.size() != graph.custom_markings.size():
+		graph.custom_markings = kept
+
+
+# @AI:FN <=_build_custom_lines ; cubic bezier leaving each face along its inward dir
+# @AI:WHY handles scale with the chord: short connectors stay tight, long ones arc gently
+func _custom_line_points(a: Vector3, b: Vector3, dir_a: Vector3, dir_b: Vector3, ratio: float) -> PackedVector3Array:
+	var points: PackedVector3Array = []
+	var chord := a.distance_to(b)
+	if chord < MIN_MARKING_SEGMENT:
+		return points
+	var chord_dir := (b - a) / chord
+	var reach := minf(chord * maxf(ratio, 0.0), CUSTOM_LINE_CURVE_MAX)
+	var tan_a := dir_a if dir_a.length() > RoadGeometry.EPS else chord_dir
+	var tan_b := dir_b if dir_b.length() > RoadGeometry.EPS else -chord_dir
+	var c1 := a + tan_a.normalized() * reach
+	var c2 := b + tan_b.normalized() * reach
+	var steps := clampi(int(ceil(chord / CURVE_STEP_LENGTH)), 6, 64)
+	for i in range(steps + 1):
+		points.append(RoadGeometry.bezier_point(a, c1, c2, b, float(i) / float(steps)))
+	return points
+
+
+
+# @AI:BLOCK tags=anchor,cache
+# @AI:FN <=_build_transition_markings ; both faces' vertices as face-fraction samples
+# @AI:INVARIANT group 0 = start face, group 1 = end face; dir points into the node
+func _cache_transition_anchors(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, start_specs: Array[SeamSpec], end_specs: Array[SeamSpec], left_points: PackedVector3Array, right_points: PackedVector3Array) -> void:
+	var last := left_points.size() - 1
+	if last < 0:
+		return
+	var groups: Array = [[], []]
+	for spec in start_specs:
+		groups[0].append(_anchor_from_spec(spec, left_points[0], right_points[0], -start_arm.tangent))
+	for spec in end_specs:
+		groups[1].append(_anchor_from_spec(spec, left_points[last], right_points[last], -end_arm.tangent))
+	_paint_anchors[nid] = groups
+
+
+# @AI:FN <=_cache_*_anchors ; face fraction -> point plus the inward face dir for handles
+func _anchor_from_spec(spec: SeamSpec, left: Vector3, right: Vector3, dir: Vector3) -> Dictionary:
+	var f := spec.f
+	return {
+		"pos": left.lerp(right, (1.0 - f) * 0.5),
+		"dir": dir,
+		"pair": spec.pair,
+		"yellow": spec.yellow,
+	}
+
+
+# @AI:FN <=_build_intersection_surface ; one vertex group per junction arm face
+# @AI:INVARIANT frame mirrors _append_anchor_spec: band_sign 1 maps positive offsets to c_left
+# @AI:WHY slot geometry not paint rows: deleting a paint keeps its vertex pickable
+func _cache_junction_anchors(nid: int, node: NodeInfo) -> void:
+	var groups: Array = []
+	for arm in node.arms:
+		var group: Array = []
+		for spec in _arm_anchor_specs(arm, 1.0):
+			group.append(_anchor_from_spec(spec, arm.c_left, arm.c_right, -arm.tangent))
+		groups.append(group)
+	_paint_anchors[nid] = groups
+
+
+# @AI:FN <=_build_custom_lines, _rebuild_highlight ; anchor reference -> entry, empty when stale
+# @AI:WHY empty dictionary: Vector3.ZERO is a legal road position near the origin
+func _resolve_anchor(ref: Dictionary) -> Dictionary:
+	var nid := int(ref.get("node", -1))
+	if not _paint_anchors.has(nid):
+		return {}
+	var groups: Array = _paint_anchors[nid]
+	var group := int(ref.get("group", -1))
+	if group < 0 or group >= groups.size():
+		return {}
+	var list: Array = groups[group]
+	var index := int(ref.get("index", -1))
+	if index < 0 or index >= list.size():
+		return {}
+	var entry: Dictionary = list[index]
+	return entry
+
+
+# @AI:FN <=set_hover_anchor ; identity compare ignores the resolved position
+func _same_anchor(a: Dictionary, b: Dictionary) -> bool:
+	if a.is_empty() and b.is_empty():
+		return true
+	return (
+		int(a.get("node", -1)) == int(b.get("node", -2))
+		and int(a.get("group", -1)) == int(b.get("group", -2))
+		and int(a.get("index", -1)) == int(b.get("index", -2))
+	)
+
+
+# @AI:FN <=main.gd line tool ; nearest face vertex under the cursor, empty when none
+func pick_paint_anchor(point: Vector3, max_dist: float) -> Dictionary:
+	var best: Dictionary = {}
+	var best_distance := max_dist
+	for nid in _paint_anchors:
+		var groups: Array = _paint_anchors[nid]
+		for group in groups.size():
+			var list: Array = groups[group]
+			for index in list.size():
+				var pos: Vector3 = list[index]["pos"]
+				var distance := RoadGeometry.flat_distance(point, pos)
+				if distance < best_distance:
+					best_distance = distance
+					best = {"node": nid, "group": group, "index": index, "pos": pos}
+	return best
+
+
+# @AI:FN <=main.gd line tool ; two vertex picks become one painted link, repeat removes it
+# @AI:INVARIANT links store anchor indices: road edits move the paint, deleted vertices drop it
+func add_custom_line(a: Dictionary, b: Dictionary, form := RoadEdge.MarkingForm.SOLID, color := RoadEdge.MarkingColor.AUTO, pattern := RoadEdge.MarkingPattern.AUTO) -> bool:
+	if graph == null or a.is_empty() or b.is_empty():
+		return false
+	# @AI:WHY toggle: linking an already linked vertex pair deletes that paint
+	var existing := graph.find_custom_marking(a, b)
+	if existing != -1:
+		graph.remove_custom_marking(existing)
+		return false
+	graph.add_custom_marking(a, b, form, color, pattern, curve_percent_from_ratio(custom_line_curve_ratio))
+	return true

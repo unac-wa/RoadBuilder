@@ -1,0 +1,16 @@
+# Godot 4 editor cache and imported resources
+.godot/
+
+# Godot export output
+build/
+export/
+
+# Auto-captured screenshots
+.screenshots/
+
+# Editor temp files
+*.tmp
+
+# OS junk
+.DS_Store
+Thumbs.db

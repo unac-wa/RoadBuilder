@@ -1,0 +1,15 @@
+class_name SideFace
+extends RefCounted
+
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+#@ai:role=side_face|callers=road_mesh_junction.gd|risk=2
+#@ai:tags=transition,band,face,sidewalk
+
+# @AI:INVARIANT inner = asphalt boundary point; outer = curb outer point
+var inner := Vector3.ZERO
+var outer := Vector3.ZERO
+
+
+func _init(p_inner: Vector3 = Vector3.ZERO, p_outer: Vector3 = Vector3.ZERO) -> void:
+	inner = p_inner
+	outer = p_outer

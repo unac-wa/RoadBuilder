@@ -1,0 +1,125 @@
+class_name LanePreset
+extends RefCounted
+
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+#@ai:role=lane_preset_model|deps=lane.gd,road_edge.gd|callers=road_graph.gd,hud_editor.gd,main_ui.gd|risk=2
+#@ai:tags=lane.preset,save,apply,marking,config
+# @AI:INVARIANT a preset stores lane structure + sparse marking overrides only
+# @AI:INVARIANT storage keeps pairs as [[slot, value], ...]: typed dicts do not round-trip
+# @AI:HAZARD load never trusts the file: every row is clamped through Lane/RoadEdge helpers
+
+const STORAGE_PATH := "user://lane_presets.cfg"
+const STORAGE_SECTION := "presets"
+const STORAGE_KEY := "list"
+
+# @AI:VAR display label + saved lane stack
+var name := ""
+var lanes: Array[Lane] = []
+
+# @AI:VAR sparse marking overrides copied from RoadEdge
+var forms: Dictionary[int, int] = {}
+var patterns: Dictionary[int, int] = {}
+var colors: Dictionary[int, int] = {}
+
+
+# @AI:FN <=hud_editor save ; snapshot of the selected edge
+static func from_edge(edge: RoadEdge, preset_name: String) -> LanePreset:
+	var preset := LanePreset.new()
+	preset.name = preset_name
+	for lane in edge.lanes:
+		preset.lanes.append(lane.copy())
+	preset.forms = edge.marking_forms.duplicate()
+	preset.patterns = edge.marking_patterns.duplicate()
+	preset.colors = edge.marking_colors.duplicate()
+	return preset
+
+
+# @AI:FN <=road_graph.apply_lane_preset ; replaces lanes + marking overrides in place
+func apply_to(edge: RoadEdge) -> void:
+	edge.lanes.clear()
+	for lane in lanes:
+		edge.lanes.append(lane.copy())
+	edge.marking_forms = forms.duplicate()
+	edge.marking_patterns = patterns.duplicate()
+	edge.marking_colors = colors.duplicate()
+
+
+# @AI:FN <=save_all ; plain dictionary so ConfigFile can persist it
+func to_dict() -> Dictionary:
+	var lane_rows: Array = []
+	for lane in lanes:
+		lane_rows.append({
+			"width": lane.width,
+			"kind": lane.kind,
+			"forward": lane.forward,
+		})
+	return {
+		"name": name,
+		"lanes": lane_rows,
+		"forms": _pairs(forms),
+		"patterns": _pairs(patterns),
+		"colors": _pairs(colors),
+	}
+
+
+# @AI:FN <=load_all ; rebuilds typed lanes and clamped marking maps
+static func from_dict(data: Dictionary) -> LanePreset:
+	var preset := LanePreset.new()
+	preset.name = String(data.get("name", ""))
+	for row in data.get("lanes", []):
+		if not row is Dictionary:
+			continue
+		preset.lanes.append(Lane.new(
+			clampf(float(row.get("width", Lane.DEFAULT_WIDTH)), 0.5, 20.0),
+			Lane.clamp_kind(int(row.get("kind", Lane.Kind.MOTOR))),
+			bool(row.get("forward", true))))
+	_fill_pairs(data.get("forms", []), preset.forms)
+	_fill_pairs(data.get("patterns", []), preset.patterns)
+	_fill_pairs(data.get("colors", []), preset.colors)
+	return preset
+
+
+# @AI:FN <=load_all ; every stored preset, bad rows skipped
+static func load_all() -> Array[LanePreset]:
+	var presets: Array[LanePreset] = []
+	var config := ConfigFile.new()
+	if config.load(STORAGE_PATH) != OK:
+		return presets
+	var rows: Variant = config.get_value(STORAGE_SECTION, STORAGE_KEY, [])
+	if not rows is Array:
+		return presets
+	for row in rows:
+		if row is Dictionary:
+			presets.append(from_dict(row))
+	return presets
+
+
+# @AI:FN <=hud_editor save/delete ; full overwrite keeps the file in sync with memory
+static func save_all(presets: Array[LanePreset]) -> void:
+	var rows: Array = []
+	for preset in presets:
+		rows.append(preset.to_dict())
+	var config := ConfigFile.new()
+	config.set_value(STORAGE_SECTION, STORAGE_KEY, rows)
+	config.save(STORAGE_PATH)
+
+
+# @AI:FN <=to_dict ; typed map -> [[slot, value], ...]
+static func _pairs(source: Dictionary[int, int]) -> Array:
+	var rows: Array = []
+	for slot in source:
+		rows.append([int(slot), int(source[slot])])
+	return rows
+
+
+# @AI:FN <=from_dict ; [[slot, value], ...] -> typed map, AUTO values dropped
+static func _fill_pairs(raw: Variant, target: Dictionary[int, int]) -> void:
+	if not raw is Array:
+		return
+	for row in raw:
+		if not row is Array or row.size() != 2:
+			continue
+		var value := int(row[1])
+		if value <= 0:
+			continue
+		target[int(row[0])] = value

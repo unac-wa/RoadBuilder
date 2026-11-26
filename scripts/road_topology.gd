@@ -1,0 +1,584 @@
+class_name RoadTopology
+extends RefCounted
+
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+#@ai:role=road_topology_surgery|deps=road_graph.gd,road_edge.gd,curve_sample.gd,road_geometry.gd,point_hit.gd|callers=main.gd|risk=4
+#@ai:tags=topology,split,cross,junction.auto,merge
+# @AI:INVARIANT a split keeps every painted attribute: the road reads identical through the new node
+# @AI:INVARIANT the new node gets explicit face tangents: deg-2 seams stay smooth, junctions stay square
+# @AI:INVARIANT crossings closer than MIN_SPLIT_OFFSET to a face are rejected: junction trim needs room
+# @AI:INVARIANT a split half under SHORT_STUB_LENGTH with a leaf far node is pruned into the junction
+# @AI:HAZARD graph mutates in place: every id the caller cached may die on split
+
+const MIN_SPLIT_OFFSET := 2.0
+const MERGE_RADIUS := 0.75
+const CANDIDATE_MARGIN := 30.0
+const PARALLEL_EPS := 0.0001
+const MIN_SEGMENT_LENGTH := 0.0001
+
+# @AI:VAR auto junction cleanup: a split half shorter than this stops being a road
+const SHORT_STUB_LENGTH := 12.0
+# @AI:VAR junction splits hug the face: the leftover sliver is pruned right after
+const MIN_STUB_SPLIT_OFFSET := 0.5
+# @AI:VAR junction welding: nodes closer than this collapse before a junction is made
+const AUTO_WELD_RADIUS := 2.0
+# @AI:VAR junction arm absorption: arms shorter than half width + pad are hidden by the body
+const JUNCTION_ARM_PAD := 3.0
+const ABSORB_PASSES := 4
+# @AI:VAR mirrors road_mesh_base.TRIM_MAX_RATIO: a trim pinned to the clamp is a full-body arm
+const JUNCTION_TRIM_CLAMP := 0.45
+
+# @AI:VAR graph + providers: curve_source(eid) -> CurveSample; candidate_source(a, b, margin) -> edge ids
+var graph: RoadGraph
+var _curve_source: Callable
+var _candidate_source: Callable
+
+
+# @AI:FN <=main.gd:_ready
+func _init(g: RoadGraph, curve_source: Callable, candidate_source: Callable) -> void:
+	graph = g
+	_curve_source = curve_source
+	_candidate_source = candidate_source
+
+
+# @AI:FN <=main.gd build auto split, split tool, join tool
+# @AI:SCHEMA split_result: node:int ; lower:int ; upper:int ; empty on failure
+# @AI:VAR reuse_node: caller already owns a node at the crossing (join tool second split)
+# @AI:VAR lock_tangents: junction splits pin the seam; plain split keeps deg-2 pass-through
+func split_edge(edge_id: int, point: Vector3, reuse_node: int = -1, lock_tangents: bool = true, guard: float = MIN_SPLIT_OFFSET) -> Dictionary:
+	var params := _split_params(edge_id, point, reuse_node, guard)
+	if params.is_empty():
+		return {}
+	var edge: RoadEdge = graph.edges[edge_id]
+	var curve: CurveSample = params["curve"]
+	var t := float(params["t"])
+	var split_point: Vector3 = params["point"]
+	var node_id := reuse_node
+	if node_id == -1:
+		node_id = graph.add_node(split_point)
+	var lower_id := graph.add_edge(edge.a, node_id, null, edge.lanes)
+	var upper_id := graph.add_edge(node_id, edge.b, null, edge.lanes)
+	if lower_id == -1 or upper_id == -1:
+		return {}
+	var lower: RoadEdge = graph.edges[lower_id]
+	var upper: RoadEdge = graph.edges[upper_id]
+	_inherit(edge, lower, true)
+	_inherit(edge, upper, false)
+	# @AI:WHY de Casteljau halves keep the exact curve; auto halves re-derive from the tangents below
+	if edge.manual_curve:
+		var shape := _bezier_split(curve, t)
+		lower.manual_curve = true
+		lower.ctrl_a = shape["left_out"]
+		lower.ctrl_b = shape["left_in"]
+		upper.manual_curve = true
+		upper.ctrl_a = shape["right_out"]
+		upper.ctrl_b = shape["right_in"]
+	# @AI:WHY manual halves must lock: deg-2 bisector smoothing would distort the exact split
+	var travel := _bezier_tangent(curve, t)
+	if lock_tangents or edge.manual_curve:
+		graph.set_edge_tangents(lower_id, edge.get_tangent(edge.a), -travel)
+		graph.set_edge_tangents(upper_id, travel, edge.get_tangent(edge.b))
+	else:
+		graph.set_edge_tangents(lower_id, edge.get_tangent(edge.a), Vector3.ZERO)
+		graph.set_edge_tangents(upper_id, Vector3.ZERO, edge.get_tangent(edge.b))
+	if graph.last_curve_edge == edge_id:
+		graph.last_curve_edge = upper_id
+	graph.remove_edge(edge_id)
+	return {"node": node_id, "lower": lower_id, "upper": upper_id}
+
+
+# @AI:FN <=main.gd merge tool ; fuse the two roads around a degree-2 node into one
+# @AI:WHY manual arcs keep their outer control points: the fused curve must not snap straight
+# @AI:INVARIANT both end faces keep their own offset/slide: only the middle node disappears
+func dissolve_node(node_id: int) -> int:
+	if not graph.nodes.has(node_id) or graph.degree(node_id) != 2:
+		return -1
+	var ids := graph.incident_edges(node_id)
+	var first: RoadEdge = graph.edges[int(ids[0])]
+	var second: RoadEdge = graph.edges[int(ids[1])]
+	var n1 := first.other_node(node_id)
+	var n2 := second.other_node(node_id)
+	if not graph.nodes.has(n1) or not graph.nodes.has(n2) or n1 == n2:
+		return -1
+	if graph.edge_between(n1, n2) != -1:
+		return -1
+	var new_id := graph.add_edge(n1, n2, null, first.lanes)
+	if new_id == -1:
+		return -1
+	var merged: RoadEdge = graph.edges[new_id]
+	_inherit(first, merged, true)
+	merged.marking_colors = first.marking_colors.duplicate()
+	merged.marking_patterns = first.marking_patterns.duplicate()
+	merged.set_end_offset(false, first.get_offset(first.a != n1), first.get_slide(first.a != n1))
+	merged.set_end_offset(true, second.get_offset(second.a != n2), second.get_slide(second.a != n2))
+	if first.manual_curve or second.manual_curve:
+		merged.manual_curve = true
+		merged.ctrl_a = _end_ctrl(int(ids[0]), n1)
+		merged.ctrl_b = _end_ctrl(int(ids[1]), n2)
+	graph.set_edge_tangents(new_id, first.get_tangent(n1), second.get_tangent(n2))
+	if graph.last_curve_edge == int(ids[0]) or graph.last_curve_edge == int(ids[1]):
+		graph.last_curve_edge = new_id
+	graph.remove_edge(int(ids[0]))
+	graph.remove_edge(int(ids[1]))
+	graph.remove_node(node_id)
+	return new_id
+
+
+# @AI:FN <=dissolve_node ; control offset of the sampled curve at node_id, relative to that end
+func _end_ctrl(edge_id: int, node_id: int) -> Vector3:
+	var curve: CurveSample = _curve_source.call(edge_id)
+	if curve == null:
+		return Vector3.ZERO
+	if curve.a == node_id:
+		return curve.ctrl_a - curve.p0
+	return curve.ctrl_b - curve.p3
+
+
+# @AI:FN <=main.gd build auto junction ; every centreline crossing of a straight new leg
+# @AI:SCHEMA crossing_record: edge:int ; ta:float ; te:float ; point:Vector3 ; node:int (added by apply_crossings)
+func segment_crossings(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array) -> Array[Dictionary]:
+	var records: Array[Dictionary] = []
+	if not _candidate_source.is_valid():
+		return records
+	var candidates: Array = _candidate_source.call(a, b, CANDIDATE_MARGIN)
+	for eid in candidates:
+		_collect_crossings(int(eid), a, b, skip_nodes, records)
+	records.sort_custom(_crossing_along_leg_less)
+	return records
+
+
+# @AI:FN <=main_base._create_chain ; existing nodes the new leg passes through
+# @AI:WHY a leg through a junction node crosses no segment: reuse that node as a chain stop
+func node_hits_on_leg(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array) -> Array[Dictionary]:
+	var records: Array[Dictionary] = []
+	var span := b - a
+	var length_squared := maxf(span.length_squared(), MIN_SEGMENT_LENGTH)
+	for nid in graph.nodes:
+		if skip_nodes.has(nid):
+			continue
+		var point: Vector3 = graph.nodes[nid]
+		var ta := (point - a).dot(span) / length_squared
+		if ta <= 0.0 or ta >= 1.0:
+			continue
+		if RoadGeometry.distance_to_segment(point, a, b) > AUTO_WELD_RADIUS:
+			continue
+		records.append({"ta": ta, "node": nid})
+	records.sort_custom(_crossing_along_leg_less)
+	return records
+
+
+# @AI:FN <=main.gd build auto junction ; split crossed roads, nodes ordered along the new leg
+# @AI:WHY per-edge ascending te: a second crossing of the same road lives on its upper half
+func apply_crossings(records: Array[Dictionary], keep: PackedInt32Array = []) -> PackedInt32Array:
+	var groups: Dictionary[int, Array] = {}
+	for record in records:
+		var eid := int(record["edge"])
+		var group: Array = groups.get(eid, [])
+		group.append(record)
+		groups[eid] = group
+	var created: Array[Dictionary] = []
+	for eid in groups:
+		var group: Array = groups[eid]
+		group.sort_custom(_crossing_along_edge_less)
+		var current := eid
+		for record in group:
+			var result := split_for_junction(current, record["point"])
+			if result.is_empty():
+				continue
+			record["node"] = int(result["node"])
+			created.append(record)
+			current = int(result["upper"])
+	created.sort_custom(_crossing_along_leg_less)
+	var nodes: PackedInt32Array = []
+	for record in created:
+		prune_short_stubs(int(record["node"]))
+		absorb_short_arms(int(record["node"]), keep)
+		nodes.append(int(record["node"]))
+	return nodes
+
+
+# @AI:FN <=apply_crossings, join_edges, main.gd:_build_target ; hand a sliver road end to the junction
+# @AI:INVARIANT prune only leaf strips: the far node must own no other edge
+# @AI:INVARIANT never prune every arm: the junction must keep one real road to sit on
+# @AI:WHY a strip shorter than the junction body reads as a broken spur, so it is absorbed
+func prune_short_stubs(node_id: int) -> void:
+	if not graph.nodes.has(node_id):
+		return
+	var strips := graph.incident_edges(node_id)
+	var doomed: PackedInt32Array = []
+	var doomed_far: PackedInt32Array = []
+	for eid in strips:
+		if not graph.edges.has(eid):
+			continue
+		var curve: CurveSample = _curve_source.call(eid)
+		if curve == null or curve.total >= SHORT_STUB_LENGTH:
+			continue
+		var edge: RoadEdge = graph.edges[eid]
+		var far := edge.other_node(node_id)
+		if graph.degree(far) != 1:
+			continue
+		doomed.append(eid)
+		doomed_far.append(far)
+	# @AI:WHY both halves short means the whole road is short: absorbing it would erase it
+	if doomed.size() >= strips.size():
+		return
+	for i in doomed.size():
+		graph.remove_edge(doomed[i])
+		if graph.degree(doomed_far[i]) == 0:
+			graph.remove_node(doomed_far[i])
+
+
+# @AI:VAR planned arm: the build chain's own direction and half width, counted before its edges exist
+# @AI:WHY without it a T junction only measured the crossed road: the new road width was ignored
+func absorb_short_arms(node_id: int, keep: PackedInt32Array = [], planned: Array[Vector3] = [], planned_half := 0.0) -> void:
+	for _pass in ABSORB_PASSES:
+		if not graph.nodes.has(node_id) or graph.degree(node_id) != 2:
+			return
+		var strips := graph.incident_edges(node_id)
+		var target := -1
+		for eid in strips:
+			if not graph.edges.has(eid):
+				continue
+			var curve: CurveSample = _curve_source.call(eid)
+			if curve == null or curve.total >= _arm_reach(node_id, eid, planned, planned_half):
+				continue
+			var far := graph.edges[eid].other_node(node_id)
+			if keep.has(far):
+				# @AI:WHY the kept node is the chain endpoint: fold this junction into it instead
+				graph.weld_node(node_id, far)
+				return
+			target = eid
+			break
+		if target == -1:
+			return
+		graph.weld_node(graph.edges[target].other_node(node_id), node_id)
+
+
+# @AI:FN <=_create_chain, join_edges ; weld every arm fully hidden by the real junction trim
+# @AI:WHY mesh trim is the only true threshold: it already folds road width, skew and fillets
+# @AI:HAZARD needs the junction to exist: a deg-2 node reports trim 0 and absorbs nothing
+func absorb_inside_trim(node_id: int, keep: PackedInt32Array = []) -> void:
+	for _pass in ABSORB_PASSES:
+		if not graph.nodes.has(node_id) or graph.degree(node_id) < 3:
+			return
+		var strips := graph.incident_edges(node_id)
+		if strips.size() <= 1:
+			return
+		var target := -1
+		for eid in strips:
+			if not graph.edges.has(eid):
+				continue
+			var curve: CurveSample = _curve_source.call(eid)
+			if curve == null:
+				continue
+			var trim := curve.trim_a if curve.a == node_id else curve.trim_b
+			# @AI:WHY clamp test: mesh caps trim at this ratio, a capped arm lies fully inside
+			if trim < curve.total * JUNCTION_TRIM_CLAMP - 0.001:
+				continue
+			var far := graph.edges[eid].other_node(node_id)
+			if keep.has(far):
+				graph.weld_node(node_id, far)
+				return
+			target = eid
+			break
+		if target == -1:
+			return
+		graph.weld_node(graph.edges[target].other_node(node_id), node_id)
+
+
+# @AI:FN <=absorb_short_arms ; arm length the junction body needs, mirrors _junction_trim
+# @AI:WHY skew crossings project far: the curb apex sits at half width / tan(angle/2)
+func _arm_reach(node_id: int, edge_id: int, planned: Array[Vector3] = [], planned_half := 0.0) -> float:
+	var edge: RoadEdge = graph.edges[edge_id]
+	var half := edge.width * 0.5
+	var dir := _arm_outward(node_id, edge_id)
+	if dir.length() < RoadGeometry.EPS:
+		return half
+	var base := graph.nodes[node_id]
+	var p_a := base + RoadGeometry.lateral(dir) * half
+	var reach := half
+	for other in graph.incident_edges(node_id):
+		if other == edge_id or not graph.edges.has(other):
+			continue
+		var other_edge: RoadEdge = graph.edges[other]
+		reach = maxf(reach, _reach_against(base, p_a, dir, _arm_outward(node_id, other), other_edge.width * 0.5))
+	for planned_dir in planned:
+		reach = maxf(reach, _reach_against(base, p_a, dir, planned_dir, planned_half))
+	return reach
+
+
+# @AI:FN <=_arm_reach ; curb apex projection of one arm pair, 0 when the pair is parallel
+func _reach_against(base: Vector3, p_a: Vector3, dir: Vector3, other_dir: Vector3, other_half: float) -> float:
+	if other_dir.length() < RoadGeometry.EPS or other_half <= 0.0:
+		return 0.0
+	var p_b := base - RoadGeometry.lateral(other_dir) * other_half
+	var hit := RoadGeometry.line_intersection(p_a, dir, p_b, other_dir)
+	if not hit.is_hit():
+		return 0.0
+	return (hit.point - base).dot(dir) + JUNCTION_ARM_PAD
+
+
+# @AI:FN <=_arm_reach ; outward face dir of one arm at the node, same source as the mesh sweep
+func _arm_outward(node_id: int, edge_id: int) -> Vector3:
+	var curve: CurveSample = _curve_source.call(edge_id)
+	if curve == null:
+		return Vector3.ZERO
+	if curve.a == node_id:
+		return curve.start_dir
+	return -curve.end_dir
+
+
+# @AI:FN <=main.gd cross tool ; split both roads at the crossing nearest to `near`
+# @AI:WHY validate before mutating: a failed second split must not orphan the first
+# @AI:WHY reuse an existing node near the hit: duplicate coincident nodes break the junction
+func join_edges(edge_a: int, edge_b: int, near: Vector3) -> int:
+	if edge_a == edge_b or not graph.edges.has(edge_a) or not graph.edges.has(edge_b):
+		return -1
+	var a_edge: RoadEdge = graph.edges[edge_a]
+	var b_edge: RoadEdge = graph.edges[edge_b]
+	if a_edge.has_node(b_edge.a) or a_edge.has_node(b_edge.b):
+		return -1
+	var hit := edge_crossing(edge_a, edge_b, near)
+	if not hit.is_hit():
+		return -1
+	var reuse := graph.nearest_node(hit.point, MERGE_RADIUS)
+	var a_at_reuse := reuse != -1 and a_edge.has_node(reuse)
+	var b_at_reuse := reuse != -1 and b_edge.has_node(reuse)
+	if a_at_reuse and b_at_reuse:
+		return -1
+	if a_at_reuse:
+		return _finish_join(_join_at(edge_b, hit.point, reuse))
+	if b_at_reuse:
+		return _finish_join(_join_at(edge_a, hit.point, reuse))
+	if _split_params(edge_a, hit.point, reuse).is_empty():
+		return -1
+	if _split_params(edge_b, hit.point, reuse).is_empty():
+		return -1
+	var first := split_edge(edge_a, hit.point, reuse)
+	if first.is_empty():
+		return -1
+	var node_id := int(first["node"])
+	if split_edge(edge_b, hit.point, node_id).is_empty():
+		return -1
+	return _finish_join(node_id)
+
+
+# @AI:FN <=join_edges ; shared tail: a completed junction also absorbs dangling slivers
+func _finish_join(node_id: int) -> int:
+	if node_id == -1:
+		return -1
+	prune_short_stubs(node_id)
+	absorb_inside_trim(node_id)
+	return node_id
+
+
+# @AI:FN <=join_edges ; single-road split onto an existing node, -1 on failure
+func _join_at(edge_id: int, point: Vector3, node_id: int) -> int:
+	if split_edge(edge_id, point, node_id).is_empty():
+		return -1
+	return node_id
+
+
+# @AI:FN <=join_edges ; nearest centreline crossing between two edges
+# @AI:WHY brute force is fine: join runs once per click, not per frame
+func edge_crossing(edge_a: int, edge_b: int, near: Vector3) -> PointHit:
+	var curve_a: CurveSample = _curve_source.call(edge_a)
+	var curve_b: CurveSample = _curve_source.call(edge_b)
+	if curve_a == null or curve_b == null:
+		return PointHit.miss()
+	var best := PointHit.miss()
+	var best_d := INF
+	for i in range(curve_a.points.size() - 1):
+		for j in range(curve_b.points.size() - 1):
+			var hit := _segment_hit(curve_a.points[i], curve_a.points[i + 1], curve_b.points[j], curve_b.points[j + 1])
+			if hit.is_empty():
+				continue
+			var point: Vector3 = curve_a.points[i].lerp(curve_a.points[i + 1], float(hit["t"]))
+			var distance := point.distance_to(near)
+			if distance < best_d:
+				best_d = distance
+				best = PointHit.hit(point)
+	return best
+
+
+# @AI:FN <=split_edge ; clone paint config + keep only the preserved end face
+# @AI:VAR keep_original_a: lower half keeps the source a face, upper half keeps the source b face
+func _inherit(source: RoadEdge, target: RoadEdge, keep_original_a: bool) -> void:
+	target.width = source.width
+	target.sidewalk_left = source.sidewalk_left
+	target.sidewalk_right = source.sidewalk_right
+	target.stop_solid = source.stop_solid
+	target.lane_offset = source.lane_offset
+	target.marking_forms = source.marking_forms.duplicate()
+	if keep_original_a:
+		target.set_end_offset(false, source.get_offset(false), source.get_slide(false))
+	else:
+		target.set_end_offset(true, source.get_offset(true), source.get_slide(true))
+
+
+# @AI:FN <=split_edge, join_edges ; validate and resolve split parameter, {} when illegal
+# @AI:SCHEMA split_params: curve:CurveSample ; t:float ; point:Vector3
+func _split_params(edge_id: int, point: Vector3, reuse_node: int, guard: float = MIN_SPLIT_OFFSET) -> Dictionary:
+	if not graph.edges.has(edge_id):
+		return {}
+	var edge: RoadEdge = graph.edges[edge_id]
+	var curve: CurveSample = _curve_source.call(edge_id)
+	if curve == null or curve.points.size() < 2:
+		return {}
+	if reuse_node != -1:
+		if not graph.nodes.has(reuse_node) or edge.has_node(reuse_node):
+			return {}
+		point = graph.nodes[reuse_node]
+	var t := _curve_param(curve, point)
+	var split_point := RoadGeometry.bezier_point(curve.p0, curve.ctrl_a, curve.ctrl_b, curve.p3, t)
+	var reach := minf(guard, curve.total * 0.25)
+	var s := _arc_at_param(curve, t)
+	if s < curve.trim_a + reach or s > curve.total - curve.trim_b - reach:
+		return {}
+	return {"curve": curve, "t": t, "point": split_point}
+
+
+# @AI:FN <=main.gd build path, apply_crossings ; split that may land right next to a face
+# @AI:WHY the resulting sliver is pruned at once: only degenerate halves must be refused
+func split_for_junction(edge_id: int, point: Vector3, reuse_node: int = -1) -> Dictionary:
+	return split_edge(edge_id, point, reuse_node, true, MIN_STUB_SPLIT_OFFSET)
+
+
+# @AI:FN <=_split_params ; Bezier t of the nearest point on the sampled polyline
+# @AI:WHY samples are uniform in t: the index fraction IS the Bezier parameter, no arclength guess
+func _curve_param(curve: CurveSample, point: Vector3) -> float:
+	var count := curve.points.size()
+	var best_t := 0.0
+	var best_d := INF
+	for i in range(count - 1):
+		var a := curve.points[i]
+		var b := curve.points[i + 1]
+		var ab := b - a
+		var length_squared := maxf(ab.length_squared(), MIN_SEGMENT_LENGTH)
+		var frac := clampf((point - a).dot(ab) / length_squared, 0.0, 1.0)
+		var distance := point.distance_to(a + ab * frac)
+		if distance < best_d:
+			best_d = distance
+			best_t = (i + frac) / float(count - 1)
+	return best_t
+
+
+# @AI:FN <=_split_params ; arc length at Bezier t, trims and guards are metres
+func _arc_at_param(curve: CurveSample, t: float) -> float:
+	var count := curve.points.size() - 1
+	var scaled := clampf(t, 0.0, 1.0) * count
+	var index := mini(int(scaled), count - 1)
+	var s := 0.0
+	for i in index:
+		s += curve.points[i].distance_to(curve.points[i + 1])
+	return s + curve.points[index].distance_to(curve.points[index + 1]) * (scaled - index)
+
+
+# @AI:FN <=split_edge manual path ; de Casteljau control points, endpoint-relative
+# @AI:SCHEMA bezier_halves: left_out:Vector3 ; left_in:Vector3 ; right_out:Vector3 ; right_in:Vector3
+func _bezier_split(curve: CurveSample, t: float) -> Dictionary:
+	var p0 := curve.p0
+	var p1 := curve.ctrl_a
+	var p2 := curve.ctrl_b
+	var p3 := curve.p3
+	var q0 := p0.lerp(p1, t)
+	var q1 := p1.lerp(p2, t)
+	var q2 := p2.lerp(p3, t)
+	var r0 := q0.lerp(q1, t)
+	var r1 := q1.lerp(q2, t)
+	var s := r0.lerp(r1, t)
+	return {
+		"left_out": q0 - p0,
+		"left_in": r0 - s,
+		"right_out": r1 - s,
+		"right_in": q2 - p3,
+	}
+
+
+# @AI:FN <=split_edge ; clamped cubic derivative, flat unit vector
+func _bezier_tangent(curve: CurveSample, t: float) -> Vector3:
+	var u := 1.0 - t
+	var tangent := (curve.ctrl_a - curve.p0) * (3.0 * u * u)
+	tangent += (curve.ctrl_b - curve.ctrl_a) * (6.0 * u * t)
+	tangent += (curve.p3 - curve.ctrl_b) * (3.0 * t * t)
+	return RoadGeometry.flat_normalized(tangent)
+
+
+# @AI:FN <=segment_crossings ; exact polyline test against one candidate edge
+# @AI:WHY the point is the Bezier sample: the new node must sit on the drawn centreline
+func _collect_crossings(eid: int, a: Vector3, b: Vector3, skip_nodes: PackedInt32Array, records: Array[Dictionary]) -> void:
+	if not graph.edges.has(eid):
+		return
+	var edge: RoadEdge = graph.edges[eid]
+	for nid in skip_nodes:
+		if edge.has_node(nid):
+			return
+	var curve: CurveSample = _curve_source.call(eid)
+	if curve == null or curve.points.size() < 2:
+		return
+	var guard := minf(MIN_SPLIT_OFFSET, curve.total * 0.25)
+	var leg_length := a.distance_to(b)
+	if leg_length < guard * 2.0:
+		return
+	var s := 0.0
+	for i in range(curve.points.size() - 1):
+		var p0 := curve.points[i]
+		var p1 := curve.points[i + 1]
+		var seg_len := p0.distance_to(p1)
+		var hit := _segment_hit(a, b, p0, p1)
+		if not hit.is_empty():
+			var ta := float(hit["t"])
+			var s_hit := s + seg_len * float(hit["u"])
+			if s_hit >= guard and s_hit <= curve.total - guard:
+				if ta * leg_length >= guard and (1.0 - ta) * leg_length >= guard:
+					var hit_point := p0.lerp(p1, float(hit["u"]))
+					# @AI:WHY a hit sitting on an existing node is no split: node_hits_on_leg reuses it
+					if _node_near(hit_point, AUTO_WELD_RADIUS):
+						continue
+					var te := (i + float(hit["u"])) / float(curve.points.size() - 1)
+					records.append({
+						"edge": eid,
+						"ta": ta,
+						"te": te,
+						"point": RoadGeometry.bezier_point(curve.p0, curve.ctrl_a, curve.ctrl_b, curve.p3, te),
+					})
+		s += seg_len
+
+
+# @AI:FN <=_collect_crossings ; true when any graph node lies within radius of the point
+func _node_near(point: Vector3, radius: float) -> bool:
+	for nid in graph.nodes:
+		if graph.nodes[nid].distance_to(point) <= radius:
+			return true
+	return false
+
+
+# @AI:FN <=_collect_crossings, edge_crossing ; XZ segment intersection, {} when none
+# @AI:SCHEMA seg_hit: t:float (0..1 along a->b) ; u:float (0..1 along c->d)
+func _segment_hit(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> Dictionary:
+	var rx := b.x - a.x
+	var rz := b.z - a.z
+	var sx := d.x - c.x
+	var sz := d.z - c.z
+	var denom := rx * sz - rz * sx
+	if absf(denom) < PARALLEL_EPS:
+		return {}
+	var qx := c.x - a.x
+	var qz := c.z - a.z
+	var t := (qx * sz - qz * sx) / denom
+	if t <= 0.0 or t >= 1.0:
+		return {}
+	var u := (qx * rz - qz * rx) / denom
+	if u <= 0.0 or u >= 1.0:
+		return {}
+	return {"t": t, "u": u}
+
+
+# @AI:FN <=segment_crossings, apply_crossings ; nearest to the leg start first
+func _crossing_along_leg_less(x: Dictionary, y: Dictionary) -> bool:
+	return float(x["ta"]) < float(y["ta"])
+
+
+# @AI:FN <=apply_crossings ; ascending position along the crossed edge
+func _crossing_along_edge_less(x: Dictionary, y: Dictionary) -> bool:
+	return float(x["te"]) < float(y["te"])

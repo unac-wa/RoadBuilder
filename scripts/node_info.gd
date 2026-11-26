@@ -1,0 +1,52 @@
+class_name NodeInfo
+extends RefCounted
+
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+#@ai:role=junction_node_info|deps=arm_info.gd|callers=road_mesh_builder.gd|risk=4
+#@ai:tags=junction,node.info,trim,corner
+# @AI:INVARIANT arms are sorted by angle; loop end faces ARE arm end-face corners
+# @AI:INVARIANT trim maps are keyed by edge id at this node
+
+# @AI:VAR node position + sorted incident arms
+var pos := Vector3.ZERO
+var arms: Array[ArmInfo] = []
+
+# @AI:VAR CCW panel loop for deg>=3(end faces + fillet arcs); empty otherwise
+var hull := PackedVector2Array()
+
+# @AI:VAR corner curb bands: inner points ARE loop arc points; paired by index
+var corner_inner: Array[PackedVector3Array] = []
+var corner_outer: Array[PackedVector3Array] = []
+
+# @AI:VAR deg-2 seam: metres of split-vertex transition, 0 = faces meet directly
+var transition_length := 0.0
+
+# @AI:VAR per-edge junction trim + legacy sidewalk ribbon insets at this node
+var trim: Dictionary[int, float] = {}
+var inset_left: Dictionary[int, float] = {}
+var inset_right: Dictionary[int, float] = {}
+
+
+# @AI:FN <=road_mesh_builder._collect_node_info
+func _init(p_pos: Vector3) -> void:
+	pos = p_pos
+
+
+# @AI:FN <=marking pads, arm faces ; 0 when the edge has no trim yet
+func get_trim(edge_id: int) -> float:
+	return trim.get(edge_id, 0.0)
+
+
+# @AI:FN <=curve sampling ; ribbon inset on the plus-lateral side
+func get_inset_left(edge_id: int) -> float:
+	return inset_left.get(edge_id, 0.0)
+
+
+# @AI:FN <=curve sampling ; ribbon inset on the minus-lateral side
+func get_inset_right(edge_id: int) -> float:
+	return inset_right.get(edge_id, 0.0)
+
+
+# @AI:FN <=all callers ; degree<3 nodes never own a panel loop
+func is_junction() -> bool:
+	return arms.size() >= 3

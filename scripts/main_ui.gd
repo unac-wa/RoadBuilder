@@ -1,0 +1,637 @@
+class_name RoadBuilderUI
+extends RoadBuilderBase
+
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+#@ai:role=scene_part2_ui_sync|extends=main_base.gd|deps=main_base.gd,junction_marking_entry.gd,marking_row.gd,junction_arm_row.gd,paint_mark.gd|next=main.gd|risk=4
+#@ai:split=part2/3|next=main.gd
+#@ai:tags=ui.sync,info,markup,arm.gizmo,popup,graph.changed
+
+
+
+# @AI:BLOCK tags=markers,gizmo,refresh
+# @AI:FN selection visual sync; also pushes edge selection to builder (ribbon rebuild)
+func _update_markers() -> void:
+	_node_marker.visible = false
+	if _selected_node != -1 and graph.nodes.has(_selected_node):
+		_node_marker.visible = true
+		_node_marker.position = graph.nodes[_selected_node] + Vector3(0.0, NODE_MARKER_LIFT, 0.0)
+	if builder != null:
+		builder.set_selected_edge(_selected_edge if graph.edges.has(_selected_edge) else -1)
+	_update_curve_markers()
+	_rebuild_arm_handles()
+	_sync_node_dots()
+
+
+# @AI:FN <=_update_markers ; every node gets a dot while split or merge is active
+# @AI:WHY both tools act on a node the user must see: no hidden pick target
+func _sync_node_dots() -> void:
+	var wanted := _tool == RoadHUD.Tool.SPLIT or _tool == RoadHUD.Tool.MERGE
+	if not wanted or _node_dot_mesh == null:
+		for dot in _node_dots:
+			dot.visible = false
+		return
+	var ids: Array = graph.nodes.keys()
+	ids.sort()
+	while _node_dots.size() < ids.size():
+		var inst := MeshInstance3D.new()
+		inst.mesh = _node_dot_mesh
+		inst.material_override = _node_dot_mat
+		inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		inst.visible = false
+		add_child(inst)
+		_node_dots.append(inst)
+	for i in _node_dots.size():
+		var dot := _node_dots[i]
+		if i < ids.size():
+			dot.visible = true
+			dot.position = graph.nodes[int(ids[i])] + Vector3(0.0, NODE_DOT_LIFT, 0.0)
+		else:
+			dot.visible = false
+
+
+# @AI:FN <=_update_markers ; shows 4 Bezier markers only in select mode on a valid edge
+# @AI:WHY every early-out hides all four: stale handles would show for another edge
+func _update_curve_markers() -> void:
+	var show := _tool == RoadHUD.Tool.SELECT and _selected_edge != -1 and graph.edges.has(_selected_edge) and builder != null
+	if not show:
+		_hide_curve_markers()
+		return
+	var controls := builder.get_edge_control_points(_selected_edge)
+	if controls == null:
+		_hide_curve_markers()
+		return
+	# @AI:VAR ends lifted 0.45m, handles 0.55m: handles must never hide behind endpoints
+	_ctrl_end_a.position = controls.p0 + Vector3(0.0, CONTROL_END_LIFT, 0.0)
+	_ctrl_end_b.position = controls.p3 + Vector3(0.0, CONTROL_END_LIFT, 0.0)
+	_ctrl_handle_a.position = controls.ctrl_a + Vector3(0.0, CONTROL_HANDLE_LIFT, 0.0)
+	_ctrl_handle_b.position = controls.ctrl_b + Vector3(0.0, CONTROL_HANDLE_LIFT, 0.0)
+	_ctrl_end_a.visible = true
+	_ctrl_end_b.visible = true
+	_ctrl_handle_a.visible = true
+	_ctrl_handle_b.visible = true
+
+
+# @AI:FN <=_update_curve_markers early-outs ; one place hides the Bezier marker set
+func _hide_curve_markers() -> void:
+	_ctrl_end_a.visible = false
+	_ctrl_end_b.visible = false
+	_ctrl_handle_a.visible = false
+	_ctrl_handle_b.visible = false
+
+
+# @AI:FN <=_update_markers ; one lateral + one slide gizmo per checked arm
+# @AI:INVARIANT handle centres derive from get_arm_face: they always sit on the drawn face
+func _rebuild_arm_handles() -> void:
+	# @AI:WHY free() not queue_free(): stale gizmos must not linger one frame at old spots
+	for handle in _arm_handles:
+		handle.free()
+	_arm_handles.clear()
+	_arm_handle_data.clear()
+	if _tool != RoadHUD.Tool.SELECT or _selected_node == -1 or builder == null:
+		return
+	if not graph.nodes.has(_selected_node):
+		return
+	for edge_id in _selected_arms:
+		if not graph.edges.has(edge_id):
+			continue
+		var face := builder.get_arm_face(_selected_node, edge_id)
+		if face == null:
+			continue
+		var at_b := graph.edges[edge_id].b == _selected_node
+		var lateral_pos := face.center + Vector3(0.0, ARM_HANDLE_LIFT, 0.0)
+		_arm_handles.append(_make_arm_handle("ArmLateral", _arm_mat_lateral, lateral_pos))
+		_arm_handle_data.append(ArmHandleData.new(edge_id, at_b, ArmHandleData.Kind.LATERAL, lateral_pos, face))
+		# @AI:WHY anchor strips slide so the gizmo does not drift while slide changes
+		var anchor := face.center - face.left * face.lateral - face.outward * face.slide
+		var slide_pos := anchor + face.outward * (face.slide + ARM_SLIDE_GAP) + Vector3(0.0, ARM_HANDLE_LIFT, 0.0)
+		_arm_handles.append(_make_arm_handle("ArmSlide", _arm_mat_slide, slide_pos))
+		_arm_handle_data.append(ArmHandleData.new(edge_id, at_b, ArmHandleData.Kind.SLIDE, slide_pos, face))
+
+
+# @AI:FN <=_rebuild_arm_handles ; sphere instance, shadow off, visible immediately
+func _make_arm_handle(handle_name: String, material: Material, pos: Vector3) -> MeshInstance3D:
+	var handle := MeshInstance3D.new()
+	handle.name = handle_name
+	handle.mesh = _arm_handle_mesh
+	handle.material_override = material
+	handle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	handle.position = pos
+	add_child(handle)
+	return handle
+
+
+
+# @AI:BLOCK tags=info,inspector
+# @AI:FN <= nearly every handler ; single writer of HUD values/lanes/info
+# @AI:WHY reload_lanes=false keeps lane-button focus during width/height edits
+func _update_info(reload_lanes: bool = true) -> void:
+	if _selected_edge != -1 and graph.edges.has(_selected_edge):
+		var edge := graph.edges[_selected_edge]
+		_selected_arms.clear()
+		hud.set_selection_mode(RoadHUD.SelectionMode.ROAD)
+		hud.clear_junction_arms()
+		hud.set_values(edge.width, edge.sidewalk_left, edge.sidewalk_right)
+		hud.set_stop_solid_length(edge.stop_solid)
+		hud.set_lane_offset(edge.lane_offset)
+		hud.set_markings(edge.marking_forms, edge.marking_patterns, edge.marking_colors, edge.lanes.size(), graph.degree(edge.a) >= 3, graph.degree(edge.b) >= 3)
+		hud.set_curve_reset_enabled(true)
+		hud.clear_junction_markings()
+		if builder != null and _popup_mark == null:
+			builder.set_hover_paint(null)
+		if reload_lanes:
+			_selected_lane = clampi(_selected_lane, 0, edge.lanes.size() - 1) if not edge.lanes.is_empty() else -1
+			hud.set_lanes(edge.lanes, _selected_lane)
+		hud.set_info("已选中路段 #%d\n起终点距离约 %.1f m,共 %d 条车道" % [
+			_selected_edge, graph.edge_length(_selected_edge), edge.lanes.size(),
+		])
+	elif _selected_node != -1 and graph.nodes.has(_selected_node):
+		hud.set_selection_mode(RoadHUD.SelectionMode.JUNCTION)
+		_push_default_params()
+		hud.set_curve_reset_enabled(false)
+		if reload_lanes:
+			_selected_lane = -1
+			hud.clear_lanes()
+		hud.set_junction_arms(_build_junction_arms(_selected_node))
+		hud.set_junction_markings(_build_junction_markings(_selected_node))
+		hud.set_info("已选中路口 #%d\n连接 %d 条道路,拖动节点可变形" % [_selected_node, graph.degree(_selected_node)])
+	else:
+		_selected_arms.clear()
+		hud.set_selection_mode(RoadHUD.SelectionMode.NONE)
+		hud.clear_junction_arms()
+		hud.clear_junction_markings()
+		if builder != null and _popup_mark == null:
+			builder.set_hover_paint(null)
+		_push_default_params()
+		hud.set_curve_reset_enabled(false)
+		if reload_lanes:
+			_selected_lane = -1
+			hud.clear_lanes()
+		if _tool == RoadHUD.Tool.BUILD:
+			if _auto_junction:
+				hud.set_info("左键点击地面放置节点,靠近已有节点会自动连接\n与已有道路相交时自动生成路口\n右键或 Esc 结束连续建造")
+			else:
+				hud.set_info("左键点击地面放置节点,不与已有道路自动连接\n右键或 Esc 结束连续建造")
+		elif _tool == RoadHUD.Tool.SELECT:
+			hud.set_info("点击节点或路段进行选择,拖动节点形成曲线")
+		elif _tool == RoadHUD.Tool.SPLIT:
+			hud.set_info("切分工具: 点击道路在点击处插入节点")
+		elif _tool == RoadHUD.Tool.CROSS:
+			if _cross_first_edge == -1:
+				hud.set_info("交口工具: 先后点击两条道路,在交叉处生成路口")
+			else:
+				hud.set_info("已选道路 #%d,再点击另一条道路\n在两条道路的交叉处生成路口" % _cross_first_edge)
+		elif _tool == RoadHUD.Tool.LINE:
+			if _line_first.is_empty():
+				hud.set_info("画线工具: 点击青色顶点选起点,再点另一个顶点连线\n顶点涵盖过渡段与路口端面,类型与弧度在顶部可选\n悬停标线高亮,点击可快捷改类型\n右键或 Esc 取消")
+			else:
+				hud.set_info("已选起点顶点,再点击另一个顶点完成连线\n右键或 Esc 取消")
+		elif _tool == RoadHUD.Tool.MERGE:
+			hud.set_info("合并工具: 点击两段道路之间的节点,合为一段并删除该节点")
+		else:
+			hud.set_info("点击节点或路段将其删除")
+
+
+# @AI:FN <=_update_info, _apply_arm_drag ; arm rows shown in the junction card
+func _build_junction_arms(nid: int) -> Array[JunctionArm]:
+	var arms: Array[JunctionArm] = []
+	if builder == null or not graph.nodes.has(nid):
+		return arms
+	var incidents := graph.incident_edges(nid)
+	incidents.sort()
+	for eid in incidents:
+		var face := builder.get_arm_face(nid, eid)
+		if face == null:
+			continue
+		var arm := JunctionArm.new(eid, graph.edges[eid].b == nid)
+		arm.label = "道路 #%d · %s端" % [eid, "B" if arm.at_b else "A"]
+		arm.lateral = face.lateral
+		arm.slide = face.slide
+		arms.append(arm)
+	return arms
+
+
+# @AI:FN <=_update_info junction branch ; junction rows = its crosswalks + custom links
+# @AI:INVARIANT road slot paint never listed here: those rows are not removable
+func _build_junction_markings(nid: int) -> Array[JunctionMarkingEntry]:
+	var entries: Array[JunctionMarkingEntry] = []
+	if not graph.nodes.has(nid):
+		return entries
+	if graph.degree(nid) >= 3:
+		var incidents := graph.incident_edges(nid)
+		incidents.sort()
+		for eid in incidents:
+			var edge := graph.edges[eid]
+			var cross_slot := RoadEdge.SLOT_CROSSWALK_B if edge.b == nid else RoadEdge.SLOT_CROSSWALK_A
+			entries.append(JunctionMarkingEntry.new(
+				_junction_crosswalk_key(eid, cross_slot),
+				"道路 #%d · %s" % [eid, hud.marking_label(cross_slot)],
+				edge.get_marking_form(cross_slot),
+				edge.get_marking_pattern(cross_slot),
+				edge.get_marking_color(cross_slot)))
+	for link in graph.custom_markings:
+		if not _link_touches_node(link, nid):
+			continue
+		var id := int(link["id"])
+		entries.append(JunctionMarkingEntry.new(
+			_junction_custom_key(id),
+			"新建标线 #%d" % id,
+			int(link["form"]),
+			int(link.get("pattern", RoadEdge.MarkingPattern.AUTO)),
+			int(link.get("color", RoadEdge.MarkingColor.AUTO))))
+	return entries
+
+
+
+# @AI:BLOCK tags=selection,paint.owner
+# @AI:FN <=_open_marking_popup, _select_click ; junction owning a paint, -1 = plain road paint
+# @AI:INVARIANT transition/custom/crosswalk paint is always junction owned
+func _paint_owner_node(paint: PaintMark, point: Vector3) -> int:
+	if paint == null:
+		return -1
+	if paint.kind == PaintMark.Kind.TRANSITION:
+		return paint.node
+	if paint.kind == PaintMark.Kind.CUSTOM:
+		return _custom_marking_node(paint.id)
+	if paint.kind == PaintMark.Kind.CROSSWALK:
+		var cw_edge := paint.edge
+		if not graph.edges.has(cw_edge):
+			return -1
+		var cw := graph.edges[cw_edge]
+		return cw.b if paint.slot == RoadEdge.SLOT_CROSSWALK_B else cw.a
+	var edge_id := paint.edge
+	if not graph.edges.has(edge_id) or not point.is_finite():
+		return -1
+	var edge := graph.edges[edge_id]
+	var reach := edge.width * 0.5 + JUNCTION_PAINT_MARGIN
+	if graph.degree(edge.a) >= 3 and RoadGeometry.flat_distance(point, graph.nodes[edge.a]) <= reach:
+		return edge.a
+	if graph.degree(edge.b) >= 3 and RoadGeometry.flat_distance(point, graph.nodes[edge.b]) <= reach:
+		return edge.b
+	return -1
+
+
+# @AI:FN <=_open_marking_popup, _select_click ; switch selection to a node, no drag session
+func _select_node_for_paint(nid: int) -> void:
+	_selected_node = nid
+	_selected_edge = -1
+	_selected_lane = -1
+	_dragging = false
+	_drag_grab = Vector3.ZERO
+	_update_markers()
+	_update_info()
+
+
+# @AI:FN <=_process ; 3D -> HUD hover; junction rows follow their paint key
+func _sync_marking_hover_visual(paint: PaintMark) -> void:
+	var mark := paint
+	if mark == null:
+		mark = _popup_mark
+	if _selected_node != -1:
+		hud.highlight_junction_marking_row(_junction_marking_key_for(mark))
+		return
+	hud.highlight_marking_row(_marking_slot_for_row(mark))
+
+
+# @AI:FN <=_sync_marking_hover_visual ; paint -> junction row key, "" when not owned
+func _junction_marking_key_for(mark: PaintMark) -> String:
+	if mark == null or _selected_node == -1:
+		return ""
+	if mark.kind == PaintMark.Kind.CUSTOM:
+		var id := mark.id
+		for link in graph.custom_markings:
+			if int(link["id"]) != id:
+				continue
+			if _link_touches_node(link, _selected_node):
+				return _junction_custom_key(id)
+			return ""
+		return ""
+	if mark.kind != PaintMark.Kind.CROSSWALK or graph.degree(_selected_node) < 3:
+		return ""
+	var edge := mark.edge
+	if not _edge_touches_node(edge, _selected_node):
+		return ""
+	return _junction_crosswalk_key(edge, mark.slot)
+
+
+
+# @AI:BLOCK tags=popup,inspector
+# @AI:FN <=_line_click, _process ; select the paint owner and show the quick editor
+# @AI:INVARIANT junction-owned paint selects the node so the junction panel and rows follow
+func _open_marking_popup(paint: PaintMark, point: Vector3 = Vector3.INF) -> void:
+	if builder == null or paint == null:
+		return
+	_popup_mark = paint
+	var owner := _paint_owner_node(_popup_mark, point)
+	if owner != -1:
+		_select_node_for_paint(owner)
+	else:
+		var edge := _popup_mark.edge if _popup_mark.kind != PaintMark.Kind.TRANSITION else _popup_mark.edge_a
+		_selected_node = -1
+		_selected_edge = edge if graph.edges.has(edge) else -1
+		_selected_lane = 0
+		_dragging = false
+		_drag_grab = Vector3.ZERO
+		_update_markers()
+		_update_info()
+	var slot := _popup_mark.slot if _popup_mark.kind != PaintMark.Kind.TRANSITION else _popup_mark.slot_a
+	var title := hud.marking_label(slot)
+	var form := RoadEdge.MarkingForm.SOLID
+	var pattern := RoadEdge.MarkingPattern.AUTO
+	var color := RoadEdge.MarkingColor.AUTO
+	if _popup_mark.kind == PaintMark.Kind.CUSTOM:
+		title = "自定义标线"
+		form = graph.get_custom_marking_form(paint.id)
+		pattern = graph.get_custom_marking_pattern(paint.id)
+		color = graph.get_custom_marking_color(paint.id)
+	elif _popup_mark.kind == PaintMark.Kind.TRANSITION:
+		title = "过渡段 · " + title
+		form = graph.get_transition_form(
+			paint.node,
+			paint.edge_a, paint.slot_a,
+			paint.edge_b, paint.slot_b)
+		pattern = graph.get_transition_pattern(
+			paint.node,
+			paint.edge_a, paint.slot_a,
+			paint.edge_b, paint.slot_b)
+		color = graph.get_transition_color(
+			paint.node,
+			paint.edge_a, paint.slot_a,
+			paint.edge_b, paint.slot_b)
+	elif _selected_edge != -1:
+		form = graph.edges[_selected_edge].get_marking_form(slot)
+		pattern = graph.edges[_selected_edge].get_marking_pattern(slot)
+		color = graph.edges[_selected_edge].get_marking_color(slot)
+	# @AI:WHY road slot paint has no delete button: only junction/transition paint is removable
+	var can_delete := _popup_mark.kind == PaintMark.Kind.CUSTOM or _popup_mark.kind == PaintMark.Kind.TRANSITION or _popup_mark.kind == PaintMark.Kind.CROSSWALK
+	# @AI:WHY per-link curve: the popup must show this link's own bulge, not the tool default
+	var curve_percent := RoadMeshBuilder.curve_percent_from_ratio(builder.custom_line_curve_ratio)
+	if _popup_mark.kind == PaintMark.Kind.CUSTOM:
+		curve_percent = graph.get_custom_marking_curve(paint.id)
+	hud.open_marking_popup(
+		get_viewport().get_mouse_position(), title, form, pattern, color, curve_percent, can_delete)
+	_sync_marking_hover_visual(_popup_mark)
+
+
+# @AI:FN <=hud.marking_popup_form_changed ; transition writes both source slots
+func _on_popup_form_changed(form: int) -> void:
+	if _popup_mark == null:
+		return
+	if _popup_mark.kind == PaintMark.Kind.CUSTOM:
+		graph.set_custom_marking_form(_popup_mark.id, form)
+		return
+	if _popup_mark.kind == PaintMark.Kind.TRANSITION:
+		# @AI:WHY node override: editing one seam must leave both road markings untouched
+		graph.set_transition_form(
+			_popup_mark.node,
+			_popup_mark.edge_a, _popup_mark.slot_a,
+			_popup_mark.edge_b, _popup_mark.slot_b, form)
+		return
+	graph.set_marking_form(_popup_mark.edge, _popup_mark.slot, form)
+	_update_info(false)
+	hud.highlight_marking_row(_marking_slot_for_row(_popup_mark))
+
+
+# @AI:FN <=hud.marking_popup_pattern_changed ; custom link, seam override, or road slot
+func _on_popup_pattern_changed(pattern: int) -> void:
+	if _popup_mark == null:
+		return
+	var kind := _popup_mark.kind
+	if kind == PaintMark.Kind.CUSTOM:
+		graph.set_custom_marking_pattern(_popup_mark.id, pattern)
+		return
+	if kind == PaintMark.Kind.TRANSITION:
+		graph.set_transition_pattern(
+			_popup_mark.node,
+			_popup_mark.edge_a, _popup_mark.slot_a,
+			_popup_mark.edge_b, _popup_mark.slot_b, pattern)
+		return
+	graph.set_marking_pattern(_popup_mark.edge, _popup_mark.slot, pattern)
+	_update_info(false)
+	hud.highlight_marking_row(_marking_slot_for_row(_popup_mark))
+
+
+# @AI:FN <=hud.marking_popup_color_changed ; custom link, seam override, or road slot
+func _on_popup_color_changed(color: int) -> void:
+	if _popup_mark == null:
+		return
+	var kind := _popup_mark.kind
+	if kind == PaintMark.Kind.CUSTOM:
+		graph.set_custom_marking_color(_popup_mark.id, color)
+		return
+	if kind == PaintMark.Kind.TRANSITION:
+		graph.set_transition_color(
+			_popup_mark.node,
+			_popup_mark.edge_a, _popup_mark.slot_a,
+			_popup_mark.edge_b, _popup_mark.slot_b, color)
+		return
+	graph.set_marking_color(_popup_mark.edge, _popup_mark.slot, color)
+	_update_info(false)
+	hud.highlight_marking_row(_marking_slot_for_row(_popup_mark))
+
+
+# @AI:FN <=hud.marking_popup_curve_changed ; custom link keeps its own curve, others drive the tool default
+func _on_popup_curve_changed(percent: float) -> void:
+	if _popup_mark != null and _popup_mark.kind == PaintMark.Kind.CUSTOM:
+		graph.set_custom_marking_curve(_popup_mark.id, percent)
+		return
+	_on_line_curve_changed(percent)
+
+
+# @AI:FN <=hud.marking_popup_delete_requested ; removes junction/transition paint only
+func _on_popup_delete_requested() -> void:
+	if _popup_mark == null:
+		return
+	var kind := _popup_mark.kind
+	# @AI:WHY road slot paint is not removable: ignore a stale click on a hidden button
+	if kind != PaintMark.Kind.CUSTOM and kind != PaintMark.Kind.TRANSITION and kind != PaintMark.Kind.CROSSWALK:
+		return
+	if kind == PaintMark.Kind.CUSTOM:
+		graph.remove_custom_marking(_popup_mark.id)
+	elif kind == PaintMark.Kind.TRANSITION:
+		# @AI:WHY override NONE: hide this seam only, both roads keep their markings
+		graph.set_transition_form(
+			_popup_mark.node,
+			_popup_mark.edge_a, _popup_mark.slot_a,
+			_popup_mark.edge_b, _popup_mark.slot_b, RoadEdge.MarkingForm.NONE)
+	else:
+		graph.set_marking_form(_popup_mark.edge, _popup_mark.slot, RoadEdge.MarkingForm.NONE)
+	_popup_mark = null
+	hud.close_marking_popup()
+	hud.highlight_marking_row(0)
+	hud.highlight_junction_marking_row("")
+	if _selected_edge != -1 or _selected_node != -1:
+		_update_info(false)
+
+
+# @AI:FN <=hud.junction_marking_form_changed ; "c:" writes a custom link, "x:" a crosswalk slot
+func _on_junction_marking_form_changed(key: String, form: int) -> void:
+	if key.begins_with("c:"):
+		graph.set_custom_marking_form(int(key.substr(2)), form)
+	elif key.begins_with("x:"):
+		var parts := key.substr(2).split(":")
+		if parts.size() == 2:
+			graph.set_marking_form(int(parts[0]), int(parts[1]), form)
+	_update_info(false)
+
+
+# @AI:FN <=hud.junction_marking_pattern_changed ; same key scheme as the form rows
+func _on_junction_marking_pattern_changed(key: String, pattern: int) -> void:
+	if key.begins_with("c:"):
+		graph.set_custom_marking_pattern(int(key.substr(2)), pattern)
+	elif key.begins_with("x:"):
+		var parts := key.substr(2).split(":")
+		if parts.size() == 2:
+			graph.set_marking_pattern(int(parts[0]), int(parts[1]), pattern)
+	_update_info(false)
+
+
+# @AI:FN <=hud.junction_marking_color_changed ; same key scheme as the form rows
+func _on_junction_marking_color_changed(key: String, color: int) -> void:
+	if key.begins_with("c:"):
+		graph.set_custom_marking_color(int(key.substr(2)), color)
+	elif key.begins_with("x:"):
+		var parts := key.substr(2).split(":")
+		if parts.size() == 2:
+			graph.set_marking_color(int(parts[0]), int(parts[1]), color)
+	_update_info(false)
+
+
+# @AI:FN <=hud.junction_marking_remove_requested ; custom link is dropped, crosswalk resets to NONE
+func _on_junction_marking_remove_requested(key: String) -> void:
+	if key.begins_with("c:"):
+		graph.remove_custom_marking(int(key.substr(2)))
+	elif key.begins_with("x:"):
+		var parts := key.substr(2).split(":")
+		if parts.size() == 2:
+			graph.set_marking_form(int(parts[0]), int(parts[1]), RoadEdge.MarkingForm.NONE)
+	_update_info(false)
+
+
+# @AI:FN <=hud.junction_marking_hovered ; HUD row -> 3D paint, "" clears
+func _on_junction_marking_hovered(key: String) -> void:
+	if builder == null:
+		return
+	if key.begins_with("c:"):
+		var mark := PaintMark.new()
+		mark.kind = PaintMark.Kind.CUSTOM
+		mark.id = int(key.substr(2))
+		builder.set_hover_paint(mark)
+		return
+	if key.begins_with("x:"):
+		var parts := key.substr(2).split(":")
+		if parts.size() == 2:
+			var crosswalk_mark := PaintMark.new()
+			crosswalk_mark.kind = PaintMark.Kind.CROSSWALK
+			crosswalk_mark.edge = int(parts[0])
+			crosswalk_mark.slot = int(parts[1])
+			builder.set_hover_paint(crosswalk_mark)
+			return
+	builder.set_hover_paint(null)
+
+
+
+# @AI:BLOCK tags=handlers,toggles
+# @AI:FN <=hud.crosswalks_toggled ; delegates to builder.set_show_crosswalks
+func _on_crosswalks_toggled(on: bool) -> void:
+	builder.set_show_crosswalks(on)
+
+
+# @AI:FN <=hud.lights_toggled ; delegates to builder.set_show_traffic_lights
+func _on_lights_toggled(on: bool) -> void:
+	builder.set_show_traffic_lights(on)
+
+
+# @AI:FN <=hud.auto_junction_toggled ; build tool gates every split behind this flag
+func _on_auto_junction_toggled(on: bool) -> void:
+	_auto_junction = on
+	_update_info()
+
+
+# @AI:FN <=hud.junction_arm_selection_changed ; checked arms own one gizmo pair each
+func _on_junction_arm_selection_changed(edges: PackedInt32Array) -> void:
+	_selected_arms = edges
+	_rebuild_arm_handles()
+
+
+# @AI:FN <=hud.clear_requested ; resets all selection + graph (ids restart at 1)
+func _on_clear_requested() -> void:
+	_chain_anchor = -1
+	_chain_pending_edge = -1
+	_dragging = false
+	_dragging_handle = HandleId.NONE
+	_clear_selection()
+	_preview.visible = false
+	graph.clear()
+	_update_markers()
+	_update_info()
+
+
+
+# @AI:BLOCK tags=graph.changed,refresh
+# @AI:FN <=road_graph.gd:changed ; GC stale selection ids, then refresh markers
+# @AI:WHY selection may outlive its entity when remove_node cascades edges or clear runs
+func _on_graph_changed() -> void:
+	if _selected_node != -1 and not graph.nodes.has(_selected_node):
+		_selected_node = -1
+	if _selected_edge != -1 and not graph.edges.has(_selected_edge):
+		_selected_edge = -1
+		_selected_lane = -1
+	if _chain_anchor != -1 and not graph.nodes.has(_chain_anchor):
+		_chain_anchor = -1
+	if _chain_pending_edge != -1 and not graph.edges.has(_chain_pending_edge):
+		_chain_pending_edge = -1
+	if _cross_first_edge != -1 and not graph.edges.has(_cross_first_edge):
+		_cross_first_edge = -1
+	if _popup_mark != null:
+		if _popup_mark.kind == PaintMark.Kind.CUSTOM:
+			if not graph.has_custom_marking(_popup_mark.id):
+				_popup_mark = null
+				hud.close_marking_popup()
+		else:
+			var owner_edge := _popup_mark.edge if _popup_mark.kind != PaintMark.Kind.TRANSITION else _popup_mark.edge_a
+			if not graph.edges.has(owner_edge):
+				_popup_mark = null
+				hud.close_marking_popup()
+	if _selected_node == -1:
+		_selected_arms.clear()
+		_dragging_arm.clear()
+	_update_markers()
+
+
+# @AI:FN <=hud.lane_add_requested ; selection follows the inserted lane returned by graph
+func _on_lane_add_requested() -> void:
+	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
+		return
+	_selected_lane = graph.add_lane(_selected_edge, _selected_lane)
+	hud.set_lanes(graph.edges[_selected_edge].lanes, _selected_lane)
+	_update_info(false)
+
+
+# @AI:FN <=hud.lane_remove_requested ; graph clamps selection when last lane removed
+func _on_lane_remove_requested() -> void:
+	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
+		return
+	_selected_lane = graph.remove_lane(_selected_edge, _selected_lane)
+	hud.set_lanes(graph.edges[_selected_edge].lanes, _selected_lane)
+	_update_info(false)
+
+
+# @AI:FN <=hud.lane_preset_apply_requested ; bulk replace lanes + marking overrides
+func _on_lane_preset_apply_requested(preset: LanePreset) -> void:
+	if _selected_edge == -1 or not graph.edges.has(_selected_edge) or preset == null:
+		return
+	graph.apply_lane_preset(_selected_edge, preset)
+	_selected_lane = 0 if not graph.edges[_selected_edge].lanes.is_empty() else -1
+	_update_info()
+
+
+# @AI:FN <=hud.gd width/sidewalk/stop_solid signals (bind RoadEdge.Param) ; edge-scoped
+# @AI:WHY falls back to _road_defaults: width slider doubles as "next new road" parameter
+func _on_setting_changed(value: float, param: int) -> void:
+	if _selected_edge != -1 and graph.edges.has(_selected_edge):
+		graph.set_edge_param(_selected_edge, param, value)
+	else:
+		_road_defaults.set_param(param, value)
+	if param == RoadEdge.Param.WIDTH:
+		hud.set_road_width(value)
+	_update_info(false)
