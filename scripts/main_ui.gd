@@ -132,17 +132,17 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.clear_junction_arms()
 		hud.set_values(edge.width, edge.sidewalk_left, edge.sidewalk_right)
 		hud.set_stop_solid_length(edge.stop_solid)
-		hud.set_lane_offset(edge.lane_offset)
-		hud.set_markings(edge.marking_forms, edge.marking_patterns, edge.marking_colors, edge.lanes.size(), graph.degree(edge.a) >= 3, graph.degree(edge.b) >= 3)
+		hud.set_lane_offset(edge.lane_group.offset)
+		hud.set_markings(edge.marking_forms, edge.marking_patterns, edge.marking_colors, edge.lane_group.lane_count(), graph.degree(edge.a) >= 3, graph.degree(edge.b) >= 3)
 		hud.set_curve_reset_enabled(true)
 		hud.clear_junction_markings()
 		if builder != null and _popup_mark == null:
 			builder.set_hover_paint(null)
 		if reload_lanes:
-			_selected_lane = clampi(_selected_lane, 0, edge.lanes.size() - 1) if not edge.lanes.is_empty() else -1
-			hud.set_lanes(edge.lanes, _selected_lane)
+			_selected_lane = edge.lane_group.clamp_index(_selected_lane) if not edge.lane_group.lanes.is_empty() else -1
+			hud.set_lanes(edge.lane_group, _selected_lane)
 		hud.set_info("已选中路段 #%d\n起终点距离约 %.1f m,共 %d 条车道" % [
-			_selected_edge, graph.edge_length(_selected_edge), edge.lanes.size(),
+			_selected_edge, graph.edge_length(_selected_edge), edge.lane_group.lane_count(),
 		])
 	elif _selected_node != -1 and graph.nodes.has(_selected_node):
 		hud.set_selection_mode(RoadHUD.SelectionMode.JUNCTION)
@@ -603,7 +603,7 @@ func _on_lane_add_requested() -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		return
 	_selected_lane = graph.add_lane(_selected_edge, _selected_lane)
-	hud.set_lanes(graph.edges[_selected_edge].lanes, _selected_lane)
+	hud.set_lanes(graph.edges[_selected_edge].lane_group, _selected_lane)
 	_update_info(false)
 
 
@@ -612,7 +612,7 @@ func _on_lane_remove_requested() -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		return
 	_selected_lane = graph.remove_lane(_selected_edge, _selected_lane)
-	hud.set_lanes(graph.edges[_selected_edge].lanes, _selected_lane)
+	hud.set_lanes(graph.edges[_selected_edge].lane_group, _selected_lane)
 	_update_info(false)
 
 
@@ -621,7 +621,7 @@ func _on_lane_preset_apply_requested(preset: LanePreset) -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge) or preset == null:
 		return
 	graph.apply_lane_preset(_selected_edge, preset)
-	_selected_lane = 0 if not graph.edges[_selected_edge].lanes.is_empty() else -1
+	_selected_lane = 0 if not graph.edges[_selected_edge].lane_group.lanes.is_empty() else -1
 	_update_info()
 
 

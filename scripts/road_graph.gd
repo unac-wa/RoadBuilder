@@ -2,18 +2,13 @@ class_name RoadGraph
 extends Node
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,road_geometry.gd|callers=main.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=graph,edge,node,lane,marking.store,custom.line
+#@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd|callers=main.gd,road_mesh_builder.gd|risk=4
+#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line
 # @AI:INVARIANT road width independent of lane widths; lane widths only drive markings
 # @AI:INVARIANT every mutation emits changed; mesh builder rebuilds via deferred flush
 # @AI:HAZARD never edit edge/lane fields from outside: use setters so changed fires
 
 signal changed
-
-# @AI:VAR default new-edge lane stack: 2 forward + 2 backward motor lanes
-const DEFAULT_FORWARD_LANES := 2
-const DEFAULT_BACKWARD_LANES := 2
-const MIN_LANES := 1
 
 # @AI:VAR custom link bulge default, percent of chord; stored per link so links never share a curve
 const DEFAULT_CUSTOM_CURVE := 50.0
@@ -48,15 +43,6 @@ var last_curve_edge := -1
 var _next_node := 1
 var _next_edge := 1
 var _next_custom := 1
-
-
-# @AI:FN <=add_edge when lane_source is empty
-static func default_lanes() -> Array[Lane]:
-	var lanes: Array[Lane] = []
-	var total := DEFAULT_FORWARD_LANES + DEFAULT_BACKWARD_LANES
-	for i in total:
-		lanes.append(Lane.new(Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR, i < DEFAULT_FORWARD_LANES))
-	return lanes
 
 
 # @AI:FN <=main_ui.gd:_on_clear_requested ; resets ids so redo starts at 1
@@ -325,8 +311,8 @@ func remove_node(id: int) -> void:
 
 
 # @AI:FN <=main.gd build click, demo network ; rejects self/duplicate/missing
-# @AI:HAZARD lanes are deep-copied: callers may pass one shared source array
-func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: Array[Lane] = []) -> int:
+# @AI:HAZARD lane group is deep-copied: callers may pass one shared source group
+func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: LaneGroup = null) -> int:
 	if a == b or not nodes.has(a) or not nodes.has(b):
 		return -1
 	if edge_between(a, b) != -1:
@@ -339,7 +325,7 @@ func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: Array[
 	edge.sidewalk_left = road.sidewalk_left
 	edge.sidewalk_right = road.sidewalk_right
 	edge.stop_solid = road.stop_solid
-	edge.lanes = _copy_lanes(lane_source if not lane_source.is_empty() else default_lanes())
+	edge.lane_group = lane_source.copy() if lane_source != null else LaneGroup.make_default()
 	edges[id] = edge
 	_invalidate_incident()
 	changed.emit()
@@ -396,7 +382,7 @@ func set_lane_offset(edge_id: int, value: float) -> void:
 	var edge := _edge_or_null(edge_id)
 	if edge == null:
 		return
-	edge.lane_offset = value
+	edge.lane_group.offset = value
 	changed.emit()
 
 
@@ -480,12 +466,13 @@ func add_lane(edge_id: int, after_index: int = -1) -> int:
 	var edge := _edge_or_null(edge_id)
 	if edge == null:
 		return -1
+	var group := edge.lane_group
 	var forward := true
-	var insert_at := edge.lanes.size()
-	if after_index >= 0 and after_index < edge.lanes.size():
-		forward = edge.lanes[after_index].forward
+	var insert_at := group.lanes.size()
+	if after_index >= 0 and after_index < group.lanes.size():
+		forward = group.lanes[after_index].forward
 		insert_at = after_index + 1
-	edge.lanes.insert(insert_at, Lane.new(Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR, forward))
+	group.lanes.insert(insert_at, Lane.new(Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR, forward))
 	changed.emit()
 	return insert_at
 
@@ -496,11 +483,12 @@ func remove_lane(edge_id: int, lane_index: int) -> int:
 	var edge := _edge_or_null(edge_id)
 	if edge == null:
 		return -1
-	if edge.lanes.size() <= MIN_LANES or lane_index < 0 or lane_index >= edge.lanes.size():
+	var group := edge.lane_group
+	if group.lanes.size() <= LaneGroup.MIN_LANES or lane_index < 0 or lane_index >= group.lanes.size():
 		return lane_index
-	edge.lanes.remove_at(lane_index)
+	group.lanes.remove_at(lane_index)
 	changed.emit()
-	return clampi(lane_index, 0, edge.lanes.size() - 1)
+	return clampi(lane_index, 0, group.lanes.size() - 1)
 
 
 # @AI:FN <=main_ui.gd:_on_lane_preset_apply_requested ; bulk replace, one rebuild
@@ -665,14 +653,6 @@ func _edge_or_null(id: int) -> RoadEdge:
 # @AI:FN <=lane setters ; range-checked accessor
 func _lane_at(edge_id: int, lane_index: int) -> Lane:
 	var edge := _edge_or_null(edge_id)
-	if edge == null or lane_index < 0 or lane_index >= edge.lanes.size():
+	if edge == null or lane_index < 0 or lane_index >= edge.lane_group.lanes.size():
 		return null
-	return edge.lanes[lane_index]
-
-
-# @AI:FN <=add_edge only; deep copy so per-edge lane edits never alias the source
-func _copy_lanes(source: Array[Lane]) -> Array[Lane]:
-	var result: Array[Lane] = []
-	for lane in source:
-		result.append(lane.copy())
-	return result
+	return edge.lane_group.lanes[lane_index]

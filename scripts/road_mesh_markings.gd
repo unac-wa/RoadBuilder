@@ -142,8 +142,9 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 	if s1 - s0 < MIN_MARKING_SPAN:
 		return
 	var half_width := curve.half_width
-	var lane_total := _lane_total(edge)
-	var lane_offset := edge.lane_offset
+	var lane_group := edge.lane_group
+	var lane_total := lane_group.total_width()
+	var lane_offset := lane_group.offset
 	var ctx := EdgePaintContext.new()
 	ctx.edge = edge
 	ctx.curve = curve
@@ -160,8 +161,8 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 	# @AI:VAR interior boundaries: AUTO = 4-6 dashed yellow opposite, 2-4 dashed white same-way
 	var cursor := -lane_total * 0.5
 	var previous_forward := true
-	for lane_index in edge.lanes.size():
-		var lane := edge.lanes[lane_index]
+	for lane_index in lane_group.lanes.size():
+		var lane := lane_group.lanes[lane_index]
 		if lane_index > 0:
 			var boundary := cursor + lane_offset
 			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half_width - EDGE_LINE_INSET:
@@ -186,7 +187,7 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 		_paint_marking(ctx, RoadEdge.SLOT_CURB_RIGHT, -edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, false, false, false)
 	# @AI:VAR special lane tints: bus red, bike green; motor skipped
 	cursor = -lane_total * 0.5 + lane_offset
-	for lane in edge.lanes:
+	for lane in lane_group.lanes:
 		if lane.kind != Lane.Kind.MOTOR:
 			var target := bus if lane.kind == Lane.Kind.BUS else bike
 			var lane_start := clampf(cursor, -half_width + LANE_TINT_CLAMP, half_width - LANE_TINT_CLAMP)
@@ -239,14 +240,15 @@ func _build_stop_lines(curve: CurveSample, ctx: EdgePaintContext) -> void:
 	var b_deg := graph.degree(curve.b)
 	if a_deg < 3 and b_deg < 3:
 		return
-	var lane_total := _lane_total(edge)
+	var lane_group := edge.lane_group
+	var lane_total := lane_group.total_width()
 	if lane_total <= RoadGeometry.EPS:
 		return
 	var curb := curve.half_width - EDGE_LINE_INSET
-	var last := edge.lanes.size() - 1
-	var cursor := -lane_total * 0.5 + edge.lane_offset
-	for lane_index in edge.lanes.size():
-		var lane := edge.lanes[lane_index]
+	var last := lane_group.lanes.size() - 1
+	var cursor := -lane_total * 0.5 + lane_group.offset
+	for lane_index in lane_group.lanes.size():
+		var lane := lane_group.lanes[lane_index]
 		var neg := cursor
 		var pos := cursor + lane.width
 		cursor += lane.width
@@ -426,12 +428,13 @@ func _arm_marking_specs(arm: ArmInfo, band_sign: float) -> Array[SeamSpec]:
 	var half := arm.half_width
 	if half <= RoadGeometry.EPS:
 		return specs
-	var lane_total := _lane_total(edge)
-	var lane_offset := edge.lane_offset
+	var lane_group := edge.lane_group
+	var lane_total := lane_group.total_width()
+	var lane_offset := lane_group.offset
 	var cursor := -lane_total * 0.5
 	var previous_forward := true
-	for lane_index in edge.lanes.size():
-		var lane := edge.lanes[lane_index]
+	for lane_index in lane_group.lanes.size():
+		var lane := lane_group.lanes[lane_index]
 		if lane_index > 0:
 			var boundary := cursor + lane_offset
 			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half - EDGE_LINE_INSET:
@@ -467,7 +470,7 @@ func _add_slot_specs(specs: Array[SeamSpec], edge: RoadEdge, arm: ArmInfo, band_
 		var f := band_sign * frame / arm.half_width
 		if absf(f) > 1.0 - TRANSITION_MARK_MARGIN:
 			continue
-		var is_centre := slot > 0 and edge.lanes[slot - 1].forward != edge.lanes[slot].forward
+		var is_centre := slot > 0 and edge.lane_group.lanes[slot - 1].forward != edge.lane_group.lanes[slot].forward
 		var spec := SeamSpec.new()
 		spec.f = f
 		spec.width = row.width
@@ -492,12 +495,13 @@ func _arm_anchor_specs(arm: ArmInfo, band_sign: float) -> Array[SeamSpec]:
 	var half := arm.half_width
 	if half <= RoadGeometry.EPS:
 		return specs
-	var lane_total := _lane_total(edge)
-	var lane_offset := edge.lane_offset
+	var lane_group := edge.lane_group
+	var lane_total := lane_group.total_width()
+	var lane_offset := lane_group.offset
 	var cursor := -lane_total * 0.5
 	var previous_forward := true
-	for lane_index in edge.lanes.size():
-		var lane := edge.lanes[lane_index]
+	for lane_index in lane_group.lanes.size():
+		var lane := lane_group.lanes[lane_index]
 		if lane_index > 0:
 			var boundary := cursor + lane_offset
 			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half - EDGE_LINE_INSET:

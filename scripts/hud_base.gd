@@ -2,9 +2,9 @@ class_name RoadHUDBase
 extends CanvasLayer
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_part1_style|deps=lane.gd,road_edge.gd,junction_arm.gd,junction_arm_row.gd|next=hud_editor.gd|risk=2
+#@ai:role=hud_part1_style|deps=lane.gd,road_edge.gd,junction_arm.gd,junction_arm_row.gd,hud_card.gd|next=hud_editor.gd|risk=2
 #@ai:split=part1/3|next=hud_editor.gd
-#@ai:tags=hud,theme,layout,widget,slider,arm.row,drag.panel,responsive,hide,lane.preset
+#@ai:tags=hud,theme,layout,widget,slider,arm.row,drag.panel,responsive,hide,lane.preset,card.header,collapse,status.bar
 # @AI:INVARIANT lane editor hidden unless an edge is selected (has_lane)
 # @AI:INVARIANT _is_syncing guards echo loops: programmatic set_* never re-emits user signals
 # @AI:INVARIANT cards float freely: drag a card background to move it, position persists
@@ -69,52 +69,59 @@ enum SelectionMode {
 	JUNCTION,
 }
 
-# @AI:VAR panel chrome: size, spacing, palette
+# @AI:VAR panel chrome: size, spacing, ZBrush black/orange palette
 const STACK_OFFSET := Vector2(18.0, 18.0)
-const PANEL_COLUMN_GAP := 10.0
+const PANEL_COLUMN_GAP := 12.0
 const DRAG_KEEP_VISIBLE := Vector2(80.0, 40.0)
-const PANEL_WIDTH := 448.0
-const CARD_SEPARATION := 8
+const PANEL_WIDTH := 460.0
+const CARD_SEPARATION := 10
 const CARD_MARGIN := 16
-const CARD_RADIUS := 14
+const CARD_RADIUS := 8
 const CARD_BORDER_WIDTH := 1
-const COLOR_CARD_BG := Color(0.055, 0.07, 0.09, 0.94)
-const COLOR_CARD_BORDER := Color(0.35, 0.62, 0.75, 0.3)
-const COLOR_TITLE := Color(0.9, 0.95, 0.98)
-const COLOR_SUBTITLE := Color(0.5, 0.68, 0.78)
-const COLOR_BODY := Color(0.66, 0.79, 0.86)
-const COLOR_MUTED := Color(0.55, 0.62, 0.68)
-const COLOR_VALUE := Color(0.95, 0.79, 0.4)
-const COLOR_ROW_LABEL := Color(0.78, 0.86, 0.9)
-const COLOR_TOTAL := Color(0.76, 0.83, 0.88)
-const COLOR_TOTAL_WARN := Color(1.0, 0.46, 0.36)
-const COLOR_HINT := Color(0.46, 0.58, 0.66)
-const COLOR_ROW_ACTIVE := Color(0.55, 0.95, 1.0)
-const COLOR_ROW_ACTIVE_TINT := Color(0.72, 1.0, 1.0)
+const CARD_HEADER_HEIGHT := 30.0
+const CARD_CLICK_SLOP := 4.0
+const TOOL_TAG_WIDTH := 44.0
+const COLOR_CARD_BG := Color(0.09, 0.09, 0.098, 0.95)
+const COLOR_CARD_BORDER := Color(0.28, 0.28, 0.3, 0.9)
+const COLOR_CARD_SHADOW := Color(0.0, 0.0, 0.0, 0.5)
+const COLOR_TITLE := Color(0.95, 0.95, 0.95)
+const COLOR_SUBTITLE := Color(0.95, 0.55, 0.18)
+const COLOR_BODY := Color(0.8, 0.8, 0.82)
+const COLOR_MUTED := Color(0.52, 0.52, 0.55)
+const COLOR_VALUE := Color(1.0, 0.64, 0.25)
+const COLOR_ROW_LABEL := Color(0.88, 0.88, 0.9)
+const COLOR_TOTAL := Color(0.74, 0.74, 0.76)
+const COLOR_TOTAL_WARN := Color(1.0, 0.38, 0.3)
+const COLOR_HINT := Color(0.46, 0.46, 0.5)
+const COLOR_ROW_ACTIVE := Color(1.0, 0.6, 0.2)
+const COLOR_ROW_ACTIVE_TINT := Color(1.0, 0.85, 0.72)
+const COLOR_ACCENT := Color(0.945, 0.49, 0.125)
+const COLOR_ACCENT_HOVER := Color(1.0, 0.62, 0.26)
 
-# @AI:VAR font sizes
-const FONT_TITLE := 22
-const FONT_SUBTITLE := 12
-const FONT_SECTION := 12
-const FONT_ROW := 14
-const FONT_VALUE := 13
-const FONT_SMALL := 11
-const FONT_BUTTON := 12
+# @AI:VAR font sizes: tuned for the 1080p design space, see _update_hud_scale
+const FONT_TITLE := 26
+const FONT_TITLE_SMALL := 18
+const FONT_SUBTITLE := 14
+const FONT_SECTION := 14
+const FONT_ROW := 16
+const FONT_VALUE := 15
+const FONT_SMALL := 13
+const FONT_BUTTON := 14
 
 # @AI:VAR widget metrics
-const CONTROL_HEIGHT := 34.0
+const CONTROL_HEIGHT := 38.0
 const INFO_MIN_HEIGHT := 40.0
-const CLEAR_BUTTON_HEIGHT := 30.0
-const CURVE_RESET_HEIGHT := 28.0
-const SLIDER_HEIGHT := 18.0
-const LANE_SCROLL_HEIGHT := 126.0
-const LANE_BUTTON_HEIGHT := 28.0
-const LANE_ROW_SEPARATION := 6
-const LANE_BUTTON_SEPARATION := 4
-const LANE_DIRECTION_WIDTH := 88.0
-const LANE_KIND_WIDTH := 132.0
-const ARM_CHECK_WIDTH := 24.0
-const ARM_SPIN_WIDTH := 76.0
+const CLEAR_BUTTON_HEIGHT := 34.0
+const CURVE_RESET_HEIGHT := 32.0
+const SLIDER_HEIGHT := 20.0
+const LANE_SCROLL_HEIGHT := 140.0
+const LANE_BUTTON_HEIGHT := 32.0
+const LANE_ROW_SEPARATION := 8
+const LANE_BUTTON_SEPARATION := 6
+const LANE_DIRECTION_WIDTH := 96.0
+const LANE_KIND_WIDTH := 140.0
+const ARM_CHECK_WIDTH := 26.0
+const ARM_SPIN_WIDTH := 84.0
 
 # @AI:VAR slider ranges: road defaults land at 14 / 3 / 3 / 20
 const WIDTH_MIN := 6.0
@@ -136,23 +143,37 @@ const ARM_LATERAL_LIMIT := 7.0
 const ARM_SLIDE_LIMIT := 12.0
 const ARM_SPIN_STEP := 0.5
 const LINE_CURVE_MIN := 0.0
-const LINE_CURVE_MAX := 150.0
+const LINE_CURVE_MAX := 100.0
 const LINE_CURVE_STEP := 5.0
 const LINE_CURVE_DEFAULT := 50.0
-const POPUP_WIDTH := 240.0
+const POPUP_WIDTH := 280.0
 const POPUP_MOUSE_INSET := Vector2(16.0, 12.0)
 const TOTAL_WARN_MARGIN := 0.01
 
-# @AI:VAR responsive layout: uniform scale around the 1080p reference, clamped
+# @AI:VAR responsive layout: HUD lives in a fixed 1920x1080 design space
+# @AI:WHY canvas_items stretch keeps the logical viewport fixed, so the layer scale is
+# the logical viewport / design size and every physical resolution scales uniformly
 const HUD_REF_SIZE := Vector2(1920.0, 1080.0)
 const HUD_SCALE_MIN := 0.75
-const HUD_SCALE_MAX := 1.25
+const HUD_SCALE_MAX := 3.0
 # @AI:VAR top inset keeps the always-visible hide toggle above the first card
-const HUD_TOP_INSET := 36.0
-const HIDE_BUTTON_SIZE := Vector2(64.0, 26.0)
-const HIDE_STRIP_SIZE := Vector2(26.0, 96.0)
+const HUD_TOP_INSET := 42.0
+const HIDE_BUTTON_SIZE := Vector2(76.0, 30.0)
+const HIDE_STRIP_SIZE := Vector2(30.0, 108.0)
 const HIDE_STRIP_POSITION := Vector2(0.0, 220.0)
-const PRESET_BUTTON_WIDTH := 58.0
+const PRESET_BUTTON_WIDTH := 64.0
+
+# @AI:VAR status pill: fixed width, bottom centred, reserved height kept clear of cards
+const STATUS_WIDTH := 640.0
+const STATUS_TEXT_WIDTH := 596.0
+const STATUS_RESERVE := 92.0
+const STATUS_FLASH_TIME := 0.4
+
+# @AI:VAR layout persistence: one ConfigFile section per card id
+const LAYOUT_PATH := "user://ui_layout.cfg"
+const CARD_MAIN := "main"
+const CARD_ROAD := "road"
+const CARD_JUNCTION := "junction"
 
 # @AI:VAR option labels: index == RoadEdge.MarkingForm; dashed forms carry their GB scenario
 const MARKING_FORM_LABELS: Array[String] = ["自动", "无", "实线", "4-6线(对向可变)", "6-9线(同向可跨)", "3-9线(同向可跨)", "2-4线(同向可跨)", ".6-.3线(路侧开口)", ".5-.5线(待转区)", "1-1线(换道)", "2-2线(导向)"]
@@ -178,12 +199,12 @@ const MARKING_PATTERN_HINTS: Array[String] = [
 	"虚实线:一条实线 + 一条虚线",
 ]
 const MARKING_COLOR_LABELS: Array[String] = ["自动", "白色", "黄色", "橙红"]
-const MARKING_COLOR_WIDTH := 68.0
-const MARKING_PATTERN_WIDTH := 72.0
-const MARKING_FORM_MIN_WIDTH := 148.0
-const MARKING_SCROLL_HEIGHT := 148.0
-const MARKING_LABEL_WIDTH := 92.0
-const MARKING_REMOVE_WIDTH := 26.0
+const MARKING_COLOR_WIDTH := 70.0
+const MARKING_PATTERN_WIDTH := 70.0
+const MARKING_FORM_MIN_WIDTH := 150.0
+const MARKING_SCROLL_HEIGHT := 168.0
+const MARKING_LABEL_WIDTH := 88.0
+const MARKING_REMOVE_WIDTH := 30.0
 
 # @AI:VAR OptionButton order: 0 forward, 1 reverse; lane kind order == Lane.Kind
 const LANE_DIRECTION_FORWARD := 0
@@ -195,13 +216,23 @@ var _is_syncing := false
 # @AI:VAR active card drag; null when no card is being moved
 var _drag_panel: Control
 
+# @AI:VAR header click session: press pos decides collapse vs drag on release
+var _header_card: HudCard
+var _header_press := Vector2.ZERO
+var _header_moved := false
+
 # @AI:VAR responsive shell: uniform scale, scrollable cards, collapsed strip
 var _hud_scale := 1.0
 var _hud_hidden := false
 var _hide_button: Button
 var _stack: Control
-var _scrolls: Array[ScrollContainer] = []
+var _cards: Array[HudCard] = []
 var _last_content_size := Vector2.ZERO
+
+# @AI:VAR bottom status pill: tool hints + selection summary, never blocks the 3D view
+var _status_panel: PanelContainer
+var _status_tween: Tween
+var _status_last := ""
 
 # @AI:VAR lane preset editor: storage lives in LanePreset, the HUD keeps the list
 var _presets: Array[LanePreset] = []
@@ -360,9 +391,11 @@ func _fill_marking_pattern_option(option: OptionButton) -> void:
 
 
 # @AI:FN factory for the tool buttons; toggle+grow so they split width evenly
-func _tool_button(parent: HBoxContainer, text: String, group: ButtonGroup) -> Button:
+# @AI:WHY shortcut lives in the tooltip: the 448px toolbar cannot fit two-line labels
+func _tool_button(parent: Container, text: String, group: ButtonGroup, tip: String) -> Button:
 	var button := Button.new()
 	button.text = text
+	button.tooltip_text = tip
 	button.toggle_mode = true
 	button.button_group = group
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -371,23 +404,52 @@ func _tool_button(parent: HBoxContainer, text: String, group: ButtonGroup) -> Bu
 	return button
 
 
-# @AI:FN <=_ready ; shared card chrome; returns the inner VBox
-func _card(stack: Control, style: StyleBoxFlat) -> VBoxContainer:
-	var panel := _card_panel(stack, style)
-	return _card_box(panel)
+# @AI:FN <=hud.gd:_ready ; category tag + expanding tool strip, one row per group
+func _tool_row(parent: VBoxContainer, label: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	parent.add_child(row)
+	var tag := _label(label, FONT_SMALL, COLOR_MUTED)
+	tag.custom_minimum_size = Vector2(TOOL_TAG_WIDTH, 0.0)
+	tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(tag)
+	var strip := HBoxContainer.new()
+	strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	strip.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	row.add_child(strip)
+	return strip
 
 
-# @AI:FN <=_card, hud.gd:_ready ; inner VBox sits inside the card ScrollContainer
-func _card_box(panel: PanelContainer) -> VBoxContainer:
-	var scroll := panel.get_child(0) as ScrollContainer
-	return scroll.get_child(0) as VBoxContainer
+# @AI:FN <=_ready ; accent bar + title row shared by every card section
+func _section_header(title: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var bar := ColorRect.new()
+	bar.color = COLOR_ACCENT
+	bar.custom_minimum_size = Vector2(3.0, 12.0)
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(bar)
+	row.add_child(_label(title, FONT_SECTION, COLOR_SUBTITLE))
+	return row
 
 
-# @AI:BLOCK tags=panel,card,drag
-# @AI:FN <=_ready ; panel wrapper so callers can toggle card visibility
+# @AI:FN <=_section_header ; adds the header row to a card body
+func _section(parent: VBoxContainer, title: String) -> void:
+	parent.add_child(_section_header(title))
+
+
+
+# @AI:BLOCK tags=card,header,drag,collapse,persist
+# @AI:FN <=hud.gd:_ready ; shared card chrome, returns the inner content VBox
+func _card(stack: Control, style: StyleBoxFlat, id: String, title: String) -> VBoxContainer:
+	return _card_panel(stack, style, id, title).content
+
+
+# @AI:FN <=_ready ; card = header + scrollable body, position seeded from its column
 # @AI:WHY first card fills the left slot, later cards start in the right slot
 # @AI:WHY wrapped in a ScrollContainer: a tall card scrolls instead of leaving the screen
-func _card_panel(stack: Control, style: StyleBoxFlat) -> PanelContainer:
+func _card_panel(stack: Control, style: StyleBoxFlat, id: String, title: String) -> HudCard:
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(PANEL_WIDTH, 0.0)
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -396,19 +458,141 @@ func _card_panel(stack: Control, style: StyleBoxFlat) -> PanelContainer:
 	var column := stack.get_child_count() - 1
 	var origin := STACK_OFFSET + Vector2(0.0, HUD_TOP_INSET)
 	panel.position = origin if column == 0 else origin + Vector2(PANEL_WIDTH + PANEL_COLUMN_GAP, 0.0)
+
+	var card := HudCard.new()
+	card.id = id
+	card.panel = panel
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", CARD_SEPARATION)
+	panel.add_child(body)
+
+	card.header = _card_header(title)
+	body.add_child(card.header)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll.follow_focus = true
 	scroll.mouse_filter = Control.MOUSE_FILTER_PASS
-	panel.add_child(scroll)
-	_scrolls.append(scroll)
+	body.add_child(scroll)
+	card.scroll = scroll
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", CARD_SEPARATION)
 	scroll.add_child(box)
+	card.content = box
+
+	var arrow := Button.new()
+	arrow.flat = true
+	arrow.focus_mode = Control.FOCUS_NONE
+	arrow.theme_type_variation = &"GhostButton"
+	arrow.custom_minimum_size = Vector2(22.0, 22.0)
+	arrow.tooltip_text = "折叠 / 展开"
+	arrow.add_theme_font_size_override("font_size", FONT_SMALL)
+	arrow.pressed.connect(_toggle_card_collapsed.bind(card))
+	card.header.add_child(arrow)
+	card.collapse_button = arrow
+
+	_cards.append(card)
 	_make_draggable(panel)
-	return panel
+	card.header.gui_input.connect(_on_card_header_input.bind(card))
+	_set_card_collapsed(card, false)
+	return card
+
+
+# @AI:FN <=_card_panel ; accent bar + title, header doubles as the drag strip
+func _card_header(title: String) -> HBoxContainer:
+	var header := HBoxContainer.new()
+	header.custom_minimum_size = Vector2(0.0, CARD_HEADER_HEIGHT)
+	header.mouse_filter = Control.MOUSE_FILTER_PASS
+	header.add_theme_constant_override("separation", 8)
+	var bar := ColorRect.new()
+	bar.color = COLOR_ACCENT
+	bar.custom_minimum_size = Vector2(3.0, 14.0)
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(bar)
+	var title_label := _label(title, FONT_TITLE_SMALL, COLOR_TITLE)
+	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title_label)
+	return header
+
+
+# @AI:FN <=card header gui_input ; a short press folds the card, a drag moves it
+func _on_card_header_input(event: InputEvent, card: HudCard) -> void:
+	if event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.button_index != MOUSE_BUTTON_LEFT:
+			return
+		if button.pressed:
+			_header_card = card
+			_header_press = button.global_position
+			_header_moved = false
+			return
+		if _header_card == card:
+			var clicked := not _header_moved and button.global_position.distance_to(_header_press) <= CARD_CLICK_SLOP
+			_header_card = null
+			if clicked:
+				_toggle_card_collapsed(card)
+		return
+	if event is InputEventMouseMotion and _header_card == card:
+		var motion := event as InputEventMouseMotion
+		if (motion.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+			return
+		if motion.global_position.distance_to(_header_press) > CARD_CLICK_SLOP:
+			_header_moved = true
+
+
+# @AI:FN <=header click, collapse arrow ; fold + persist
+func _toggle_card_collapsed(card: HudCard) -> void:
+	_set_card_collapsed(card, not card.collapsed)
+	_save_layout()
+
+
+# @AI:FN <=_toggle_card_collapsed, _load_layout, reset_layout ; arrow + body visibility
+func _set_card_collapsed(card: HudCard, folded: bool) -> void:
+	card.collapsed = folded
+	card.scroll.visible = not folded
+	if card.collapse_button != null:
+		card.collapse_button.text = "▸" if folded else "▾"
+	_update_card_scrolls()
+
+
+# @AI:FN <=_update_card_scrolls end, reset button ; restore saved drag positions + folded states
+func _load_layout() -> void:
+	var config := ConfigFile.new()
+	if config.load(LAYOUT_PATH) != OK:
+		return
+	for card in _cards:
+		if not config.has_section(card.id):
+			continue
+		card.panel.position = Vector2(
+			float(config.get_value(card.id, "x", card.panel.position.x)),
+			float(config.get_value(card.id, "y", card.panel.position.y)))
+		_set_card_collapsed(card, bool(config.get_value(card.id, "collapsed", false)))
+		_clamp_panel(card.panel)
+
+
+# @AI:FN <=drag release, collapse toggle ; write positions + folded flags
+func _save_layout() -> void:
+	var config := ConfigFile.new()
+	for card in _cards:
+		config.set_value(card.id, "x", card.panel.position.x)
+		config.set_value(card.id, "y", card.panel.position.y)
+		config.set_value(card.id, "collapsed", card.collapsed)
+	config.save(LAYOUT_PATH)
+
+
+# @AI:FN <=hud.gd reset button ; back to default columns, everything expanded
+func reset_layout() -> void:
+	_header_card = null
+	_drag_panel = null
+	_header_moved = false
+	var origin := STACK_OFFSET + Vector2(0.0, HUD_TOP_INSET)
+	for i in _cards.size():
+		var card := _cards[i]
+		card.panel.position = origin if i == 0 else origin + Vector2(PANEL_WIDTH + PANEL_COLUMN_GAP, 0.0)
+		_set_card_collapsed(card, false)
+	_save_layout()
 
 
 # @AI:FN <=_card_panel ; drag a card by its own background
@@ -417,7 +601,7 @@ func _make_draggable(panel: Control) -> void:
 	panel.gui_input.connect(_on_panel_gui_input.bind(panel))
 
 
-# @AI:FN <=panel gui_input ; relative motion moves the card, release clears the drag
+# @AI:FN <=panel gui_input ; relative motion moves the card, release saves layout
 # @AI:HAZARD PASS children forward their press: a stale drag made the card follow the mouse
 func _on_panel_gui_input(event: InputEvent, panel: Control) -> void:
 	if event is InputEventMouseButton:
@@ -429,7 +613,13 @@ func _on_panel_gui_input(event: InputEvent, panel: Control) -> void:
 			# @AI:WHY interactive child owns the click: dragging from it would hijack dropdowns
 			if hovered != null and hovered != panel and panel.is_ancestor_of(hovered) and _is_interactive(hovered):
 				return
-		_drag_panel = panel if button.pressed else null
+			_drag_panel = panel
+		else:
+			var dragged := _drag_panel == panel
+			_drag_panel = null
+			_header_card = null
+			if dragged:
+				_save_layout()
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventMouseMotion and _drag_panel == panel:
@@ -438,6 +628,9 @@ func _on_panel_gui_input(event: InputEvent, panel: Control) -> void:
 		if (motion.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
 			_drag_panel = null
 			return
+		# @AI:WHY fast header drags leave the strip: distance is tracked here too
+		if _header_card != null and motion.global_position.distance_to(_header_press) > CARD_CLICK_SLOP:
+			_header_moved = true
 		# @AI:WHY relative is already layer-local: the CanvasLayer transform scales input too
 		panel.position += motion.relative
 		_clamp_panel(panel)
@@ -457,51 +650,84 @@ func _clamp_panel(panel: Control) -> void:
 	panel.position = panel.position.clamp(min_pos, max_pos)
 
 
-# @AI:FN <=_clamp_panel, _update_hud_scale ; visible canvas area in HUD units
+# @AI:FN <=_clamp_panel, _update_hud_scale ; visible canvas area in HUD design units
 func _hud_view_size() -> Vector2:
-	var window := get_window()
-	var size := Vector2(window.size) if window != null else HUD_REF_SIZE
-	return size / maxf(_hud_scale, 0.01)
+	return get_viewport().get_visible_rect().size / maxf(_hud_scale, 0.01)
+
+
+# @AI:BLOCK tags=status.bar
+# @AI:FN <=hud.gd:_ready ; bottom centred pill, mouse transparent so 3D stays clickable
+func _make_status_bar(stack: Control) -> void:
+	var panel := PanelContainer.new()
+	panel.name = "StatusBar"
+	panel.theme_type_variation = &"StatusPanel"
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(panel)
+	var label := _label("", FONT_SECTION, COLOR_BODY)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.custom_minimum_size = Vector2(STATUS_TEXT_WIDTH, 0.0)
+	panel.add_child(label)
+	_info = label
+	_status_panel = panel
+
+
+# @AI:FN <=set_info, _update_hud_scale, _update_card_scrolls ; keep the pill bottom centred
+func _layout_status() -> void:
+	if _status_panel == null:
+		return
+	_status_panel.size = _status_panel.get_combined_minimum_size()
+	var view := _hud_view_size()
+	_status_panel.position = Vector2(
+		(view.x - _status_panel.size.x) * 0.5,
+		view.y - _status_panel.size.y - STACK_OFFSET.y)
+
+
+# @AI:FN <=hud.gd:set_info ; brief accent flash so status changes are noticed
+func _pulse_status() -> void:
+	if _status_panel == null:
+		return
+	if _status_tween != null and _status_tween.is_valid():
+		_status_tween.kill()
+	_status_panel.modulate = COLOR_ACCENT_HOVER
+	_status_tween = create_tween()
+	_status_tween.tween_property(_status_panel, "modulate", Color.WHITE, STATUS_FLASH_TIME)
 
 
 # @AI:BLOCK tags=responsive,scale,hide
-# @AI:FN <=window size_changed, _ready ; uniform scale, clamped around the 1080p reference
+# @AI:FN <=window size_changed, _ready ; scale design space to the logical viewport
+# @AI:WHY stretch keeps the viewport at the project base size, so the layer must
+# compensate once; using window pixels here double-scaled and shrank the text
 func _update_hud_scale() -> void:
-	var window := get_window()
-	if window == null:
-		return
+	var view := get_viewport().get_visible_rect().size
 	_hud_scale = clampf(
-		minf(float(window.size.x) / HUD_REF_SIZE.x, float(window.size.y) / HUD_REF_SIZE.y),
+		minf(view.x / HUD_REF_SIZE.x, view.y / HUD_REF_SIZE.y),
 		HUD_SCALE_MIN, HUD_SCALE_MAX)
 	scale = Vector2(_hud_scale, _hud_scale)
 	_update_card_scrolls()
+	for card in _cards:
+		_clamp_panel(card.panel)
+	_layout_status()
 
 
 # @AI:FN engine loop ; re-fit cards only when their content minimum actually changed
 func _process(_delta: float) -> void:
 	var total := Vector2.ZERO
-	for scroll in _scrolls:
-		var content := scroll.get_child(0) as Control
-		if content != null:
-			total += content.get_combined_minimum_size()
+	for card in _cards:
+		total += card.content.get_combined_minimum_size()
 	if total == _last_content_size:
 		return
 	_last_content_size = total
 	_update_card_scrolls()
 
 
-# @AI:FN <=_update_hud_scale, _process ; card height = content, capped by the window
+# @AI:FN <=_update_hud_scale, _process ; card height = content, capped above the status bar
 func _update_card_scrolls() -> void:
-	var limit := maxf(_hud_view_size().y - STACK_OFFSET.y * 2.0 - HUD_TOP_INSET, 160.0)
-	for scroll in _scrolls:
-		var content := scroll.get_child(0) as Control
-		if content == null:
-			continue
-		var height := content.get_combined_minimum_size().y
-		scroll.custom_minimum_size.y = minf(height, limit)
-		var panel := scroll.get_parent() as Control
-		if panel != null:
-			panel.size = panel.get_combined_minimum_size()
+	var limit := maxf(_hud_view_size().y - STACK_OFFSET.y * 2.0 - HUD_TOP_INSET - STATUS_RESERVE, 160.0)
+	for card in _cards:
+		var height := card.content.get_combined_minimum_size().y
+		card.scroll.custom_minimum_size.y = 0.0 if card.collapsed else minf(height, limit)
+		card.panel.size = card.panel.get_combined_minimum_size()
+	_layout_status()
 
 
 # @AI:FN <=_hide_button ; collapse every card into the edge strip and back
@@ -509,7 +735,7 @@ func _toggle_hud_hidden() -> void:
 	_set_hud_hidden(not _hud_hidden)
 
 
-# @AI:FN <=_toggle_hud_hidden ; hidden state keeps one slim restore button at the left edge
+# @AI:FN <=_toggle_hud_hidden, Tab ; hidden state keeps one slim restore button at the left edge
 func _set_hud_hidden(hidden: bool) -> void:
 	_hud_hidden = hidden
 	if _stack != null:
@@ -525,8 +751,19 @@ func _set_hud_hidden(hidden: bool) -> void:
 	_hide_button.modulate = Color(1.0, 1.0, 1.0, 0.55) if hidden else Color.WHITE
 
 
+# @AI:FN engine key filter ; Tab toggles the whole HUD without touching 3D tools
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not (event is InputEventKey):
+		return
+	var key := event as InputEventKey
+	if key.pressed and not key.echo and key.keycode == KEY_TAB:
+		_toggle_hud_hidden()
+		get_viewport().set_input_as_handled()
+
+
 # @AI:FN <=_ready x4 ; title+value head over slider; returns both widgets
-func _slider_row(parent: VBoxContainer, title: String, min_v: float, max_v: float, step_v: float, value: float) -> SliderRow:
+# @AI:WHY default_v backs the double click reset: sliders mirror edge values, not static ones
+func _slider_row(parent: VBoxContainer, title: String, min_v: float, max_v: float, step_v: float, value: float, default_v: float) -> SliderRow:
 	var head := HBoxContainer.new()
 	parent.add_child(head)
 	var title_label := _label(title, FONT_ROW, COLOR_ROW_LABEL)
@@ -541,7 +778,23 @@ func _slider_row(parent: VBoxContainer, title: String, min_v: float, max_v: floa
 	slider.value = value
 	slider.custom_minimum_size = Vector2(0.0, SLIDER_HEIGHT)
 	parent.add_child(slider)
+	_bind_slider_reset(slider, default_v)
 	return SliderRow.new(slider, value_label)
+
+
+# @AI:FN <=_slider_row ; double click on a slider track restores its default value
+func _bind_slider_reset(slider: HSlider, default_value: float) -> void:
+	slider.gui_input.connect(_on_slider_gui_input.bind(slider, default_value))
+
+
+# @AI:FN <=slider gui_input ; reset is silent beyond value_changed, callers already react
+func _on_slider_gui_input(event: InputEvent, slider: HSlider, default_value: float) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var button := event as InputEventMouseButton
+	if button.button_index == MOUSE_BUTTON_LEFT and button.pressed and button.double_click:
+		slider.value = default_value
+		get_viewport().set_input_as_handled()
 
 
 # @AI:FN <=_make_arm_row ; compact spinbox for arm lateral/slide edits

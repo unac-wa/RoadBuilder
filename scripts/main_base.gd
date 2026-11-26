@@ -341,7 +341,7 @@ func _create_demo_network() -> void:
 	var curve_a := graph.add_node(Vector3(-25.0, 0.0, -70.0))
 	var curve_b := graph.add_node(Vector3(-55.0, 0.0, -70.0))
 	var curve_c := graph.add_node(Vector3(-70.0, 0.0, -45.0))
-	# @AI:VAR add_edge deep-copies lanes so per-edge edits stay isolated
+	# @AI:VAR add_edge deep-copies the lane group so per-edge edits stay isolated
 	graph.add_edge(north, center, _road_defaults)
 	graph.add_edge(center, south, _road_defaults)
 	graph.add_edge(west_t, center, _road_defaults)
@@ -355,7 +355,7 @@ func _create_demo_network() -> void:
 	graph.add_edge(curve_b, curve_c, _road_defaults)
 	var south_edge := graph.edge_between(center, south)
 	if south_edge != -1:
-		var last_lane := graph.edges[south_edge].lanes.size() - 1
+		var last_lane := graph.edges[south_edge].lane_group.lane_count() - 1
 		graph.set_lane_kind(south_edge, 0, Lane.Kind.BUS)
 		graph.set_lane_kind(south_edge, last_lane, Lane.Kind.BIKE)
 

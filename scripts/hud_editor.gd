@@ -186,10 +186,11 @@ func _style_marking_row(slot: int, active: bool) -> void:
 # @AI:BLOCK tags=lane.api
 # @AI:FN <=main_ui.gd:_update_info, _on_lane_add_requested, _on_lane_remove_requested
 # @AI:WHY copies lanes into a UI-owned mirror: graph stays authoritative until user edits
-func set_lanes(lanes: Array[Lane], selected_index: int = 0) -> void:
+func set_lanes(group: LaneGroup, selected_index: int = 0) -> void:
 	_lanes.clear()
-	for lane in lanes:
-		_lanes.append(lane.copy())
+	if group != null:
+		for lane in group.lanes:
+			_lanes.append(lane.copy())
 	if _lanes.is_empty():
 		_selected_lane = -1
 	else:

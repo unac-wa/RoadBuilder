@@ -2,14 +2,14 @@ class_name RoadEdge
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=road_edge_model|deps=lane.gd|callers=road_graph.gd,road_mesh_builder.gd,main.gd,hud.gd|risk=4
-#@ai:tags=edge,lane,marking,param,slot,offset
-# @AI:INVARIANT width is road width; lanes only drive markings/tints
+#@ai:role=road_edge_model|deps=lane_group.gd|callers=road_graph.gd,road_mesh_builder.gd,main.gd,hud.gd|risk=4
+#@ai:tags=edge,lane.group,marking,param,slot,offset
+# @AI:INVARIANT width is road surface width; lane_group owns lanes and their offset
 # @AI:INVARIANT ctrl_a/ctrl_b are endpoint-relative offsets, y forced 0
 # @AI:INVARIANT tangent_start/end are OUTWARD dirs from their endpoint; ZERO = auto
 # @AI:INVARIANT offset_*/slide_* are per-end face shifts: lateral (+left of a->b), slide (setback >=0)
 # @AI:INVARIANT marking_forms is sparse: a missing slot resolves to AUTO
-# @AI:INVARIANT lane_offset shifts the lane group only; curb lines stay on the road edge
+# @AI:INVARIANT lane_group.offset shifts lanes only; curb lines stay on the road edge
 
 enum Param {
 	WIDTH,
@@ -74,8 +74,8 @@ var sidewalk_left := DEFAULT_SIDEWALK
 var sidewalk_right := DEFAULT_SIDEWALK
 var stop_solid := DEFAULT_STOP_SOLID
 
-# @AI:VAR lane stack: index 0 is leftmost when viewed from a to b
-var lanes: Array[Lane] = []
+# @AI:VAR lane group: lanes + lateral offset, independent of the road surface
+var lane_group := LaneGroup.new()
 
 # @AI:VAR bezier overrides: manual_curve wins over auto tangents
 var ctrl_a := Vector3.ZERO
@@ -100,9 +100,6 @@ var marking_colors: Dictionary[int, int] = {}
 
 # @AI:VAR marking pattern overrides: slot -> MarkingPattern, sparse
 var marking_patterns: Dictionary[int, int] = {}
-
-# @AI:VAR lane group lateral shift in metres: +left of a->b, markings/tints follow
-var lane_offset := 0.0
 
 
 # @AI:FN <=RoadGraph.add_edge

@@ -56,8 +56,8 @@ func split_edge(edge_id: int, point: Vector3, reuse_node: int = -1, lock_tangent
 	var node_id := reuse_node
 	if node_id == -1:
 		node_id = graph.add_node(split_point)
-	var lower_id := graph.add_edge(edge.a, node_id, null, edge.lanes)
-	var upper_id := graph.add_edge(node_id, edge.b, null, edge.lanes)
+	var lower_id := graph.add_edge(edge.a, node_id, null, edge.lane_group)
+	var upper_id := graph.add_edge(node_id, edge.b, null, edge.lane_group)
 	if lower_id == -1 or upper_id == -1:
 		return {}
 	var lower: RoadEdge = graph.edges[lower_id]
@@ -102,7 +102,7 @@ func dissolve_node(node_id: int) -> int:
 		return -1
 	if graph.edge_between(n1, n2) != -1:
 		return -1
-	var new_id := graph.add_edge(n1, n2, null, first.lanes)
+	var new_id := graph.add_edge(n1, n2, null, first.lane_group)
 	if new_id == -1:
 		return -1
 	var merged: RoadEdge = graph.edges[new_id]
@@ -403,12 +403,12 @@ func edge_crossing(edge_a: int, edge_b: int, near: Vector3) -> PointHit:
 
 # @AI:FN <=split_edge ; clone paint config + keep only the preserved end face
 # @AI:VAR keep_original_a: lower half keeps the source a face, upper half keeps the source b face
+# @AI:WHY lane group is already deep-copied by add_edge: only surface params are inherited here
 func _inherit(source: RoadEdge, target: RoadEdge, keep_original_a: bool) -> void:
 	target.width = source.width
 	target.sidewalk_left = source.sidewalk_left
 	target.sidewalk_right = source.sidewalk_right
 	target.stop_solid = source.stop_solid
-	target.lane_offset = source.lane_offset
 	target.marking_forms = source.marking_forms.duplicate()
 	if keep_original_a:
 		target.set_end_offset(false, source.get_offset(false), source.get_slide(false))

@@ -779,7 +779,7 @@ func _pick_edge_marking(eid: int, edge: RoadEdge, curve: CurveSample, point: Vec
 	if clipped.size() < 2:
 		return best
 	var slots: PackedInt32Array = []
-	for i in range(1, edge.lanes.size()):
+	for i in range(1, edge.lane_group.lanes.size()):
 		slots.append(i)
 	slots.append(RoadEdge.SLOT_LANE_LEFT)
 	slots.append(RoadEdge.SLOT_LANE_RIGHT)
@@ -949,7 +949,7 @@ func _rebuild_highlight() -> void:
 	var edge := graph.edges.get(selected_edge) as RoadEdge
 	var curve := _edge_curves.get(selected_edge) as CurveSample
 	if edge != null and curve != null:
-		if _hover_lane >= 0 and _hover_lane < edge.lanes.size():
+		if _hover_lane >= 0 and _hover_lane < edge.lane_group.lanes.size():
 			_build_lane_highlight(edge, curve, _hover_lane, surface)
 		if _hover_marking != 0:
 			if _hover_marking == RoadEdge.SLOT_CROSSWALK_A or _hover_marking == RoadEdge.SLOT_CROSSWALK_B:
@@ -987,11 +987,12 @@ func _build_lane_highlight(edge: RoadEdge, curve: CurveSample, index: int, build
 	if span.y - span.x < MIN_MARKING_SPAN:
 		return
 	var half := curve.half_width
-	var cursor := -_lane_total(edge) * 0.5 + edge.lane_offset
+	var lane_group := edge.lane_group
+	var cursor := -lane_group.total_width() * 0.5 + lane_group.offset
 	for i in index:
-		cursor += edge.lanes[i].width
+		cursor += lane_group.lanes[i].width
 	var lane_start := clampf(cursor, -half + LANE_TINT_CLAMP, half - LANE_TINT_CLAMP)
-	var lane_end := clampf(cursor + edge.lanes[index].width, -half + LANE_TINT_CLAMP, half - LANE_TINT_CLAMP)
+	var lane_end := clampf(cursor + lane_group.lanes[index].width, -half + LANE_TINT_CLAMP, half - LANE_TINT_CLAMP)
 	if lane_end - lane_start < MIN_TINT_WIDTH:
 		return
 	_build_lane_tint(lane_start, lane_end, span.x, span.y, curve, builder, MARK_Y + HIGHLIGHT_LIFT)

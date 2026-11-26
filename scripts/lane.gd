@@ -5,7 +5,7 @@ extends RefCounted
 #@ai:role=lane_model|deps=none|callers=road_edge.gd,road_graph.gd,hud.gd,road_mesh_builder.gd|risk=2
 #@ai:tags=lane,kind,width,direction
 # @AI:INVARIANT kind order is the HUD OptionButton order: MOTOR, BUS, BIKE
-# @AI:INVARIANT width is per-lane only; road width is independent (see RoadEdge.width)
+# @AI:INVARIANT width is per-lane only; lane group layout and road width are independent
 
 enum Kind {
 	MOTOR,

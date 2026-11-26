@@ -235,6 +235,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not key.pressed or key.echo:
 			return
 		if event.is_action_pressed("cancel"):
+			# @AI:WHY Esc first closes the paint popup, a second press clears the selection
+			if _popup_mark != null:
+				_popup_mark = null
+				hud.close_marking_popup()
+				hud.highlight_marking_row(0)
+				hud.highlight_junction_marking_row("")
 			_cancel_chain()
 			_clear_selection()
 			_update_markers()
@@ -253,6 +259,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_set_tool(RoadHUD.Tool.CROSS)
 		elif event.is_action_pressed("tool_line"):
 			_set_tool(RoadHUD.Tool.LINE)
+		elif event.is_action_pressed("tool_merge"):
+			_set_tool(RoadHUD.Tool.MERGE)
 
 
 

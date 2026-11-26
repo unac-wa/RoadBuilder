@@ -202,13 +202,15 @@ func _arm_attributes_match(start_arm: ArmInfo, end_arm: ArmInfo) -> bool:
 		return false
 	var start_edge: RoadEdge = graph.edges[start_arm.edge_id]
 	var end_edge: RoadEdge = graph.edges[end_arm.edge_id]
-	if absf(start_edge.lane_offset - end_edge.lane_offset) > TRANSITION_EPS:
+	var start_group := start_edge.lane_group
+	var end_group := end_edge.lane_group
+	if absf(start_group.offset - end_group.offset) > TRANSITION_EPS:
 		return false
-	if start_edge.lanes.size() != end_edge.lanes.size():
+	if start_group.lanes.size() != end_group.lanes.size():
 		return false
-	for i in start_edge.lanes.size():
-		var start_lane := start_edge.lanes[i]
-		var end_lane := end_edge.lanes[i]
+	for i in start_group.lanes.size():
+		var start_lane := start_group.lanes[i]
+		var end_lane := end_group.lanes[i]
 		if absf(start_lane.width - end_lane.width) > TRANSITION_EPS:
 			return false
 		if start_lane.forward != end_lane.forward:

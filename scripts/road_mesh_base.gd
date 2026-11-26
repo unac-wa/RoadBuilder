@@ -491,21 +491,14 @@ func _marking_row(offset: float, width: float, color: int, dash_len: float, dash
 # @AI:FN <=_build_edge_markings ; true when an adjacent lane drives toward this end
 # @AI:WHY a end approach = forward lanes, b end approach = reverse lanes: matches right-hand traffic
 func _boundary_approach(edge: RoadEdge, lane_index: int, at_b: bool) -> bool:
+	var lanes := edge.lane_group.lanes
 	var neighbors: PackedInt32Array = [lane_index - 1, lane_index]
 	for i in neighbors:
-		if i < 0 or i >= edge.lanes.size():
+		if i < 0 or i >= lanes.size():
 			continue
-		if edge.lanes[i].forward != at_b:
+		if lanes[i].forward != at_b:
 			return true
 	return false
-
-
-# @AI:FN <=_build_edge_markings ; sum of lane widths
-func _lane_total(edge: RoadEdge) -> float:
-	var total := 0.0
-	for lane in edge.lanes:
-		total += lane.width
-	return total
 
 
 # @AI:FN <=_paint_marking ; dashed boundary with approach zones + node stubs
@@ -666,29 +659,30 @@ func _offset_polyline(points: PackedVector3Array, offset: float) -> PackedVector
 # @AI:INVARIANT mirrors _build_edge_markings: same skip tests, so holes stay unpainted
 func _slot_geometry(edge: RoadEdge, slot: int, half_width: float) -> SlotGeometry:
 	var result := SlotGeometry.new()
-	var lane_total := _lane_total(edge)
+	var lane_group := edge.lane_group
+	var lane_total := lane_group.total_width()
 	var offset := 0.0
 	var width := LINE_WIDTH
 	var form := RoadEdge.MarkingForm.SOLID
 	var color := RoadEdge.MarkingColor.WHITE
 	if slot > 0:
-		if slot >= edge.lanes.size():
+		if slot >= lane_group.lanes.size():
 			return result
 		var cursor := -lane_total * 0.5
 		for i in slot:
-			cursor += edge.lanes[i].width
-		offset = cursor + edge.lane_offset
+			cursor += lane_group.lanes[i].width
+		offset = cursor + lane_group.offset
 		if absf(offset) + BOUNDARY_HALF_WIDTH > half_width - EDGE_LINE_INSET:
 			return result
-		var opposite := edge.lanes[slot - 1].forward != edge.lanes[slot].forward
+		var opposite := lane_group.lanes[slot - 1].forward != lane_group.lanes[slot].forward
 		form = RoadEdge.MarkingForm.DASH_4_6 if opposite else RoadEdge.MarkingForm.DASH_2_4
 		color = RoadEdge.MarkingColor.YELLOW if opposite else RoadEdge.MarkingColor.WHITE
 	elif slot == RoadEdge.SLOT_LANE_LEFT:
-		offset = lane_total * 0.5 + edge.lane_offset
+		offset = lane_total * 0.5 + lane_group.offset
 		if absf(offset) >= half_width - EDGE_LINE_MIN_CLEAR:
 			return result
 	elif slot == RoadEdge.SLOT_LANE_RIGHT:
-		offset = -lane_total * 0.5 + edge.lane_offset
+		offset = -lane_total * 0.5 + lane_group.offset
 		if absf(offset) >= half_width - EDGE_LINE_MIN_CLEAR:
 			return result
 	elif slot == RoadEdge.SLOT_CURB_LEFT:

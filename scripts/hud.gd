@@ -4,8 +4,23 @@ extends RoadHUDEditor
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_part3_shell|extends=hud_editor.gd|callers=main.gd|risk=2
 #@ai:split=part3/3|parts=hud_base.gd,hud_editor.gd
-#@ai:tags=hud,panel,toolbar,selection,junction.arm,info,lane.preset,hide
+#@ai:tags=hud,panel,toolbar,selection,junction.arm,info,lane.preset,hide,status.bar,help
+
 # @AI:INVARIANT full HUD invariant list + palette live in hud_base.gd (part 1)
+
+# @AI:VAR display presets: canvas_items stretch rescales every preset uniformly
+const WINDOW_PRESETS: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
+const WINDOW_FULLSCREEN_INDEX := 3
+const WINDOW_MATCH_TOLERANCE := 8
+const HELP_TOGGLE_WIDTH := 56.0
+
+
+# @AI:VAR toolbar help foldout: hidden until the help toggle is pressed
+var _help_toggle: Button
+var _help_box: VBoxContainer
+
+# @AI:VAR window size dropdown, mirrors the live window
+var _resolution_option: OptionButton
 
 
 
@@ -17,6 +32,7 @@ func _ready() -> void:
 	root.name = "HUDRoot"
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.theme = UITheme.build()
 	add_child(root)
 
 	# @AI:WHY free-floating cards: no container layout, every card is drag-positioned
@@ -27,30 +43,48 @@ func _ready() -> void:
 	root.add_child(stack)
 	_stack = stack
 
-	# @AI:VAR dark translucent card; thin border keeps 3D context visible
+	# @AI:VAR ZBrush style card: near-black glass, hairline border, soft drop shadow
 	var style := StyleBoxFlat.new()
 	style.bg_color = COLOR_CARD_BG
 	style.border_color = COLOR_CARD_BORDER
 	style.set_border_width_all(CARD_BORDER_WIDTH)
 	style.set_corner_radius_all(CARD_RADIUS)
 	style.set_content_margin_all(CARD_MARGIN)
+	style.shadow_color = COLOR_CARD_SHADOW
+	style.shadow_size = 12
+	style.shadow_offset = Vector2(0.0, 4.0)
 
-	var vbox := _card(stack, style)
-	vbox.add_child(_label("ROAD BUILDER", FONT_TITLE, COLOR_TITLE))
-	vbox.add_child(_label("曲线道路与逐车道编辑", FONT_SUBTITLE, COLOR_SUBTITLE))
+	var vbox := _card(stack, style, CARD_MAIN, "ROAD BUILDER")
+	vbox.add_child(_label("道路建造器 · 曲线道路与逐车道编辑", FONT_SUBTITLE, COLOR_SUBTITLE))
+
+	# @AI:VAR tool groups: one labelled row per category, shortcuts in tooltips
+	var tool_head := HBoxContainer.new()
+	vbox.add_child(tool_head)
+	var tool_title := _label("工具", FONT_SECTION, COLOR_SUBTITLE)
+	tool_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tool_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	tool_head.add_child(tool_title)
+	_help_toggle = Button.new()
+	_help_toggle.text = "帮助"
+	_help_toggle.toggle_mode = true
+	_help_toggle.focus_mode = Control.FOCUS_NONE
+	_help_toggle.theme_type_variation = &"GhostButton"
+	_help_toggle.tooltip_text = "展开快捷键与操作说明"
+	_help_toggle.custom_minimum_size = Vector2(HELP_TOGGLE_WIDTH, 0.0)
+	tool_head.add_child(_help_toggle)
+	_help_toggle.pressed.connect(_on_help_toggled)
 
 	# @AI:WHY ButtonGroup makes tools mutually exclusive; ids are Tool.*
-	var tools := HBoxContainer.new()
-	tools.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	vbox.add_child(tools)
 	var group := ButtonGroup.new()
-	_build_button = _tool_button(tools, "建造", group)
-	_select_button = _tool_button(tools, "选择", group)
-	_delete_button = _tool_button(tools, "删除", group)
-	_split_button = _tool_button(tools, "切分", group)
-	_cross_button = _tool_button(tools, "交口", group)
-	_line_button = _tool_button(tools, "画线", group)
-	_merge_button = _tool_button(tools, "合并", group)
+	_build_button = _tool_button(_tool_row(vbox, "建造"), "建造", group, "建造 · 快捷键 1\n左键连续放置节点，右键或 Esc 结束")
+	var node_row := _tool_row(vbox, "节点")
+	_select_button = _tool_button(node_row, "选择", group, "选择 · 快捷键 2\n点选节点/路段，拖动节点形成曲线")
+	_merge_button = _tool_button(node_row, "合并", group, "合并 · 快捷键 7\n合并两段道路并删除中间节点")
+	var edge_row := _tool_row(vbox, "路段")
+	_delete_button = _tool_button(edge_row, "删除", group, "删除 · 快捷键 3\n删除节点或路段")
+	_split_button = _tool_button(edge_row, "切分", group, "切分 · 快捷键 4\n在点击处插入节点")
+	_cross_button = _tool_button(edge_row, "交口", group, "交口 · 快捷键 5\n在两条道路交叉处生成路口")
+	_line_button = _tool_button(_tool_row(vbox, "标线"), "画线", group, "画线 · 快捷键 6\n连接端点顶点绘制自定义标线")
 	# @AI:WHY SELECT is the app default: build must be an explicit choice
 	_select_button.button_pressed = true
 	_build_button.pressed.connect(func(): _emit_tool(Tool.BUILD))
@@ -60,6 +94,16 @@ func _ready() -> void:
 	_cross_button.pressed.connect(func(): _emit_tool(Tool.CROSS))
 	_line_button.pressed.connect(func(): _emit_tool(Tool.LINE))
 	_merge_button.pressed.connect(func(): _emit_tool(Tool.MERGE))
+
+	# @AI:VAR help foldout: collapsed by default so the main card stays short
+	_help_box = VBoxContainer.new()
+	_help_box.visible = false
+	_help_box.add_theme_constant_override("separation", CARD_SEPARATION)
+	vbox.add_child(_help_box)
+	_help_box.add_child(HSeparator.new())
+	_help_box.add_child(_label(
+		"左键 按当前工具操作 · 右键或 Esc 结束连续建造\n选择模式拖动节点形成曲线\n拖动蓝/红球调整贝塞尔控制点\n选中路口勾选道路，拖动黄/青球偏移端面\n中键旋转  滚轮缩放  WASD 平移  Tab 隐藏界面",
+		FONT_SMALL, COLOR_HINT))
 
 	# @AI:WHY default on: crossing an existing road should become a junction without extra steps
 	_auto_junction_check = CheckBox.new()
@@ -123,41 +167,66 @@ func _ready() -> void:
 	_line_curve_slider.value = LINE_CURVE_DEFAULT
 	_line_curve_slider.custom_minimum_size = Vector2(0.0, SLIDER_HEIGHT)
 	_line_curve_box.add_child(_line_curve_slider)
+	_bind_slider_reset(_line_curve_slider, LINE_CURVE_DEFAULT)
 	_line_curve_slider.value_changed.connect(_on_line_curve_slider)
 
 	vbox.add_child(HSeparator.new())
-	_info = _label("点击「建造」开始铺路", FONT_SUBTITLE, COLOR_BODY)
-	_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_info.custom_minimum_size = Vector2(0.0, INFO_MIN_HEIGHT)
-	vbox.add_child(_info)
-
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	vbox.add_child(actions)
 	var clear_button := Button.new()
 	clear_button.text = "清空路网"
+	clear_button.theme_type_variation = &"DangerButton"
 	clear_button.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
-	vbox.add_child(clear_button)
+	clear_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_child(clear_button)
 	clear_button.pressed.connect(func(): clear_requested.emit())
+	var reset_button := Button.new()
+	reset_button.text = "重置布局"
+	reset_button.tooltip_text = "恢复卡片默认位置与展开状态"
+	reset_button.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
+	reset_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_child(reset_button)
+	reset_button.pressed.connect(reset_layout)
+
+	# @AI:VAR display presets: canvas_items stretch keeps widget proportions on every size
+	vbox.add_child(HSeparator.new())
+	_section(vbox, "窗口大小")
+	var window_row := HBoxContainer.new()
+	window_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	vbox.add_child(window_row)
+	_resolution_option = OptionButton.new()
+	_resolution_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_resolution_option.tooltip_text = "切换窗口分辨率，HUD 会自动等比缩放"
+	for preset in WINDOW_PRESETS:
+		_resolution_option.add_item("%d × %d" % [preset.x, preset.y])
+	_resolution_option.add_item("全屏")
+	_resolution_option.item_selected.connect(_on_resolution_selected)
+	window_row.add_child(_resolution_option)
+	_sync_resolution_option()
 
 	# @AI:VAR road card: visible only while an edge is selected
-	_road_panel = _card_panel(stack, style)
-	var road_box := _card_box(_road_panel)
-	road_box.add_child(_label("道路参数", FONT_SECTION, COLOR_SUBTITLE))
-	var width_row := _slider_row(road_box, "道路宽度", WIDTH_MIN, WIDTH_MAX, WIDTH_STEP, RoadEdge.DEFAULT_WIDTH)
+	var road_card := _card_panel(stack, style, CARD_ROAD, "道路参数")
+	_road_panel = road_card.panel
+	var road_box := road_card.content
+	_section(road_box, "路面参数")
+	var width_row := _slider_row(road_box, "道路宽度", WIDTH_MIN, WIDTH_MAX, WIDTH_STEP, RoadEdge.DEFAULT_WIDTH, RoadEdge.DEFAULT_WIDTH)
 	_width_slider = width_row.slider
 	_width_value = width_row.value_label
 	_width_slider.value_changed.connect(_on_width_slider)
-	var sidewalk_row := _slider_row(road_box, "左人行道宽度", SIDEWALK_MIN, SIDEWALK_MAX, SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK)
+	var sidewalk_row := _slider_row(road_box, "左人行道宽度", SIDEWALK_MIN, SIDEWALK_MAX, SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK, RoadEdge.DEFAULT_SIDEWALK)
 	_sidewalk_left_slider = sidewalk_row.slider
 	_sidewalk_left_value = sidewalk_row.value_label
 	_sidewalk_left_slider.value_changed.connect(_on_sidewalk_left_slider)
-	var sidewalk_right_row := _slider_row(road_box, "右人行道宽度", SIDEWALK_MIN, SIDEWALK_MAX, SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK)
+	var sidewalk_right_row := _slider_row(road_box, "右人行道宽度", SIDEWALK_MIN, SIDEWALK_MAX, SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK, RoadEdge.DEFAULT_SIDEWALK)
 	_sidewalk_right_slider = sidewalk_right_row.slider
 	_sidewalk_right_value = sidewalk_right_row.value_label
 	_sidewalk_right_slider.value_changed.connect(_on_sidewalk_right_slider)
-	var solid_row := _slider_row(road_box, "停止线前实线长度", STOP_SOLID_MIN, STOP_SOLID_MAX, STOP_SOLID_STEP, RoadEdge.DEFAULT_STOP_SOLID)
+	var solid_row := _slider_row(road_box, "停止线前实线长度", STOP_SOLID_MIN, STOP_SOLID_MAX, STOP_SOLID_STEP, RoadEdge.DEFAULT_STOP_SOLID, RoadEdge.DEFAULT_STOP_SOLID)
 	_stop_solid_slider = solid_row.slider
 	_stop_solid_value = solid_row.value_label
 	_stop_solid_slider.value_changed.connect(_on_stop_solid_slider)
-	var offset_row := _slider_row(road_box, "车道组偏移", LANE_OFFSET_MIN, LANE_OFFSET_MAX, LANE_OFFSET_STEP, 0.0)
+	var offset_row := _slider_row(road_box, "车道组偏移", LANE_OFFSET_MIN, LANE_OFFSET_MAX, LANE_OFFSET_STEP, 0.0, 0.0)
 	_lane_offset_slider = offset_row.slider
 	_lane_offset_value = offset_row.value_label
 	_lane_offset_slider.value_changed.connect(_on_lane_offset_slider)
@@ -169,13 +238,13 @@ func _ready() -> void:
 	_curve_reset.pressed.connect(func(): curve_reset_requested.emit())
 
 	road_box.add_child(HSeparator.new())
-	var lane_head := HBoxContainer.new()
-	road_box.add_child(lane_head)
-	var lane_title := _label("车道设置", FONT_SECTION, COLOR_SUBTITLE)
-	lane_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lane_head.add_child(lane_title)
+	var lane_head := _section_header("车道设置")
+	var lane_spacer := _label("", FONT_SECTION, COLOR_TOTAL)
+	lane_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lane_head.add_child(lane_spacer)
 	_lane_total = _label("", FONT_SECTION, COLOR_TOTAL)
 	lane_head.add_child(_lane_total)
+	road_box.add_child(lane_head)
 
 	_lane_hint = _label("选择一条路段以编辑车道", FONT_SECTION, COLOR_MUTED)
 	road_box.add_child(_lane_hint)
@@ -227,6 +296,7 @@ func _ready() -> void:
 	lane_buttons_row.add_child(_lane_add)
 	_lane_remove = Button.new()
 	_lane_remove.text = "删除车道"
+	_lane_remove.theme_type_variation = &"DangerButton"
 	_lane_remove.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lane_buttons_row.add_child(_lane_remove)
 	_lane_dir.item_selected.connect(_on_lane_dir_selected)
@@ -239,7 +309,7 @@ func _ready() -> void:
 
 	# @AI:VAR lane preset editor: name + save, then pick + apply/delete
 	road_box.add_child(HSeparator.new())
-	road_box.add_child(_label("车道组预设", FONT_SECTION, COLOR_SUBTITLE))
+	_section(road_box, "车道组预设")
 	var preset_name_row := HBoxContainer.new()
 	preset_name_row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
 	road_box.add_child(preset_name_row)
@@ -263,6 +333,7 @@ func _ready() -> void:
 	preset_row.add_child(_preset_apply)
 	_preset_delete = Button.new()
 	_preset_delete.text = "删除"
+	_preset_delete.theme_type_variation = &"DangerButton"
 	_preset_delete.custom_minimum_size = Vector2(PRESET_BUTTON_WIDTH, 0.0)
 	preset_row.add_child(_preset_delete)
 	_preset_save.pressed.connect(_on_preset_save_pressed)
@@ -272,7 +343,7 @@ func _ready() -> void:
 
 	# @AI:VAR marking form editor: one row per slot, rebuilt when the lane count changes
 	road_box.add_child(HSeparator.new())
-	road_box.add_child(_label("标线形式", FONT_SECTION, COLOR_SUBTITLE))
+	_section(road_box, "标线形式")
 	var marking_scroll := ScrollContainer.new()
 	marking_scroll.custom_minimum_size = Vector2(0.0, MARKING_SCROLL_HEIGHT)
 	marking_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -285,16 +356,17 @@ func _ready() -> void:
 	_road_panel.visible = false
 
 	# @AI:VAR junction card: visible only while a node is selected
-	_junction_panel = _card_panel(stack, style)
-	var junction_box := _card_box(_junction_panel)
-	junction_box.add_child(_label("交口手臂偏移", FONT_SECTION, COLOR_SUBTITLE))
+	var junction_card := _card_panel(stack, style, CARD_JUNCTION, "交口设置")
+	_junction_panel = junction_card.panel
+	var junction_box := junction_card.content
+	_section(junction_box, "交口手臂偏移")
 	_junction_hint = _label("勾选道路显示偏移控制柄，可多选", FONT_SECTION, COLOR_MUTED)
 	junction_box.add_child(_junction_hint)
 	_junction_arms_box = VBoxContainer.new()
 	_junction_arms_box.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
 	junction_box.add_child(_junction_arms_box)
 	junction_box.add_child(HSeparator.new())
-	junction_box.add_child(_label("路口标线", FONT_SECTION, COLOR_SUBTITLE))
+	_section(junction_box, "路口标线")
 	# @AI:WHY per arm slots: junction paint is stored on each connected edge, like road paint
 	var junction_marking_scroll := ScrollContainer.new()
 	junction_marking_scroll.custom_minimum_size = Vector2(0.0, MARKING_SCROLL_HEIGHT)
@@ -305,7 +377,7 @@ func _ready() -> void:
 	_junction_marking_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
 	junction_marking_scroll.add_child(_junction_marking_box)
 	junction_box.add_child(HSeparator.new())
-	junction_box.add_child(_label("路口细节", FONT_SECTION, COLOR_SUBTITLE))
+	_section(junction_box, "路口细节")
 	_crosswalk_check = CheckBox.new()
 	_crosswalk_check.text = "自动生成斑马线"
 	_crosswalk_check.button_pressed = true
@@ -318,11 +390,8 @@ func _ready() -> void:
 	_lights_check.toggled.connect(_on_lights_toggled)
 	_junction_panel.visible = false
 
-	vbox.add_child(HSeparator.new())
-	# @AI:VAR shortcut cheatsheet mirrors camera_rig.gd + main.gd key bindings; keep in sync
-	vbox.add_child(_label(
-		"左键 按当前工具操作 (1建造 2选择 3删除 4切分 5交口 6画线)\n右键或 Esc 结束连续建造\n选择模式拖动节点形成曲线\n拖动蓝/红球调整贝塞尔控制点\n选中路口勾选道路,拖动黄/青球偏移端面\n中键旋转  滚轮缩放  WASD 平移",
-		FONT_SMALL, COLOR_HINT))
+	# @AI:VAR bottom status pill: replaces the old info block inside the main card
+	_make_status_bar(stack)
 
 	# @AI:VAR paint quick editor: cursor popup, no drag handle, hidden until a paint click
 	_popup = PanelContainer.new()
@@ -366,9 +435,11 @@ func _ready() -> void:
 	_popup_curve.value = LINE_CURVE_DEFAULT
 	_popup_curve.custom_minimum_size = Vector2(0.0, SLIDER_HEIGHT)
 	popup_box.add_child(_popup_curve)
+	_bind_slider_reset(_popup_curve, LINE_CURVE_DEFAULT)
 	_popup_curve.value_changed.connect(_on_popup_curve_slider)
 	_popup_delete = Button.new()
 	_popup_delete.text = "删除标线"
+	_popup_delete.theme_type_variation = &"DangerButton"
 	_popup_delete.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
 	popup_box.add_child(_popup_delete)
 	_popup_delete.pressed.connect(_on_popup_delete_pressed)
@@ -376,7 +447,9 @@ func _ready() -> void:
 	# @AI:VAR hide toggle: always visible above the cards, collapses to a left edge strip
 	_hide_button = Button.new()
 	_hide_button.text = "隐藏"
+	_hide_button.theme_type_variation = &"GhostButton"
 	_hide_button.focus_mode = Control.FOCUS_NONE
+	_hide_button.tooltip_text = "隐藏界面 (Tab)"
 	_hide_button.custom_minimum_size = HIDE_BUTTON_SIZE
 	_hide_button.size = HIDE_BUTTON_SIZE
 	_hide_button.position = STACK_OFFSET
@@ -385,12 +458,55 @@ func _ready() -> void:
 
 	# @AI:WHY free cards have no container: seed each rect from its own content minimum
 	_update_card_scrolls()
-	for child in stack.get_children():
-		var panel := child as Control
-		panel.size = panel.get_combined_minimum_size()
+	_load_layout()
+	_layout_status()
 
-	get_window().size_changed.connect(_update_hud_scale)
+	get_window().size_changed.connect(_on_window_resized)
 	_update_hud_scale()
+
+
+# @AI:FN <=help toggle button ; fold the shortcut cheatsheet in and out
+func _on_help_toggled() -> void:
+	_help_box.visible = _help_toggle.button_pressed
+	_update_card_scrolls()
+
+
+# @AI:FN <=window size_changed ; stretch rescales the pixels, HUD units stay on 1080p
+func _on_window_resized() -> void:
+	_update_hud_scale()
+	_sync_resolution_option()
+
+
+# @AI:FN <=resolution dropdown ; resize + centre, the last entry is full screen
+func _on_resolution_selected(index: int) -> void:
+	var window := get_window()
+	if index >= WINDOW_PRESETS.size():
+		window.mode = Window.MODE_FULLSCREEN
+		_sync_resolution_option()
+		return
+	if window.mode != Window.MODE_WINDOWED:
+		window.mode = Window.MODE_WINDOWED
+	var target := WINDOW_PRESETS[index]
+	DisplayServer.window_set_size(target)
+	var screen := DisplayServer.screen_get_size()
+	DisplayServer.window_set_position((screen - target) / 2)
+	_sync_resolution_option()
+
+
+# @AI:FN <=_ready, _on_window_resized ; mirror the live window size in the dropdown
+func _sync_resolution_option() -> void:
+	if _resolution_option == null:
+		return
+	if get_window().mode == Window.MODE_FULLSCREEN:
+		_resolution_option.select(WINDOW_FULLSCREEN_INDEX)
+		return
+	var size := DisplayServer.window_get_size()
+	for i in WINDOW_PRESETS.size():
+		var preset := WINDOW_PRESETS[i]
+		if absi(size.x - preset.x) <= WINDOW_MATCH_TOLERANCE and absi(size.y - preset.y) <= WINDOW_MATCH_TOLERANCE:
+			_resolution_option.select(i)
+			return
+	_resolution_option.select(-1)
 
 
 # @AI:FN slider callbacks -> main_ui.gd:_on_setting_changed ; label updates always, emit gated
@@ -520,9 +636,14 @@ func set_curve_reset_enabled(enabled: bool) -> void:
 
 
 # @AI:BLOCK tags=info,api
-# @AI:FN <=main_ui.gd:_update_info ; status line under the panel
+# @AI:FN <=main_ui.gd:_update_info ; status pill text + accent flash on real changes
 func set_info(text: String) -> void:
+	if _info == null or text == _status_last:
+		return
+	_status_last = text
 	_info.text = text
+	call_deferred("_layout_status")
+	_pulse_status()
 
 
 # @AI:FN @SPARE no current caller; checkbox sync for external toggles

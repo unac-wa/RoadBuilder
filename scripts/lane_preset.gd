@@ -26,7 +26,7 @@ var colors: Dictionary[int, int] = {}
 static func from_edge(edge: RoadEdge, preset_name: String) -> LanePreset:
 	var preset := LanePreset.new()
 	preset.name = preset_name
-	for lane in edge.lanes:
+	for lane in edge.lane_group.lanes:
 		preset.lanes.append(lane.copy())
 	preset.forms = edge.marking_forms.duplicate()
 	preset.patterns = edge.marking_patterns.duplicate()
@@ -36,9 +36,7 @@ static func from_edge(edge: RoadEdge, preset_name: String) -> LanePreset:
 
 # @AI:FN <=road_graph.apply_lane_preset ; replaces lanes + marking overrides in place
 func apply_to(edge: RoadEdge) -> void:
-	edge.lanes.clear()
-	for lane in lanes:
-		edge.lanes.append(lane.copy())
+	edge.lane_group.replace_lanes(lanes)
 	edge.marking_forms = forms.duplicate()
 	edge.marking_patterns = patterns.duplicate()
 	edge.marking_colors = colors.duplicate()
