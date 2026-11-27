@@ -10,8 +10,7 @@ extends Node3D
 # @AI:HAZARD selection ids validated on every graph.changed: deleted ids must not linger
 # @AI:INVARIANT arm gizmos exist only for HUD-checked arms of the selected junction (select tool)
 
-# @AI:VAR pick radii: world snap 1m; tuned against marker radii in _setup_markers
-const SNAP := 1.0
+# @AI:VAR pick radii; tuned against marker radii in _setup_markers
 const DRAG_THRESHOLD_PX := 4.0
 const NODE_PICK := 3.0
 const EDGE_PICK := 1.5
@@ -582,6 +581,25 @@ func _junction_custom_key(id: int) -> String:
 	return "c:%d" % id
 
 
+# @AI:FN <=_build_junction_markings, _junction_marking_key_for ; row key of one transition seam
+func _junction_transition_key(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> String:
+	return "t:%d:%d:%d:%d:%d" % [nid, edge_a, slot_a, edge_b, slot_b]
+
+
+# @AI:FN <=junction marking handlers ; "t:" key -> [node, edge_a, slot_a, edge_b, slot_b]
+# @AI:INVARIANT empty array when the key is malformed: callers skip the write
+func _parse_transition_key(key: String) -> PackedInt32Array:
+	var ids := PackedInt32Array()
+	if not key.begins_with("t:"):
+		return ids
+	var parts := key.substr(2).split(":")
+	if parts.size() != 5:
+		return ids
+	for part in parts:
+		ids.append(int(part))
+	return ids
+
+
 # @AI:FN <=_build_junction_markings ; true when either link vertex sits on the node
 func _link_touches_node(link: Dictionary, nid: int) -> bool:
 	return int(link["a"].get("node", -1)) == nid or int(link["b"].get("node", -1)) == nid
@@ -652,9 +670,9 @@ func _ground_point_at(screen_pos: Vector2) -> PointHit:
 	return PointHit.hit(origin + direction * t)
 
 
-# @AI:FN grid snap to SNAP; y forced 0 so all nodes stay planar
+# @AI:FN free placement; y forced 0 so all nodes stay planar
 func _snap_point(point: Vector3) -> Vector3:
-	return Vector3(roundf(point.x / SNAP) * SNAP, 0.0, roundf(point.z / SNAP) * SNAP)
+	return Vector3(point.x, 0.0, point.z)
 
 
 # @AI:FN <=_build_target, _process preview ; node snap only while auto junction is on

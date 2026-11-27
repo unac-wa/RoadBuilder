@@ -5,7 +5,8 @@ extends RefCounted
 #@ai:role=junction_marking_entry|callers=main_ui.gd,hud_editor.gd|risk=1
 #@ai:tags=hud,junction.marking,row,entry
 
-# @AI:INVARIANT key is built by main_ui: "x:<edge>:<slot>" crosswalk, "c:<id>" custom link
+# @AI:INVARIANT key is built by main_ui: "x:<edge>:<slot>" crosswalk, "c:<id>" custom link,
+# "t:<node>:<edge_a>:<slot_a>:<edge_b>:<slot_b>" transition seam
 var key := ""
 var label := ""
 var form := 0

@@ -124,9 +124,13 @@ func _transition_band(pos: Vector3, sidewalk: SurfaceBuilder, inner: PackedVecto
 
 # @AI:FN <=_build_transition ; boundary samples from one face point to the other
 # @AI:WHY handles scale with the chord: short seams tight, long seams smooth
+# @AI:WHY folded dirs shorten the handles: both overshoot past each other and knot the band
 func _transition_curve_points(from: Vector3, to: Vector3, start_dir: Vector3, end_dir: Vector3, segments: int) -> PackedVector3Array:
 	var points: PackedVector3Array = []
-	var reach := from.distance_to(to) * TRANSITION_TANGENT_RATIO
+	var ratio := TRANSITION_TANGENT_RATIO
+	if start_dir.dot(end_dir) < TRANSITION_FOLD_DOT:
+		ratio = TRANSITION_FOLD_RATIO
+	var reach := from.distance_to(to) * ratio
 	var m0 := start_dir * reach
 	var m1 := end_dir * reach
 	for i in range(segments + 1):
@@ -183,12 +187,24 @@ func _faces_coincident(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, curves: D
 	var end_mid := (end_corners[0] + end_corners[1]) * 0.5
 	if start_mid.distance_to(end_mid) > TRANSITION_EPS:
 		return false
+	# @AI:INVARIANT both arms point outward: a straight through road gives dot = -1
+	return _face_tangent_dot(nid, start_arm, end_arm, curves) <= -1.0 + TRANSITION_PARALLEL_EPS
+
+
+# @AI:FN <=_faces_coincident, _transition_length ; dot of both outward face tangents, 2.0 = unusable
+# @AI:INVARIANT reads trim-0 face dirs: pass 1 runs before arm.tangent exists
+func _face_tangent_dot(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, curves: Dictionary[int, CurveSample]) -> float:
+	var start_curve: CurveSample = curves.get(start_arm.edge_id)
+	var end_curve: CurveSample = curves.get(end_arm.edge_id)
+	if start_curve == null or end_curve == null:
+		return 2.0
+	var start_s := graph.edges[start_arm.edge_id].get_slide(nid == start_curve.b)
+	var end_s := graph.edges[end_arm.edge_id].get_slide(nid == end_curve.b)
 	var start_tan := _end_tangent(start_curve, nid, start_s)
 	var end_tan := _end_tangent(end_curve, nid, end_s)
 	if start_tan.length() < RoadGeometry.EPS or end_tan.length() < RoadGeometry.EPS:
-		return false
-	# @AI:INVARIANT both arms point outward: a straight through road gives dot = -1
-	return start_tan.dot(end_tan) <= -1.0 + TRANSITION_PARALLEL_EPS
+		return 2.0
+	return start_tan.normalized().dot(end_tan.normalized())
 
 
 # @AI:FN <=_transition_length ; widths, sidewalks, lane layout and marking forms
@@ -285,6 +301,13 @@ func _transition_length(nid: int, node: NodeInfo, curves: Dictionary[int, CurveS
 	var delta := absf(start_arm.half_width - end_arm.half_width)
 	delta = maxf(delta, absf(start_arm.sidewalk_left - end_arm.sidewalk_right))
 	delta = maxf(delta, absf(start_arm.sidewalk_right - end_arm.sidewalk_left))
+	# @AI:WHY manual seams get extra length: one handle swing can need a long graceful band
+	var start_edge: RoadEdge = graph.edges[start_arm.edge_id]
+	var end_edge: RoadEdge = graph.edges[end_arm.edge_id]
+	if start_edge.manual_curve or end_edge.manual_curve:
+		var dot := _face_tangent_dot(nid, start_arm, end_arm, curves)
+		if dot <= 1.0:
+			delta = maxf(delta, clampf((1.0 + dot) * 0.5, 0.0, 1.0) * TRANSITION_ANGLE_K)
 	return clampf(maxf(delta * TRANSITION_WIDTH_K, TRANSITION_MIN), TRANSITION_MIN, TRANSITION_MAX)
 
 

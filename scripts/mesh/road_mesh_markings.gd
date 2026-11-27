@@ -339,9 +339,9 @@ func _add_stop_band(painter: SurfaceBuilder, curve: CurveSample, clipped: Packed
 
 # @AI:BLOCK tags=transition.marking,anchor,spec
 # @AI:FN <=_build_transition ; paint the seam by pairing both faces' marking lists
-# @AI:INVARIANT mirrors _build_edge_markings: every road line is paired here
+# @AI:INVARIANT mirrors _build_edge_markings: every road line is painted here
 # @AI:WHY pair by face fraction: raw offsets belong to two different road widths
-# @AI:HAZARD unpaired lines dropped: lane layout changes have no continuation
+# @AI:HAZARD strict slot pairing alone dropped lines on lane count, offset and width changes
 func _build_transition_markings(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, left_points: PackedVector3Array, right_points: PackedVector3Array, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder) -> void:
 	var painters := {"white": white, "yellow": yellow, "orange": orange}
 	var start_specs := _arm_marking_specs(start_arm, -1.0)
@@ -353,13 +353,30 @@ func _build_transition_markings(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, 
 		left_points, right_points)
 	if start_specs.is_empty() or end_specs.is_empty():
 		return
-	var used: Dictionary[int, bool] = {}
+	var matches := _pair_specs(start_specs, end_specs)
+	for pairing in matches:
+		var from_spec: SeamSpec = pairing["from"]
+		var to_spec: SeamSpec = pairing["to"]
+		# @AI:WHY node override: the seam style is stored on the node, never on the roads
+		var override := graph.get_transition_form(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
+		var override_color := graph.get_transition_color(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
+		var override_pattern := graph.get_transition_pattern(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
+		_draw_transition_mark(nid, left_points, right_points, from_spec, to_spec, painters, override, override_color, override_pattern)
+
+
+# @AI:FN <=_build_transition_markings ; slot pairing first, face fraction fallback for leftovers
+# @AI:WHY a dropped or merged lane has no equal slot: its line must still reach the far face
+# @AI:INVARIANT every spec of both faces joins at least one pairing
+func _pair_specs(start_specs: Array[SeamSpec], end_specs: Array[SeamSpec]) -> Array[Dictionary]:
 	var matches: Array[Dictionary] = []
-	for spec in start_specs:
+	var taken_start: Dictionary[int, bool] = {}
+	var taken_end: Dictionary[int, bool] = {}
+	for i in start_specs.size():
+		var spec := start_specs[i]
 		var best := -1
 		var best_delta := TRANSITION_MARK_MATCH
 		for j in end_specs.size():
-			if used.has(j):
+			if taken_end.has(j):
 				continue
 			var other := end_specs[j]
 			# @AI:WHY pair key must agree: nearest-only pairing made parallel lines cross itself
@@ -371,17 +388,40 @@ func _build_transition_markings(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, 
 				best = j
 		if best < 0:
 			continue
-		used[best] = true
+		taken_start[i] = true
+		taken_end[best] = true
 		matches.append({"from": spec, "to": end_specs[best]})
 	_uncross_matches(matches)
-	for pairing in matches:
-		var from_spec: SeamSpec = pairing["from"]
-		var to_spec: SeamSpec = pairing["to"]
-		# @AI:WHY node override: the seam style is stored on the node, never on the roads
-		var override := graph.get_transition_form(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
-		var override_color := graph.get_transition_color(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
-		var override_pattern := graph.get_transition_pattern(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
-		_draw_transition_mark(nid, left_points, right_points, from_spec, to_spec, painters, override, override_color, override_pattern)
+	# @AI:VAR fallback 1: merged lanes converge onto the nearest far line
+	for i in start_specs.size():
+		if taken_start.has(i):
+			continue
+		var j := _nearest_face_spec(start_specs[i], end_specs)
+		if j < 0:
+			continue
+		taken_end[j] = true
+		matches.append({"from": start_specs[i], "to": end_specs[j]})
+	# @AI:VAR fallback 2: added lanes grow out of the nearest near line
+	for j in end_specs.size():
+		if taken_end.has(j):
+			continue
+		var i := _nearest_face_spec(end_specs[j], start_specs)
+		if i < 0:
+			continue
+		matches.append({"from": start_specs[i], "to": end_specs[j]})
+	return matches
+
+
+# @AI:FN <=_pair_specs fallback ; closest face fraction, slot and colour ignored
+func _nearest_face_spec(spec: SeamSpec, list: Array[SeamSpec]) -> int:
+	var best := -1
+	var best_delta := INF
+	for j in list.size():
+		var delta := absf(spec.f - list[j].f)
+		if delta < best_delta:
+			best_delta = delta
+			best = j
+	return best
 
 
 # @AI:FN <=_build_transition_markings ; keep the strands of one slot in lane order

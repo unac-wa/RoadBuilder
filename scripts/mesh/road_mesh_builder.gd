@@ -514,17 +514,24 @@ func _layer_uv_scale(layer: String) -> float:
 
 
 # @AI:BLOCK tags=tangent,node
-# @AI:FN <=_collect_node_info first ; degree-2 node always shares one travel tangent
-# @AI:WHY node-level reload survives re-entering handle drag; manual-only reload used to die
-# @AI:INVARIANT table stores OUTWARD dirs: e1 = -travel, e2 = +travel
+# @AI:FN <=_collect_node_info first ; only fully-auto matching degree-2 nodes share one travel tangent
+# @AI:WHY a shared tangent dragged the neighbour out of shape: manual and banded ends keep their own dir
+# @AI:INVARIANT manual and banded seams are stitched by _build_transition instead of forced parallel
 func _resolve_node_tangents() -> void:
 	_node_tangent_override.clear()
+	_seam_band_nodes.clear()
 	for nid in graph.nodes:
 		if graph.degree(nid) != DEGREE_PASS_THROUGH:
 			continue
 		var inc := graph.incident_edges(nid)
 		var e1 := inc[0]
 		var e2 := inc[1]
+		if graph.edges[e1].manual_curve or graph.edges[e2].manual_curve:
+			continue
+		# @AI:WHY a band already bridges width, lane and form deltas: sharing the tangent only bent the far end
+		if _seam_band_expected(nid, e1, e2):
+			_seam_band_nodes[nid] = true
+			continue
 		var travel := _shared_travel(nid, e1, e2)
 		if travel.length() < RoadGeometry.EPS:
 			continue
@@ -534,7 +541,39 @@ func _resolve_node_tangents() -> void:
 		_node_tangent_override[nid] = dirs
 
 
-# @AI:FN <=_resolve_node_tangents ; override > manual pair bisector > single manual > chord
+# @AI:FN <=_resolve_node_tangents ; mirrors _arm_attributes_match from raw edge data only
+# @AI:INVARIANT curve-free: runs before any ArmInfo or CurveSample exists
+# @AI:WHY slides and face offsets also push the two faces apart, so they earn a band too
+func _seam_band_expected(nid: int, e1: int, e2: int) -> bool:
+	if not _arm_attributes_match(_raw_arm(nid, e1), _raw_arm(nid, e2)):
+		return true
+	var edge1 := graph.edges[e1]
+	var edge2 := graph.edges[e2]
+	var at_b1 := edge1.b == nid
+	var at_b2 := edge2.b == nid
+	if absf(edge1.get_slide(at_b1) - edge2.get_slide(at_b2)) > TRANSITION_EPS:
+		return true
+	return absf(edge1.get_offset(at_b1) - edge2.get_offset(at_b2)) > TRANSITION_EPS
+
+
+# @AI:FN <=_seam_band_expected ; minimal arm: own-chord dir plus the face parameters only
+func _raw_arm(nid: int, eid: int) -> ArmInfo:
+	var edge := graph.edges[eid]
+	var arm := ArmInfo.new(eid, _raw_outward(nid, eid))
+	arm.at_a = edge.a == nid
+	arm.half_width = edge.width * 0.5
+	# @AI:WHY mirrored at the b end: arm-left width acts on edge sidewalk_right
+	if arm.at_a:
+		arm.sidewalk_left = edge.sidewalk_left
+		arm.sidewalk_right = edge.sidewalk_right
+	else:
+		arm.sidewalk_left = edge.sidewalk_right
+		arm.sidewalk_right = edge.sidewalk_left
+	return arm
+
+
+# @AI:FN <=_resolve_node_tangents ; explicit edge tangent > chord through both neighbours
+# @AI:INVARIANT manual edges never reach here: they keep their own endpoint dirs
 func _shared_travel(nid: int, e1: int, e2: int) -> Vector3:
 	var ov1 := _edge_override(nid, e1)
 	if ov1 != Vector3.ZERO:
@@ -542,58 +581,25 @@ func _shared_travel(nid: int, e1: int, e2: int) -> Vector3:
 	var ov2 := _edge_override(nid, e2)
 	if ov2 != Vector3.ZERO:
 		return ov2.normalized()
-	var m1 := graph.edges[e1].manual_curve
-	var m2 := graph.edges[e2].manual_curve
-	var u1 := _raw_outward(nid, e1)
-	var u2 := _raw_outward(nid, e2)
-	if m1 and m2:
-		# @AI:WHY last edited handle leads: dragging it must rotate the shared seam, not average away
-		if e1 == graph.last_curve_edge:
-			return (-u1).normalized()
-		if e2 == graph.last_curve_edge:
-			return u2.normalized()
-		var bisector := u2 - u1
-		if bisector.length() < RoadGeometry.EPS:
-			return (-u1).normalized()
-		return bisector.normalized()
-	if m1:
-		return (-u1).normalized()
-	if m2:
-		return u2.normalized()
 	# @AI:WHY both auto: chord through both neighbour nodes keeps the seam straight
 	var other1 := graph.other_node(e1, nid)
 	var other2 := graph.other_node(e2, nid)
 	var chord := graph.nodes[other2] - graph.nodes[other1]
 	if chord.length() < RoadGeometry.EPS:
-		return (-u1).normalized()
+		return (-_raw_outward(nid, e1)).normalized()
 	return chord.normalized()
 
 
 # @AI:FN <=_collect_node_info, _sample_edge ; single source of endpoint tangents
 # @AI:SYNC road_graph.gd:set_edge_tangents
 # @AI:WHY hull/trim and sweep must share one resolved dir, else ends rotate apart
+# @AI:WHY no chord fallback: banded and manual ends keep their own dir instead of the shared one
 func _outward(nid: int, eid: int) -> Vector3:
 	if _node_tangent_override.has(nid):
 		var table := _node_tangent_override[nid]
 		if table.has(eid):
 			return table[eid]
-	var base := _raw_outward(nid, eid)
-	var edge := graph.edges[eid]
-	if edge.manual_curve or graph.degree(nid) != DEGREE_PASS_THROUGH:
-		return base
-	var other_edge := -1
-	for inc in graph.incident_edges(nid):
-		if inc != eid:
-			other_edge = inc
-			break
-	if other_edge == -1:
-		return base
-	var other := graph.other_node(eid, nid)
-	var previous := graph.other_node(other_edge, nid)
-	var chord := graph.nodes[other] - graph.nodes[previous]
-	if chord.length() < RoadGeometry.EPS:
-		return base
-	return chord.normalized()
+	return _raw_outward(nid, eid)
 
 
 # @AI:FN <=_raw_outward, _sample_edge ; explicit edge-level reload only
@@ -623,7 +629,8 @@ func _raw_outward(nid: int, eid: int) -> Vector3:
 
 # @AI:FN <=_sample_edge auto-curve lengths ; degree-2 scaled by neighbour span, clamped
 func _handle_length(nid: int, eid: int, chord_len: float) -> float:
-	if graph.degree(nid) != DEGREE_PASS_THROUGH:
+	# @AI:WHY banded and endpoint nodes size the handle locally: a neighbour move must not reshape this curve
+	if graph.degree(nid) != DEGREE_PASS_THROUGH or _seam_band_nodes.has(nid):
 		return chord_len / HANDLE_LENGTH_DIVISOR
 	var other_edge := -1
 	for inc in graph.incident_edges(nid):
@@ -745,6 +752,37 @@ func get_arm_face(nid: int, eid: int) -> ArmFace:
 	face.lateral = lateral
 	face.slide = edge.get_slide(not at_a)
 	return face
+
+
+# @AI:FN <=main_ui.gd:_build_junction_markings ; seam pairs the transition node really paints
+# @AI:WHY HUD must mirror _build_transition_markings: a row that paints nothing must not exist
+# @AI:HAZARD recomputes node info: O(E) per call, selection/HUD refresh rate only
+func get_transition_seams(nid: int) -> Array[Dictionary]:
+	var seams: Array[Dictionary] = []
+	if graph == null or not graph.nodes.has(nid):
+		return seams
+	var node: NodeInfo = _collect_node_info().get(nid)
+	if node == null or node.arms.size() != DEGREE_PASS_THROUGH or node.transition_length <= 0.0:
+		return seams
+	var start_specs := _arm_marking_specs(node.arms[0], -1.0)
+	var end_specs := _arm_marking_specs(node.arms[1], 1.0)
+	if start_specs.is_empty() or end_specs.is_empty():
+		return seams
+	var seen: Dictionary[String, bool] = {}
+	for pairing in _pair_specs(start_specs, end_specs):
+		var from_spec: SeamSpec = pairing["from"]
+		var to_spec: SeamSpec = pairing["to"]
+		var id := "%d:%d|%d:%d" % [from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot]
+		if seen.has(id):
+			continue
+		seen[id] = true
+		seams.append({
+			"edge_a": from_spec.edge,
+			"slot_a": from_spec.slot,
+			"edge_b": to_spec.edge,
+			"slot_b": to_spec.slot,
+		})
+	return seams
 
 
 

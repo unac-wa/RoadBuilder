@@ -21,7 +21,7 @@ extends Node3D
 const CURB_HEIGHT := 0.16
 const ROAD_Y := 0.02
 const TINT_Y := 0.032
-const MARK_Y := 0.05
+const MARK_Y := 0.06
 const HULL_LIFT := 0.004
 const BAND_BOTTOM := 0.001
 const UP := Vector3.UP
@@ -89,6 +89,10 @@ const TRANSITION_WIDTH_K := 1.2
 const TRANSITION_STEP_LENGTH := 0.75
 const TRANSITION_EPS := 0.01
 const TRANSITION_TANGENT_RATIO := 0.4
+# @AI:VAR manual seam: length grows with the arm turn, handles shrink when the band folds back
+const TRANSITION_ANGLE_K := 8.0
+const TRANSITION_FOLD_DOT := -0.5
+const TRANSITION_FOLD_RATIO := 0.25
 const TRANSITION_MARK_MATCH := 0.3
 const TRANSITION_MARK_MARGIN := 0.01
 const TRANSITION_PARALLEL_EPS := 0.0001
@@ -155,6 +159,9 @@ var _traffic: TrafficLightSystem
 
 # @AI:VAR per-node reload table: manual edge wins, auto neighbour mirrors it (nid -> edge -> outward)
 var _node_tangent_override: Dictionary[int, Dictionary] = {}
+
+# @AI:VAR deg-2 nodes bridged by a seam band: own dir and local handle, no neighbour coupling
+var _seam_band_nodes: Dictionary[int, bool] = {}
 
 # @AI:VAR last rebuild curve samples + lazy spatial hash; topology queries never resample
 var _edge_curves: Dictionary[int, CurveSample] = {}

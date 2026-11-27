@@ -210,12 +210,24 @@ func _build_junction_arms(nid: int) -> Array[JunctionArm]:
 	return arms
 
 
-# @AI:FN <=_update_info junction branch ; junction rows = its crosswalks + custom links
+# @AI:FN <=_update_info junction branch ; rows = transition seams + crosswalks + custom links
 # @AI:INVARIANT road slot paint never listed here: those rows are not removable
 func _build_junction_markings(nid: int) -> Array[JunctionMarkingEntry]:
 	var entries: Array[JunctionMarkingEntry] = []
 	if not graph.nodes.has(nid):
 		return entries
+	if builder != null:
+		for seam in builder.get_transition_seams(nid):
+			var ea := int(seam["edge_a"])
+			var sa := int(seam["slot_a"])
+			var eb := int(seam["edge_b"])
+			var sb := int(seam["slot_b"])
+			entries.append(JunctionMarkingEntry.new(
+				_junction_transition_key(nid, ea, sa, eb, sb),
+				"%s ↔ %s" % [hud.marking_label(sa), hud.marking_label(sb)],
+				graph.get_transition_form(nid, ea, sa, eb, sb),
+				graph.get_transition_pattern(nid, ea, sa, eb, sb),
+				graph.get_transition_color(nid, ea, sa, eb, sb)))
 	if graph.degree(nid) >= 3:
 		var incidents := graph.incident_edges(nid)
 		incidents.sort()
@@ -305,6 +317,10 @@ func _junction_marking_key_for(mark: PaintMark) -> String:
 				return _junction_custom_key(id)
 			return ""
 		return ""
+	if mark.kind == PaintMark.Kind.TRANSITION:
+		if mark.node != _selected_node:
+			return ""
+		return _junction_transition_key(mark.node, mark.edge_a, mark.slot_a, mark.edge_b, mark.slot_b)
 	if mark.kind != PaintMark.Kind.CROSSWALK or graph.degree(_selected_node) < 3:
 		return ""
 	var edge := mark.edge
@@ -463,7 +479,7 @@ func _on_popup_delete_requested() -> void:
 		_update_info(false)
 
 
-# @AI:FN <=hud.junction_marking_form_changed ; "c:" writes a custom link, "x:" a crosswalk slot
+# @AI:FN <=hud.junction_marking_form_changed ; "c:" custom link, "x:" crosswalk, "t:" transition seam
 func _on_junction_marking_form_changed(key: String, form: int) -> void:
 	if key.begins_with("c:"):
 		graph.set_custom_marking_form(int(key.substr(2)), form)
@@ -471,6 +487,10 @@ func _on_junction_marking_form_changed(key: String, form: int) -> void:
 		var parts := key.substr(2).split(":")
 		if parts.size() == 2:
 			graph.set_marking_form(int(parts[0]), int(parts[1]), form)
+	elif key.begins_with("t:"):
+		var ids := _parse_transition_key(key)
+		if ids.size() == 5:
+			graph.set_transition_form(ids[0], ids[1], ids[2], ids[3], ids[4], form)
 	_update_info(false)
 
 
@@ -482,6 +502,10 @@ func _on_junction_marking_pattern_changed(key: String, pattern: int) -> void:
 		var parts := key.substr(2).split(":")
 		if parts.size() == 2:
 			graph.set_marking_pattern(int(parts[0]), int(parts[1]), pattern)
+	elif key.begins_with("t:"):
+		var ids := _parse_transition_key(key)
+		if ids.size() == 5:
+			graph.set_transition_pattern(ids[0], ids[1], ids[2], ids[3], ids[4], pattern)
 	_update_info(false)
 
 
@@ -493,10 +517,14 @@ func _on_junction_marking_color_changed(key: String, color: int) -> void:
 		var parts := key.substr(2).split(":")
 		if parts.size() == 2:
 			graph.set_marking_color(int(parts[0]), int(parts[1]), color)
+	elif key.begins_with("t:"):
+		var ids := _parse_transition_key(key)
+		if ids.size() == 5:
+			graph.set_transition_color(ids[0], ids[1], ids[2], ids[3], ids[4], color)
 	_update_info(false)
 
 
-# @AI:FN <=hud.junction_marking_remove_requested ; custom link is dropped, crosswalk resets to NONE
+# @AI:FN <=hud.junction_marking_remove_requested ; custom link dropped, other rows reset to NONE
 func _on_junction_marking_remove_requested(key: String) -> void:
 	if key.begins_with("c:"):
 		graph.remove_custom_marking(int(key.substr(2)))
@@ -504,6 +532,10 @@ func _on_junction_marking_remove_requested(key: String) -> void:
 		var parts := key.substr(2).split(":")
 		if parts.size() == 2:
 			graph.set_marking_form(int(parts[0]), int(parts[1]), RoadEdge.MarkingForm.NONE)
+	elif key.begins_with("t:"):
+		var ids := _parse_transition_key(key)
+		if ids.size() == 5:
+			graph.set_transition_form(ids[0], ids[1], ids[2], ids[3], ids[4], RoadEdge.MarkingForm.NONE)
 	_update_info(false)
 
 
@@ -525,6 +557,18 @@ func _on_junction_marking_hovered(key: String) -> void:
 			crosswalk_mark.edge = int(parts[0])
 			crosswalk_mark.slot = int(parts[1])
 			builder.set_hover_paint(crosswalk_mark)
+			return
+	if key.begins_with("t:"):
+		var ids := _parse_transition_key(key)
+		if ids.size() == 5:
+			var seam_mark := PaintMark.new()
+			seam_mark.kind = PaintMark.Kind.TRANSITION
+			seam_mark.node = ids[0]
+			seam_mark.edge_a = ids[1]
+			seam_mark.slot_a = ids[2]
+			seam_mark.edge_b = ids[3]
+			seam_mark.slot_b = ids[4]
+			builder.set_hover_paint(seam_mark)
 			return
 	builder.set_hover_paint(null)
 
