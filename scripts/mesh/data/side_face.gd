@@ -10,6 +10,7 @@ var inner := Vector3.ZERO
 var outer := Vector3.ZERO
 
 
+# @AI:FN <=road_mesh_junction.gd:_transition_band_points ; positional record init
 func _init(p_inner: Vector3 = Vector3.ZERO, p_outer: Vector3 = Vector3.ZERO) -> void:
 	inner = p_inner
 	outer = p_outer

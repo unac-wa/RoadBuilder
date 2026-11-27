@@ -658,7 +658,7 @@ func _arm_angle_less(a: ArmInfo, b: ArmInfo) -> bool:
 
 
 
-# @AI:BLOCK tags=hover,highlight
+# @AI:BLOCK tags=hover,highlight,lane.hover
 # @AI:FN <=main.gd lane hover ; highlight one lane band of the selected edge
 func set_hover_lane(index: int) -> void:
 	if _hover_lane == index:
@@ -1013,9 +1013,11 @@ func _build_marking_highlight(edge: RoadEdge, curve: CurveSample, slot: int, bui
 	if clipped.size() < 2:
 		return
 	var color := _slot_color(edge, slot, geometry.color)
-	var rows := _form_rows(edge.get_marking_form(slot), geometry.offset, geometry.width, geometry.form, color, edge.get_marking_pattern(slot))
+	var rows := _form_rows(edge.get_marking_form(slot), geometry.offset, geometry.width, geometry.form, color, edge.get_marking_pattern(slot), geometry.pattern)
+	# @AI:WHY rows share one clip: shifts depend on span.x only, cache them once
+	var row_offsets := _point_offsets(clipped, span.x, curve)
 	for row in rows:
-		var points := _offset_points(clipped, row.offset, Vector3.ZERO, Vector3.ZERO, curve, span.x)
+		var points := _offset_points(clipped, row.offset, Vector3.ZERO, Vector3.ZERO, curve, span.x, row_offsets)
 		for i in range(points.size() - 1):
 			_highlight_quad(builder, points[i], points[i + 1], row.width + HIGHLIGHT_WIDTH_PAD)
 

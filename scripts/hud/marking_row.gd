@@ -14,6 +14,7 @@ var dash_period := 0.0
 var zoned := false
 
 
+# @AI:FN <=road_mesh_base.gd:_marking_row ; positional field copy
 func _init(p_offset: float = 0.0, p_width: float = 0.0, p_color: int = 0, p_dash_len: float = 0.0, p_dash_period: float = 0.0, p_zoned: bool = false) -> void:
 	offset = p_offset
 	width = p_width
@@ -23,5 +24,6 @@ func _init(p_offset: float = 0.0, p_width: float = 0.0, p_color: int = 0, p_dash
 	zoned = p_zoned
 
 
+# @AI:SPARE no caller ; dash test inlined at paint sites
 func is_dashed() -> bool:
 	return dash_len > 0.0

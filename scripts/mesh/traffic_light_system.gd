@@ -62,6 +62,7 @@ var _metal: StandardMaterial3D
 var _housing_mat: StandardMaterial3D
 
 
+# @AI:BLOCK tags=signal.build,reuse,pose
 # @AI:FN lazy init; called from rebuild so headless import never touches it
 func _ensure_materials() -> void:
 	if _metal != null:
@@ -206,6 +207,7 @@ func _make_lamp(root: Node3D, local_pos: Vector3, state: int) -> StandardMateria
 	return mat
 
 
+# @AI:BLOCK tags=phase,animate,lamp.state
 # @AI:FN phase timeline; phase 0 green<6.5, yellow<8, else red; phase 1 red<8.5, green<15, yellow<16
 func _process(delta: float) -> void:
 	if _units.is_empty():

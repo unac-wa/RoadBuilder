@@ -63,6 +63,7 @@ static var _ground_material: StandardMaterial3D
 static var _marking_materials: Dictionary[Color, StandardMaterial3D] = {}
 
 
+# @AI:BLOCK tags=texture.gen,noise
 # @AI:FN =>road_mesh_builder.setup via asphalt_material ; seeded noise, stable across runs
 static func asphalt_texture() -> Texture2D:
 	if _asphalt_texture != null:
@@ -143,6 +144,7 @@ static func ground_texture() -> Texture2D:
 	return _ground_texture
 
 
+# @AI:BLOCK tags=material.cache,filter
 # @AI:FN =>road_mesh_builder.setup ; anisotropic filter kills shimmer on long thin quads
 static func asphalt_material() -> StandardMaterial3D:
 	if _asphalt_material != null:

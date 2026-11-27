@@ -34,6 +34,7 @@ var _curve_source: Callable
 var _candidate_source: Callable
 
 
+# @AI:BLOCK tags=split,dissolve,inherit
 # @AI:FN <=main.gd:_ready
 func _init(g: RoadGraph, curve_source: Callable, candidate_source: Callable) -> void:
 	graph = g
@@ -134,6 +135,7 @@ func _end_ctrl(edge_id: int, node_id: int) -> Vector3:
 	return curve.ctrl_b - curve.p3
 
 
+# @AI:BLOCK tags=crossing.scan,node.hit,apply
 # @AI:FN <=main.gd build auto junction ; every centreline crossing of a straight new leg
 # @AI:SCHEMA crossing_record: edge:int ; ta:float ; te:float ; point:Vector3 ; node:int (added by apply_crossings)
 func segment_crossings(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array) -> Array[Dictionary]:
@@ -197,6 +199,7 @@ func apply_crossings(records: Array[Dictionary], keep: PackedInt32Array = []) ->
 	return nodes
 
 
+# @AI:BLOCK tags=stub.prune,arm.absorb,trim.reach
 # @AI:FN <=apply_crossings, join_edges, main.gd:_build_target ; hand a sliver road end to the junction
 # @AI:INVARIANT prune only leaf strips: the far node must own no other edge
 # @AI:INVARIANT never prune every arm: the junction must keep one real road to sit on
@@ -328,6 +331,7 @@ func _arm_outward(node_id: int, edge_id: int) -> Vector3:
 	return -curve.end_dir
 
 
+# @AI:BLOCK tags=join,edge.cross,junction.finish
 # @AI:FN <=main.gd cross tool ; split both roads at the crossing nearest to `near`
 # @AI:WHY validate before mutating: a failed second split must not orphan the first
 # @AI:WHY reuse an existing node near the hit: duplicate coincident nodes break the junction
@@ -401,6 +405,7 @@ func edge_crossing(edge_a: int, edge_b: int, near: Vector3) -> PointHit:
 	return best
 
 
+# @AI:BLOCK tags=split.params,bezier.split,tangent
 # @AI:FN <=split_edge ; clone paint config + keep only the preserved end face
 # @AI:VAR keep_original_a: lower half keeps the source a face, upper half keeps the source b face
 # @AI:WHY lane group is already deep-copied by add_edge: only surface params are inherited here
@@ -504,6 +509,7 @@ func _bezier_tangent(curve: CurveSample, t: float) -> Vector3:
 	return RoadGeometry.flat_normalized(tangent)
 
 
+# @AI:BLOCK tags=crossing.collect,segment.hit,sort
 # @AI:FN <=segment_crossings ; exact polyline test against one candidate edge
 # @AI:WHY the point is the Bezier sample: the new node must sit on the drawn centreline
 func _collect_crossings(eid: int, a: Vector3, b: Vector3, skip_nodes: PackedInt32Array, records: Array[Dictionary]) -> void:

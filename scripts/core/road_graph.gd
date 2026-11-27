@@ -45,6 +45,7 @@ var _next_edge := 1
 var _next_custom := 1
 
 
+# @AI:BLOCK tags=graph.reset,custom.line.crud,anchor.identity
 # @AI:FN <=main_ui.gd:_on_clear_requested ; resets ids so redo starts at 1
 func clear() -> void:
 	nodes.clear()
@@ -196,6 +197,7 @@ func _anchor_matches(ref: Dictionary, anchor: Dictionary) -> bool:
 	)
 
 
+# @AI:BLOCK tags=transition.override,seam.key
 # @AI:FN <=builder,_main ; seam key joins both slot ends, order-independent
 func transition_mark_key(edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> String:
 	var key_a := "%d:%d" % [edge_a, slot_a]
@@ -277,6 +279,7 @@ func set_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slo
 	changed.emit()
 
 
+# @AI:BLOCK tags=node.crud,edge.crud,face.offset,curve
 # @AI:FN <=main_base.gd:_create_demo_network ; <=main.gd:_build_click ; returns new id
 func add_node(pos: Vector3) -> int:
 	var id := _next_node
@@ -433,6 +436,7 @@ func set_edge_tangents(edge_id: int, start_outward: Vector3, end_outward: Vector
 	changed.emit()
 
 
+# @AI:BLOCK tags=lane.crud,speed.limit,preset.apply
 # @AI:FN <=main.gd lane handlers + demo overrides
 func set_lane_width(edge_id: int, lane_index: int, width: float) -> void:
 	var lane := _lane_at(edge_id, lane_index)
@@ -472,7 +476,7 @@ func add_lane(edge_id: int, after_index: int = -1) -> int:
 	if after_index >= 0 and after_index < group.lanes.size():
 		forward = group.lanes[after_index].forward
 		insert_at = after_index + 1
-	group.lanes.insert(insert_at, Lane.new(Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR, forward))
+	group.insert_lane(insert_at, Lane.new(Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR, forward), 0)
 	changed.emit()
 	return insert_at
 
@@ -486,9 +490,29 @@ func remove_lane(edge_id: int, lane_index: int) -> int:
 	var group := edge.lane_group
 	if group.lanes.size() <= LaneGroup.MIN_LANES or lane_index < 0 or lane_index >= group.lanes.size():
 		return lane_index
-	group.lanes.remove_at(lane_index)
+	group.remove_lane_at(lane_index)
 	changed.emit()
 	return clampi(lane_index, 0, group.lanes.size() - 1)
+
+
+# @AI:FN <=main_base.gd:_on_lane_speed_changed ; per lane limit, 0 = unset
+func set_lane_speed(edge_id: int, lane_index: int, speed: int) -> void:
+	var edge := _edge_or_null(edge_id)
+	if edge == null:
+		return
+	edge.lane_group.set_speed_limit(lane_index, speed)
+	changed.emit()
+
+
+# @AI:FN <=main_base.gd:_on_lane_speeds_changed ; whole group in one rebuild
+func set_lane_speeds(edge_id: int, speeds: PackedInt32Array) -> void:
+	var edge := _edge_or_null(edge_id)
+	if edge == null:
+		return
+	var group := edge.lane_group
+	for i in mini(speeds.size(), group.lanes.size()):
+		group.set_speed_limit(i, speeds[i])
+	changed.emit()
 
 
 # @AI:FN <=main_ui.gd:_on_lane_preset_apply_requested ; bulk replace, one rebuild
@@ -500,6 +524,7 @@ func apply_lane_preset(edge_id: int, preset: LanePreset) -> void:
 	changed.emit()
 
 
+# @AI:BLOCK tags=adjacency,query,weld,pick
 # @AI:FN <=main.gd build duplicate guard, demo lane overrides
 # @AI:WHY incident list instead of all edges: duplicate guard runs once per build click
 func edge_between(a: int, b: int) -> int:

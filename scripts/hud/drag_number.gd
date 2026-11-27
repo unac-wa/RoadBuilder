@@ -1,6 +1,7 @@
 class_name DragNumber
 extends LineEdit
 
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=drag_number_field|deps=none|callers=hud_base.gd,hud.gd,hud_editor.gd|risk=2
 #@ai:tags=number,field,drag,input,commit,fine.adjust
 # @AI:INVARIANT set_value never emits: programmatic sync must not echo back to the graph

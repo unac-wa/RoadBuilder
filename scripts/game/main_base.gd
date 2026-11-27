@@ -111,9 +111,11 @@ class ArmDrag extends RefCounted:
 	var lateral := 0.0
 	var slide := 0.0
 
+	# @AI:FN <=main.gd mouse release ; back to idle
 	func clear() -> void:
 		edge_id = -1
 
+	# @AI:FN <=main.gd:205 ; true while a drag session is live
 	func is_active() -> bool:
 		return edge_id != -1
 
@@ -426,6 +428,20 @@ func _on_lane_kind_changed(index: int, kind: int) -> void:
 	if _selected_edge == -1:
 		return
 	graph.set_lane_kind(_selected_edge, index, kind)
+
+
+# @AI:FN <=hud.lane_speed_changed -> RoadGraph.set_lane_speed ; 0 = no limit
+func _on_lane_speed_changed(index: int, speed: int) -> void:
+	if _selected_edge == -1:
+		return
+	graph.set_lane_speed(_selected_edge, index, speed)
+
+
+# @AI:FN <=hud.lane_speeds_changed -> RoadGraph.set_lane_speeds ; whole group mode
+func _on_lane_speeds_changed(speeds: PackedInt32Array) -> void:
+	if _selected_edge == -1:
+		return
+	graph.set_lane_speeds(_selected_edge, speeds)
 
 
 # @AI:FN <=hud.lane_offset_changed -> RoadGraph.set_lane_offset

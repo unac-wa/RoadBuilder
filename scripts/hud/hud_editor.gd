@@ -9,13 +9,14 @@ extends RoadHUDBase
 
 
 
-# @AI:BLOCK tags=lane.editor
+# @AI:BLOCK tags=lane.editor,lane.buttons
 # @AI:FN rebuild from _lanes mirror; destroys buttons because lane count changed
 func _rebuild_lane_buttons() -> void:
 	for child in _lane_buttons_box.get_children():
 		_lane_buttons_box.remove_child(child)
 		child.queue_free()
 	_lane_buttons.clear()
+	_lane_row_remove_buttons.clear()
 	# @AI:WHY before the early return: a stale hover must not relight on the next selection
 	if _hover_lane != -1:
 		_hover_lane = -1
@@ -25,6 +26,20 @@ func _rebuild_lane_buttons() -> void:
 	var group := ButtonGroup.new()
 	for i in _lanes.size():
 		var lane := _lanes[i]
+		# @AI:VAR row = red x delete button + full-width lane toggle
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+		_lane_buttons_box.add_child(row)
+		var remove := Button.new()
+		remove.text = "x"
+		remove.tooltip_text = "删除该车道"
+		remove.theme_type_variation = &"DangerButton"
+		remove.custom_minimum_size = Vector2(LANE_DELETE_WIDTH, LANE_BUTTON_HEIGHT)
+		remove.add_theme_font_size_override("font_size", FONT_SMALL)
+		remove.disabled = _lanes.size() <= 1
+		remove.pressed.connect(_on_lane_row_remove_pressed.bind(i))
+		row.add_child(remove)
+		_lane_row_remove_buttons.append(remove)
 		var button := Button.new()
 		button.text = _lane_text(i, lane)
 		button.toggle_mode = true
@@ -38,14 +53,24 @@ func _rebuild_lane_buttons() -> void:
 		# @AI:WHY hover feeds the 3D cyan band: hovering the row must not change selection
 		button.mouse_entered.connect(_on_lane_hover.bind(i))
 		button.mouse_exited.connect(_on_lane_unhover.bind(i))
-		_lane_buttons_box.add_child(button)
+		row.add_child(button)
 		_lane_buttons.append(button)
 
 
-# @AI:FN row format shared by rebuild/refresh: index, dir, width, kind label
+# @AI:FN <=per-row x button ; select first so main removes exactly this index
+func _on_lane_row_remove_pressed(index: int) -> void:
+	if _lanes.size() <= 1:
+		return
+	_on_lane_button_pressed(index)
+	lane_remove_requested.emit()
+
+
+# @AI:FN row format shared by rebuild/refresh: index, dir, width, kind label, speed
 func _lane_text(index: int, lane: Lane) -> String:
 	var direction := "正向" if lane.forward else "反向"
-	return "%d   %s   %.2f m   %s" % [index + 1, direction, lane.width, Lane.kind_label(lane.kind)]
+	var speed := _lane_speeds[index] if index < _lane_speeds.size() else 0
+	var speed_text := ("%d km/h" % speed) if speed > 0 else "不限"
+	return "%02d   %s   %.2f m   %s   %s" % [index + 1, direction, lane.width, Lane.kind_label(lane.kind), speed_text]
 
 
 # @AI:FN in-place text/selection refresh when count unchanged (avoids focus loss)
@@ -54,6 +79,8 @@ func _refresh_lane_buttons() -> void:
 		if i < _lanes.size():
 			_lane_buttons[i].text = _lane_text(i, _lanes[i])
 			_lane_buttons[i].button_pressed = i == _selected_lane
+			if i < _lane_row_remove_buttons.size():
+				_lane_row_remove_buttons[i].disabled = _lanes.size() <= 1
 
 
 # @AI:FN warning colour when lane widths exceed road width; road_mesh_builder clamps marks anyway
@@ -80,14 +107,16 @@ func _refresh_lane_controls() -> void:
 	_lane_dir.disabled = not has_lane
 	_lane_width.editable = has_lane
 	_lane_kind.disabled = not has_lane
+	_lane_speed.editable = has_lane
 	_lane_add.disabled = _lanes.is_empty()
-	_lane_remove.disabled = not has_lane or _lanes.size() <= 1
 	_is_syncing = true
 	if has_lane:
 		var lane := _lanes[_selected_lane]
 		_lane_dir.selected = LANE_DIRECTION_FORWARD if lane.forward else LANE_DIRECTION_REVERSE
 		_lane_width.set_value(lane.width)
 		_lane_kind.selected = Lane.clamp_kind(lane.kind)
+		var speed := _lane_speeds[_selected_lane] if _selected_lane < _lane_speeds.size() else 0
+		_lane_speed.set_value(float(speed))
 	_is_syncing = false
 	_refresh_lane_total()
 	_refresh_preset_buttons()
@@ -188,9 +217,11 @@ func _style_marking_row(slot: int, active: bool) -> void:
 # @AI:WHY copies lanes into a UI-owned mirror: graph stays authoritative until user edits
 func set_lanes(group: LaneGroup, selected_index: int = 0) -> void:
 	_lanes.clear()
+	_lane_speeds.clear()
 	if group != null:
 		for lane in group.lanes:
 			_lanes.append(lane.copy())
+		_lane_speeds = group.speed_limits.duplicate()
 	if _lanes.is_empty():
 		_selected_lane = -1
 	else:
@@ -198,11 +229,13 @@ func set_lanes(group: LaneGroup, selected_index: int = 0) -> void:
 	_rebuild_lane_buttons()
 	_refresh_lane_controls()
 	_sync_marking_lane_count(_lanes.size())
+	_refresh_marking_auto_labels()
 
 
 # @AI:FN <=main_ui.gd:_update_info node/none branch ; drop lane mirror and reset widgets
 func clear_lanes() -> void:
 	_lanes.clear()
+	_lane_speeds.clear()
 	_selected_lane = -1
 	_rebuild_lane_buttons()
 	_refresh_lane_controls()
@@ -237,7 +270,7 @@ func set_lane_offset(value: float) -> void:
 
 # @AI:BLOCK tags=marking.api,row
 # @AI:FN <=main_ui.gd:_update_info ; mirror edge forms/patterns/colours for the selected edge
-func set_markings(forms: Dictionary[int, int], patterns: Dictionary[int, int], colors: Dictionary[int, int], lane_count: int, crosswalk_a := false, crosswalk_b := false) -> void:
+func set_markings(forms: Dictionary[int, int], patterns: Dictionary[int, int], colors: Dictionary[int, int], lane_count: int, crosswalk_a: bool = false, crosswalk_b: bool = false) -> void:
 	_marking_forms = forms.duplicate()
 	_marking_patterns = patterns.duplicate()
 	_marking_colors = colors.duplicate()
@@ -250,6 +283,7 @@ func set_markings(forms: Dictionary[int, int], patterns: Dictionary[int, int], c
 	for slot in _marking_color_rows:
 		_marking_color_rows[slot].select(_marking_colors.get(slot, RoadEdge.MarkingColor.AUTO))
 	_is_syncing = false
+	_refresh_marking_auto_labels()
 
 
 # @AI:FN <=set_lanes, set_markings ; boundary rows follow lanes, junction rows follow degree
@@ -292,6 +326,7 @@ func _rebuild_marking_rows() -> void:
 		_hover_marking = 0
 		marking_hovered.emit(0)
 	_apply_marking_hover()
+	_refresh_marking_auto_labels()
 
 
 # @AI:FN <=_rebuild_marking_rows ; paintable slots for the current lane count
@@ -311,55 +346,97 @@ func _marking_slots() -> PackedInt32Array:
 	return slots
 
 
-# @AI:FN <=_rebuild_marking_rows first sight of a slot ; label + form/pattern/colour pickers
-func _create_marking_row(slot: int) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
-	var name_label := _label(_marking_slot_label(slot), FONT_ROW, COLOR_ROW_LABEL)
-	# @AI:VAR fixed name column + expanding form column: the long form names never clip
-	name_label.custom_minimum_size = Vector2(MARKING_LABEL_WIDTH, 0.0)
-	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	row.add_child(name_label)
-	var option := OptionButton.new()
+# @AI:FN <=road and junction marking rows ; one shared form + pattern + colour picker row
+# @AI:RETURN [form, pattern, colour] so callers only wire their own signals
+func _make_marking_pickers(row: HBoxContainer, form: int, pattern: int, color: int) -> Array[OptionButton]:
+	var form_option := OptionButton.new()
 	# @AI:INVARIANT option index == RoadEdge.MarkingForm
-	_fill_marking_form_option(option)
-	option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	option.custom_minimum_size = Vector2(MARKING_FORM_MIN_WIDTH, 0.0)
-	option.select(_marking_forms.get(slot, RoadEdge.MarkingForm.AUTO))
-	option.item_selected.connect(_on_marking_form_selected.bind(slot))
+	_fill_marking_form_option(form_option)
+	form_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	form_option.custom_minimum_size = Vector2(MARKING_FORM_MIN_WIDTH, 0.0)
+	form_option.select(clampi(form, 0, RoadEdge.MARKING_FORM_COUNT - 1))
 	# @AI:WHY PASS: the dropdown keeps clicks but must not swallow row hover
-	option.mouse_filter = Control.MOUSE_FILTER_PASS
-	option.mouse_entered.connect(_on_marking_hover.bind(slot))
-	option.mouse_exited.connect(_on_marking_unhover.bind(slot))
-	row.mouse_entered.connect(_on_marking_hover.bind(slot))
-	row.mouse_exited.connect(_on_marking_unhover.bind(slot))
-	row.add_child(option)
-	_marking_rows[slot] = option
-	# @AI:VAR pattern picker: combines with the form, so doubles reuse every dash spec
+	form_option.mouse_filter = Control.MOUSE_FILTER_PASS
+	row.add_child(form_option)
 	var pattern_option := OptionButton.new()
 	# @AI:INVARIANT option index == RoadEdge.MarkingPattern
 	_fill_marking_pattern_option(pattern_option)
 	pattern_option.custom_minimum_size = Vector2(MARKING_PATTERN_WIDTH, 0.0)
-	pattern_option.select(_marking_patterns.get(slot, RoadEdge.MarkingPattern.AUTO))
-	pattern_option.item_selected.connect(_on_marking_pattern_selected.bind(slot))
+	pattern_option.select(clampi(pattern, 0, RoadEdge.MARKING_PATTERN_COUNT - 1))
 	pattern_option.mouse_filter = Control.MOUSE_FILTER_PASS
-	pattern_option.mouse_entered.connect(_on_marking_hover.bind(slot))
-	pattern_option.mouse_exited.connect(_on_marking_unhover.bind(slot))
 	row.add_child(pattern_option)
-	_marking_pattern_rows[slot] = pattern_option
-	# @AI:VAR colour picker: same row, narrow so the form dropdown keeps readable width
 	var color_option := OptionButton.new()
 	# @AI:INVARIANT option index == RoadEdge.MarkingColor
 	_fill_marking_color_option(color_option)
 	color_option.custom_minimum_size = Vector2(MARKING_COLOR_WIDTH, 0.0)
-	color_option.select(_marking_colors.get(slot, RoadEdge.MarkingColor.AUTO))
-	color_option.item_selected.connect(_on_marking_color_selected.bind(slot))
+	color_option.select(clampi(color, 0, RoadEdge.MARKING_COLOR_COUNT - 1))
 	color_option.mouse_filter = Control.MOUSE_FILTER_PASS
+	row.add_child(color_option)
+	var pickers: Array[OptionButton] = [form_option, pattern_option, color_option]
+	return pickers
+
+
+# @AI:FN <=_rebuild_marking_rows first sight of a slot ; shared pickers + road signals
+func _create_marking_row(slot: int) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	var pickers := _make_marking_pickers(row,
+		_marking_forms.get(slot, RoadEdge.MarkingForm.AUTO),
+		_marking_patterns.get(slot, RoadEdge.MarkingPattern.AUTO),
+		_marking_colors.get(slot, RoadEdge.MarkingColor.AUTO))
+	var option := pickers[0]
+	option.item_selected.connect(_on_marking_form_selected.bind(slot))
+	option.mouse_entered.connect(_on_marking_hover.bind(slot))
+	option.mouse_exited.connect(_on_marking_unhover.bind(slot))
+	row.mouse_entered.connect(_on_marking_hover.bind(slot))
+	row.mouse_exited.connect(_on_marking_unhover.bind(slot))
+	_marking_rows[slot] = option
+	var pattern_option := pickers[1]
+	pattern_option.item_selected.connect(_on_marking_pattern_selected.bind(slot))
+	pattern_option.mouse_entered.connect(_on_marking_hover.bind(slot))
+	pattern_option.mouse_exited.connect(_on_marking_unhover.bind(slot))
+	_marking_pattern_rows[slot] = pattern_option
+	var color_option := pickers[2]
+	color_option.item_selected.connect(_on_marking_color_selected.bind(slot))
 	color_option.mouse_entered.connect(_on_marking_hover.bind(slot))
 	color_option.mouse_exited.connect(_on_marking_unhover.bind(slot))
-	row.add_child(color_option)
 	_marking_color_rows[slot] = color_option
 	return row
+
+
+# @AI:FN <=set_lanes, set_markings, _rebuild_marking_rows ; AUTO item shows the resolved spec
+# @AI:WHY labels stay on item 0: the dropdown index must remain == MarkingForm
+func _refresh_marking_auto_labels() -> void:
+	for slot in _marking_rows:
+		var spec := _auto_marking_spec(slot)
+		var form_text := "斑马线" if spec.x == RoadEdge.MarkingForm.AUTO else MARKING_FORM_SHORT[spec.x]
+		_marking_rows[slot].set_item_text(0, "自动(%s)" % form_text)
+		_marking_pattern_rows[slot].set_item_text(0, "自动(%s)" % MARKING_PATTERN_SHORT[spec.z])
+		_marking_color_rows[slot].set_item_text(0, "自动(%s)" % MARKING_COLOR_SHORT[spec.y])
+
+
+# @AI:FN <=_refresh_marking_auto_labels ; mirrors the mesh AUTO resolution, x=form y=color z=pattern
+# @AI:INVARIANT interior slots are the right-lane index 1..n-1, negatives are group/curb/stop/crosswalk
+func _auto_marking_spec(slot: int) -> Vector3i:
+	if slot >= 1 and slot < _lanes.size():
+		var left := _lanes[slot - 1]
+		var right := _lanes[slot]
+		if left.forward != right.forward:
+			var forward := 0
+			for lane in _lanes:
+				if lane.forward:
+					forward += 1
+			if mini(forward, _lanes.size() - forward) >= 2:
+				return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.YELLOW, RoadEdge.MarkingPattern.DOUBLE)
+			return Vector3i(RoadEdge.MarkingForm.DASH_4_6, RoadEdge.MarkingColor.YELLOW, RoadEdge.MarkingPattern.SINGLE)
+		if left.kind == Lane.Kind.BUS or right.kind == Lane.Kind.BUS:
+			return Vector3i(RoadEdge.MarkingForm.DASH_4_6, RoadEdge.MarkingColor.YELLOW, RoadEdge.MarkingPattern.SINGLE)
+		if left.kind == Lane.Kind.BIKE or right.kind == Lane.Kind.BIKE:
+			return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+		return Vector3i(RoadEdge.MarkingForm.DASH_2_4, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+	if slot == RoadEdge.SLOT_CROSSWALK_A or slot == RoadEdge.SLOT_CROSSWALK_B:
+		return Vector3i(RoadEdge.MarkingForm.AUTO, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+	return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
 
 
 # @AI:FN <=_rebuild_marking_rows ; Chinese label per slot
@@ -379,7 +456,7 @@ func _marking_slot_label(slot: int) -> String:
 			return "人行横道(起点端)"
 		RoadEdge.SLOT_CROSSWALK_B:
 			return "人行横道(终点端)"
-	return "车道分界 %d" % slot
+	return "车道分界 %02d" % slot
 
 
 # @AI:FN <=main_ui.gd:_open_marking_popup ; public slot name for the popup title
@@ -388,13 +465,12 @@ func marking_label(slot: int) -> String:
 
 
 
-# @AI:BLOCK tags=popup,inspector
-# @AI:FN <=main_ui.gd:_open_marking_popup ; shown beside the cursor, closes on cancel
-# @AI:WHY can_delete: road paint is not removable, only junction/transition paint is
-func open_marking_popup(pos: Vector2, title: String, form: int, pattern: int, color: int, percent: float, can_delete := true) -> void:
+# @AI:BLOCK tags=popup,inspector,drag
+# @AI:FN <=main_ui.gd:_open_marking_popup ; small panel beside the cursor, no title
+# @AI:WHY title removed: the row/slot already identifies the paint, the panel stays compact
+func open_marking_popup(pos: Vector2, _title: String, form: int, pattern: int, color: int, percent: float, can_delete := true) -> void:
 	if _popup == null:
 		return
-	_popup_title.text = title
 	_is_syncing = true
 	_popup_form.select(clampi(form, 0, RoadEdge.MARKING_FORM_COUNT - 1))
 	_popup_pattern.select(clampi(pattern, 0, RoadEdge.MARKING_PATTERN_COUNT - 1))
@@ -403,9 +479,10 @@ func open_marking_popup(pos: Vector2, title: String, form: int, pattern: int, co
 	_is_syncing = false
 	_popup_curve_value.text = "%d %%" % int(_popup_curve.value)
 	_popup_delete.visible = can_delete
+	_popup_drag = false
 	_popup.visible = true
 	_popup.reset_size()
-	_popup.position = pos + POPUP_MOUSE_INSET
+	_popup.position = _stack_local(pos)
 	_clamp_popup()
 
 
@@ -413,6 +490,51 @@ func open_marking_popup(pos: Vector2, title: String, form: int, pattern: int, co
 func close_marking_popup() -> void:
 	if _popup != null:
 		_popup.visible = false
+	_popup_drag = false
+
+
+# @AI:FN <=popup gui_input ; press on blank popup area drags the panel
+func _on_popup_gui_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var button := event as InputEventMouseButton
+	if button.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if button.pressed:
+		var hovered := get_viewport().gui_get_hovered_control()
+		# @AI:WHY interactive child owns the click: dropdowns/sliders must not move the panel
+		if hovered != null and hovered != _popup and _popup.is_ancestor_of(hovered) and _is_interactive(hovered):
+			return
+		_popup_drag = true
+		_popup_drag_offset = _popup.position - _stack_local(get_viewport().get_mouse_position())
+		_popup.move_to_front()
+		_popup.accept_event()
+	else:
+		_popup_drag = false
+
+
+# @AI:FN engine global input ; motion outside the popup keeps dragging it
+func _input(event: InputEvent) -> void:
+	if not _popup_drag:
+		return
+	if event is InputEventMouseMotion:
+		_popup.position = _stack_local(get_viewport().get_mouse_position()) + _popup_drag_offset
+		_clamp_popup()
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.button_index == MOUSE_BUTTON_LEFT and not button.pressed:
+			_popup_drag = false
+			get_viewport().set_input_as_handled()
+
+
+# @AI:FN <=popup open/drag ; viewport mouse -> stack local, includes the CanvasLayer scale
+# @AI:WHY transform_with_canvas: the HUD canvas layer is scaled, plain global transform drops that
+func _stack_local(mouse_viewport: Vector2) -> Vector2:
+	var parent := _popup.get_parent() as Control
+	if parent == null:
+		return mouse_viewport
+	return parent.get_global_transform_with_canvas().affine_inverse() * mouse_viewport
 
 
 # @AI:FN <=main_ui.gd:_on_popup_curve_changed ; mirror the percent on both curve widgets
@@ -531,40 +653,21 @@ func _rebuild_junction_marking_rows(entries: Array[JunctionMarkingEntry]) -> voi
 		name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		row.add_child(name_label)
-		var option := OptionButton.new()
-		# @AI:INVARIANT option index == RoadEdge.MarkingForm
-		_fill_marking_form_option(option)
-		option.custom_minimum_size = Vector2(MARKING_FORM_MIN_WIDTH, 0.0)
-		option.select(clampi(entry.form, 0, RoadEdge.MARKING_FORM_COUNT - 1))
+		var pickers := _make_marking_pickers(row, entry.form, entry.pattern, entry.color)
+		var option := pickers[0]
 		option.item_selected.connect(_on_junction_marking_form_selected.bind(key))
-		# @AI:WHY PASS: the dropdown keeps clicks but must not swallow row hover
-		option.mouse_filter = Control.MOUSE_FILTER_PASS
 		option.mouse_entered.connect(_on_junction_marking_hover.bind(key))
 		option.mouse_exited.connect(_on_junction_marking_unhover.bind(key))
 		row.mouse_entered.connect(_on_junction_marking_hover.bind(key))
 		row.mouse_exited.connect(_on_junction_marking_unhover.bind(key))
-		row.add_child(option)
-		# @AI:VAR pattern picker: keeps seam doubles selectable without extra form entries
-		var pattern_option := OptionButton.new()
-		# @AI:INVARIANT option index == RoadEdge.MarkingPattern
-		_fill_marking_pattern_option(pattern_option)
-		pattern_option.custom_minimum_size = Vector2(MARKING_PATTERN_WIDTH, 0.0)
-		pattern_option.select(clampi(entry.pattern, 0, RoadEdge.MARKING_PATTERN_COUNT - 1))
+		var pattern_option := pickers[1]
 		pattern_option.item_selected.connect(_on_junction_marking_pattern_selected.bind(key))
-		pattern_option.mouse_filter = Control.MOUSE_FILTER_PASS
 		pattern_option.mouse_entered.connect(_on_junction_marking_hover.bind(key))
 		pattern_option.mouse_exited.connect(_on_junction_marking_unhover.bind(key))
-		row.add_child(pattern_option)
-		var color_option := OptionButton.new()
-		# @AI:INVARIANT option index == RoadEdge.MarkingColor
-		_fill_marking_color_option(color_option)
-		color_option.custom_minimum_size = Vector2(MARKING_COLOR_WIDTH, 0.0)
-		color_option.select(clampi(entry.color, 0, RoadEdge.MARKING_COLOR_COUNT - 1))
+		var color_option := pickers[2]
 		color_option.item_selected.connect(_on_junction_marking_color_selected.bind(key))
-		color_option.mouse_filter = Control.MOUSE_FILTER_PASS
 		color_option.mouse_entered.connect(_on_junction_marking_hover.bind(key))
 		color_option.mouse_exited.connect(_on_junction_marking_unhover.bind(key))
-		row.add_child(color_option)
 		var remove := Button.new()
 		remove.text = "×"
 		remove.tooltip_text = "删除标线"
@@ -705,6 +808,7 @@ func _on_preset_save_pressed() -> void:
 		preset.name = "预设 %d" % (_presets.size() + 1)
 	for lane in _lanes:
 		preset.lanes.append(lane.copy())
+	preset.speeds = _lane_speeds.duplicate()
 	preset.forms = _marking_forms.duplicate()
 	preset.patterns = _marking_patterns.duplicate()
 	preset.colors = _marking_colors.duplicate()

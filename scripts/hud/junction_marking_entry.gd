@@ -13,6 +13,7 @@ var pattern := 0
 var color := 0
 
 
+# @AI:FN <=main_ui.gd info rows ; positional record copy
 func _init(p_key: String = "", p_label: String = "", p_form: int = 0, p_pattern: int = 0, p_color: int = 0) -> void:
 	key = p_key
 	label = p_label

@@ -11,3 +11,4 @@ var offset := 0.0
 var width := 0.0
 var form := 0
 var color := 0
+var pattern := 0

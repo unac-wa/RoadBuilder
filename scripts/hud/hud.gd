@@ -209,11 +209,11 @@ func _ready() -> void:
 	var road_card := _card_panel(stack, style, CARD_ROAD, "道路参数")
 	_road_panel = road_card.panel
 	var road_box := road_card.content
-	_section(road_box, "路面参数")
+	var road_body := _collapsible_section(road_box, "路面参数")
 	# @AI:VAR width row: lane-total lock sits immediately left of the width field
 	var width_row := HBoxContainer.new()
 	width_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	road_box.add_child(width_row)
+	road_body.add_child(width_row)
 	var width_title := _label("道路宽度", FONT_ROW, COLOR_ROW_LABEL)
 	width_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	width_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -222,8 +222,8 @@ func _ready() -> void:
 	width_lock_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	width_row.add_child(width_lock_label)
 	_lane_width_lock = LockButton.new()
-	_lane_width_lock.color = COLOR_MUTED
-	_lane_width_lock.accent = COLOR_ACCENT
+	_lane_width_lock.color = COLOR_LOCK
+	_lane_width_lock.accent = COLOR_LOCK_ACTIVE
 	_lane_width_lock.tooltip_text = "车道总宽锁定\n开启后道路总宽随增删车道、修改车道宽度自动增减"
 	_lane_width_lock.toggled.connect(_on_lane_width_lock_toggled)
 	width_row.add_child(_lane_width_lock)
@@ -234,7 +234,7 @@ func _ready() -> void:
 	# @AI:VAR sidewalks share one row: 左/右 tags keep the two fields unambiguous
 	var sidewalk_row := HBoxContainer.new()
 	sidewalk_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	road_box.add_child(sidewalk_row)
+	road_body.add_child(sidewalk_row)
 	var sidewalk_title := _label("人行道宽度", FONT_ROW, COLOR_ROW_LABEL)
 	sidewalk_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sidewalk_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -252,47 +252,42 @@ func _ready() -> void:
 	sidewalk_row.add_child(_label("m", FONT_SMALL, COLOR_MUTED))
 	_sidewalk_left_field.value_changed.connect(_on_sidewalk_left_slider)
 	_sidewalk_right_field.value_changed.connect(_on_sidewalk_right_slider)
-	_stop_solid_field = _number_row(road_box, "停止线前实线长度", STOP_SOLID_MIN, STOP_SOLID_MAX, STOP_SOLID_STEP, RoadEdge.DEFAULT_STOP_SOLID, 2)
+	_stop_solid_field = _number_row(road_body, "停止线前实线长度", STOP_SOLID_MIN, STOP_SOLID_MAX, STOP_SOLID_STEP, RoadEdge.DEFAULT_STOP_SOLID, 2)
 	_stop_solid_field.value_changed.connect(_on_stop_solid_slider)
-	_lane_offset_field = _number_row(road_box, "车道组偏移", LANE_OFFSET_MIN, LANE_OFFSET_MAX, LANE_OFFSET_STEP, 0.0, 2, true, false)
+	_lane_offset_field = _number_row(road_body, "车道组偏移", LANE_OFFSET_MIN, LANE_OFFSET_MAX, LANE_OFFSET_STEP, 0.0, 2, true, false)
 	_lane_offset_field.value_changed.connect(_on_lane_offset_slider)
 	_curve_reset = Button.new()
 	_curve_reset.text = "重置曲线为平滑"
 	_curve_reset.custom_minimum_size = Vector2(0.0, CURVE_RESET_HEIGHT)
 	_curve_reset.disabled = true
-	road_box.add_child(_curve_reset)
+	road_body.add_child(_curve_reset)
 	_curve_reset.pressed.connect(func(): curve_reset_requested.emit())
 
 	road_box.add_child(HSeparator.new())
-	var lane_head := _section_header("车道设置")
-	var lane_spacer := _label("", FONT_SECTION, COLOR_TOTAL)
-	lane_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lane_head.add_child(lane_spacer)
 	_lane_total = _label("", FONT_SECTION, COLOR_TOTAL)
-	lane_head.add_child(_lane_total)
-	road_box.add_child(lane_head)
+	var lane_body := _collapsible_section(road_box, "车道设置", _lane_total)
 
 	_lane_hint = _label("选择一条路段以编辑车道", FONT_SECTION, COLOR_MUTED)
-	road_box.add_child(_lane_hint)
+	lane_body.add_child(_lane_hint)
 
 	# @AI:VAR lane list is a scroll box of toggle buttons, rebuilt on set_lanes
 	var lane_scroll := ScrollContainer.new()
 	lane_scroll.custom_minimum_size = Vector2(0.0, LANE_SCROLL_HEIGHT)
 	lane_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	road_box.add_child(lane_scroll)
+	lane_body.add_child(lane_scroll)
 	_lane_scroll = lane_scroll
 	_lane_buttons_box = VBoxContainer.new()
 	_lane_buttons_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lane_buttons_box.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
 	lane_scroll.add_child(_lane_buttons_box)
 
-	# @AI:VAR per-lane property row: direction | width | kind, then add/remove
+	# @AI:VAR per-lane property rows: direction | width | kind, then speed, then add/remove
 	var lane_props := VBoxContainer.new()
 	lane_props.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
-	road_box.add_child(lane_props)
+	lane_body.add_child(lane_props)
 	_lane_props = lane_props
 	var lane_row := HBoxContainer.new()
-	lane_row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	lane_row.add_theme_constant_override("separation", LANE_FIELD_SEPARATION)
 	lane_props.add_child(lane_row)
 	_lane_dir = OptionButton.new()
 	_lane_dir.add_item("正向")
@@ -304,7 +299,7 @@ func _ready() -> void:
 	_lane_width.max_value = LANE_WIDTH_MAX
 	_lane_width.step = LANE_WIDTH_STEP
 	_lane_width.decimals = 2
-	_lane_width.custom_minimum_size = Vector2(LANE_DIRECTION_WIDTH, 0.0)
+	_lane_width.custom_minimum_size = Vector2(LANE_WIDTH_FIELD_WIDTH, 0.0)
 	lane_row.add_child(_lane_width)
 	var lane_width_unit := _label("m", FONT_SMALL, COLOR_MUTED)
 	lane_width_unit.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -315,7 +310,26 @@ func _ready() -> void:
 	for kind in Lane.KIND_COUNT:
 		_lane_kind.add_item(Lane.kind_label(kind))
 	_lane_kind.custom_minimum_size = Vector2(LANE_KIND_WIDTH, 0.0)
+	# @AI:WHY clip: the speed row shares this line, so the kind label must fit a narrow box
+	_lane_kind.fit_to_longest_item = false
+	_lane_kind.clip_text = true
 	lane_row.add_child(_lane_kind)
+	# @AI:VAR speed shares the direction row: field, unit, then the per-lane lock
+	_lane_speed = _make_number_field(0.0, float(LaneGroup.MAX_SPEED_LIMIT), 5.0, 0.0, 0)
+	_lane_speed.custom_minimum_size = Vector2(LANE_SPEED_WIDTH, 0.0)
+	lane_row.add_child(_lane_speed)
+	lane_row.add_child(_label("km/h", FONT_SMALL, COLOR_MUTED))
+	# @AI:VAR lock pressed = whole group unified (default), released = single lane
+	_lane_speed_single_button = LockButton.new()
+	_lane_speed_single_button.button_size = Vector2(LANE_SPEED_MODE_WIDTH, LANE_SPEED_MODE_WIDTH)
+	_lane_speed_single_button.color = COLOR_LOCK
+	_lane_speed_single_button.accent = COLOR_LOCK_ACTIVE
+	_lane_speed_single_button.tooltip_text = "按下整组统一限速\n弹起逐条车道设置; 0 = 不限"
+	lane_row.add_child(_lane_speed_single_button)
+	# @AI:WHY no-signal: the pressed default must not run the batch action while building
+	_lane_speed_single_button.set_pressed_no_signal(true)
+	_lane_speed_single_button.toggled.connect(_on_lane_speed_single_toggled)
+	_lane_speed.value_changed.connect(_on_lane_speed_changed)
 	var lane_buttons_row := HBoxContainer.new()
 	lane_buttons_row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
 	lane_props.add_child(lane_buttons_row)
@@ -323,25 +337,19 @@ func _ready() -> void:
 	_lane_add.text = "+ 添加车道"
 	_lane_add.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lane_buttons_row.add_child(_lane_add)
-	_lane_remove = Button.new()
-	_lane_remove.text = "删除车道"
-	_lane_remove.theme_type_variation = &"DangerButton"
-	_lane_remove.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lane_buttons_row.add_child(_lane_remove)
 	_lane_dir.item_selected.connect(_on_lane_dir_selected)
 	_lane_width.value_changed.connect(_on_lane_width_changed)
 	_lane_kind.item_selected.connect(_on_lane_kind_selected)
 	_lane_add.pressed.connect(func(): lane_add_requested.emit())
-	_lane_remove.pressed.connect(func(): lane_remove_requested.emit())
 	_rebuild_lane_buttons()
 	_refresh_lane_controls()
 
 	# @AI:VAR lane preset editor: name + save, then pick + apply/delete
 	road_box.add_child(HSeparator.new())
-	_section(road_box, "车道组预设")
+	var preset_body := _collapsible_section(road_box, "车道组预设")
 	var preset_name_row := HBoxContainer.new()
 	preset_name_row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
-	road_box.add_child(preset_name_row)
+	preset_body.add_child(preset_name_row)
 	_preset_name = LineEdit.new()
 	_preset_name.placeholder_text = "预设名称"
 	_preset_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -352,7 +360,7 @@ func _ready() -> void:
 	preset_name_row.add_child(_preset_save)
 	var preset_row := HBoxContainer.new()
 	preset_row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
-	road_box.add_child(preset_row)
+	preset_body.add_child(preset_row)
 	_preset_option = OptionButton.new()
 	_preset_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	preset_row.add_child(_preset_option)
@@ -372,11 +380,11 @@ func _ready() -> void:
 
 	# @AI:VAR marking form editor: one row per slot, rebuilt when the lane count changes
 	road_box.add_child(HSeparator.new())
-	_section(road_box, "标线形式")
+	var marking_body := _collapsible_section(road_box, "标线设置")
 	var marking_scroll := ScrollContainer.new()
 	marking_scroll.custom_minimum_size = Vector2(0.0, MARKING_SCROLL_HEIGHT)
 	marking_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	road_box.add_child(marking_scroll)
+	marking_body.add_child(marking_scroll)
 	_marking_box = VBoxContainer.new()
 	_marking_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_marking_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
@@ -395,12 +403,12 @@ func _ready() -> void:
 	_junction_arms_box.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
 	junction_box.add_child(_junction_arms_box)
 	junction_box.add_child(HSeparator.new())
-	_section(junction_box, "路口标线")
+	var junction_marking_body := _collapsible_section(junction_box, "标线设置")
 	# @AI:WHY per arm slots: junction paint is stored on each connected edge, like road paint
 	var junction_marking_scroll := ScrollContainer.new()
 	junction_marking_scroll.custom_minimum_size = Vector2(0.0, MARKING_SCROLL_HEIGHT)
 	junction_marking_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	junction_box.add_child(junction_marking_scroll)
+	junction_marking_body.add_child(junction_marking_scroll)
 	_junction_marking_box = VBoxContainer.new()
 	_junction_marking_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_junction_marking_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
@@ -422,54 +430,60 @@ func _ready() -> void:
 	# @AI:VAR bottom status pill: replaces the old info block inside the main card
 	_make_status_bar(stack)
 
-	# @AI:VAR paint quick editor: cursor popup, no drag handle, hidden until a paint click
+	# @AI:VAR paint quick editor: smaller floating panel, drag it by its blank area
 	_popup = PanelContainer.new()
 	_popup.name = "MarkingPopup"
 	_popup.custom_minimum_size = Vector2(POPUP_WIDTH, 0.0)
 	_popup.mouse_filter = Control.MOUSE_FILTER_STOP
 	_popup.visible = false
-	_popup.add_theme_stylebox_override("panel", style)
+	var popup_style := style.duplicate() as StyleBoxFlat
+	popup_style.set_content_margin_all(POPUP_MARGIN)
+	_popup.add_theme_stylebox_override("panel", popup_style)
+	_popup.gui_input.connect(_on_popup_gui_input)
 	stack.add_child(_popup)
 	var popup_box := VBoxContainer.new()
-	popup_box.add_theme_constant_override("separation", CARD_SEPARATION)
+	# @AI:WHY PASS: blank areas must bubble presses to the popup so it can be dragged
+	popup_box.mouse_filter = Control.MOUSE_FILTER_PASS
+	popup_box.add_theme_constant_override("separation", POPUP_SEPARATION)
 	_popup.add_child(popup_box)
-	_popup_title = _label("标线", FONT_ROW, COLOR_TITLE)
-	popup_box.add_child(_popup_title)
 	_popup_form = OptionButton.new()
 	# @AI:INVARIANT option index == RoadEdge.MarkingForm
 	_fill_marking_form_option(_popup_form)
+	_popup_form.custom_minimum_size = Vector2(0.0, POPUP_ROW_HEIGHT)
 	popup_box.add_child(_popup_form)
 	_popup_form.item_selected.connect(_on_popup_form_selected)
 	_popup_pattern = OptionButton.new()
 	# @AI:INVARIANT option index == RoadEdge.MarkingPattern
 	_fill_marking_pattern_option(_popup_pattern)
+	_popup_pattern.custom_minimum_size = Vector2(0.0, POPUP_ROW_HEIGHT)
 	popup_box.add_child(_popup_pattern)
 	_popup_pattern.item_selected.connect(_on_popup_pattern_selected)
 	_popup_color = OptionButton.new()
 	# @AI:INVARIANT option index == RoadEdge.MarkingColor
 	_fill_marking_color_option(_popup_color)
+	_popup_color.custom_minimum_size = Vector2(0.0, POPUP_ROW_HEIGHT)
 	popup_box.add_child(_popup_color)
 	_popup_color.item_selected.connect(_on_popup_color_selected)
 	var popup_curve_head := HBoxContainer.new()
 	popup_box.add_child(popup_curve_head)
-	var popup_curve_title := _label("连线弧度", FONT_ROW, COLOR_ROW_LABEL)
+	var popup_curve_title := _label("连线弧度", FONT_SMALL, COLOR_ROW_LABEL)
 	popup_curve_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	popup_curve_head.add_child(popup_curve_title)
-	_popup_curve_value = _label("%d %%" % int(LINE_CURVE_DEFAULT), FONT_VALUE, COLOR_VALUE)
+	_popup_curve_value = _label("%d %%" % int(LINE_CURVE_DEFAULT), FONT_SMALL, COLOR_VALUE)
 	popup_curve_head.add_child(_popup_curve_value)
 	_popup_curve = HSlider.new()
 	_popup_curve.min_value = LINE_CURVE_MIN
 	_popup_curve.max_value = LINE_CURVE_MAX
 	_popup_curve.step = LINE_CURVE_STEP
 	_popup_curve.value = LINE_CURVE_DEFAULT
-	_popup_curve.custom_minimum_size = Vector2(0.0, SLIDER_HEIGHT)
+	_popup_curve.custom_minimum_size = Vector2(0.0, POPUP_SLIDER_HEIGHT)
 	popup_box.add_child(_popup_curve)
 	_bind_slider_reset(_popup_curve, LINE_CURVE_DEFAULT)
 	_popup_curve.value_changed.connect(_on_popup_curve_slider)
 	_popup_delete = Button.new()
 	_popup_delete.text = "删除标线"
 	_popup_delete.theme_type_variation = &"DangerButton"
-	_popup_delete.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
+	_popup_delete.custom_minimum_size = Vector2(0.0, POPUP_ROW_HEIGHT)
 	popup_box.add_child(_popup_delete)
 	_popup_delete.pressed.connect(_on_popup_delete_pressed)
 
@@ -554,6 +568,7 @@ func _on_lane_dir_selected(index: int) -> void:
 	var forward := index == LANE_DIRECTION_FORWARD
 	_lanes[_selected_lane].forward = forward
 	_refresh_lane_buttons()
+	_refresh_marking_auto_labels()
 	lane_forward_changed.emit(_selected_lane, forward)
 
 
@@ -574,8 +589,44 @@ func _on_lane_kind_selected(index: int) -> void:
 	var kind := Lane.clamp_kind(index)
 	_lanes[_selected_lane].kind = kind
 	_refresh_lane_buttons()
+	_refresh_marking_auto_labels()
 	lane_kind_changed.emit(_selected_lane, kind)
 
+
+# @AI:FN <=speed mode lock ; pressed = whole group, released = single lane
+# @AI:WHY pressing applies the displayed value to the group: the lock itself is the batch action
+func _on_lane_speed_single_toggled(pressed: bool) -> void:
+	_lane_speed_single = not pressed
+	if _lane_speed_single or _is_syncing or _selected_lane < 0 or _selected_lane >= _lanes.size():
+		return
+	var speed := LaneGroup.snap_speed(int(_lane_speed.get_value()))
+	if _lane_speeds.size() != _lanes.size():
+		_lane_speeds.resize(_lanes.size())
+	for i in _lane_speeds.size():
+		_lane_speeds[i] = speed
+	_refresh_lane_buttons()
+	lane_speeds_changed.emit(_lane_speeds.duplicate())
+
+
+# @AI:FN -> main_base.gd speed handlers ; 0 = no limit, snaps to 5 km/h
+func _on_lane_speed_changed(value: float) -> void:
+	if _is_syncing or _selected_lane < 0 or _selected_lane >= _lanes.size():
+		return
+	var speed := LaneGroup.snap_speed(int(value))
+	_is_syncing = true
+	_lane_speed.set_value(float(speed))
+	_is_syncing = false
+	if _lane_speeds.size() != _lanes.size():
+		_lane_speeds.resize(_lanes.size())
+	if _lane_speed_single:
+		_lane_speeds[_selected_lane] = speed
+		_refresh_lane_buttons()
+		lane_speed_changed.emit(_selected_lane, speed)
+		return
+	for i in _lane_speeds.size():
+		_lane_speeds[i] = speed
+	_refresh_lane_buttons()
+	lane_speeds_changed.emit(_lane_speeds.duplicate())
 
 
 # @AI:BLOCK tags=tool,api

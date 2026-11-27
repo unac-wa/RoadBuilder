@@ -392,7 +392,6 @@ func _road_dash_advance(edge: RoadEdge, edge_id: int, at_a: bool, slot: int) -> 
 		return 0.0
 	var span := _marking_span(curve)
 	var deg_a := graph.degree(curve.a)
-	var deg_b := graph.degree(curve.b)
 	var zone_a := 0.0
 	if slot > 0:
 		zone_a = _stop_solid_zone(deg_a, _boundary_approach(edge, slot, false), edge.stop_solid, span.y - span.x)
@@ -423,24 +422,43 @@ func _paint_builder(painters: Dictionary, color: int) -> SurfaceBuilder:
 	return painters["white"]
 
 
-# @AI:FN <=_paint_marking ; AUTO colour = white, centre line yellow, 4-6 dashed yellow
+# @AI:FN <=_build_edge_markings, _arm_marking_specs, _arm_anchor_specs ; AUTO form/colour/pattern of one boundary
+# @AI:VAR x=MarkingForm y=MarkingColor z=MarkingPattern ; lane_index = right lane of the boundary
+# @AI:WHY one table for road paint and junction seams: a seam must never disagree with its road
+func _auto_boundary(edge: RoadEdge, lane_index: int) -> Vector3i:
+	var lanes := edge.lane_group.lanes
+	var left := lanes[lane_index - 1]
+	var right := lanes[lane_index]
+	if left.forward != right.forward:
+		var each_way := mini(edge.lane_group.forward_count(), edge.lane_group.backward_count())
+		if each_way >= 2:
+			return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.YELLOW, RoadEdge.MarkingPattern.DOUBLE)
+		return Vector3i(RoadEdge.MarkingForm.DASH_4_6, RoadEdge.MarkingColor.YELLOW, RoadEdge.MarkingPattern.SINGLE)
+	if left.kind == Lane.Kind.BUS or right.kind == Lane.Kind.BUS:
+		return Vector3i(RoadEdge.MarkingForm.DASH_4_6, RoadEdge.MarkingColor.YELLOW, RoadEdge.MarkingPattern.SINGLE)
+	if left.kind == Lane.Kind.BIKE or right.kind == Lane.Kind.BIKE:
+		return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+	return Vector3i(RoadEdge.MarkingForm.DASH_2_4, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+
+
+# @AI:FN <=_paint_marking ; AUTO colour follows the slot role, explicit colour always wins
 func _slot_color(edge: RoadEdge, slot: int, auto_color: int) -> int:
 	var color := edge.get_marking_color(slot)
 	if color != RoadEdge.MarkingColor.AUTO:
 		return color
-	if edge.get_marking_form(slot) == RoadEdge.MarkingForm.DASH_4_6:
-		return RoadEdge.MarkingColor.YELLOW
 	return auto_color
 
 
 # @AI:FN <=_paint_marking ; expand a slot form x pattern into paint rows
 # @AI:INVARIANT dash_period = segment + gap: the cycle length, never the bare gap
-func _form_rows(form: int, offset: float, width: float, auto_form: int, auto_color: int, pattern := RoadEdge.MarkingPattern.AUTO) -> Array[MarkingRow]:
+func _form_rows(form: int, offset: float, width: float, auto_form: int, auto_color: int, pattern := RoadEdge.MarkingPattern.AUTO, auto_pattern := RoadEdge.MarkingPattern.SINGLE) -> Array[MarkingRow]:
 	var rows: Array[MarkingRow] = []
 	var resolved := auto_form if form == RoadEdge.MarkingForm.AUTO else form
 	if resolved == RoadEdge.MarkingForm.NONE:
 		return rows
-	var resolved_pattern := RoadEdge.MarkingPattern.SINGLE if pattern == RoadEdge.MarkingPattern.AUTO else pattern
+	var resolved_pattern := auto_pattern if pattern == RoadEdge.MarkingPattern.AUTO else pattern
+	if resolved_pattern == RoadEdge.MarkingPattern.AUTO:
+		resolved_pattern = RoadEdge.MarkingPattern.SINGLE
 	var shape := _dash_shape(resolved)
 	var period := shape.x + shape.y
 	if resolved_pattern == RoadEdge.MarkingPattern.SINGLE:
@@ -522,9 +540,12 @@ func _draw_dashed_boundary(boundary: float, s0: float, s1: float, curve: CurveSa
 
 # @AI:FN <=_build_edge_markings ; offset polyline + solid/dashed dispatch
 # @AI:WHY end dirs only when the clip reaches the real curve end: avoids kinks at trims
-func _draw_offset_line(offset: float, s0: float, s1: float, curve: CurveSample, builder: SurfaceBuilder, width: float, dashed: bool, dash_len: float, dash_period: float) -> void:
-	var clipped := RoadGeometry.clip_curve(curve, s0, s1)
-	if clipped.size() < 2:
+# @AI:VAR clipped/offsets: optional row-shared cache; empty = clip and shift here
+func _draw_offset_line(offset: float, s0: float, s1: float, curve: CurveSample, builder: SurfaceBuilder, width: float, dashed: bool, dash_len: float, dash_period: float, clipped := PackedVector3Array(), offsets := PackedFloat64Array()) -> void:
+	var pts := clipped
+	if pts.is_empty():
+		pts = RoadGeometry.clip_curve(curve, s0, s1)
+	if pts.size() < 2:
 		return
 	var start_dir := Vector3.ZERO
 	var end_dir := Vector3.ZERO
@@ -532,7 +553,7 @@ func _draw_offset_line(offset: float, s0: float, s1: float, curve: CurveSample, 
 		start_dir = curve.start_dir
 	if s1 >= curve.total - END_DIR_TOLERANCE:
 		end_dir = curve.end_dir
-	var line_points := _offset_points(clipped, offset, start_dir, end_dir, curve, s0)
+	var line_points := _offset_points(pts, offset, start_dir, end_dir, curve, s0, offsets)
 	if line_points.size() < 2:
 		return
 	if dashed and dash_len > 0.0:
@@ -543,8 +564,11 @@ func _draw_offset_line(offset: float, s0: float, s1: float, curve: CurveSample, 
 
 # @AI:FN <=_draw_offset_line, _draw_dashed/_solid ; parallel copy at signed lateral offset
 # @AI:WHY endpoint dirs injected: clipped first/last segments would under-rotate at curve ends
-func _offset_points(points: PackedVector3Array, offset: float, start_dir: Vector3, end_dir: Vector3, curve: CurveSample, start_s: float) -> PackedVector3Array:
-	var offsets := _point_offsets(points, start_s, curve)
+# @AI:VAR offsets: optional shifts precomputed for the same points + start_s; empty = compute here
+func _offset_points(points: PackedVector3Array, offset: float, start_dir: Vector3, end_dir: Vector3, curve: CurveSample, start_s: float, offsets := PackedFloat64Array()) -> PackedVector3Array:
+	var shift_table := offsets
+	if shift_table.is_empty():
+		shift_table = _point_offsets(points, start_s, curve)
 	var result: PackedVector3Array = []
 	for i in points.size():
 		var p := points[i]
@@ -557,7 +581,7 @@ func _offset_points(points: PackedVector3Array, offset: float, start_dir: Vector
 			dir = points[i + 1] - points[i - 1]
 		if dir.length() < RoadGeometry.MIN_LENGTH:
 			continue
-		var shift := offset + offsets[i]
+		var shift := offset + shift_table[i]
 		result.append(p + RoadGeometry.lateral(dir.normalized()) * shift)
 	return result
 
@@ -567,8 +591,9 @@ func _build_lane_tint(lane_start: float, lane_end: float, s0: float, s1: float, 
 	var clipped := RoadGeometry.clip_curve(curve, s0, s1)
 	if clipped.size() < 2:
 		return
-	var left := _offset_points(clipped, lane_start, Vector3.ZERO, Vector3.ZERO, curve, s0)
-	var right := _offset_points(clipped, lane_end, Vector3.ZERO, Vector3.ZERO, curve, s0)
+	var point_offsets := _point_offsets(clipped, s0, curve)
+	var left := _offset_points(clipped, lane_start, Vector3.ZERO, Vector3.ZERO, curve, s0, point_offsets)
+	var right := _offset_points(clipped, lane_end, Vector3.ZERO, Vector3.ZERO, curve, s0, point_offsets)
 	var count := mini(left.size(), right.size())
 	for i in range(count - 1):
 		builder.add_quad(
@@ -665,6 +690,7 @@ func _slot_geometry(edge: RoadEdge, slot: int, half_width: float) -> SlotGeometr
 	var width := LINE_WIDTH
 	var form := RoadEdge.MarkingForm.SOLID
 	var color := RoadEdge.MarkingColor.WHITE
+	var pattern := RoadEdge.MarkingPattern.AUTO
 	if slot > 0:
 		if slot >= lane_group.lanes.size():
 			return result
@@ -674,9 +700,10 @@ func _slot_geometry(edge: RoadEdge, slot: int, half_width: float) -> SlotGeometr
 		offset = cursor + lane_group.offset
 		if absf(offset) + BOUNDARY_HALF_WIDTH > half_width - EDGE_LINE_INSET:
 			return result
-		var opposite := lane_group.lanes[slot - 1].forward != lane_group.lanes[slot].forward
-		form = RoadEdge.MarkingForm.DASH_4_6 if opposite else RoadEdge.MarkingForm.DASH_2_4
-		color = RoadEdge.MarkingColor.YELLOW if opposite else RoadEdge.MarkingColor.WHITE
+		var auto := _auto_boundary(edge, slot)
+		form = auto.x
+		color = auto.y
+		pattern = auto.z
 	elif slot == RoadEdge.SLOT_LANE_LEFT:
 		offset = lane_total * 0.5 + lane_group.offset
 		if absf(offset) >= half_width - EDGE_LINE_MIN_CLEAR:
@@ -699,6 +726,7 @@ func _slot_geometry(edge: RoadEdge, slot: int, half_width: float) -> SlotGeometr
 	result.width = width
 	result.form = form
 	result.color = color
+	result.pattern = pattern
 	return result
 
 

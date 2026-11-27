@@ -58,6 +58,7 @@ static func line_intersection(p1: Vector3, d1: Vector3, p2: Vector3, d2: Vector3
 	return PointHit.hit(Vector3(point.x, 0.0, point.y))
 
 
+# @AI:BLOCK tags=station,arc.clip
 # @AI:FN <=clip_curve, road_mesh_base._curve_dir_at ; segment index whose span holds s
 # @AI:INVARIANT returns i in [0, cum.size()-2]: cum[i] <= s < cum[i+1] unless clamped
 static func station_index(cum: PackedFloat32Array, s: float) -> int:
@@ -149,14 +150,6 @@ static func clip_polyline(points: PackedVector3Array, from_s: float, to_s: float
 		result.append(b)
 
 	return result
-
-
-# @AI:FN <=curve sampling ; summed segment length
-static func polyline_length(points: PackedVector3Array) -> float:
-	var total := 0.0
-	for i in range(points.size() - 1):
-		total += points[i].distance_to(points[i + 1])
-	return total
 
 
 # @AI:FN <=RoadGraph.nearest_edge ; 3D point-segment distance (flat in practice)

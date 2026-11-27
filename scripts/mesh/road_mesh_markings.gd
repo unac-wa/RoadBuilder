@@ -158,33 +158,29 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 	ctx.solid_len = edge.stop_solid
 	ctx.seam_a = _seam_has_transition(info, curve.a)
 	ctx.seam_b = _seam_has_transition(info, curve.b)
-	# @AI:VAR interior boundaries: AUTO = 4-6 dashed yellow opposite, 2-4 dashed white same-way
+	# @AI:VAR interior boundaries: AUTO follows _auto_boundary (direction + lane kinds)
 	var cursor := -lane_total * 0.5
-	var previous_forward := true
 	for lane_index in lane_group.lanes.size():
 		var lane := lane_group.lanes[lane_index]
 		if lane_index > 0:
 			var boundary := cursor + lane_offset
 			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half_width - EDGE_LINE_INSET:
-				var opposite := previous_forward != lane.forward
-				var auto_form := RoadEdge.MarkingForm.DASH_4_6 if opposite else RoadEdge.MarkingForm.DASH_2_4
-				var auto_color := RoadEdge.MarkingColor.YELLOW if opposite else RoadEdge.MarkingColor.WHITE
-				_paint_marking(ctx, lane_index, boundary, LINE_WIDTH, auto_form, auto_color,
+				var auto := _auto_boundary(edge, lane_index)
+				_paint_marking(ctx, lane_index, boundary, LINE_WIDTH, auto.x, auto.y, auto.z,
 					_boundary_approach(edge, lane_index, false),
 					_boundary_approach(edge, lane_index, true), true)
-		previous_forward = lane.forward
 		cursor += lane.width
 	# @AI:WHY layout edge lines: skip when coincident with the road edge to avoid double paint
 	var layout_left := lane_total * 0.5 + lane_offset
 	var layout_right := -lane_total * 0.5 + lane_offset
 	if absf(layout_left) < half_width - EDGE_LINE_MIN_CLEAR:
-		_paint_marking(ctx, RoadEdge.SLOT_LANE_LEFT, layout_left, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, false, false, false)
+		_paint_marking(ctx, RoadEdge.SLOT_LANE_LEFT, layout_left, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
 	if absf(layout_right) < half_width - EDGE_LINE_MIN_CLEAR:
-		_paint_marking(ctx, RoadEdge.SLOT_LANE_RIGHT, layout_right, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, false, false, false)
+		_paint_marking(ctx, RoadEdge.SLOT_LANE_RIGHT, layout_right, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
 	var edge_offset := half_width - EDGE_LINE_INSET
 	if edge_offset > MIN_EDGE_OFFSET:
-		_paint_marking(ctx, RoadEdge.SLOT_CURB_LEFT, edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, false, false, false)
-		_paint_marking(ctx, RoadEdge.SLOT_CURB_RIGHT, -edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, false, false, false)
+		_paint_marking(ctx, RoadEdge.SLOT_CURB_LEFT, edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
+		_paint_marking(ctx, RoadEdge.SLOT_CURB_RIGHT, -edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
 	# @AI:VAR special lane tints: bus red, bike green; motor skipped
 	cursor = -lane_total * 0.5 + lane_offset
 	for lane in lane_group.lanes:
@@ -200,7 +196,7 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 
 # @AI:FN <=_build_edge_markings ; paint one slot by its MarkingForm rows
 # @AI:INVARIANT offset already includes lane_offset
-func _paint_marking(ctx: EdgePaintContext, slot: int, offset: float, width: float, auto_form: int, auto_color: int, approach_a: bool, approach_b: bool, zoned: bool) -> void:
+func _paint_marking(ctx: EdgePaintContext, slot: int, offset: float, width: float, auto_form: int, auto_color: int, auto_pattern: int, approach_a: bool, approach_b: bool, zoned: bool) -> void:
 	var edge := ctx.edge
 	var curve := ctx.curve
 	var s0 := ctx.s0
@@ -211,7 +207,10 @@ func _paint_marking(ctx: EdgePaintContext, slot: int, offset: float, width: floa
 	var seam_a := ctx.seam_a
 	var seam_b := ctx.seam_b
 	var color := _slot_color(edge, slot, auto_color)
-	var rows := _form_rows(edge.get_marking_form(slot), offset, width, auto_form, color, edge.get_marking_pattern(slot))
+	var rows := _form_rows(edge.get_marking_form(slot), offset, width, auto_form, color, edge.get_marking_pattern(slot), auto_pattern)
+	# @AI:WHY rows differ only by offset: clip + shifts are row-invariant, compute once per slot
+	var span_clipped := RoadGeometry.clip_curve(curve, s0, s1)
+	var span_offsets := _point_offsets(span_clipped, s0, curve)
 	for row in rows:
 		var builder := ctx.builder_for(row.color)
 		var row_offset := row.offset
@@ -221,9 +220,9 @@ func _paint_marking(ctx: EdgePaintContext, slot: int, offset: float, width: floa
 			if zoned and row.zoned:
 				_draw_dashed_boundary(row_offset, s0, s1, curve, builder, row_width, dash_len, row.dash_period, a_deg, b_deg, solid_len, approach_a, approach_b, seam_a, seam_b)
 			else:
-				_draw_offset_line(row_offset, s0, s1, curve, builder, row_width, true, dash_len, row.dash_period)
+				_draw_offset_line(row_offset, s0, s1, curve, builder, row_width, true, dash_len, row.dash_period, span_clipped, span_offsets)
 		else:
-			_draw_offset_line(row_offset, s0, s1, curve, builder, row_width, false, 0.0, 0.0)
+			_draw_offset_line(row_offset, s0, s1, curve, builder, row_width, false, 0.0, 0.0, span_clipped, span_offsets)
 
 
 # @AI:FN <=_build_edge_markings ; one stop line per approaching lane, always drawn
@@ -432,38 +431,34 @@ func _arm_marking_specs(arm: ArmInfo, band_sign: float) -> Array[SeamSpec]:
 	var lane_total := lane_group.total_width()
 	var lane_offset := lane_group.offset
 	var cursor := -lane_total * 0.5
-	var previous_forward := true
 	for lane_index in lane_group.lanes.size():
 		var lane := lane_group.lanes[lane_index]
 		if lane_index > 0:
 			var boundary := cursor + lane_offset
 			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half - EDGE_LINE_INSET:
-				var opposite := previous_forward != lane.forward
-				var auto_form := RoadEdge.MarkingForm.DASH_4_6 if opposite else RoadEdge.MarkingForm.DASH_2_4
-				var auto_color := RoadEdge.MarkingColor.YELLOW if opposite else RoadEdge.MarkingColor.WHITE
-				_add_slot_specs(specs, edge, arm, band_sign, lane_index, boundary, LINE_WIDTH, auto_form, auto_color)
-		previous_forward = lane.forward
+				var auto := _auto_boundary(edge, lane_index)
+				_add_slot_specs(specs, edge, arm, band_sign, lane_index, boundary, LINE_WIDTH, auto.x, auto.y, auto.z)
 		cursor += lane.width
 	var layout_left := lane_total * 0.5 + lane_offset
 	var layout_right := -lane_total * 0.5 + lane_offset
 	if absf(layout_left) < half - EDGE_LINE_MIN_CLEAR:
-		_add_slot_specs(specs, edge, arm, band_sign, RoadEdge.SLOT_LANE_LEFT, layout_left, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE)
+		_add_slot_specs(specs, edge, arm, band_sign, RoadEdge.SLOT_LANE_LEFT, layout_left, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
 	if absf(layout_right) < half - EDGE_LINE_MIN_CLEAR:
-		_add_slot_specs(specs, edge, arm, band_sign, RoadEdge.SLOT_LANE_RIGHT, layout_right, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE)
+		_add_slot_specs(specs, edge, arm, band_sign, RoadEdge.SLOT_LANE_RIGHT, layout_right, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
 	var edge_offset := half - EDGE_LINE_INSET
 	if edge_offset > MIN_EDGE_OFFSET:
-		_add_slot_specs(specs, edge, arm, band_sign, RoadEdge.SLOT_CURB_LEFT, edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE)
-		_add_slot_specs(specs, edge, arm, band_sign, RoadEdge.SLOT_CURB_RIGHT, -edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE)
+		_add_slot_specs(specs, edge, arm, band_sign, RoadEdge.SLOT_CURB_LEFT, edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+		_add_slot_specs(specs, edge, arm, band_sign, RoadEdge.SLOT_CURB_RIGHT, -edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
 	return specs
 
 
 # @AI:FN <=_arm_marking_specs ; form rows -> seam fractions, drop paint outside the band
 # @AI:INVARIANT frame = arm-space offset: b-end arms mirror the a->b lane frame
 # @AI:VAR key = slot * 8 + row: strands of one slot never cross; centre pair shares -1 - row
-func _add_slot_specs(specs: Array[SeamSpec], edge: RoadEdge, arm: ArmInfo, band_sign: float, slot: int, offset: float, width: float, auto_form: int, auto_color: int) -> void:
+func _add_slot_specs(specs: Array[SeamSpec], edge: RoadEdge, arm: ArmInfo, band_sign: float, slot: int, offset: float, width: float, auto_form: int, auto_color: int, auto_pattern: int) -> void:
 	var color := _slot_color(edge, slot, auto_color)
 	var pattern := edge.get_marking_pattern(slot)
-	var rows := _form_rows(edge.get_marking_form(slot), offset, width, auto_form, color, pattern)
+	var rows := _form_rows(edge.get_marking_form(slot), offset, width, auto_form, color, pattern, auto_pattern)
 	for i in rows.size():
 		var row := rows[i]
 		var frame := row.offset if arm.at_a else -row.offset
@@ -499,32 +494,32 @@ func _arm_anchor_specs(arm: ArmInfo, band_sign: float) -> Array[SeamSpec]:
 	var lane_total := lane_group.total_width()
 	var lane_offset := lane_group.offset
 	var cursor := -lane_total * 0.5
-	var previous_forward := true
 	for lane_index in lane_group.lanes.size():
 		var lane := lane_group.lanes[lane_index]
 		if lane_index > 0:
 			var boundary := cursor + lane_offset
 			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half - EDGE_LINE_INSET:
-				var opposite := previous_forward != lane.forward
-				_append_anchor_spec(specs, arm, band_sign, lane_index, boundary, LINE_WIDTH, opposite)
-		previous_forward = lane.forward
+				var auto := _auto_boundary(edge, lane_index)
+				var centre := lane_group.lanes[lane_index - 1].forward != lane.forward
+				_append_anchor_spec(specs, arm, band_sign, lane_index, boundary, LINE_WIDTH, centre, auto.y == RoadEdge.MarkingColor.YELLOW)
 		cursor += lane.width
 	var layout_left := lane_total * 0.5 + lane_offset
 	var layout_right := -lane_total * 0.5 + lane_offset
 	if absf(layout_left) < half - EDGE_LINE_MIN_CLEAR:
-		_append_anchor_spec(specs, arm, band_sign, RoadEdge.SLOT_LANE_LEFT, layout_left, LINE_WIDTH, false)
+		_append_anchor_spec(specs, arm, band_sign, RoadEdge.SLOT_LANE_LEFT, layout_left, LINE_WIDTH, false, false)
 	if absf(layout_right) < half - EDGE_LINE_MIN_CLEAR:
-		_append_anchor_spec(specs, arm, band_sign, RoadEdge.SLOT_LANE_RIGHT, layout_right, LINE_WIDTH, false)
+		_append_anchor_spec(specs, arm, band_sign, RoadEdge.SLOT_LANE_RIGHT, layout_right, LINE_WIDTH, false, false)
 	var edge_offset := half - EDGE_LINE_INSET
 	if edge_offset > MIN_EDGE_OFFSET:
-		_append_anchor_spec(specs, arm, band_sign, RoadEdge.SLOT_CURB_LEFT, edge_offset, LINE_WIDTH, false)
-		_append_anchor_spec(specs, arm, band_sign, RoadEdge.SLOT_CURB_RIGHT, -edge_offset, LINE_WIDTH, false)
+		_append_anchor_spec(specs, arm, band_sign, RoadEdge.SLOT_CURB_LEFT, edge_offset, LINE_WIDTH, false, false)
+		_append_anchor_spec(specs, arm, band_sign, RoadEdge.SLOT_CURB_RIGHT, -edge_offset, LINE_WIDTH, false, false)
 	return specs
 
 
 # @AI:FN <=_arm_anchor_specs ; slot lateral offset -> face fraction, dropped outside the band
 # @AI:INVARIANT slot index order matches _arm_marking_specs so links stay valid across rebuilds
-func _append_anchor_spec(specs: Array[SeamSpec], arm: ArmInfo, band_sign: float, slot: int, offset: float, width: float, yellow: bool) -> void:
+# @AI:VAR is_centre pairs both strands of one centre line; yellow only seeds custom-line colour
+func _append_anchor_spec(specs: Array[SeamSpec], arm: ArmInfo, band_sign: float, slot: int, offset: float, width: float, is_centre: bool, yellow: bool) -> void:
 	var frame := offset if arm.at_a else -offset
 	var f := band_sign * frame / arm.half_width
 	if absf(f) > 1.0 - TRANSITION_MARK_MARGIN:
@@ -533,7 +528,7 @@ func _append_anchor_spec(specs: Array[SeamSpec], arm: ArmInfo, band_sign: float,
 	spec.f = f
 	spec.width = width
 	spec.yellow = yellow
-	spec.pair = CENTRE_MARK_PAIR if yellow else slot * 8
+	spec.pair = CENTRE_MARK_PAIR if is_centre else slot * 8
 	spec.edge = arm.edge_id
 	spec.slot = slot
 	specs.append(spec)
@@ -648,7 +643,7 @@ func _dash_spec_matches(spec: SeamSpec, dash_len: float, dash_period: float) -> 
 
 
 
-# @AI:BLOCK tags=crosswalk,traffic
+# @AI:BLOCK tags=crosswalk,traffic,zebra
 # @AI:FN <=rebuild ; zebra stripes per junction arm, form read from the edge's end slot
 # @AI:WHY s0=trim+0.8 clears the hull edge; stripes 2.2m long, 0.45m wide, 1.05m pitch
 # @AI:WHY stop lines live on the road segment, not in this crosswalk block

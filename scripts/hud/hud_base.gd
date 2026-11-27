@@ -27,6 +27,8 @@ signal lane_selected(index: int)
 signal lane_forward_changed(index: int, forward: bool)
 signal lane_width_changed(index: int, width: float)
 signal lane_kind_changed(index: int, kind: int)
+signal lane_speed_changed(index: int, speed: int)
+signal lane_speeds_changed(speeds: PackedInt32Array)
 signal lane_add_requested
 signal lane_remove_requested
 signal lane_offset_changed(value: float)
@@ -87,7 +89,7 @@ const COLOR_CARD_SHADOW := Color(0.0, 0.0, 0.0, 0.5)
 const COLOR_TITLE := Color(0.95, 0.95, 0.95)
 const COLOR_SUBTITLE := Color(0.95, 0.55, 0.18)
 const COLOR_BODY := Color(0.8, 0.8, 0.82)
-const COLOR_MUTED := Color(0.52, 0.52, 0.55)
+const COLOR_MUTED := Color(0.52, 0.52, 0.55, 1.0)
 const COLOR_VALUE := Color(1.0, 0.64, 0.25)
 const COLOR_ROW_LABEL := Color(0.88, 0.88, 0.9)
 const COLOR_TOTAL := Color(0.74, 0.74, 0.76)
@@ -98,8 +100,10 @@ const COLOR_ROW_ACTIVE_TINT := Color(1.0, 0.85, 0.72)
 const COLOR_ACCENT := Color(0.945, 0.49, 0.125)
 const COLOR_ACCENT_HOVER := Color(1.0, 0.62, 0.26)
 
+const COLOR_LOCK := Color(0.52, 0.52, 0.55, 1.0)
+const COLOR_LOCK_ACTIVE := Color(0.626, 0.626, 0.654, 1.0)
+
 # @AI:VAR font sizes: tuned for the 1080p design space, see _update_hud_scale
-const FONT_TITLE := 26
 const FONT_TITLE_SMALL := 18
 const FONT_SUBTITLE := 14
 const FONT_SECTION := 14
@@ -110,7 +114,6 @@ const FONT_BUTTON := 14
 
 # @AI:VAR widget metrics
 const CONTROL_HEIGHT := 38.0
-const INFO_MIN_HEIGHT := 40.0
 const CLEAR_BUTTON_HEIGHT := 34.0
 const CURVE_RESET_HEIGHT := 32.0
 const SLIDER_HEIGHT := 20.0
@@ -119,9 +122,14 @@ const SIDEWALK_FIELD_WIDTH := 88.0
 const LANE_SCROLL_HEIGHT := 140.0
 const LANE_BUTTON_HEIGHT := 32.0
 const LANE_ROW_SEPARATION := 8
+const LANE_FIELD_SEPARATION := 5
 const LANE_BUTTON_SEPARATION := 6
-const LANE_DIRECTION_WIDTH := 96.0
-const LANE_KIND_WIDTH := 140.0
+const LANE_DIRECTION_WIDTH := 74.0
+const LANE_WIDTH_FIELD_WIDTH := 80.0
+const LANE_SPEED_WIDTH := 56.0
+const LANE_SPEED_MODE_WIDTH := 22.0
+const LANE_KIND_WIDTH := 102.0
+const LANE_DELETE_WIDTH := 26.0
 const ARM_CHECK_WIDTH := 26.0
 const ARM_SPIN_WIDTH := 84.0
 
@@ -148,8 +156,11 @@ const LINE_CURVE_MIN := 0.0
 const LINE_CURVE_MAX := 100.0
 const LINE_CURVE_STEP := 5.0
 const LINE_CURVE_DEFAULT := 50.0
-const POPUP_WIDTH := 280.0
-const POPUP_MOUSE_INSET := Vector2(16.0, 12.0)
+const POPUP_WIDTH := 176.0
+const POPUP_MARGIN := 7
+const POPUP_ROW_HEIGHT := 30.0
+const POPUP_SLIDER_HEIGHT := 14.0
+const POPUP_SEPARATION := 6
 const TOTAL_WARN_MARGIN := 0.01
 
 # @AI:VAR responsive layout: HUD lives in a fixed 1920x1080 design space
@@ -166,7 +177,6 @@ const HIDE_STRIP_POSITION := Vector2(0.0, 220.0)
 const PRESET_BUTTON_WIDTH := 64.0
 
 # @AI:VAR status pill: fixed width, bottom centred, reserved height kept clear of cards
-const STATUS_WIDTH := 640.0
 const STATUS_TEXT_WIDTH := 596.0
 const STATUS_RESERVE := 92.0
 const STATUS_FLASH_TIME := 0.4
@@ -201,11 +211,14 @@ const MARKING_PATTERN_HINTS: Array[String] = [
 	"虚实线:一条实线 + 一条虚线",
 ]
 const MARKING_COLOR_LABELS: Array[String] = ["自动", "白色", "黄色", "橙红"]
+# @AI:VAR short names appended to AUTO items: 自动(.5-.5) etc, index == enum value
+const MARKING_FORM_SHORT: Array[String] = ["自动", "无", "实线", "4-6", "6-9", "3-9", "2-4", ".6-.3", ".5-.5", "1-1", "2-2"]
+const MARKING_PATTERN_SHORT: Array[String] = ["自动", "单线", "双线", "虚实"]
+const MARKING_COLOR_SHORT: Array[String] = ["自动", "白", "黄", "橙红"]
 const MARKING_COLOR_WIDTH := 70.0
 const MARKING_PATTERN_WIDTH := 70.0
 const MARKING_FORM_MIN_WIDTH := 150.0
 const MARKING_SCROLL_HEIGHT := 168.0
-const MARKING_LABEL_WIDTH := 88.0
 const MARKING_REMOVE_WIDTH := 30.0
 
 # @AI:VAR OptionButton order: 0 forward, 1 reverse; lane kind order == Lane.Kind
@@ -272,13 +285,15 @@ var _line_curve_value: Label
 
 # @AI:VAR paint quick editor: floats beside the cursor after a paint click
 var _popup: PanelContainer
-var _popup_title: Label
 var _popup_form: OptionButton
 var _popup_pattern: OptionButton
 var _popup_color: OptionButton
 var _popup_curve: HSlider
 var _popup_curve_value: Label
 var _popup_delete: Button
+# @AI:VAR popup drag: press on its blank area moves the window anywhere on the stack
+var _popup_drag := false
+var _popup_drag_offset := Vector2.ZERO
 
 # @AI:VAR road param fields: drag-number inputs, the unit is a separate label
 var _width_field: DragNumber
@@ -308,10 +323,13 @@ var _arm_checked: PackedInt32Array = []
 
 # @AI:VAR lane mirror of the selected edge; owned copy so UI edits are local until emitted
 var _lanes: Array[Lane] = []
+var _lane_speeds: PackedInt32Array = []
 var _selected_lane := -1
 var _road_width := RoadEdge.DEFAULT_WIDTH
 var _lane_buttons_box: VBoxContainer
 var _lane_buttons: Array[Button] = []
+# @AI:VAR per-row delete x buttons, parallel to _lane_buttons
+var _lane_row_remove_buttons: Array[Button] = []
 var _lane_scroll: ScrollContainer
 var _lane_props: VBoxContainer
 var _lane_hint: Label
@@ -319,8 +337,10 @@ var _lane_total: Label
 var _lane_dir: OptionButton
 var _lane_width: DragNumber
 var _lane_kind: OptionButton
+var _lane_speed: DragNumber
+var _lane_speed_single_button: LockButton
+var _lane_speed_single := false
 var _lane_add: Button
-var _lane_remove: Button
 
 # @AI:VAR marking editor: slots depend on lane count, rows rebuilt when it changes
 var _marking_box: VBoxContainer
@@ -427,6 +447,46 @@ func _section_header(title: String) -> HBoxContainer:
 # @AI:FN <=_section_header ; adds the header row to a card body
 func _section(parent: VBoxContainer, title: String) -> void:
 	parent.add_child(_section_header(title))
+
+
+# @AI:FN <=hud.gd road card sections ; header toggles its own body, expanded by default
+# @AI:WHY extra: the lane section shows the lane total inside its header
+func _collapsible_section(parent: VBoxContainer, title: String, extra: Label = null) -> VBoxContainer:
+	var header := _section_header(title)
+	for child in header.get_children():
+		(child as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if extra != null:
+		extra.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		extra.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		extra.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		extra.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		header.add_child(extra)
+	else:
+		var spacer := Control.new()
+		spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		header.add_child(spacer)
+	var arrow := CollapseArrow.new()
+	arrow.tint = COLOR_MUTED
+	header.add_child(arrow)
+	header.mouse_filter = Control.MOUSE_FILTER_STOP
+	header.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	parent.add_child(header)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	parent.add_child(body)
+	header.gui_input.connect(_on_collapsible_header_input.bind(body, arrow))
+	return body
+
+
+# @AI:FN <=collapsible header gui_input ; left press folds or unfolds the body
+func _on_collapsible_header_input(event: InputEvent, body: VBoxContainer, arrow: CollapseArrow) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var button := event as InputEventMouseButton
+	if button.button_index == MOUSE_BUTTON_LEFT and button.pressed:
+		body.visible = not body.visible
+		arrow.set_expanded(body.visible)
 
 
 
@@ -646,7 +706,7 @@ func _hud_view_size() -> Vector2:
 	return get_viewport().get_visible_rect().size / maxf(_hud_scale, 0.01)
 
 
-# @AI:BLOCK tags=status.bar
+# @AI:BLOCK tags=status.bar,hud.footer
 # @AI:FN <=hud.gd:_ready ; bottom centred pill, mouse transparent so 3D stays clickable
 func _make_status_bar(stack: Control) -> void:
 	var panel := PanelContainer.new()
@@ -842,7 +902,7 @@ func _mini_spin(parent: HBoxContainer, min_v: float, max_v: float, value: float)
 
 
 
-# @AI:BLOCK tags=arm.row,slider
+# @AI:BLOCK tags=arm.row,slider,arm.check
 # @AI:FN <=set_junction_arms ; one row per incident edge: check + name + lateral/slide
 func _make_arm_row(arm: JunctionArm) -> JunctionArmRow:
 	var row := HBoxContainer.new()

@@ -2,9 +2,9 @@ class_name LanePreset
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=lane_preset_model|deps=lane.gd,road_edge.gd|callers=road_graph.gd,hud_editor.gd,main_ui.gd|risk=2
-#@ai:tags=lane.preset,save,apply,marking,config
-# @AI:INVARIANT a preset stores lane structure + sparse marking overrides only
+#@ai:role=lane_preset_model|deps=lane.gd,lane_group.gd,road_edge.gd|callers=road_graph.gd,hud_editor.gd,main_ui.gd|risk=2
+#@ai:tags=lane.preset,save,apply,speed.marking,config
+# @AI:INVARIANT a preset stores lane structure, speed limits and sparse marking overrides only
 # @AI:INVARIANT storage keeps pairs as [[slot, value], ...]: typed dicts do not round-trip
 # @AI:HAZARD load never trusts the file: every row is clamped through Lane/RoadEdge helpers
 
@@ -16,18 +16,23 @@ const STORAGE_KEY := "list"
 var name := ""
 var lanes: Array[Lane] = []
 
+# @AI:VAR per lane speed limits, index matches lanes; 0 = unset
+var speeds: PackedInt32Array = []
+
 # @AI:VAR sparse marking overrides copied from RoadEdge
 var forms: Dictionary[int, int] = {}
 var patterns: Dictionary[int, int] = {}
 var colors: Dictionary[int, int] = {}
 
 
+# @AI:BLOCK tags=preset.serialize,config.file,codec
 # @AI:FN <=hud_editor save ; snapshot of the selected edge
 static func from_edge(edge: RoadEdge, preset_name: String) -> LanePreset:
 	var preset := LanePreset.new()
 	preset.name = preset_name
 	for lane in edge.lane_group.lanes:
 		preset.lanes.append(lane.copy())
+	preset.speeds = edge.lane_group.speed_limits.duplicate()
 	preset.forms = edge.marking_forms.duplicate()
 	preset.patterns = edge.marking_patterns.duplicate()
 	preset.colors = edge.marking_colors.duplicate()
@@ -36,7 +41,7 @@ static func from_edge(edge: RoadEdge, preset_name: String) -> LanePreset:
 
 # @AI:FN <=road_graph.apply_lane_preset ; replaces lanes + marking overrides in place
 func apply_to(edge: RoadEdge) -> void:
-	edge.lane_group.replace_lanes(lanes)
+	edge.lane_group.replace_lanes(lanes, speeds)
 	edge.marking_forms = forms.duplicate()
 	edge.marking_patterns = patterns.duplicate()
 	edge.marking_colors = colors.duplicate()
@@ -44,7 +49,7 @@ func apply_to(edge: RoadEdge) -> void:
 
 # @AI:FN <=save_all ; plain dictionary so ConfigFile can persist it
 func to_dict() -> Dictionary:
-	var lane_rows: Array = []
+	var lane_rows: Array[Dictionary] = []
 	for lane in lanes:
 		lane_rows.append({
 			"width": lane.width,
@@ -54,6 +59,7 @@ func to_dict() -> Dictionary:
 	return {
 		"name": name,
 		"lanes": lane_rows,
+		"speeds": Array(speeds),
 		"forms": _pairs(forms),
 		"patterns": _pairs(patterns),
 		"colors": _pairs(colors),
@@ -71,6 +77,10 @@ static func from_dict(data: Dictionary) -> LanePreset:
 			clampf(float(row.get("width", Lane.DEFAULT_WIDTH)), 0.5, 20.0),
 			Lane.clamp_kind(int(row.get("kind", Lane.Kind.MOTOR))),
 			bool(row.get("forward", true))))
+	var raw_speeds: Variant = data.get("speeds", [])
+	if raw_speeds is Array or raw_speeds is PackedInt32Array:
+		for value in raw_speeds:
+			preset.speeds.append(LaneGroup.snap_speed(int(value)))
 	_fill_pairs(data.get("forms", []), preset.forms)
 	_fill_pairs(data.get("patterns", []), preset.patterns)
 	_fill_pairs(data.get("colors", []), preset.colors)
@@ -103,8 +113,8 @@ static func save_all(presets: Array[LanePreset]) -> void:
 
 
 # @AI:FN <=to_dict ; typed map -> [[slot, value], ...]
-static func _pairs(source: Dictionary[int, int]) -> Array:
-	var rows: Array = []
+static func _pairs(source: Dictionary[int, int]) -> Array[Array]:
+	var rows: Array[Array] = []
 	for slot in source:
 		rows.append([int(slot), int(source[slot])])
 	return rows

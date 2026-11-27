@@ -1,12 +1,14 @@
 class_name UITheme
 extends RefCounted
 
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_theme_factory|deps=none|callers=hud.gd|risk=1
 #@ai:tags=theme,palette,button,slider,scroll,popup,card,status
 # @AI:WHY runtime theme: the whole HUD is built in code, no .tres to keep in sync
 # @AI:INVARIANT palette mirrors hud_base COLOR_* constants, keep both sides in sync
 # @AI:HAZARD Button styles cascade into CheckBox: every blank state is reset to StyleBoxEmpty
 
+# @AI:VAR palette + metrics: mirrored by hud_base COLOR_*; one theme for every widget
 const COLOR_BG := Color(0.075, 0.075, 0.082)
 const COLOR_PANEL := Color(0.145, 0.145, 0.157)
 const COLOR_PANEL_HOVER := Color(0.196, 0.196, 0.212)

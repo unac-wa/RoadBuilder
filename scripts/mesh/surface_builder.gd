@@ -22,6 +22,7 @@ var _uvs := PackedVector2Array()
 var _indices := PackedInt32Array()
 
 
+# @AI:BLOCK tags=mesh.accumulate,winding,uv
 # @AI:FN <=road_mesh_builder.rebuild (SurfaceBuilder.new(scale))
 func _init(scale: float = ASPHALT_UV_SCALE) -> void:
 	uv_scale = scale

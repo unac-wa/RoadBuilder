@@ -61,7 +61,6 @@ const SLOT_CROSSWALK_B := -7
 const MARKING_FORM_COUNT := 11
 const MARKING_PATTERN_COUNT := 4
 const MARKING_COLOR_COUNT := 4
-const PARAM_COUNT := 4
 const DEFAULT_WIDTH := 14.0
 const DEFAULT_SIDEWALK := 3.0
 const DEFAULT_STOP_SOLID := 20.0
@@ -102,6 +101,7 @@ var marking_colors: Dictionary[int, int] = {}
 var marking_patterns: Dictionary[int, int] = {}
 
 
+# @AI:BLOCK tags=param,end.offset,tangent
 # @AI:FN <=RoadGraph.add_edge
 func _init(p_a: int = 0, p_b: int = 0) -> void:
 	a = p_a
@@ -161,14 +161,6 @@ func get_tangent(node_id: int) -> Vector3:
 	return tangent_start if node_id == a else tangent_end
 
 
-# @AI:FN <=RoadGraph.set_edge_tangents ; outward dir stored per endpoint
-func set_tangent(node_id: int, outward: Vector3) -> void:
-	if node_id == a:
-		tangent_start = outward
-	else:
-		tangent_end = outward
-
-
 # @AI:FN <=road graph queries, mesh builder
 func other_node(node_id: int) -> int:
 	return b if node_id == a else a
@@ -179,6 +171,7 @@ func has_node(node_id: int) -> bool:
 	return node_id == a or node_id == b
 
 
+# @AI:BLOCK tags=marking.override,sparse
 # @AI:FN <=RoadMeshBuilder paint + transition specs, HUD mirror ; missing = AUTO
 func get_marking_form(slot: int) -> int:
 	return marking_forms.get(slot, MarkingForm.AUTO)
