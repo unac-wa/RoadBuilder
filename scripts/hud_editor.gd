@@ -86,7 +86,7 @@ func _refresh_lane_controls() -> void:
 	if has_lane:
 		var lane := _lanes[_selected_lane]
 		_lane_dir.selected = LANE_DIRECTION_FORWARD if lane.forward else LANE_DIRECTION_REVERSE
-		_lane_width.value = lane.width
+		_lane_width.set_value(lane.width)
 		_lane_kind.selected = Lane.clamp_kind(lane.kind)
 	_is_syncing = false
 	_refresh_lane_total()
@@ -213,25 +213,24 @@ func clear_lanes() -> void:
 	_rebuild_marking_rows()
 
 
-# @AI:FN <=main_ui.gd:_on_setting_changed(width) ; keeps lane-total denominator in sync
+# @AI:FN <=main_ui.gd:_update_info, _on_setting_changed ; field follows edge width silently
 func set_road_width(width: float) -> void:
 	_road_width = width
+	_width_field.set_value(width)
 	_refresh_lane_total()
 
 
 # @AI:FN <=main_ui.gd:_update_info ; pushes edge/default approach solid length
 func set_stop_solid_length(value: float) -> void:
 	_is_syncing = true
-	_stop_solid_slider.value = value
-	_stop_solid_value.text = "%.0f m" % value
+	_stop_solid_field.set_value(value)
 	_is_syncing = false
 
 
 # @AI:FN <=main_ui.gd:_update_info ; pushes edge lane group offset
 func set_lane_offset(value: float) -> void:
 	_is_syncing = true
-	_lane_offset_slider.value = value
-	_lane_offset_value.text = "%+.1f m" % value
+	_lane_offset_field.set_value(value)
 	_is_syncing = false
 
 

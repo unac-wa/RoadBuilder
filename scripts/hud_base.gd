@@ -114,6 +114,8 @@ const INFO_MIN_HEIGHT := 40.0
 const CLEAR_BUTTON_HEIGHT := 34.0
 const CURVE_RESET_HEIGHT := 32.0
 const SLIDER_HEIGHT := 20.0
+const NUMBER_FIELD_WIDTH := 108.0
+const SIDEWALK_FIELD_WIDTH := 88.0
 const LANE_SCROLL_HEIGHT := 140.0
 const LANE_BUTTON_HEIGHT := 32.0
 const LANE_ROW_SEPARATION := 8
@@ -126,19 +128,19 @@ const ARM_SPIN_WIDTH := 84.0
 # @AI:VAR slider ranges: road defaults land at 14 / 3 / 3 / 20
 const WIDTH_MIN := 6.0
 const WIDTH_MAX := 30.0
-const WIDTH_STEP := 0.5
+const WIDTH_STEP := 0.25
 const SIDEWALK_MIN := 0.0
 const SIDEWALK_MAX := 8.0
 const SIDEWALK_STEP := 0.25
 const STOP_SOLID_MIN := 0.0
 const STOP_SOLID_MAX := 60.0
-const STOP_SOLID_STEP := 1.0
+const STOP_SOLID_STEP := 0.25
 const LANE_WIDTH_MIN := 2.0
 const LANE_WIDTH_MAX := 5.0
 const LANE_WIDTH_STEP := 0.25
 const LANE_OFFSET_MIN := -4.0
 const LANE_OFFSET_MAX := 4.0
-const LANE_OFFSET_STEP := 0.1
+const LANE_OFFSET_STEP := 0.25
 const ARM_LATERAL_LIMIT := 7.0
 const ARM_SLIDE_LIMIT := 12.0
 const ARM_SPIN_STEP := 0.5
@@ -278,17 +280,16 @@ var _popup_curve: HSlider
 var _popup_curve_value: Label
 var _popup_delete: Button
 
-# @AI:VAR road param widgets: slider + value label pairs
-var _width_slider: HSlider
-var _width_value: Label
-var _sidewalk_left_slider: HSlider
-var _sidewalk_left_value: Label
-var _sidewalk_right_slider: HSlider
-var _sidewalk_right_value: Label
-var _stop_solid_slider: HSlider
-var _stop_solid_value: Label
-var _lane_offset_slider: HSlider
-var _lane_offset_value: Label
+# @AI:VAR road param fields: drag-number inputs, the unit is a separate label
+var _width_field: DragNumber
+var _sidewalk_left_field: DragNumber
+var _sidewalk_right_field: DragNumber
+var _stop_solid_field: DragNumber
+var _lane_offset_field: DragNumber
+
+# @AI:VAR width lock: pressed = road width follows lane total deltas, field read-only
+var _lane_width_lock: LockButton
+var _lane_width_locked := false
 
 # @AI:VAR junction/road cards: one visible at a time, driven by set_selection_mode
 var _road_panel: PanelContainer
@@ -316,7 +317,7 @@ var _lane_props: VBoxContainer
 var _lane_hint: Label
 var _lane_total: Label
 var _lane_dir: OptionButton
-var _lane_width: SpinBox
+var _lane_width: DragNumber
 var _lane_kind: OptionButton
 var _lane_add: Button
 var _lane_remove: Button
@@ -346,17 +347,6 @@ var _junction_marking_pattern_rows: Dictionary[String, OptionButton] = {}
 var _junction_marking_color_rows: Dictionary[String, OptionButton] = {}
 var _junction_marking_keys: Array[String] = []
 var _hover_junction_marking := ""
-
-
-# @AI:FN <=_ready ; title + value head over slider; returns both widgets
-class SliderRow extends RefCounted:
-	var slider: HSlider
-	var value_label: Label
-
-	func _init(p_slider: HSlider, p_value_label: Label) -> void:
-		slider = p_slider
-		value_label = p_value_label
-
 
 
 # @AI:BLOCK tags=widget,factory
@@ -613,6 +603,7 @@ func _on_panel_gui_input(event: InputEvent, panel: Control) -> void:
 			# @AI:WHY interactive child owns the click: dragging from it would hijack dropdowns
 			if hovered != null and hovered != panel and panel.is_ancestor_of(hovered) and _is_interactive(hovered):
 				return
+			_release_input_focus()
 			_drag_panel = panel
 		else:
 			var dragged := _drag_panel == panel
@@ -751,6 +742,19 @@ func _set_hud_hidden(hidden: bool) -> void:
 	_hide_button.modulate = Color(1.0, 1.0, 1.0, 0.55) if hidden else Color.WHITE
 
 
+# @AI:FN <=width row lock button ; locked disables typing and dragging the width field
+func _on_lane_width_lock_toggled(pressed: bool) -> void:
+	_lane_width_locked = pressed
+	if pressed:
+		_release_input_focus()
+	_width_field.editable = not pressed
+
+
+# @AI:FN <=main_base.gd lane ops ; true = road width follows lane total deltas
+func is_lane_width_locked() -> bool:
+	return _lane_width_locked
+
+
 # @AI:FN engine key filter ; Tab toggles the whole HUD without touching 3D tools
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not (event is InputEventKey):
@@ -761,28 +765,55 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-# @AI:FN <=_ready x4 ; title+value head over slider; returns both widgets
-# @AI:WHY default_v backs the double click reset: sliders mirror edge values, not static ones
-func _slider_row(parent: VBoxContainer, title: String, min_v: float, max_v: float, step_v: float, value: float, default_v: float) -> SliderRow:
-	var head := HBoxContainer.new()
-	parent.add_child(head)
+# @AI:FN <=panel press, 3D click ; leave text edit mode when clicking HUD blank space
+func _release_input_focus() -> void:
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused is LineEdit:
+		focused.release_focus()
+
+
+# @AI:FN engine ; clicks that miss every HUD control also commit an active input field
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var button := event as InputEventMouseButton
+	if button.button_index == MOUSE_BUTTON_LEFT and button.pressed:
+		_release_input_focus()
+
+
+# @AI:FN <=_number_row, sidewalk row ; configured drag-number field, no parent row
+func _make_number_field(min_v: float, max_v: float, step_v: float, value: float, decimals: int, show_plus := false, clamp_range := true) -> DragNumber:
+	var field := DragNumber.new()
+	field.min_value = min_v
+	field.max_value = max_v
+	field.step = step_v
+	field.decimals = decimals
+	field.show_plus = show_plus
+	field.clamp_enabled = clamp_range
+	field.custom_minimum_size = Vector2(NUMBER_FIELD_WIDTH, CONTROL_HEIGHT - 8.0)
+	field.tooltip_text = "直接输入数值\n按住左键左右拖动可调整"
+	field.set_value(value)
+	return field
+
+
+# @AI:FN <=_ready x5 ; label + drag-number field + unit, replaces the old slider row
+func _number_row(parent: VBoxContainer, title: String, min_v: float, max_v: float, step_v: float, value: float, decimals: int, show_plus := false, clamp_range := true) -> DragNumber:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", CARD_SEPARATION)
+	parent.add_child(row)
 	var title_label := _label(title, FONT_ROW, COLOR_ROW_LABEL)
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(title_label)
-	var value_label := _label("%.2f m" % value, FONT_VALUE, COLOR_VALUE)
-	head.add_child(value_label)
-	var slider := HSlider.new()
-	slider.min_value = min_v
-	slider.max_value = max_v
-	slider.step = step_v
-	slider.value = value
-	slider.custom_minimum_size = Vector2(0.0, SLIDER_HEIGHT)
-	parent.add_child(slider)
-	_bind_slider_reset(slider, default_v)
-	return SliderRow.new(slider, value_label)
+	title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(title_label)
+	var field := _make_number_field(min_v, max_v, step_v, value, decimals, show_plus, clamp_range)
+	row.add_child(field)
+	var unit := _label("m", FONT_SMALL, COLOR_MUTED)
+	unit.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(unit)
+	return field
 
 
-# @AI:FN <=_slider_row ; double click on a slider track restores its default value
+# @AI:FN <=line curve sliders ; double click on a slider track restores its default value
 func _bind_slider_reset(slider: HSlider, default_value: float) -> void:
 	slider.gui_input.connect(_on_slider_gui_input.bind(slider, default_value))
 
@@ -863,33 +894,29 @@ func _emit_tool(tool: int) -> void:
 
 
 # @AI:BLOCK tags=signal,handlers
-# @AI:FN <=left sidewalk slider ; label always, emit gated
+# @AI:FN <=left sidewalk field ; emit gated, the field already shows the value
 func _on_sidewalk_left_slider(value: float) -> void:
-	_sidewalk_left_value.text = "%.2f m" % value
 	if _is_syncing:
 		return
 	sidewalk_left_changed.emit(value)
 
 
-# @AI:FN <=right sidewalk slider ; label always, emit gated
+# @AI:FN <=right sidewalk field ; emit gated, the field already shows the value
 func _on_sidewalk_right_slider(value: float) -> void:
-	_sidewalk_right_value.text = "%.2f m" % value
 	if _is_syncing:
 		return
 	sidewalk_right_changed.emit(value)
 
 
-# @AI:FN <=stop solid slider ; label always, emit gated
+# @AI:FN <=stop solid field ; emit gated, the field already shows the value
 func _on_stop_solid_slider(value: float) -> void:
-	_stop_solid_value.text = "%.0f m" % value
 	if _is_syncing:
 		return
 	stop_solid_changed.emit(value)
 
 
-# @AI:FN <=lane offset slider ; label always, emit gated
+# @AI:FN <=lane offset field ; emit gated, the field already shows the value
 func _on_lane_offset_slider(value: float) -> void:
-	_lane_offset_value.text = "%+.1f m" % value
 	if _is_syncing:
 		return
 	lane_offset_changed.emit(value)

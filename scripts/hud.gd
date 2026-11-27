@@ -210,26 +210,52 @@ func _ready() -> void:
 	_road_panel = road_card.panel
 	var road_box := road_card.content
 	_section(road_box, "路面参数")
-	var width_row := _slider_row(road_box, "道路宽度", WIDTH_MIN, WIDTH_MAX, WIDTH_STEP, RoadEdge.DEFAULT_WIDTH, RoadEdge.DEFAULT_WIDTH)
-	_width_slider = width_row.slider
-	_width_value = width_row.value_label
-	_width_slider.value_changed.connect(_on_width_slider)
-	var sidewalk_row := _slider_row(road_box, "左人行道宽度", SIDEWALK_MIN, SIDEWALK_MAX, SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK, RoadEdge.DEFAULT_SIDEWALK)
-	_sidewalk_left_slider = sidewalk_row.slider
-	_sidewalk_left_value = sidewalk_row.value_label
-	_sidewalk_left_slider.value_changed.connect(_on_sidewalk_left_slider)
-	var sidewalk_right_row := _slider_row(road_box, "右人行道宽度", SIDEWALK_MIN, SIDEWALK_MAX, SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK, RoadEdge.DEFAULT_SIDEWALK)
-	_sidewalk_right_slider = sidewalk_right_row.slider
-	_sidewalk_right_value = sidewalk_right_row.value_label
-	_sidewalk_right_slider.value_changed.connect(_on_sidewalk_right_slider)
-	var solid_row := _slider_row(road_box, "停止线前实线长度", STOP_SOLID_MIN, STOP_SOLID_MAX, STOP_SOLID_STEP, RoadEdge.DEFAULT_STOP_SOLID, RoadEdge.DEFAULT_STOP_SOLID)
-	_stop_solid_slider = solid_row.slider
-	_stop_solid_value = solid_row.value_label
-	_stop_solid_slider.value_changed.connect(_on_stop_solid_slider)
-	var offset_row := _slider_row(road_box, "车道组偏移", LANE_OFFSET_MIN, LANE_OFFSET_MAX, LANE_OFFSET_STEP, 0.0, 0.0)
-	_lane_offset_slider = offset_row.slider
-	_lane_offset_value = offset_row.value_label
-	_lane_offset_slider.value_changed.connect(_on_lane_offset_slider)
+	# @AI:VAR width row: lane-total lock sits immediately left of the width field
+	var width_row := HBoxContainer.new()
+	width_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	road_box.add_child(width_row)
+	var width_title := _label("道路宽度", FONT_ROW, COLOR_ROW_LABEL)
+	width_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	width_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	width_row.add_child(width_title)
+	var width_lock_label := _label("车道总宽", FONT_SMALL, COLOR_MUTED)
+	width_lock_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	width_row.add_child(width_lock_label)
+	_lane_width_lock = LockButton.new()
+	_lane_width_lock.color = COLOR_MUTED
+	_lane_width_lock.accent = COLOR_ACCENT
+	_lane_width_lock.tooltip_text = "车道总宽锁定\n开启后道路总宽随增删车道、修改车道宽度自动增减"
+	_lane_width_lock.toggled.connect(_on_lane_width_lock_toggled)
+	width_row.add_child(_lane_width_lock)
+	_width_field = _make_number_field(WIDTH_MIN, WIDTH_MAX, WIDTH_STEP, RoadEdge.DEFAULT_WIDTH, 2, false, false)
+	width_row.add_child(_width_field)
+	width_row.add_child(_label("m", FONT_SMALL, COLOR_MUTED))
+	_width_field.value_changed.connect(_on_width_slider)
+	# @AI:VAR sidewalks share one row: 左/右 tags keep the two fields unambiguous
+	var sidewalk_row := HBoxContainer.new()
+	sidewalk_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	road_box.add_child(sidewalk_row)
+	var sidewalk_title := _label("人行道宽度", FONT_ROW, COLOR_ROW_LABEL)
+	sidewalk_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sidewalk_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	sidewalk_row.add_child(sidewalk_title)
+	sidewalk_row.add_child(_label("左", FONT_SMALL, COLOR_MUTED))
+	_sidewalk_left_field = _make_number_field(SIDEWALK_MIN, SIDEWALK_MAX, SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK, 2)
+	_sidewalk_left_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
+	_sidewalk_left_field.tooltip_text = "左人行道宽度\n直接输入，或按住左键左右拖动"
+	sidewalk_row.add_child(_sidewalk_left_field)
+	sidewalk_row.add_child(_label("右", FONT_SMALL, COLOR_MUTED))
+	_sidewalk_right_field = _make_number_field(SIDEWALK_MIN, SIDEWALK_MAX, SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK, 2)
+	_sidewalk_right_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
+	_sidewalk_right_field.tooltip_text = "右人行道宽度\n直接输入，或按住左键左右拖动"
+	sidewalk_row.add_child(_sidewalk_right_field)
+	sidewalk_row.add_child(_label("m", FONT_SMALL, COLOR_MUTED))
+	_sidewalk_left_field.value_changed.connect(_on_sidewalk_left_slider)
+	_sidewalk_right_field.value_changed.connect(_on_sidewalk_right_slider)
+	_stop_solid_field = _number_row(road_box, "停止线前实线长度", STOP_SOLID_MIN, STOP_SOLID_MAX, STOP_SOLID_STEP, RoadEdge.DEFAULT_STOP_SOLID, 2)
+	_stop_solid_field.value_changed.connect(_on_stop_solid_slider)
+	_lane_offset_field = _number_row(road_box, "车道组偏移", LANE_OFFSET_MIN, LANE_OFFSET_MAX, LANE_OFFSET_STEP, 0.0, 2, true, false)
+	_lane_offset_field.value_changed.connect(_on_lane_offset_slider)
 	_curve_reset = Button.new()
 	_curve_reset.text = "重置曲线为平滑"
 	_curve_reset.custom_minimum_size = Vector2(0.0, CURVE_RESET_HEIGHT)
@@ -273,14 +299,17 @@ func _ready() -> void:
 	_lane_dir.add_item("反向")
 	_lane_dir.custom_minimum_size = Vector2(LANE_DIRECTION_WIDTH, 0.0)
 	lane_row.add_child(_lane_dir)
-	_lane_width = SpinBox.new()
+	_lane_width = DragNumber.new()
 	_lane_width.min_value = LANE_WIDTH_MIN
 	_lane_width.max_value = LANE_WIDTH_MAX
 	_lane_width.step = LANE_WIDTH_STEP
-	_lane_width.value = Lane.DEFAULT_WIDTH
-	_lane_width.suffix = " m"
+	_lane_width.decimals = 2
 	_lane_width.custom_minimum_size = Vector2(LANE_DIRECTION_WIDTH, 0.0)
 	lane_row.add_child(_lane_width)
+	var lane_width_unit := _label("m", FONT_SMALL, COLOR_MUTED)
+	lane_width_unit.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lane_row.add_child(lane_width_unit)
+	_lane_width.set_value(Lane.DEFAULT_WIDTH)
 	_lane_kind = OptionButton.new()
 	# @AI:INVARIANT option order == Lane.Kind order: index is the stored kind
 	for kind in Lane.KIND_COUNT:
@@ -509,9 +538,8 @@ func _sync_resolution_option() -> void:
 	_resolution_option.select(-1)
 
 
-# @AI:FN slider callbacks -> main_ui.gd:_on_setting_changed ; label updates always, emit gated
+# @AI:FN <=width field ; refresh the lane total first, emit gated
 func _on_width_slider(value: float) -> void:
-	_width_value.text = "%.2f m" % value
 	_road_width = value
 	_refresh_lane_total()
 	if _is_syncing:
@@ -561,12 +589,9 @@ func set_tool(tool: int) -> void:
 # @AI:FN <=main_base.gd:_push_default_params ; <=main_ui.gd:_update_info ; pushes edge/default params
 func set_values(width: float, sidewalk_left: float, sidewalk_right: float) -> void:
 	_is_syncing = true
-	_width_slider.value = width
-	_width_value.text = "%.2f m" % width
-	_sidewalk_left_slider.value = sidewalk_left
-	_sidewalk_left_value.text = "%.2f m" % sidewalk_left
-	_sidewalk_right_slider.value = sidewalk_right
-	_sidewalk_right_value.text = "%.2f m" % sidewalk_right
+	_width_field.set_value(width)
+	_sidewalk_left_field.set_value(sidewalk_left)
+	_sidewalk_right_field.set_value(sidewalk_right)
 	_road_width = width
 	_is_syncing = false
 	_refresh_lane_total()

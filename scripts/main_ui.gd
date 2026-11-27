@@ -602,8 +602,11 @@ func _on_graph_changed() -> void:
 func _on_lane_add_requested() -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		return
+	var edge := graph.edges[_selected_edge]
+	var before := _lane_total_width(edge)
 	_selected_lane = graph.add_lane(_selected_edge, _selected_lane)
-	hud.set_lanes(graph.edges[_selected_edge].lane_group, _selected_lane)
+	hud.set_lanes(edge.lane_group, _selected_lane)
+	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
 	_update_info(false)
 
 
@@ -611,8 +614,11 @@ func _on_lane_add_requested() -> void:
 func _on_lane_remove_requested() -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		return
+	var edge := graph.edges[_selected_edge]
+	var before := _lane_total_width(edge)
 	_selected_lane = graph.remove_lane(_selected_edge, _selected_lane)
-	hud.set_lanes(graph.edges[_selected_edge].lane_group, _selected_lane)
+	hud.set_lanes(edge.lane_group, _selected_lane)
+	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
 	_update_info(false)
 
 
@@ -620,8 +626,11 @@ func _on_lane_remove_requested() -> void:
 func _on_lane_preset_apply_requested(preset: LanePreset) -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge) or preset == null:
 		return
+	var edge := graph.edges[_selected_edge]
+	var before := _lane_total_width(edge)
 	graph.apply_lane_preset(_selected_edge, preset)
-	_selected_lane = 0 if not graph.edges[_selected_edge].lane_group.lanes.is_empty() else -1
+	_selected_lane = 0 if not edge.lane_group.lanes.is_empty() else -1
+	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
 	_update_info()
 
 

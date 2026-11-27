@@ -409,11 +409,16 @@ func _on_lane_forward_changed(index: int, forward: bool) -> void:
 	graph.set_lane_forward(_selected_edge, index, forward)
 
 
-# @AI:FN <=hud.lane_width_changed -> RoadGraph.set_lane_width ; rebuilds markings
+# @AI:FN <=hud.lane_width_changed -> RoadGraph.set_lane_width ; locked width follows delta
 func _on_lane_width_changed(index: int, width: float) -> void:
-	if _selected_edge == -1:
+	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		return
+	var edge := graph.edges[_selected_edge]
+	if index < 0 or index >= edge.lane_group.lanes.size():
+		return
+	var previous := edge.lane_group.lanes[index].width
 	graph.set_lane_width(_selected_edge, index, width)
+	_apply_lane_width_delta(edge, width - previous)
 
 
 # @AI:FN <=hud.lane_kind_changed -> RoadGraph.set_lane_kind ; drives tint layers
@@ -428,6 +433,23 @@ func _on_lane_offset_changed(value: float) -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		return
 	graph.set_lane_offset(_selected_edge, value)
+
+
+# @AI:FN <=lane add/remove/width/preset ; sum of lane widths, feeds the locked delta
+func _lane_total_width(edge: RoadEdge) -> float:
+	var total := 0.0
+	for lane in edge.lane_group.lanes:
+		total += lane.width
+	return total
+
+
+# @AI:FN <=lane ops ; locked road width follows the lane delta exactly
+# @AI:WHY additive: margins outside the lanes must survive every lane edit
+func _apply_lane_width_delta(edge: RoadEdge, delta: float) -> void:
+	if not hud.is_lane_width_locked() or is_zero_approx(delta):
+		return
+	graph.set_edge_param(_selected_edge, RoadEdge.Param.WIDTH, edge.width + delta)
+	hud.set_road_width(edge.width)
 
 
 # @AI:FN <=hud.marking_form_changed -> RoadGraph.set_marking_form
