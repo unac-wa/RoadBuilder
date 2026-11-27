@@ -79,6 +79,9 @@ func _connect_hud() -> void:
 	hud.junction_marking_color_changed.connect(_on_junction_marking_color_changed)
 	hud.junction_marking_hovered.connect(_on_junction_marking_hovered)
 	hud.junction_marking_remove_requested.connect(_on_junction_marking_remove_requested)
+	hud.save_requested.connect(_on_save_requested)
+	hud.load_requested.connect(_on_load_requested)
+	hud.slot_delete_requested.connect(_on_slot_delete_requested)
 
 
 # @AI:FN <=hud_base.gd:tool_changed ; clears chain/drag/handle state on any tool switch

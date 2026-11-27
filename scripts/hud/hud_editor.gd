@@ -2,9 +2,9 @@ class_name RoadHUDEditor
 extends RoadHUDBase
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_part2_editors|extends=hud_base.gd|deps=hud_base.gd,lane.gd,road_edge.gd,junction_arm_row.gd,junction_marking_entry.gd|next=hud.gd|risk=2
+#@ai:role=hud_part2_editors|extends=hud_base.gd|deps=hud_base.gd,lane.gd,road_edge.gd,junction_arm_row.gd,junction_marking_entry.gd,save_slot.gd,save_confirm_button.gd|next=hud.gd|risk=2
 #@ai:split=part2/3|next=hud.gd
-#@ai:tags=hud,lane.editor,marking.editor,junction.marking,popup,highlight
+#@ai:tags=hud,lane.editor,marking.editor,junction.marking,popup,highlight,save.slot,storage
 # @AI:INVARIANT _is_syncing guards all programmatic writes here; see hud_base.gd
 
 
@@ -861,3 +861,137 @@ func _on_preset_delete_pressed() -> void:
 	_presets.remove_at(index)
 	LanePreset.save_all(_presets)
 	_reload_presets(clampi(index, 0, maxi(_presets.size() - 1, 0)))
+
+
+
+# @AI:BLOCK tags=save.slot,storage,new.slot
+# @AI:FN <=hud.gd:_ready ; collapsible slot block: name + save, then slot pick + load/delete
+func _make_save_section(parent: VBoxContainer) -> void:
+	var body := _collapsible_section(parent, "存档 / 读档", null, false)
+	var name_row := HBoxContainer.new()
+	name_row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	body.add_child(name_row)
+	_save_name = LineEdit.new()
+	_save_name.placeholder_text = "存档名称"
+	_save_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_row.add_child(_save_name)
+	# @AI:VAR save/overwrite: plain save commits at once, overwrite asks for the confirm flow
+	_save_action = SaveConfirmButton.new()
+	_save_action.set_action_tooltip("保存为新档位\n选中已有档位时变为覆盖")
+	name_row.add_child(_save_action)
+	_save_action.confirmed.connect(_on_save_pressed)
+	var slot_row := HBoxContainer.new()
+	slot_row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	body.add_child(slot_row)
+	_save_option = OptionButton.new()
+	_save_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_save_option.fit_to_longest_item = false
+	_save_option.clip_text = true
+	slot_row.add_child(_save_option)
+	_save_option.item_selected.connect(_on_save_option_selected)
+	_save_load_button = Button.new()
+	_save_load_button.text = "读取"
+	_save_load_button.custom_minimum_size = Vector2(PRESET_BUTTON_WIDTH, 0.0)
+	slot_row.add_child(_save_load_button)
+	_save_load_button.pressed.connect(_on_load_pressed)
+	# @AI:VAR delete: countdown 2..1 then yes/no, the first click never deletes
+	_save_delete = SaveConfirmButton.new()
+	_save_delete.set_action("删除", true)
+	_save_delete.set_action_tooltip("删除选中档位")
+	slot_row.add_child(_save_delete)
+	_save_delete.confirmed.connect(_on_slot_delete_pressed)
+	reload_saves()
+
+
+# @AI:FN <=_make_save_section, main_ui save/delete handlers ; rebuild the dropdown, item 0 = new slot
+# @AI:INVARIANT dropdown item 0 is the create entry: saving never needs a free slot in advance
+func reload_saves(select_index: int = -1) -> void:
+	if _save_option == null:
+		return
+	_abort_confirms()
+	_is_syncing = true
+	_slots = SaveSlot.list_all()
+	_save_option.clear()
+	_save_option.add_item("+ 新建存档位")
+	for slot in _slots:
+		_save_option.add_item(slot.name)
+		_save_option.set_item_tooltip(_save_option.item_count - 1, "档位 %d · %d 节点 %d 路段" % [slot.index, slot.node_count, slot.edge_count])
+	_save_option.select(_slot_position(select_index))
+	_is_syncing = false
+	_refresh_save_buttons()
+
+
+# @AI:FN <=reload_saves ; dropdown position of a slot id, 0 for the create entry
+func _slot_position(slot_index: int) -> int:
+	for i in _slots.size():
+		if _slots[i].index == slot_index:
+			return i + 1
+	return 0
+
+
+# @AI:FN <=_on_save_pressed, _on_load_pressed, _on_slot_delete_pressed, _refresh_save_buttons ; 0 = create entry
+func _selected_slot_index() -> int:
+	var position := _save_option.selected
+	if position <= 0 or position > _slots.size():
+		return 0
+	return _slots[position - 1].index
+
+
+# @AI:FN <=reload_saves, _on_save_option_selected ; an existing slot swaps save to overwrite
+func _refresh_save_buttons() -> void:
+	if _save_action == null:
+		return
+	var has_slot := _selected_slot_index() > 0
+	_save_action.set_action("覆盖" if has_slot else "保存", has_slot)
+	_save_load_button.disabled = not has_slot
+	_save_delete.set_enabled(has_slot)
+	if not has_slot:
+		_abort_confirms()
+
+
+# @AI:FN <=_save_action confirmed ; new slot commits at once, overwrite only after yes
+func _on_save_pressed() -> void:
+	if _is_syncing:
+		return
+	save_requested.emit(_selected_slot_index(), _save_name.text.strip_edges())
+
+
+# @AI:FN <=load button ; main rebuilds graph + defaults + camera + gates
+func _on_load_pressed() -> void:
+	if _is_syncing:
+		return
+	var slot_index := _selected_slot_index()
+	if slot_index > 0:
+		load_requested.emit(slot_index)
+
+
+# @AI:FN <=_save_delete confirmed ; main erases the section once the user pressed yes
+func _on_slot_delete_pressed() -> void:
+	if _is_syncing:
+		return
+	var slot_index := _selected_slot_index()
+	if slot_index > 0:
+		slot_delete_requested.emit(slot_index)
+
+
+# @AI:FN <=reload_saves, _on_save_option_selected, _refresh_save_buttons ; drop pending confirms
+func _abort_confirms() -> void:
+	if _save_action != null:
+		_save_action.abort()
+	if _save_delete != null:
+		_save_delete.abort()
+
+
+# @AI:FN <=slot dropdown ; switching slots aborts pending confirms, load/delete follow the pick
+func _on_save_option_selected(_position: int) -> void:
+	if _is_syncing:
+		return
+	_abort_confirms()
+	_refresh_save_buttons()
+
+
+# @AI:FN <=main_ui.gd:_on_load_requested ; restore the build gate without emitting
+func set_auto_junction(on: bool) -> void:
+	_is_syncing = true
+	_auto_junction_check.button_pressed = on
+	_is_syncing = false

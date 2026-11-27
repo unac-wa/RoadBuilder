@@ -2,9 +2,9 @@ class_name RoadBuilderUI
 extends RoadBuilderBase
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=scene_part2_ui_sync|extends=main_base.gd|deps=main_base.gd,junction_marking_entry.gd,marking_row.gd,junction_arm_row.gd,paint_mark.gd|next=main.gd|risk=4
+#@ai:role=scene_part2_ui_sync|extends=main_base.gd|deps=main_base.gd,junction_marking_entry.gd,marking_row.gd,junction_arm_row.gd,paint_mark.gd,save_slot.gd,session_snapshot.gd|next=main.gd|risk=4
 #@ai:split=part2/3|next=main.gd
-#@ai:tags=ui.sync,info,markup,arm.gizmo,popup,graph.changed
+#@ai:tags=ui.sync,info,markup,arm.gizmo,popup,graph.changed,save.slot,session
 
 
 
@@ -644,3 +644,68 @@ func _on_setting_changed(value: float, param: int) -> void:
 	if param == RoadEdge.Param.WIDTH:
 		hud.set_road_width(value)
 	_update_info(false)
+
+
+
+# @AI:BLOCK tags=save.slot,session
+# @AI:FN <=hud.save_requested ; freeze the live session into one slot
+# @AI:WHY slot 0 means create: the HUD needs no free-slot bookkeeping
+func _on_save_requested(slot_index: int, slot_name: String) -> void:
+	if graph.nodes.is_empty():
+		hud.set_info("路网为空,没有可存档的内容")
+		return
+	var index := slot_index if slot_index > 0 else SaveSlot.next_index()
+	var base_name := slot_name if not slot_name.is_empty() else "存档 %d" % index
+	# @AI:WHY date suffix: same text saved twice must still read differently in the dropdown
+	var saved_name := "%s · %s" % [base_name, SaveSlot.date_stamp()]
+	var snapshot := SessionSnapshot.capture(graph, _road_defaults, camera_rig, builder, _auto_junction)
+	SaveSlot.write(index, saved_name, snapshot)
+	hud.reload_saves(index)
+	hud.set_info("已保存到档位 %d · %s" % [index, saved_name])
+
+
+# @AI:FN <=hud.load_requested ; rebuild topology, defaults, camera pose and display gates
+func _on_load_requested(slot_index: int) -> void:
+	var snapshot := SaveSlot.read(slot_index)
+	if snapshot == null:
+		hud.set_info("档位 %d 没有可读取的存档" % slot_index)
+		hud.reload_saves()
+		return
+	_reset_before_load()
+	snapshot.apply_to(graph, _road_defaults, camera_rig, builder)
+	_auto_junction = snapshot.flags.auto_junction
+	hud.set_auto_junction(_auto_junction)
+	hud.set_crosswalks(snapshot.flags.crosswalks)
+	hud.set_lights(snapshot.flags.traffic_lights)
+	_push_default_params()
+	_update_markers()
+	_update_info()
+	hud.set_info("已读取档位 %d · %d 节点 %d 路段" % [slot_index, graph.nodes.size(), graph.edges.size()])
+
+
+# @AI:FN <=hud.slot_delete_requested ; one slot dropped, the dropdown keeps its order
+func _on_slot_delete_requested(slot_index: int) -> void:
+	SaveSlot.erase(slot_index)
+	hud.reload_saves()
+	hud.set_info("已删除档位 %d" % slot_index)
+
+
+# @AI:FN <=_on_load_requested ; drop chain/drag/selection so stale ids never touch restored data
+func _reset_before_load() -> void:
+	_chain_anchor = -1
+	_chain_pending_edge = -1
+	_dragging = false
+	_dragging_handle = HandleId.NONE
+	_dragging_arm.clear()
+	_cross_first_edge = -1
+	_line_first = {}
+	_popup_mark = null
+	_preview.visible = false
+	_clear_selection()
+	hud.close_marking_popup()
+	if builder != null:
+		builder.set_hover_lane(-1)
+		builder.set_hover_marking(0)
+		builder.set_hover_anchor({})
+		builder.set_hover_paint(null)
+		builder.set_pending_anchor({})

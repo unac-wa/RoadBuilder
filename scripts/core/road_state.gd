@@ -1,0 +1,171 @@
+class_name RoadState
+extends RefCounted
+
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+#@ai:role=road_snapshot|deps=road_graph.gd,road_edge.gd|callers=session_snapshot.gd|risk=2
+#@ai:tags=save,road.snapshot,serialize,deep.copy
+# @AI:INVARIANT capture and apply both deep-copy: the snapshot never shares objects with RoadGraph
+# @AI:INVARIANT ids are preserved so paint seam keys and custom anchors keep resolving
+# @AI:HAZARD apply never trusts the file: edges rebuild through RoadEdge.from_dict
+
+# @AI:VAR frozen copy of the graph payload: topology, sparse paint, custom links
+var nodes: Dictionary[int, Vector3] = {}
+var edges: Dictionary[int, RoadEdge] = {}
+var custom_markings: Array[Dictionary] = []
+var transition_markings: Dictionary[int, Dictionary] = {}
+var transition_colors: Dictionary[int, Dictionary] = {}
+var transition_patterns: Dictionary[int, Dictionary] = {}
+
+# @AI:VAR [next_node, next_edge, next_custom]: restored ids never collide with saved ones
+var counters: PackedInt32Array = PackedInt32Array([1, 1, 1])
+var last_curve_edge := -1
+
+
+
+# @AI:FN <=SessionSnapshot.capture ; deep copy of the live graph
+static func capture(graph: RoadGraph) -> RoadState:
+	var state := RoadState.new()
+	if graph == null:
+		return state
+	for nid in graph.nodes:
+		state.nodes[int(nid)] = graph.nodes[nid]
+	for eid in graph.edges:
+		state.edges[int(eid)] = graph.edges[eid].copy()
+	for link in graph.custom_markings:
+		state.custom_markings.append(link.duplicate(true))
+	state.transition_markings = _copy_nested(graph.transition_markings)
+	state.transition_colors = _copy_nested(graph.transition_colors)
+	state.transition_patterns = _copy_nested(graph.transition_patterns)
+	state.counters = graph.id_counters()
+	state.last_curve_edge = graph.last_curve_edge
+	return state
+
+
+# @AI:FN <=SessionSnapshot.apply_to ; installs fresh edge copies, then one rebuild
+func apply_to(graph: RoadGraph) -> void:
+	if graph == null:
+		return
+	graph.nodes.clear()
+	graph.edges.clear()
+	for nid in nodes:
+		graph.nodes[int(nid)] = nodes[nid]
+	# @AI:WHY copy in again: a second apply must not hand the graph the snapshot's own objects
+	for eid in edges:
+		graph.edges[int(eid)] = edges[eid].copy()
+	graph.custom_markings.clear()
+	for link in custom_markings:
+		graph.custom_markings.append(link.duplicate(true))
+	graph.transition_markings = _copy_nested(transition_markings)
+	graph.transition_colors = _copy_nested(transition_colors)
+	graph.transition_patterns = _copy_nested(transition_patterns)
+	graph.last_curve_edge = last_curve_edge
+	graph.restore_ids(counters)
+	graph.rebuild()
+
+
+# @AI:FN <=SaveSlot.read ; true when the snapshot carries at least one node
+func has_content() -> bool:
+	return not nodes.is_empty()
+
+
+# @AI:BLOCK tags=serialize,pairs,storage
+# @AI:FN <=SessionSnapshot.to_dict ; every map becomes array pairs so ConfigFile round-trips
+func to_dict() -> Dictionary:
+	var node_rows: Array = []
+	for nid in nodes:
+		node_rows.append([int(nid), nodes[nid]])
+	var edge_rows: Array = []
+	for eid in edges:
+		edge_rows.append([int(eid), edges[eid].to_dict()])
+	return {
+		"nodes": node_rows,
+		"edges": edge_rows,
+		"custom": Array(custom_markings),
+		"transitions": _nested_rows(transition_markings),
+		"transition_colors": _nested_rows(transition_colors),
+		"transition_patterns": _nested_rows(transition_patterns),
+		"counters": counters,
+		"last_curve": last_curve_edge,
+	}
+
+
+# @AI:FN <=SaveSlot.read ; rebuilds nodes first so dangling edges can be rejected
+static func from_dict(data: Dictionary) -> RoadState:
+	var state := RoadState.new()
+	var raw_nodes: Variant = data.get("nodes", [])
+	if raw_nodes is Array:
+		for row in raw_nodes:
+			if not row is Array or row.size() != 2:
+				continue
+			var raw: Variant = row[1]
+			if not raw is Vector3:
+				continue
+			var point: Vector3 = raw
+			state.nodes[int(row[0])] = Vector3(point.x, 0.0, point.z)
+	var raw_edges: Variant = data.get("edges", [])
+	if raw_edges is Array:
+		for row in raw_edges:
+			if not row is Array or row.size() != 2 or not row[1] is Dictionary:
+				continue
+			var edge := RoadEdge.from_dict(row[1])
+			if edge.a == edge.b or not state.nodes.has(edge.a) or not state.nodes.has(edge.b):
+				continue
+			state.edges[int(row[0])] = edge
+	var raw_custom: Variant = data.get("custom", [])
+	if raw_custom is Array:
+		for link in raw_custom:
+			if link is Dictionary:
+				state.custom_markings.append(link.duplicate(true))
+	state.transition_markings = _nested_from(data.get("transitions", []))
+	state.transition_colors = _nested_from(data.get("transition_colors", []))
+	state.transition_patterns = _nested_from(data.get("transition_patterns", []))
+	state.counters = _read_counters(data.get("counters", PackedInt32Array()))
+	state.last_curve_edge = int(data.get("last_curve", -1))
+	return state
+
+
+# @AI:FN <=to_dict ; nid -> [[seam_key, value], ...]
+static func _nested_rows(source: Dictionary[int, Dictionary]) -> Array:
+	var rows: Array = []
+	for nid in source:
+		var pairs: Array = []
+		for key in source[nid]:
+			pairs.append([String(key), int(source[nid][key])])
+		rows.append([int(nid), pairs])
+	return rows
+
+
+# @AI:FN <=from_dict ; bad rows skipped, empty inner maps dropped
+static func _nested_from(raw: Variant) -> Dictionary[int, Dictionary]:
+	var result: Dictionary[int, Dictionary] = {}
+	if not raw is Array:
+		return result
+	for row in raw:
+		if not row is Array or row.size() != 2 or not row[1] is Array:
+			continue
+		var inner: Dictionary = {}
+		for pair in row[1]:
+			if pair is Array and pair.size() == 2:
+				inner[String(pair[0])] = int(pair[1])
+		if not inner.is_empty():
+			result[int(row[0])] = inner
+	return result
+
+
+# @AI:FN <=capture, apply_to ; one-level duplicate keeps every node map isolated
+static func _copy_nested(source: Dictionary[int, Dictionary]) -> Dictionary[int, Dictionary]:
+	var result: Dictionary[int, Dictionary] = {}
+	for nid in source:
+		result[int(nid)] = source[nid].duplicate()
+	return result
+
+
+# @AI:FN <=from_dict ; always three entries, floors at 1
+static func _read_counters(raw: Variant) -> PackedInt32Array:
+	var result: PackedInt32Array = PackedInt32Array([1, 1, 1])
+	if not (raw is PackedInt32Array or raw is Array):
+		return result
+	var rows: Array = Array(raw) if raw is PackedInt32Array else raw
+	for i in mini(rows.size(), 3):
+		result[i] = maxi(int(rows[i]), 1)
+	return result

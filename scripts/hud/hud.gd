@@ -183,6 +183,9 @@ func _ready() -> void:
 	actions.add_child(clear_button)
 	clear_button.pressed.connect(func(): clear_requested.emit())
 
+	# @AI:VAR save/load block: folded by default, it is a session action like clear/reset
+	_make_save_section(vbox)
+
 	# @AI:VAR display presets folded by default: canvas_items stretch scales every preset uniformly
 	var display_body := _collapsible_section(vbox, "显示", null, false)
 	_resolution_option = OptionButton.new()

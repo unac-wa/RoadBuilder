@@ -99,6 +99,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		_apply()
 
 
+# @AI:FN <=camera_pose.gd:apply_to ; restore a saved orbit pose, every field clamped
+func set_pose(new_target: Vector3, new_distance: float, new_yaw: float, new_pitch: float) -> void:
+	target = Vector3(
+		clampf(new_target.x, -PAN_LIMIT, PAN_LIMIT),
+		0.0,
+		clampf(new_target.z, -PAN_LIMIT, PAN_LIMIT))
+	distance = clampf(new_distance, ZOOM_MIN, ZOOM_MAX)
+	yaw = new_yaw
+	pitch = clampf(new_pitch, deg_to_rad(PITCH_MIN), deg_to_rad(PITCH_MAX))
+	_apply()
+
+
 # @AI:FN derive eye from spherical pose; look_at uses UP so roll stays zero
 func _apply() -> void:
 	if _camera == null:

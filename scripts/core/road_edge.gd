@@ -209,3 +209,105 @@ func set_marking_pattern(slot: int, pattern: int) -> void:
 		marking_patterns.erase(slot)
 		return
 	marking_patterns[slot] = clampi(pattern, 0, MARKING_PATTERN_COUNT - 1)
+
+
+# @AI:BLOCK tags=edge.serialize,deep.copy,storage
+# @AI:FN <=RoadState.capture ; deep copy so a snapshot never shares lanes with the graph
+func copy() -> RoadEdge:
+	var result := RoadEdge.new(a, b)
+	result.width = width
+	result.sidewalk_left = sidewalk_left
+	result.sidewalk_right = sidewalk_right
+	result.stop_solid = stop_solid
+	result.lane_group = lane_group.copy()
+	result.ctrl_a = ctrl_a
+	result.ctrl_b = ctrl_b
+	result.manual_curve = manual_curve
+	result.tangent_start = tangent_start
+	result.tangent_end = tangent_end
+	result.offset_a = offset_a
+	result.offset_b = offset_b
+	result.slide_a = slide_a
+	result.slide_b = slide_b
+	result.marking_forms = marking_forms.duplicate()
+	result.marking_colors = marking_colors.duplicate()
+	result.marking_patterns = marking_patterns.duplicate()
+	return result
+
+
+# @AI:FN <=RoadState.to_dict ; flat record, sparse maps as [slot, value, ...] pairs
+func to_dict() -> Dictionary:
+	return {
+		"a": a,
+		"b": b,
+		"width": width,
+		"sidewalk_left": sidewalk_left,
+		"sidewalk_right": sidewalk_right,
+		"stop_solid": stop_solid,
+		"lanes": lane_group.to_dict(),
+		"ctrl_a": ctrl_a,
+		"ctrl_b": ctrl_b,
+		"manual_curve": manual_curve,
+		"tangent_start": tangent_start,
+		"tangent_end": tangent_end,
+		"offset_a": offset_a,
+		"offset_b": offset_b,
+		"slide_a": slide_a,
+		"slide_b": slide_b,
+		"forms": _flat_pairs(marking_forms),
+		"colors": _flat_pairs(marking_colors),
+		"patterns": _flat_pairs(marking_patterns),
+	}
+
+
+# @AI:FN <=RoadState.from_dict ; every stored value re-clamped, AUTO entries dropped
+static func from_dict(data: Dictionary) -> RoadEdge:
+	var edge := RoadEdge.new(int(data.get("a", 0)), int(data.get("b", 0)))
+	edge.width = clampf(float(data.get("width", DEFAULT_WIDTH)), 1.0, 80.0)
+	edge.sidewalk_left = clampf(float(data.get("sidewalk_left", DEFAULT_SIDEWALK)), 0.0, 20.0)
+	edge.sidewalk_right = clampf(float(data.get("sidewalk_right", DEFAULT_SIDEWALK)), 0.0, 20.0)
+	edge.stop_solid = clampf(float(data.get("stop_solid", DEFAULT_STOP_SOLID)), 0.0, 200.0)
+	var raw_group: Variant = data.get("lanes", {})
+	edge.lane_group = LaneGroup.from_dict(raw_group if raw_group is Dictionary else {})
+	edge.ctrl_a = _flat(data.get("ctrl_a", Vector3.ZERO))
+	edge.ctrl_b = _flat(data.get("ctrl_b", Vector3.ZERO))
+	edge.manual_curve = bool(data.get("manual_curve", false))
+	edge.tangent_start = _flat(data.get("tangent_start", Vector3.ZERO))
+	edge.tangent_end = _flat(data.get("tangent_end", Vector3.ZERO))
+	edge.offset_a = float(data.get("offset_a", 0.0))
+	edge.offset_b = float(data.get("offset_b", 0.0))
+	edge.slide_a = maxf(0.0, float(data.get("slide_a", 0.0)))
+	edge.slide_b = maxf(0.0, float(data.get("slide_b", 0.0)))
+	_read_flat_pairs(data.get("forms", PackedInt32Array()), edge.marking_forms, MARKING_FORM_COUNT)
+	_read_flat_pairs(data.get("colors", PackedInt32Array()), edge.marking_colors, MARKING_COLOR_COUNT)
+	_read_flat_pairs(data.get("patterns", PackedInt32Array()), edge.marking_patterns, MARKING_PATTERN_COUNT)
+	return edge
+
+
+# @AI:FN <=to_dict ; slot -> value map flattened to [slot, value, ...]
+static func _flat_pairs(source: Dictionary[int, int]) -> PackedInt32Array:
+	var rows := PackedInt32Array()
+	for slot in source:
+		rows.append(int(slot))
+		rows.append(int(source[slot]))
+	return rows
+
+
+# @AI:FN <=from_dict ; pairs -> typed map, AUTO and out-of-range values dropped
+static func _read_flat_pairs(raw: Variant, target: Dictionary[int, int], limit: int) -> void:
+	if not (raw is PackedInt32Array or raw is Array):
+		return
+	var rows: Array = Array(raw) if raw is PackedInt32Array else raw
+	for i in range(0, rows.size() - 1, 2):
+		var value := int(rows[i + 1])
+		if value <= 0 or value >= limit:
+			continue
+		target[int(rows[i])] = value
+
+
+# @AI:FN <=from_dict ; y forced 0 so restored curves stay planar
+static func _flat(raw: Variant) -> Vector3:
+	if not raw is Vector3:
+		return Vector3.ZERO
+	var value: Vector3 = raw
+	return Vector3(value.x, 0.0, value.z)

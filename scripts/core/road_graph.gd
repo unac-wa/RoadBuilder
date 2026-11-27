@@ -675,6 +675,43 @@ func _edge_or_null(id: int) -> RoadEdge:
 	return edges[id]
 
 
+# @AI:BLOCK tags=save.slot,counter,rebuild
+# @AI:FN <=road_state.gd:capture ; [next_node, next_edge, next_custom]
+func id_counters() -> PackedInt32Array:
+	return PackedInt32Array([_next_node, _next_edge, _next_custom])
+
+
+# @AI:FN <=road_state.gd:apply_to ; stored counters win, max id + 1 is the floor
+func restore_ids(saved: PackedInt32Array) -> void:
+	if saved.size() < 3:
+		return
+	_next_node = maxi(int(saved[0]), _max_id(nodes) + 1)
+	_next_edge = maxi(int(saved[1]), _max_id(edges) + 1)
+	_next_custom = maxi(int(saved[2]), _max_custom_id() + 1)
+
+
+# @AI:FN <=road_state.gd:apply_to ; one changed emit after an external bulk write
+func rebuild() -> void:
+	_invalidate_incident()
+	changed.emit()
+
+
+# @AI:FN <=restore_ids ; highest key of a node/edge map, 0 when empty
+func _max_id(source: Dictionary) -> int:
+	var result := 0
+	for id in source:
+		result = maxi(result, int(id))
+	return result
+
+
+# @AI:FN <=restore_ids ; highest custom link id, 0 when none
+func _max_custom_id() -> int:
+	var result := 0
+	for link in custom_markings:
+		result = maxi(result, int(link.get("id", 0)))
+	return result
+
+
 # @AI:FN <=lane setters ; range-checked accessor
 func _lane_at(edge_id: int, lane_index: int) -> Lane:
 	var edge := _edge_or_null(edge_id)

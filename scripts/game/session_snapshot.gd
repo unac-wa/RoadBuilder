@@ -1,0 +1,63 @@
+class_name SessionSnapshot
+extends RefCounted
+
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+#@ai:role=session_snapshot|deps=road_state.gd,road_defaults.gd,camera_pose.gd,view_flags.gd|callers=save_slot.gd,main_ui.gd|risk=2
+#@ai:tags=save,session,snapshot,record
+# @AI:INVARIANT one snapshot owns every record a save needs: nothing else is written to disk
+# @AI:INVARIANT capture deep-copies, apply writes in place: no live object is shared with a slot
+
+# @AI:VAR one full save record: topology + new-road defaults + camera pose + display gates
+var road := RoadState.new()
+var defaults := RoadDefaults.new()
+var camera := CameraPose.new()
+var flags := ViewFlags.new()
+
+
+
+# @AI:FN <=main_ui.gd:_on_save_requested ; freezes the live session into detached records
+static func capture(graph: RoadGraph, defaults_source: RoadDefaults, rig: CameraRig, builder: RoadMeshBuilder, auto_junction_on: bool) -> SessionSnapshot:
+	var record := SessionSnapshot.new()
+	record.road = RoadState.capture(graph)
+	record.defaults = defaults_source.copy() if defaults_source != null else RoadDefaults.new()
+	record.camera = CameraPose.capture(rig)
+	record.flags = ViewFlags.capture(auto_junction_on, builder)
+	return record
+
+
+# @AI:FN <=main_ui.gd:_on_load_requested ; restores every record, graph rebuild fires once
+func apply_to(graph: RoadGraph, defaults_target: RoadDefaults, rig: CameraRig, builder: RoadMeshBuilder) -> void:
+	road.apply_to(graph)
+	if defaults_target != null:
+		# @AI:WHY in place: the scene keeps its own RoadDefaults reference alive
+		defaults_target.copy_from(defaults)
+	camera.apply_to(rig)
+	flags.apply_to(builder)
+
+
+# @AI:FN <=SaveSlot.write ; nested records, keys stay strings
+func to_dict() -> Dictionary:
+	return {
+		"road": road.to_dict(),
+		"defaults": defaults.to_dict(),
+		"camera": camera.to_dict(),
+		"flags": flags.to_dict(),
+	}
+
+
+# @AI:FN <=SaveSlot.read ; a corrupt block degrades to an empty session, never null
+static func from_dict(data: Dictionary) -> SessionSnapshot:
+	var record := SessionSnapshot.new()
+	var raw_road: Variant = data.get("road", {})
+	if raw_road is Dictionary:
+		record.road = RoadState.from_dict(raw_road)
+	var raw_defaults: Variant = data.get("defaults", {})
+	if raw_defaults is Dictionary:
+		record.defaults = RoadDefaults.from_dict(raw_defaults)
+	var raw_camera: Variant = data.get("camera", {})
+	if raw_camera is Dictionary:
+		record.camera = CameraPose.from_dict(raw_camera)
+	var raw_flags: Variant = data.get("flags", {})
+	if raw_flags is Dictionary:
+		record.flags = ViewFlags.from_dict(raw_flags)
+	return record

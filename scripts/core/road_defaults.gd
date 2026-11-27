@@ -48,3 +48,35 @@ func copy() -> RoadDefaults:
 	result.sidewalk_right = sidewalk_right
 	result.stop_solid = stop_solid
 	return result
+
+
+# @AI:FN <=SessionSnapshot.apply_to ; in-place write keeps the scene reference valid
+func copy_from(other: RoadDefaults) -> void:
+	if other == null:
+		return
+	width = other.width
+	sidewalk_left = other.sidewalk_left
+	sidewalk_right = other.sidewalk_right
+	stop_solid = other.stop_solid
+
+
+# @AI:FN <=SessionSnapshot.to_dict ; four floats, no nesting
+func to_dict() -> Dictionary:
+	return {
+		"width": width,
+		"sidewalk_left": sidewalk_left,
+		"sidewalk_right": sidewalk_right,
+		"stop_solid": stop_solid,
+	}
+
+
+# @AI:FN <=SessionSnapshot.from_dict ; clamped so a stale file cannot inject a zero-width road
+static func from_dict(data: Dictionary) -> RoadDefaults:
+	var result := RoadDefaults.new()
+	if data.is_empty():
+		return result
+	result.width = clampf(float(data.get("width", RoadEdge.DEFAULT_WIDTH)), 1.0, 80.0)
+	result.sidewalk_left = clampf(float(data.get("sidewalk_left", RoadEdge.DEFAULT_SIDEWALK)), 0.0, 20.0)
+	result.sidewalk_right = clampf(float(data.get("sidewalk_right", RoadEdge.DEFAULT_SIDEWALK)), 0.0, 20.0)
+	result.stop_solid = clampf(float(data.get("stop_solid", RoadEdge.DEFAULT_STOP_SOLID)), 0.0, 200.0)
+	return result

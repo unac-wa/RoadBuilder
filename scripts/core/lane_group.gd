@@ -127,3 +127,43 @@ func replace_lanes(source: Array[Lane], limits := PackedInt32Array()) -> void:
 	speed_limits.resize(lanes.size())
 	for i in speed_limits.size():
 		speed_limits[i] = snap_speed(speed_limits[i])
+
+
+# @AI:BLOCK tags=lane.group.serialize,storage
+# @AI:FN <=RoadEdge.to_dict ; plain lane rows, typed records do not round-trip
+func to_dict() -> Dictionary:
+	var lane_rows: Array = []
+	for lane in lanes:
+		lane_rows.append({
+			"width": lane.width,
+			"kind": lane.kind,
+			"forward": lane.forward,
+		})
+	return {
+		"offset": offset,
+		"lanes": lane_rows,
+		"speeds": Array(speed_limits),
+	}
+
+
+# @AI:FN <=RoadEdge.from_dict ; rebuilds clamped lanes, an empty stack falls back to default
+static func from_dict(data: Dictionary) -> LaneGroup:
+	var group := LaneGroup.new()
+	group.offset = float(data.get("offset", 0.0))
+	var lane_rows: Variant = data.get("lanes", [])
+	if lane_rows is Array:
+		for row in lane_rows:
+			if not row is Dictionary:
+				continue
+			group.lanes.append(Lane.new(
+				clampf(float(row.get("width", Lane.DEFAULT_WIDTH)), 0.5, 20.0),
+				Lane.clamp_kind(int(row.get("kind", Lane.Kind.MOTOR))),
+				bool(row.get("forward", true))))
+	var raw_speeds: Variant = data.get("speeds", [])
+	if raw_speeds is Array or raw_speeds is PackedInt32Array:
+		for value in raw_speeds:
+			group.speed_limits.append(snap_speed(int(value)))
+	group.speed_limits.resize(group.lanes.size())
+	if group.lanes.is_empty():
+		group.replace_lanes(_default_lanes())
+	return group

@@ -2,9 +2,9 @@ class_name RoadHUDBase
 extends CanvasLayer
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_part1_style|deps=lane.gd,road_edge.gd,junction_arm.gd,junction_arm_row.gd,hud_card.gd|next=hud_editor.gd|risk=2
+#@ai:role=hud_part1_style|deps=lane.gd,road_edge.gd,junction_arm.gd,junction_arm_row.gd,hud_card.gd,save_slot.gd,save_confirm_button.gd|next=hud_editor.gd|risk=2
 #@ai:split=part1/3|next=hud_editor.gd
-#@ai:tags=hud,theme,layout,widget,slider,arm.row,drag.panel,responsive,hide,lane.preset,card.header,collapse,status.bar
+#@ai:tags=hud,theme,layout,widget,slider,arm.row,drag.panel,responsive,hide,lane.preset,save.slot,card.header,collapse,status.bar
 # @AI:INVARIANT lane editor hidden unless an edge is selected (has_lane)
 # @AI:INVARIANT _is_syncing guards echo loops: programmatic set_* never re-emits user signals
 # @AI:INVARIANT cards float freely: drag a card background to move it, position persists
@@ -52,6 +52,9 @@ signal junction_marking_pattern_changed(key: String, pattern: int)
 signal junction_marking_color_changed(key: String, color: int)
 signal junction_marking_hovered(key: String)
 signal junction_marking_remove_requested(key: String)
+signal save_requested(slot: int, slot_name: String)
+signal load_requested(slot: int)
+signal slot_delete_requested(slot: int)
 
 # @AI:VAR shared tool ids; main.gd compares against RoadHUD.Tool
 enum Tool {
@@ -267,6 +270,14 @@ var _preset_option: OptionButton
 var _preset_save: Button
 var _preset_apply: Button
 var _preset_delete: Button
+
+# @AI:VAR save/load editor: slots mirror SaveSlot.list_all, option item 0 = new slot
+var _slots: Array[SaveSlot] = []
+var _save_name: LineEdit
+var _save_option: OptionButton
+var _save_action: SaveConfirmButton
+var _save_load_button: Button
+var _save_delete: SaveConfirmButton
 
 # @AI:VAR toolbar widgets
 var _build_button: Button
