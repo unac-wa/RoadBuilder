@@ -112,6 +112,8 @@ func dissolve_node(node_id: int) -> int:
 	merged.marking_patterns = first.marking_patterns.duplicate()
 	merged.set_end_offset(false, first.get_offset(first.a != n1), first.get_slide(first.a != n1))
 	merged.set_end_offset(true, second.get_offset(second.a != n2), second.get_slide(second.a != n2))
+	merged.crosswalk_length_a = first.get_crosswalk_length(first.b == n1)
+	merged.crosswalk_length_b = second.get_crosswalk_length(second.b == n2)
 	if first.manual_curve or second.manual_curve:
 		merged.manual_curve = true
 		merged.ctrl_a = _end_ctrl(int(ids[0]), n1)
@@ -415,6 +417,8 @@ func _inherit(source: RoadEdge, target: RoadEdge, keep_original_a: bool) -> void
 	target.sidewalk_right = source.sidewalk_right
 	target.stop_solid = source.stop_solid
 	target.marking_forms = source.marking_forms.duplicate()
+	target.crosswalk_length_a = source.crosswalk_length_a
+	target.crosswalk_length_b = source.crosswalk_length_b
 	if keep_original_a:
 		target.set_end_offset(false, source.get_offset(false), source.get_slide(false))
 	else:

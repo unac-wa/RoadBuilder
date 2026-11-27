@@ -576,6 +576,20 @@ func _junction_crosswalk_key(edge_id: int, slot: int) -> String:
 	return "x:%d:%d" % [edge_id, slot]
 
 
+# @AI:FN <=crosswalk handlers ; "x:<edge>:<slot>" -> [edge, slot]
+# @AI:INVARIANT empty array when the key is malformed: callers skip the write
+func _parse_crosswalk_key(key: String) -> PackedInt32Array:
+	var ids := PackedInt32Array()
+	if not key.begins_with("x:"):
+		return ids
+	var parts := key.substr(2).split(":")
+	if parts.size() != 2:
+		return ids
+	for part in parts:
+		ids.append(int(part))
+	return ids
+
+
 # @AI:FN <=_build_junction_markings ; row key of one custom paint link
 func _junction_custom_key(id: int) -> String:
 	return "c:%d" % id

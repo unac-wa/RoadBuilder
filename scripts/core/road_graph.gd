@@ -410,6 +410,16 @@ func set_marking_color(edge_id: int, slot: int, color: int) -> void:
 	changed.emit()
 
 
+# @AI:FN <=HUD crosswalk rows ; band depth per end, rebuilds the owner edge
+func set_crosswalk_length(edge_id: int, at_b: bool, length: float) -> void:
+	var edge := _edge_or_null(edge_id)
+	if edge == null:
+		return
+	edge.set_crosswalk_length(at_b, length)
+	mark_edge(edge_id)
+	changed.emit()
+
+
 # @AI:FN <=main.gd marking pattern handler ; sparse override, rebuilds paint
 func set_marking_pattern(edge_id: int, slot: int, pattern: int) -> void:
 	var edge := _edge_or_null(edge_id)

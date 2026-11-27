@@ -136,7 +136,7 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 	var edge := graph.edges[eid]
 	var a_deg := graph.degree(curve.a)
 	var b_deg := graph.degree(curve.b)
-	var span := _marking_span(curve)
+	var span := _marking_span(curve, edge)
 	var s0 := span.x
 	var s1 := span.y
 	if s1 - s0 < MIN_MARKING_SPAN:
@@ -262,23 +262,23 @@ func _build_stop_lines(curve: CurveSample, ctx: EdgePaintContext) -> void:
 		if pos - neg <= RoadGeometry.MIN_LENGTH:
 			continue
 		if a_deg >= 3 and lane.forward:
-			_paint_stop_form(curve, painter, neg, pos, true, form)
+			_paint_stop_form(curve, painter, neg, pos, true, form, edge.get_crosswalk_length(false))
 		if b_deg >= 3 and not lane.forward:
-			_paint_stop_form(curve, painter, neg, pos, false, form)
+			_paint_stop_form(curve, painter, neg, pos, false, form, edge.get_crosswalk_length(true))
 
 
 # @AI:FN <=_build_stop_lines ; MarkingForm -> stop line paint, AUTO = solid band
 # @AI:WHY period = segment + gap: the stop band must not squeeze its gaps
-func _paint_stop_form(curve: CurveSample, painter: SurfaceBuilder, neg: float, pos: float, at_a: bool, form: int) -> void:
+func _paint_stop_form(curve: CurveSample, painter: SurfaceBuilder, neg: float, pos: float, at_a: bool, form: int, band: float) -> void:
 	var resolved := RoadEdge.MarkingForm.SOLID if form == RoadEdge.MarkingForm.AUTO else form
 	var shape := _dash_shape(resolved)
-	_paint_stop_line(curve, painter, neg, pos, at_a, shape.x, shape.x + shape.y)
+	_paint_stop_line(curve, painter, neg, pos, at_a, band, shape.x, shape.x + shape.y)
 
 
 # @AI:FN <=_paint_stop_form ; short cross-road band at the stop position
 # @AI:INVARIANT spans two lane-frame offsets: neighbouring lane bands stay parallel
-func _paint_stop_line(curve: CurveSample, painter: SurfaceBuilder, neg: float, pos: float, at_a: bool, dash_len: float, dash_period: float) -> void:
-	var reach := ZEBRA_START_PAD + ZEBRA_LENGTH + STOP_LINE_GAP
+func _paint_stop_line(curve: CurveSample, painter: SurfaceBuilder, neg: float, pos: float, at_a: bool, band: float, dash_len: float, dash_period: float) -> void:
+	var reach := ZEBRA_START_PAD + band + STOP_LINE_GAP
 	var s_lo := curve.total - curve.trim_b - reach - STOP_LINE_WIDTH
 	var s_hi := curve.total - curve.trim_b - reach
 	if at_a:
@@ -708,13 +708,23 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 			if color == RoadEdge.MarkingColor.AUTO:
 				color = RoadEdge.MarkingColor.WHITE
 			var painter := _paint_builder(painters, color)
-			var dir := arm.dir
-			var lat := RoadGeometry.lateral(dir)
 			var reach := arm.half_width - ZEBRA_EDGE_PAD
 			if reach <= MIN_EDGE_OFFSET:
 				continue
-			var s0 := node.get_trim(arm.edge_id) + ZEBRA_START_PAD
-			var center := node.pos + dir * (s0 + ZEBRA_LENGTH * 0.5)
+			var band := edge.get_crosswalk_length(edge.b == nid)
+			var pad := node.get_trim(arm.edge_id) + ZEBRA_START_PAD
+			var dir := arm.dir
+			# @AI:WHY handle drags bend the arm: rotate the band to the local arc tangent
+			# @AI:INVARIANT node frame keeps the position: curve stations may lag the face trim
+			var curve: CurveSample = _edge_curves.get(arm.edge_id)
+			if curve != null:
+				var at_a := curve.a == nid
+				var s_mid := (curve.trim_a if at_a else curve.total - curve.trim_b) + ZEBRA_START_PAD + band * 0.5
+				dir = _curve_dir_at(curve, s_mid) * (1.0 if at_a else -1.0)
+			var lat := RoadGeometry.lateral(dir)
+			var center := node.pos + dir * (pad + band * 0.5)
+			var near_pos := center - dir * (band * 0.5)
+			var far_pos := center + dir * (band * 0.5)
 			_crosswalk_paints.append({
 				"node": nid,
 				"edge": arm.edge_id,
@@ -723,6 +733,7 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 				"dir": dir,
 				"lat": lat,
 				"half": reach,
+				"length": band,
 			})
 			if form != RoadEdge.MarkingForm.AUTO:
 				_draw_crosswalk_form(center, dir, lat, reach, form, painters, color, yv, edge.get_marking_pattern(slot))
@@ -732,10 +743,10 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 			while stripe + ZEBRA_WIDTH <= reach and guard < ZEBRA_STRIPE_LIMIT:
 				guard += 1
 				painter.add_quad(
-					node.pos + dir * s0 + lat * stripe + yv,
-					node.pos + dir * (s0 + ZEBRA_LENGTH) + lat * stripe + yv,
-					node.pos + dir * (s0 + ZEBRA_LENGTH) + lat * (stripe + ZEBRA_WIDTH) + yv,
-					node.pos + dir * s0 + lat * (stripe + ZEBRA_WIDTH) + yv, UP)
+					near_pos + lat * stripe + yv,
+					far_pos + lat * stripe + yv,
+					far_pos + lat * (stripe + ZEBRA_WIDTH) + yv,
+					near_pos + lat * (stripe + ZEBRA_WIDTH) + yv, UP)
 				stripe += ZEBRA_PITCH
 
 

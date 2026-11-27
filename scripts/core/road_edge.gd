@@ -64,6 +64,10 @@ const MARKING_COLOR_COUNT := 4
 const DEFAULT_WIDTH := 14.0
 const DEFAULT_SIDEWALK := 3.0
 const DEFAULT_STOP_SOLID := 20.0
+# @AI:VAR zebra band depth along the arm = pedestrian left-right length; stop line follows it
+const DEFAULT_CROSSWALK_LENGTH := 3.5
+const CROSSWALK_LENGTH_MIN := 2.0
+const CROSSWALK_LENGTH_MAX := 6.0
 
 # @AI:VAR topology + surface params
 var a := 0
@@ -90,6 +94,10 @@ var offset_a := 0.0
 var offset_b := 0.0
 var slide_a := 0.0
 var slide_b := 0.0
+
+# @AI:VAR crosswalk band depth per end, metres
+var crosswalk_length_a := DEFAULT_CROSSWALK_LENGTH
+var crosswalk_length_b := DEFAULT_CROSSWALK_LENGTH
 
 # @AI:VAR marking overrides: slot -> MarkingForm, sparse
 var marking_forms: Dictionary[int, int] = {}
@@ -211,6 +219,20 @@ func set_marking_pattern(slot: int, pattern: int) -> void:
 	marking_patterns[slot] = clampi(pattern, 0, MARKING_PATTERN_COUNT - 1)
 
 
+# @AI:FN <=RoadGraph.set_crosswalk_length ; value clamped to range and 0.25 grid
+func set_crosswalk_length(at_b: bool, value: float) -> void:
+	var clamped := clampf(snappedf(value, 0.25), CROSSWALK_LENGTH_MIN, CROSSWALK_LENGTH_MAX)
+	if at_b:
+		crosswalk_length_b = clamped
+		return
+	crosswalk_length_a = clamped
+
+
+# @AI:FN <=RoadMeshBuilder zebra, stop line, HUD mirror
+func get_crosswalk_length(at_b: bool) -> float:
+	return crosswalk_length_b if at_b else crosswalk_length_a
+
+
 # @AI:BLOCK tags=edge.serialize,deep.copy,storage
 # @AI:FN <=RoadState.capture ; deep copy so a snapshot never shares lanes with the graph
 func copy() -> RoadEdge:
@@ -229,6 +251,8 @@ func copy() -> RoadEdge:
 	result.offset_b = offset_b
 	result.slide_a = slide_a
 	result.slide_b = slide_b
+	result.crosswalk_length_a = crosswalk_length_a
+	result.crosswalk_length_b = crosswalk_length_b
 	result.marking_forms = marking_forms.duplicate()
 	result.marking_colors = marking_colors.duplicate()
 	result.marking_patterns = marking_patterns.duplicate()
@@ -254,6 +278,8 @@ func to_dict() -> Dictionary:
 		"offset_b": offset_b,
 		"slide_a": slide_a,
 		"slide_b": slide_b,
+		"crosswalk_length_a": crosswalk_length_a,
+		"crosswalk_length_b": crosswalk_length_b,
 		"forms": _flat_pairs(marking_forms),
 		"colors": _flat_pairs(marking_colors),
 		"patterns": _flat_pairs(marking_patterns),
@@ -278,6 +304,8 @@ static func from_dict(data: Dictionary) -> RoadEdge:
 	edge.offset_b = float(data.get("offset_b", 0.0))
 	edge.slide_a = maxf(0.0, float(data.get("slide_a", 0.0)))
 	edge.slide_b = maxf(0.0, float(data.get("slide_b", 0.0)))
+	edge.crosswalk_length_a = clampf(float(data.get("crosswalk_length_a", DEFAULT_CROSSWALK_LENGTH)), CROSSWALK_LENGTH_MIN, CROSSWALK_LENGTH_MAX)
+	edge.crosswalk_length_b = clampf(float(data.get("crosswalk_length_b", DEFAULT_CROSSWALK_LENGTH)), CROSSWALK_LENGTH_MIN, CROSSWALK_LENGTH_MAX)
 	_read_flat_pairs(data.get("forms", PackedInt32Array()), edge.marking_forms, MARKING_FORM_COUNT)
 	_read_flat_pairs(data.get("colors", PackedInt32Array()), edge.marking_colors, MARKING_COLOR_COUNT)
 	_read_flat_pairs(data.get("patterns", PackedInt32Array()), edge.marking_patterns, MARKING_PATTERN_COUNT)

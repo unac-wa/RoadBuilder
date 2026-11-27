@@ -663,6 +663,94 @@ func clear_junction_markings() -> void:
 	_hover_junction_marking = ""
 
 
+# @AI:FN <=main_ui.gd:_update_info junction branch ; crosswalk rows: band length + colour
+func set_crosswalk_rows(entries: Array[CrosswalkEntry]) -> void:
+	if _crosswalk_box == null:
+		return
+	var keys: Array[String] = []
+	for entry in entries:
+		keys.append(entry.key)
+	var same := keys.size() == _crosswalk_keys.size()
+	if same:
+		for i in keys.size():
+			if keys[i] != _crosswalk_keys[i]:
+				same = false
+				break
+	_is_syncing = true
+	_crosswalk_keys = keys
+	if same:
+		for entry in entries:
+			var field := _crosswalk_length_rows.get(entry.key) as DragNumber
+			if field != null:
+				field.set_value(entry.length, false)
+			var color_option := _crosswalk_color_rows.get(entry.key) as OptionButton
+			if color_option != null:
+				color_option.select(clampi(entry.color, 0, RoadEdge.MARKING_COLOR_COUNT - 1))
+	else:
+		_rebuild_crosswalk_rows(entries)
+	_is_syncing = false
+
+
+# @AI:FN <=main_ui.gd:_update_info road/none branch ; drop crosswalk rows
+func clear_crosswalk_rows() -> void:
+	if _crosswalk_box == null:
+		return
+	_crosswalk_keys.clear()
+	_crosswalk_length_rows.clear()
+	_crosswalk_color_rows.clear()
+	for child in _crosswalk_box.get_children():
+		_crosswalk_box.remove_child(child)
+		child.queue_free()
+
+
+# @AI:FN <=set_crosswalk_rows ; length field + colour dropdown, no name column
+func _rebuild_crosswalk_rows(entries: Array[CrosswalkEntry]) -> void:
+	for child in _crosswalk_box.get_children():
+		_crosswalk_box.remove_child(child)
+		child.queue_free()
+	_crosswalk_length_rows.clear()
+	_crosswalk_color_rows.clear()
+	for entry in entries:
+		var key := entry.key
+		var row := HBoxContainer.new()
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+		_crosswalk_box.add_child(row)
+		var field := _make_number_field(RoadEdge.CROSSWALK_LENGTH_MIN, RoadEdge.CROSSWALK_LENGTH_MAX, 0.25, entry.length, 2)
+		field.tooltip_text = "斑马线条带长度(行人左右方向)"
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		field.value_changed.connect(_on_crosswalk_length_field_changed.bind(key))
+		row.add_child(field)
+		var unit := _label("m", FONT_SMALL, COLOR_MUTED)
+		unit.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(unit)
+		var color_option := OptionButton.new()
+		_fill_marking_color_option(color_option)
+		color_option.custom_minimum_size = Vector2(MARKING_COLOR_WIDTH, 0.0)
+		color_option.select(clampi(entry.color, 0, RoadEdge.MARKING_COLOR_COUNT - 1))
+		color_option.mouse_filter = Control.MOUSE_FILTER_PASS
+		color_option.item_selected.connect(_on_crosswalk_color_selected.bind(key))
+		row.add_child(color_option)
+		row.mouse_entered.connect(_on_junction_marking_hover.bind(key))
+		row.mouse_exited.connect(_on_junction_marking_unhover.bind(key))
+		_crosswalk_length_rows[key] = field
+		_crosswalk_color_rows[key] = color_option
+
+
+# @AI:FN <=crosswalk length field ; gated emit, one graph write per change
+func _on_crosswalk_length_field_changed(value: float, key: String) -> void:
+	if _is_syncing:
+		return
+	crosswalk_length_changed.emit(key, value)
+
+
+# @AI:FN <=crosswalk colour dropdown ; gated emit
+func _on_crosswalk_color_selected(index: int, key: String) -> void:
+	if _is_syncing:
+		return
+	crosswalk_color_changed.emit(key, index)
+
+
 # @AI:FN <=set_junction_markings ; one row per custom link or crosswalk, key comes from main
 func _rebuild_junction_marking_rows(entries: Array[JunctionMarkingEntry]) -> void:
 	for child in _junction_marking_box.get_children():
@@ -676,10 +764,6 @@ func _rebuild_junction_marking_rows(entries: Array[JunctionMarkingEntry]) -> voi
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
 		_junction_marking_box.add_child(row)
-		var name_label := _label(entry.label, FONT_SMALL, COLOR_ROW_LABEL)
-		name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		row.add_child(name_label)
 		var pickers := _make_marking_pickers(row, entry.form, entry.pattern, entry.color)
 		var option := pickers[0]
 		option.item_selected.connect(_on_junction_marking_form_selected.bind(key))
@@ -697,7 +781,12 @@ func _rebuild_junction_marking_rows(entries: Array[JunctionMarkingEntry]) -> voi
 		color_option.mouse_exited.connect(_on_junction_marking_unhover.bind(key))
 		var remove := Button.new()
 		remove.text = "×"
-		remove.tooltip_text = "删除标线"
+		# @AI:WHY crosswalk rows are structural: deleting them would erase the sidewalk passage
+		var deletable := not key.begins_with("x:")
+		remove.tooltip_text = "删除标线" if deletable else "人行道标线不可删除"
+		remove.disabled = not deletable
+		remove.theme_type_variation = &"DangerButton"
+		remove.add_theme_font_size_override("font_size", FONT_SMALL)
 		remove.custom_minimum_size = Vector2(MARKING_REMOVE_WIDTH, 0.0)
 		remove.mouse_filter = Control.MOUSE_FILTER_PASS
 		remove.pressed.connect(_on_junction_marking_remove_pressed.bind(key))

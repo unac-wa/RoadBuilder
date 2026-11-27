@@ -153,12 +153,14 @@ func _update_info(reload_lanes: bool = true) -> void:
 			hud.clear_lanes()
 		hud.set_junction_arms(_build_junction_arms(_selected_node))
 		hud.set_junction_markings(_build_junction_markings(_selected_node))
+		hud.set_crosswalk_rows(_build_crosswalk_rows(_selected_node))
 		hud.set_info("已选中路口 #%d\n连接 %d 条道路,拖动节点可变形" % [_selected_node, graph.degree(_selected_node)])
 	else:
 		_selected_arms.clear()
 		hud.set_selection_mode(RoadHUD.SelectionMode.NONE)
 		hud.clear_junction_arms()
 		hud.clear_junction_markings()
+		hud.clear_crosswalk_rows()
 		if builder != null and _popup_mark == null:
 			builder.set_hover_paint(null)
 		_push_default_params()
@@ -210,8 +212,8 @@ func _build_junction_arms(nid: int) -> Array[JunctionArm]:
 	return arms
 
 
-# @AI:FN <=_update_info junction branch ; rows = transition seams + crosswalks + custom links
-# @AI:INVARIANT road slot paint never listed here: those rows are not removable
+# @AI:FN <=_update_info junction branch ; rows = transition seams + custom links
+# @AI:INVARIANT crosswalks live in their own HUD section: they carry a length field
 func _build_junction_markings(nid: int) -> Array[JunctionMarkingEntry]:
 	var entries: Array[JunctionMarkingEntry] = []
 	if not graph.nodes.has(nid):
@@ -224,32 +226,37 @@ func _build_junction_markings(nid: int) -> Array[JunctionMarkingEntry]:
 			var sb := int(seam["slot_b"])
 			entries.append(JunctionMarkingEntry.new(
 				_junction_transition_key(nid, ea, sa, eb, sb),
-				"%s ↔ %s" % [hud.marking_label(sa), hud.marking_label(sb)],
 				graph.get_transition_form(nid, ea, sa, eb, sb),
 				graph.get_transition_pattern(nid, ea, sa, eb, sb),
 				graph.get_transition_color(nid, ea, sa, eb, sb)))
-	if graph.degree(nid) >= 3:
-		var incidents := graph.incident_edges(nid)
-		incidents.sort()
-		for eid in incidents:
-			var edge := graph.edges[eid]
-			var cross_slot := RoadEdge.SLOT_CROSSWALK_B if edge.b == nid else RoadEdge.SLOT_CROSSWALK_A
-			entries.append(JunctionMarkingEntry.new(
-				_junction_crosswalk_key(eid, cross_slot),
-				"道路 #%d · %s" % [eid, hud.marking_label(cross_slot)],
-				edge.get_marking_form(cross_slot),
-				edge.get_marking_pattern(cross_slot),
-				edge.get_marking_color(cross_slot)))
 	for link in graph.custom_markings:
 		if not _link_touches_node(link, nid):
 			continue
 		var id := int(link["id"])
 		entries.append(JunctionMarkingEntry.new(
 			_junction_custom_key(id),
-			"新建标线 #%d" % id,
 			int(link["form"]),
 			int(link.get("pattern", RoadEdge.MarkingPattern.AUTO)),
 			int(link.get("color", RoadEdge.MarkingColor.AUTO))))
+	return entries
+
+
+# @AI:FN <=_update_info junction branch ; one crosswalk row per arm of a real junction
+# @AI:INVARIANT length is the arm-end value: the same edge can differ at a and b
+func _build_crosswalk_rows(nid: int) -> Array[CrosswalkEntry]:
+	var entries: Array[CrosswalkEntry] = []
+	if graph.degree(nid) < 3:
+		return entries
+	var incidents := graph.incident_edges(nid)
+	incidents.sort()
+	for eid in incidents:
+		var edge := graph.edges[eid]
+		var at_b := edge.b == nid
+		var slot := RoadEdge.SLOT_CROSSWALK_B if at_b else RoadEdge.SLOT_CROSSWALK_A
+		entries.append(CrosswalkEntry.new(
+			_junction_crosswalk_key(eid, slot),
+			edge.get_crosswalk_length(at_b),
+			edge.get_marking_color(slot)))
 	return entries
 
 
@@ -536,6 +543,24 @@ func _on_junction_marking_remove_requested(key: String) -> void:
 		var ids := _parse_transition_key(key)
 		if ids.size() == 5:
 			graph.set_transition_form(ids[0], ids[1], ids[2], ids[3], ids[4], RoadEdge.MarkingForm.NONE)
+	_update_info(false)
+
+
+# @AI:FN <=hud.crosswalk_length_changed ; "x:<edge>:<slot>" -> per-end band length
+func _on_crosswalk_length_changed(key: String, value: float) -> void:
+	var parts := _parse_crosswalk_key(key)
+	if parts.size() != 2:
+		return
+	graph.set_crosswalk_length(parts[0], parts[1] == RoadEdge.SLOT_CROSSWALK_B, value)
+	_update_info(false)
+
+
+# @AI:FN <=hud.crosswalk_color_changed ; crosswalk colour stays on the edge slot
+func _on_crosswalk_color_changed(key: String, color: int) -> void:
+	var parts := _parse_crosswalk_key(key)
+	if parts.size() != 2:
+		return
+	graph.set_marking_color(parts[0], parts[1], color)
 	_update_info(false)
 
 

@@ -19,6 +19,9 @@ signal stop_solid_changed(value: float)
 signal junction_arm_offset_changed(edge_id: int, at_b: bool, lateral: float, slide: float)
 signal junction_arm_selection_changed(edges: PackedInt32Array)
 signal crosswalks_toggled(on: bool)
+# @AI:VAR crosswalk rows: key = "x:edge:slot"
+signal crosswalk_length_changed(key: String, value: float)
+signal crosswalk_color_changed(key: String, value: int)
 signal lights_toggled(on: bool)
 signal auto_junction_toggled(on: bool)
 signal clear_requested
@@ -398,6 +401,13 @@ var _junction_marking_pattern_rows: Dictionary[String, OptionButton] = {}
 var _junction_marking_color_rows: Dictionary[String, OptionButton] = {}
 var _junction_marking_keys: Array[String] = []
 var _hover_junction_marking := ""
+
+# @AI:VAR crosswalk editor: one row per junction arm, key = "x:edge:slot"
+var _crosswalk_section: VBoxContainer
+var _crosswalk_box: VBoxContainer
+var _crosswalk_length_rows: Dictionary[String, DragNumber] = {}
+var _crosswalk_color_rows: Dictionary[String, OptionButton] = {}
+var _crosswalk_keys: Array[String] = []
 
 
 # @AI:BLOCK tags=widget,factory

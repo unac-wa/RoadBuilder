@@ -421,6 +421,16 @@ func _ready() -> void:
 	_junction_marking_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
 	junction_marking_scroll.add_child(_junction_marking_box)
 
+	# @AI:VAR crosswalk rows: child menu of 路口标线, per arm band length + colour
+	_crosswalk_section = VBoxContainer.new()
+	_crosswalk_section.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	junction_marking_body.add_child(_crosswalk_section)
+	var crosswalk_body := _collapsible_section(_crosswalk_section, "斑马线")
+	_crosswalk_box = VBoxContainer.new()
+	_crosswalk_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_crosswalk_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	crosswalk_body.add_child(_crosswalk_box)
+
 	# @AI:VAR junction page: arm offsets with bulk check buttons, then the detail toggles
 	_section(junction_page, "交口手臂偏移")
 	_junction_hint = _label("勾选道路显示偏移控制柄，可多选", FONT_SECTION, COLOR_MUTED)

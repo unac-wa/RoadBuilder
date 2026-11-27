@@ -111,13 +111,13 @@ const CUSTOM_LINE_CURVE_PERCENT_MAX := 100.0
 # @AI:VAR UI percent is eased (t*t): 50 percent keeps the old bulge, 100 percent reaches 0.90 chord
 const CUSTOM_LINE_CURVE_RATIO_MAX := 0.90
 
-# @AI:VAR crosswalk stripes: 2.2m long, 0.45m wide, 1.05m pitch = 45cm stripe + 60cm gap
+# @AI:VAR crosswalk stripes: per-edge band depth, 0.45m wide, 1.05m pitch
 const ZEBRA_START_PAD := 0.8
-const ZEBRA_LENGTH := 2.2
 const ZEBRA_WIDTH := 0.45
 const ZEBRA_PITCH := 1.05
 const ZEBRA_SIDE_PAD := 0.35
 const ZEBRA_EDGE_PAD := 0.3
+const CROSSWALK_PAD_MARGIN := 0.2
 const STOP_LINE_GAP := 0.7
 const STOP_LINE_WIDTH := 0.35
 const CROSSWALK_LINE_WIDTH := 0.45
@@ -366,9 +366,9 @@ func _build_laterals(points: PackedVector3Array, curve: CurveSample, from_s: flo
 # @AI:BLOCK tags=marking.zone,stop.solid,dash.advance
 # @AI:FN <=_build_edge_markings ; paint pad per node end
 # @AI:WHY stop line is always drawn: paint pad must not follow the crosswalk toggle
-func _marking_pad(deg: int) -> float:
+func _marking_pad(deg: int, band: float) -> float:
 	if deg >= 3:
-		return CROSSWALK_PAD
+		return ZEBRA_START_PAD + band + STOP_LINE_GAP + CROSSWALK_PAD_MARGIN
 	if deg <= 1:
 		return DEAD_END_PAD
 	return 0.0
@@ -384,9 +384,9 @@ func _stop_solid_zone(deg: int, approach: bool, length: float, span: float) -> f
 
 
 # @AI:FN <=_build_edge_markings, _build_marking_highlight ; painted arc-length window
-func _marking_span(curve: CurveSample) -> Vector2:
-	var s0 := curve.trim_a + _marking_pad(graph.degree(curve.a))
-	var s1 := curve.total - curve.trim_b - _marking_pad(graph.degree(curve.b))
+func _marking_span(curve: CurveSample, edge: RoadEdge) -> Vector2:
+	var s0 := curve.trim_a + _marking_pad(graph.degree(curve.a), edge.get_crosswalk_length(edge.b == curve.a))
+	var s1 := curve.total - curve.trim_b - _marking_pad(graph.degree(curve.b), edge.get_crosswalk_length(edge.b == curve.b))
 	return Vector2(s0, s1)
 
 
@@ -397,7 +397,7 @@ func _road_dash_advance(edge: RoadEdge, edge_id: int, at_a: bool, slot: int) -> 
 	var curve: CurveSample = _edge_curves.get(edge_id)
 	if curve == null:
 		return 0.0
-	var span := _marking_span(curve)
+	var span := _marking_span(curve, edge)
 	var deg_a := graph.degree(curve.a)
 	var zone_a := 0.0
 	if slot > 0:

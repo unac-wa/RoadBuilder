@@ -81,6 +81,8 @@ func _connect_hud() -> void:
 	hud.junction_marking_color_changed.connect(_on_junction_marking_color_changed)
 	hud.junction_marking_hovered.connect(_on_junction_marking_hovered)
 	hud.junction_marking_remove_requested.connect(_on_junction_marking_remove_requested)
+	hud.crosswalk_length_changed.connect(_on_crosswalk_length_changed)
+	hud.crosswalk_color_changed.connect(_on_crosswalk_color_changed)
 	hud.save_requested.connect(_on_save_requested)
 	hud.load_requested.connect(_on_load_requested)
 	hud.slot_delete_requested.connect(_on_slot_delete_requested)

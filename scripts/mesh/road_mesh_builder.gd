@@ -1042,7 +1042,7 @@ func _crosswalk_distance(point: Vector3, paint: Dictionary) -> float:
 	var dir: Vector3 = paint["dir"]
 	var lat: Vector3 = paint["lat"]
 	var delta := point - center
-	var along := maxf(absf(delta.dot(dir)) - ZEBRA_LENGTH * 0.5, 0.0)
+	var along := maxf(absf(delta.dot(dir)) - float(paint["length"]) * 0.5, 0.0)
 	var across := maxf(absf(delta.dot(lat)) - float(paint["half"]), 0.0)
 	return sqrt(along * along + across * across) + CROSSWALK_PICK_BIAS
 
@@ -1051,7 +1051,7 @@ func _crosswalk_distance(point: Vector3, paint: Dictionary) -> float:
 func _pick_edge_marking(eid: int, edge: RoadEdge, curve: CurveSample, point: Vector3, max_dist: float) -> PaintMark:
 	var best: PaintMark = null
 	var best_distance := max_dist
-	var span := _marking_span(curve)
+	var span := _marking_span(curve, edge)
 	if span.y - span.x < MIN_MARKING_SEGMENT:
 		return best
 	var clipped := RoadGeometry.clip_curve(curve, span.x, span.y)
@@ -1080,7 +1080,7 @@ func _pick_edge_marking(eid: int, edge: RoadEdge, curve: CurveSample, point: Vec
 			best.slot = slot
 			best.distance = distance
 	if edge.get_marking_form(RoadEdge.SLOT_STOP_LINE) != RoadEdge.MarkingForm.NONE:
-		var stop := _pick_stop_line(point, curve, best_distance)
+		var stop := _pick_stop_line(point, curve, edge, best_distance)
 		if stop < best_distance:
 			best = PaintMark.new()
 			best.kind = PaintMark.Kind.EDGE
@@ -1091,15 +1091,16 @@ func _pick_edge_marking(eid: int, edge: RoadEdge, curve: CurveSample, point: Vec
 
 
 # @AI:FN <=_pick_edge_marking ; nearest of the two junction approach stop bands
-func _pick_stop_line(point: Vector3, curve: CurveSample, max_dist: float) -> float:
+func _pick_stop_line(point: Vector3, curve: CurveSample, edge: RoadEdge, max_dist: float) -> float:
 	if curve.half_width - EDGE_LINE_INSET <= MIN_EDGE_OFFSET:
 		return INF
-	var reach := ZEBRA_START_PAD + ZEBRA_LENGTH + STOP_LINE_GAP
 	var best := INF
 	if graph.degree(curve.a) >= 3:
-		best = minf(best, _stop_band_distance(point, curve, curve.trim_a + reach))
+		var reach_a := ZEBRA_START_PAD + edge.get_crosswalk_length(false) + STOP_LINE_GAP
+		best = minf(best, _stop_band_distance(point, curve, curve.trim_a + reach_a))
 	if graph.degree(curve.b) >= 3:
-		best = minf(best, _stop_band_distance(point, curve, curve.total - curve.trim_b - reach - STOP_LINE_WIDTH))
+		var reach_b := ZEBRA_START_PAD + edge.get_crosswalk_length(true) + STOP_LINE_GAP
+		best = minf(best, _stop_band_distance(point, curve, curve.total - curve.trim_b - reach_b - STOP_LINE_WIDTH))
 	return best if best <= max_dist else INF
 
 
@@ -1202,7 +1203,7 @@ func _highlight_crosswalk(paint: Dictionary, builder: SurfaceBuilder) -> void:
 	var center: Vector3 = paint["center"]
 	var lat: Vector3 = paint["lat"]
 	var reach := float(paint["half"])
-	_highlight_quad(builder, center - lat * reach, center + lat * reach, ZEBRA_LENGTH + HIGHLIGHT_WIDTH_PAD)
+	_highlight_quad(builder, center - lat * reach, center + lat * reach, float(paint["length"]) + HIGHLIGHT_WIDTH_PAD)
 
 
 # @AI:FN <=_build_paint_highlight ; cached custom link centreline by id
@@ -1262,7 +1263,7 @@ func _rebuild_highlight() -> void:
 # @AI:BLOCK tags=highlight,lane
 # @AI:FN <=_rebuild_highlight ; whole lane band, clamped to the curb like the tint
 func _build_lane_highlight(edge: RoadEdge, curve: CurveSample, index: int, builder: SurfaceBuilder) -> void:
-	var span := _marking_span(curve)
+	var span := _marking_span(curve, edge)
 	if span.y - span.x < MIN_MARKING_SPAN:
 		return
 	var half := curve.half_width
@@ -1282,7 +1283,7 @@ func _build_marking_highlight(edge: RoadEdge, curve: CurveSample, slot: int, bui
 	if slot == RoadEdge.SLOT_STOP_LINE:
 		_build_stop_highlight(edge, curve, builder)
 		return
-	var span := _marking_span(curve)
+	var span := _marking_span(curve, edge)
 	if span.y - span.x < MIN_MARKING_SEGMENT:
 		return
 	var geometry := _slot_geometry(edge, slot, curve.half_width)
@@ -1308,11 +1309,12 @@ func _build_stop_highlight(edge: RoadEdge, curve: CurveSample, builder: SurfaceB
 	var curb := curve.half_width - EDGE_LINE_INSET
 	if curb <= MIN_EDGE_OFFSET:
 		return
-	var reach := ZEBRA_START_PAD + ZEBRA_LENGTH + STOP_LINE_GAP
+	var reach_a := ZEBRA_START_PAD + edge.get_crosswalk_length(false) + STOP_LINE_GAP
+	var reach_b := ZEBRA_START_PAD + edge.get_crosswalk_length(true) + STOP_LINE_GAP
 	if graph.degree(curve.a) >= 3:
-		_highlight_stop_band(curve, curb, curve.trim_a + reach, builder)
+		_highlight_stop_band(curve, curb, curve.trim_a + reach_a, builder)
 	if graph.degree(curve.b) >= 3:
-		_highlight_stop_band(curve, curb, curve.total - curve.trim_b - reach - STOP_LINE_WIDTH, builder)
+		_highlight_stop_band(curve, curb, curve.total - curve.trim_b - reach_b - STOP_LINE_WIDTH, builder)
 
 
 # @AI:FN <=_build_stop_highlight ; full-width quad strip at one stop position
