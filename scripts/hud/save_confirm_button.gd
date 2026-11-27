@@ -33,12 +33,14 @@ var _needs_confirm := false
 func _init() -> void:
 	add_theme_constant_override("separation", CHOICE_SEPARATION)
 	_action = Button.new()
+	_action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_action.custom_minimum_size = Vector2(ACTION_WIDTH, 0.0)
 	_action.pressed.connect(_on_action_pressed)
 	add_child(_action)
 	_count = Label.new()
 	_count.visible = false
 	_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_count.custom_minimum_size = Vector2(ACTION_WIDTH, 0.0)
@@ -47,6 +49,8 @@ func _init() -> void:
 	add_child(_count)
 	_choice = HBoxContainer.new()
 	_choice.visible = false
+	_choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_choice.alignment = BoxContainer.ALIGNMENT_CENTER
 	_choice.add_theme_constant_override("separation", CHOICE_SEPARATION)
 	add_child(_choice)
 	# @AI:WHY both red: yes destroys data and no is the only way back, both must read as danger
@@ -99,8 +103,11 @@ func _on_action_pressed() -> void:
 func begin_confirm() -> void:
 	if _tween != null and _tween.is_valid():
 		_tween.kill()
+	# @AI:WHY measured width: the label keeps the action footprint so the row never jumps
+	var action_width := maxf(_action.size.x, ACTION_WIDTH)
 	_action.visible = false
 	_choice.visible = false
+	_count.custom_minimum_size = Vector2(action_width, 0.0)
 	_count.visible = true
 	_count.text = str(CONFIRM_SECONDS)
 	_tween = create_tween()

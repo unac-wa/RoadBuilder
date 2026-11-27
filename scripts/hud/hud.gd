@@ -175,13 +175,14 @@ func _ready() -> void:
 	reset_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.add_child(reset_button)
 	reset_button.pressed.connect(reset_layout)
-	var clear_button := Button.new()
-	clear_button.text = "清空路网"
-	clear_button.theme_type_variation = &"DangerButton"
+	# @AI:VAR clear: destructive, so it reuses the countdown + yes/no flow of the save delete button
+	var clear_button := SaveConfirmButton.new()
+	clear_button.set_action("清空路网", true)
+	clear_button.set_action_tooltip("移除全部节点与路段")
 	clear_button.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
 	clear_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.add_child(clear_button)
-	clear_button.pressed.connect(func(): clear_requested.emit())
+	clear_button.confirmed.connect(func(): clear_requested.emit())
 
 	# @AI:VAR save/load block: folded by default, it is a session action like clear/reset
 	_make_save_section(vbox)
