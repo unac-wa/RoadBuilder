@@ -33,6 +33,7 @@ signal lane_kind_changed(index: int, kind: int)
 signal lane_speed_changed(index: int, speed: int)
 signal lane_speeds_changed(speeds: PackedInt32Array)
 signal lane_add_requested
+signal median_add_requested
 signal lane_remove_requested
 signal lane_offset_changed(value: float)
 signal lane_preset_apply_requested(preset: LanePreset)
@@ -159,6 +160,8 @@ const STOP_SOLID_STEP := 0.25
 const LANE_WIDTH_MIN := 2.0
 const LANE_WIDTH_MAX := 5.0
 const LANE_WIDTH_STEP := 0.25
+# @AI:VAR median kinds are narrower than a motor lane: rail 0.3m, block 0.6m
+const LANE_MEDIAN_WIDTH_MIN := 0.2
 const LANE_OFFSET_MIN := -4.0
 const LANE_OFFSET_MAX := 4.0
 const LANE_OFFSET_STEP := 0.25
@@ -368,6 +371,10 @@ var _lane_total: Label
 # @AI:VAR fixed top row: derived bike-lane width + travel direction per side
 var _bike_left_label: Label
 var _bike_right_label: Label
+var _bike_left_width := 0.0
+var _bike_right_width := 0.0
+# @AI:VAR selected bike side drives add-lane placement: -1 head, 1 tail, 0 unselected
+var _bike_insert_side := 0
 var _lane_dir: OptionButton
 var _lane_width: DragNumber
 var _lane_kind: OptionButton
@@ -375,6 +382,7 @@ var _lane_speed: DragNumber
 var _lane_speed_single_button: LockButton
 var _lane_speed_single := false
 var _lane_add: Button
+var _lane_add_median: Button
 
 # @AI:VAR marking editor: slots depend on lane count, rows rebuilt when it changes
 var _marking_box: VBoxContainer

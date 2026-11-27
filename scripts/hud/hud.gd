@@ -275,9 +275,17 @@ func _ready() -> void:
 	bike_row.add_child(_label("非机动车道", FONT_SMALL, COLOR_MUTED))
 	_bike_left_label = _label("", FONT_SMALL, COLOR_ROW_LABEL)
 	_bike_left_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bike_left_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	_bike_left_label.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_bike_left_label.tooltip_text = "点击后在车道组头部新建车道"
+	_bike_left_label.gui_input.connect(_on_bike_side_input.bind(-1))
 	bike_row.add_child(_bike_left_label)
 	_bike_right_label = _label("", FONT_SMALL, COLOR_ROW_LABEL)
 	_bike_right_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bike_right_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	_bike_right_label.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_bike_right_label.tooltip_text = "点击后在车道组末尾添加车道"
+	_bike_right_label.gui_input.connect(_on_bike_side_input.bind(1))
 	bike_row.add_child(_bike_right_label)
 	_refresh_bike_row()
 
@@ -349,12 +357,19 @@ func _ready() -> void:
 	lane_props.add_child(lane_buttons_row)
 	_lane_add = Button.new()
 	_lane_add.text = "+ 添加车道"
+	_lane_add.tooltip_text = "在选中车道之后插入一条机动车道\n选中左/右非机动车道标签时改为头部/末尾"
 	_lane_add.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lane_buttons_row.add_child(_lane_add)
+	_lane_add_median = Button.new()
+	_lane_add_median.text = "+ 隔离带"
+	_lane_add_median.tooltip_text = "在选中车道之后插入隔离带\n可切换为绿化带/护栏/隔离墩"
+	_lane_add_median.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lane_buttons_row.add_child(_lane_add_median)
 	_lane_dir.item_selected.connect(_on_lane_dir_selected)
 	_lane_width.value_changed.connect(_on_lane_width_changed)
 	_lane_kind.item_selected.connect(_on_lane_kind_selected)
 	_lane_add.pressed.connect(func(): lane_add_requested.emit())
+	_lane_add_median.pressed.connect(func(): median_add_requested.emit())
 	_rebuild_lane_buttons()
 	_refresh_lane_controls()
 
@@ -633,6 +648,7 @@ func _on_lane_kind_selected(index: int) -> void:
 	var kind := Lane.clamp_kind(index)
 	_lanes[_selected_lane].kind = kind
 	_refresh_lane_buttons()
+	_refresh_lane_controls()
 	_refresh_marking_auto_labels()
 	lane_kind_changed.emit(_selected_lane, kind)
 

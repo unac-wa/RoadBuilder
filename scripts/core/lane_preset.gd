@@ -74,7 +74,7 @@ static func from_dict(data: Dictionary) -> LanePreset:
 		if not row is Dictionary:
 			continue
 		preset.lanes.append(Lane.new(
-			clampf(float(row.get("width", Lane.DEFAULT_WIDTH)), 0.5, 20.0),
+			clampf(float(row.get("width", Lane.DEFAULT_WIDTH)), 0.2, 20.0),
 			Lane.clamp_kind(int(row.get("kind", Lane.Kind.MOTOR))),
 			bool(row.get("forward", true))))
 	var raw_speeds: Variant = data.get("speeds", [])

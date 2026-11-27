@@ -53,6 +53,15 @@ const SIDEWALK_ROUGHNESS := 0.9
 const GROUND_ROUGHNESS := 1.0
 const TINT_RENDER_PRIORITY := 1
 
+# @AI:VAR median strips: green belt, steel rail, concrete block
+const MEDIAN_GREEN_COLOR := Color(0.22, 0.44, 0.18)
+const MEDIAN_BLOCK_COLOR := Color(0.62, 0.62, 0.6)
+const MEDIAN_RAIL_COLOR := Color(0.68, 0.7, 0.72)
+const MEDIAN_GREEN_ROUGHNESS := 1.0
+const MEDIAN_BLOCK_ROUGHNESS := 0.9
+const MEDIAN_RAIL_ROUGHNESS := 0.45
+const MEDIAN_RAIL_METALLIC := 0.55
+
 # @AI:VAR explicit caches: one slot per texture/material family, no string keys
 static var _asphalt_texture: Texture2D
 static var _sidewalk_texture: Texture2D
@@ -60,6 +69,9 @@ static var _ground_texture: Texture2D
 static var _asphalt_material: StandardMaterial3D
 static var _sidewalk_material: StandardMaterial3D
 static var _ground_material: StandardMaterial3D
+static var _median_green_material: StandardMaterial3D
+static var _median_rail_material: StandardMaterial3D
+static var _median_block_material: StandardMaterial3D
 static var _marking_materials: Dictionary[Color, StandardMaterial3D] = {}
 
 
@@ -221,3 +233,40 @@ static func lane_tint_material(color: Color) -> StandardMaterial3D:
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	mat.render_priority = TINT_RENDER_PRIORITY
 	return mat
+
+
+# @AI:FN =>road_mesh_builder.setup (median green) ; solid green belt, no texture
+static func median_green_material() -> StandardMaterial3D:
+	if _median_green_material != null:
+		return _median_green_material
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = MEDIAN_GREEN_COLOR
+	mat.roughness = MEDIAN_GREEN_ROUGHNESS
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_median_green_material = mat
+	return _median_green_material
+
+
+# @AI:FN =>road_mesh_builder.setup (median rail) ; metallic guardrail finish
+static func median_rail_material() -> StandardMaterial3D:
+	if _median_rail_material != null:
+		return _median_rail_material
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = MEDIAN_RAIL_COLOR
+	mat.metallic = MEDIAN_RAIL_METALLIC
+	mat.roughness = MEDIAN_RAIL_ROUGHNESS
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_median_rail_material = mat
+	return _median_rail_material
+
+
+# @AI:FN =>road_mesh_builder.setup (median block) ; concrete barrier finish
+static func median_block_material() -> StandardMaterial3D:
+	if _median_block_material != null:
+		return _median_block_material
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = MEDIAN_BLOCK_COLOR
+	mat.roughness = MEDIAN_BLOCK_ROUGHNESS
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_median_block_material = mat
+	return _median_block_material

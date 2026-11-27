@@ -33,6 +33,9 @@ func setup(g: RoadGraph) -> void:
 	_markings_orange = MeshLayer.new(self, "MarkingsOrange", ProceduralTextures.marking_material(Color(0.95, 0.34, 0.12)))
 	_tint_bus = MeshLayer.new(self, "LaneTintBus", ProceduralTextures.lane_tint_material(Color(0.82, 0.26, 0.18, 0.22)))
 	_tint_bike = MeshLayer.new(self, "LaneTintBike", ProceduralTextures.lane_tint_material(Color(0.2, 0.72, 0.38, 0.18)))
+	_median_green = MeshLayer.new(self, "MedianGreen", ProceduralTextures.median_green_material())
+	_median_rail = MeshLayer.new(self, "MedianRail", ProceduralTextures.median_rail_material())
+	_median_block = MeshLayer.new(self, "MedianBlock", ProceduralTextures.median_block_material())
 	_selection = MeshLayer.new(self, "EdgeSelection", ProceduralTextures.marker_material(Color(1.0, 0.78, 0.2, 0.22)))
 	_highlight = MeshLayer.new(self, "HoverHighlight", ProceduralTextures.marker_material(Color(0.25, 0.9, 1.0, 0.42)))
 	_custom_white = MeshLayer.new(self, "CustomLinesWhite", ProceduralTextures.marking_material(Color(0.93, 0.94, 0.9)))
@@ -105,6 +108,9 @@ const LAYER_YELLOW := "yellow"
 const LAYER_ORANGE := "orange"
 const LAYER_BUS := "bus"
 const LAYER_BIKE := "bike"
+const LAYER_MEDIAN_GREEN := "median_green"
+const LAYER_MEDIAN_RAIL := "median_rail"
+const LAYER_MEDIAN_BLOCK := "median_block"
 
 var _phase := RebuildPhase.IDLE
 var _pending_delay := -1.0
@@ -317,6 +323,9 @@ func _step_rebuild() -> void:
 				_markings_orange.upload(_compose_layer(LAYER_ORANGE))
 				_tint_bus.upload(_compose_layer(LAYER_BUS))
 				_tint_bike.upload(_compose_layer(LAYER_BIKE))
+				_median_green.upload(_compose_layer(LAYER_MEDIAN_GREEN))
+				_median_rail.upload(_compose_layer(LAYER_MEDIAN_RAIL))
+				_median_block.upload(_compose_layer(LAYER_MEDIAN_BLOCK))
 				_phase = RebuildPhase.DETAIL
 			RebuildPhase.DETAIL:
 				_build_traffic(_job_info)
@@ -401,13 +410,20 @@ func _build_edge_paint(eid: int) -> void:
 	var orange := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
 	var bus := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
 	var bike := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	var median_green := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
+	var median_rail := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
+	var median_block := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
 	_build_edge_markings(eid, curve, _job_info, white, yellow, orange, bus, bike)
+	_build_edge_median(graph.edges[eid], curve, median_green, median_rail, median_block)
 	var parts: Dictionary = _edge_parts.get(eid, {})
 	_store_part(parts, LAYER_WHITE, white)
 	_store_part(parts, LAYER_YELLOW, yellow)
 	_store_part(parts, LAYER_ORANGE, orange)
 	_store_part(parts, LAYER_BUS, bus)
 	_store_part(parts, LAYER_BIKE, bike)
+	_store_part(parts, LAYER_MEDIAN_GREEN, median_green)
+	_store_part(parts, LAYER_MEDIAN_RAIL, median_rail)
+	_store_part(parts, LAYER_MEDIAN_BLOCK, median_block)
 	_edge_parts[eid] = parts
 
 

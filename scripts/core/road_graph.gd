@@ -524,7 +524,29 @@ func set_lane_kind(edge_id: int, lane_index: int, kind: int) -> void:
 
 # @AI:FN <=main.gd add lane ; returns inserted index for HUD selection
 # @AI:WHY inherit direction from neighbour: avoids accidental opposing lane in one half
-func add_lane(edge_id: int, after_index: int = -1) -> int:
+# @AI:WHEN at_head=true the lane joins the group head, matching the selected left bike side
+func add_lane(edge_id: int, after_index: int = -1, at_head: bool = false) -> int:
+	var edge := _edge_or_null(edge_id)
+	if edge == null:
+		return -1
+	var group := edge.lane_group
+	var forward := true
+	var insert_at := group.lanes.size()
+	if at_head:
+		forward = group.lanes[0].forward if not group.lanes.is_empty() else true
+		insert_at = 0
+	elif after_index >= 0 and after_index < group.lanes.size():
+		forward = group.lanes[after_index].forward
+		insert_at = after_index + 1
+	group.insert_lane(insert_at, Lane.new(Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR, forward), 0)
+	mark_edge(edge_id)
+	changed.emit()
+	return insert_at
+
+
+# @AI:FN <=main.gd median handler ; inserts one median lane after the selected index
+# @AI:WHY inherit direction from neighbour: a median must not flip one half's flow
+func add_median(edge_id: int, after_index: int = -1) -> int:
 	var edge := _edge_or_null(edge_id)
 	if edge == null:
 		return -1
@@ -534,7 +556,7 @@ func add_lane(edge_id: int, after_index: int = -1) -> int:
 	if after_index >= 0 and after_index < group.lanes.size():
 		forward = group.lanes[after_index].forward
 		insert_at = after_index + 1
-	group.insert_lane(insert_at, Lane.new(Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR, forward), 0)
+	group.insert_lane(insert_at, Lane.new(Lane.DEFAULT_MEDIAN_WIDTH, Lane.Kind.MEDIAN_GREEN, forward), 0)
 	mark_edge(edge_id)
 	changed.emit()
 	return insert_at

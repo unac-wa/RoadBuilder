@@ -669,13 +669,26 @@ func _on_graph_changed() -> void:
 	_update_markers()
 
 
-# @AI:FN <=hud.lane_add_requested ; selection follows the inserted lane returned by graph
+# @AI:FN <=hud.lane_add_requested ; head/tail placement follows the selected bike side
 func _on_lane_add_requested() -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		return
 	var edge := graph.edges[_selected_edge]
 	var before := _lane_total_width(edge)
-	_selected_lane = graph.add_lane(_selected_edge, _selected_lane)
+	var at_head := hud.get_bike_insert_side() < 0
+	_selected_lane = graph.add_lane(_selected_edge, _selected_lane, at_head)
+	hud.set_lanes(edge.lane_group, _selected_lane)
+	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
+	_update_info(false)
+
+
+# @AI:FN <=hud.median_add_requested ; inserts a median after the selected lane
+func _on_median_add_requested() -> void:
+	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
+		return
+	var edge := graph.edges[_selected_edge]
+	var before := _lane_total_width(edge)
+	_selected_lane = graph.add_median(_selected_edge, _selected_lane)
 	hud.set_lanes(edge.lane_group, _selected_lane)
 	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
 	_update_info(false)

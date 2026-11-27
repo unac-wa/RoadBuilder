@@ -67,6 +67,8 @@ func _on_lane_row_remove_pressed(index: int) -> void:
 
 # @AI:FN row format shared by rebuild/refresh: index, dir, width, kind label, speed
 func _lane_text(index: int, lane: Lane) -> String:
+	if Lane.is_median(lane.kind):
+		return "%02d   隔离带   %.2f m   %s" % [index + 1, lane.width, Lane.kind_label(lane.kind)]
 	var direction := "正向" if lane.forward else "反向"
 	var speed := _lane_speeds[index] if index < _lane_speeds.size() else 0
 	var speed_text := ("%d km/h" % speed) if speed > 0 else "不限"
@@ -107,40 +109,72 @@ func _refresh_bike_row() -> void:
 	for lane in _lanes:
 		total += lane.width
 	var widths := BikeLaneCalculator.compute(_road_width, total, _lane_offset_field.get_value())
+	_bike_left_width = widths.x
+	_bike_right_width = widths.y
+	# @AI:WHY drop the selection when that side loses its bike lane: placement has no target
+	if _bike_insert_side < 0 and _bike_left_width < BikeLaneCalculator.MIN_BIKE_WIDTH:
+		_bike_insert_side = 0
+	elif _bike_insert_side > 0 and _bike_right_width < BikeLaneCalculator.MIN_BIKE_WIDTH:
+		_bike_insert_side = 0
 	var left_forward: bool = _lanes.back().forward if not _lanes.is_empty() else true
 	var right_forward: bool = _lanes[0].forward if not _lanes.is_empty() else true
-	_set_bike_side(_bike_left_label, "左", widths.x, left_forward)
-	_set_bike_side(_bike_right_label, "右", widths.y, right_forward)
+	_set_bike_side(_bike_left_label, "左", _bike_left_width, left_forward, -1)
+	_set_bike_side(_bike_right_label, "右", _bike_right_width, right_forward, 1)
 
 
 # @AI:FN <=_refresh_bike_row ; below MIN_BIKE_WIDTH the side has no bike lane and greys out
-func _set_bike_side(label: Label, prefix: String, width: float, forward: bool) -> void:
+# @AI:WHY selected side turns accent: the add-lane button then targets the group head or tail
+func _set_bike_side(label: Label, prefix: String, width: float, forward: bool, side: int) -> void:
 	if width < BikeLaneCalculator.MIN_BIKE_WIDTH:
 		label.text = "%s 无" % prefix
 		label.add_theme_color_override("font_color", COLOR_MUTED)
 		return
 	label.text = "%s %.2f m %s" % [prefix, width, "正向" if forward else "反向"]
-	label.add_theme_color_override("font_color", COLOR_ROW_LABEL)
+	label.add_theme_color_override("font_color", COLOR_ACCENT if _bike_insert_side == side else COLOR_ROW_LABEL)
+
+
+# @AI:FN <=bike side labels ; click selects where the add-lane button inserts
+func _on_bike_side_input(event: InputEvent, side: int) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var button := event as InputEventMouseButton
+	if button.button_index != MOUSE_BUTTON_LEFT or not button.pressed:
+		return
+	if side < 0 and _bike_left_width < BikeLaneCalculator.MIN_BIKE_WIDTH:
+		return
+	if side > 0 and _bike_right_width < BikeLaneCalculator.MIN_BIKE_WIDTH:
+		return
+	_bike_insert_side = side
+	_refresh_bike_row()
+
+
+# @AI:FN <=main_ui._on_lane_add_requested ; -1 head, 1 tail, 0 right after the selected lane
+func get_bike_insert_side() -> int:
+	return _bike_insert_side
 
 
 # @AI:FN visibility/enable matrix + mirror->widget push (guarded)
 func _refresh_lane_controls() -> void:
 	var has_lane := _selected_lane >= 0 and _selected_lane < _lanes.size()
+	# @AI:WHY median rows carry no travel direction and no speed limit: both stay read-only
+	var is_median := has_lane and Lane.is_median(_lanes[_selected_lane].kind)
 	_lane_scroll.visible = has_lane
 	_lane_props.visible = has_lane
 	_lane_hint.visible = not has_lane
-	_lane_dir.disabled = not has_lane
+	_lane_dir.disabled = not has_lane or is_median
 	_lane_width.editable = has_lane
 	_lane_kind.disabled = not has_lane
-	_lane_speed.editable = has_lane
+	_lane_speed.editable = has_lane and not is_median
 	_lane_add.disabled = _lanes.is_empty()
+	_lane_add_median.disabled = _lanes.is_empty()
 	_is_syncing = true
 	if has_lane:
 		var lane := _lanes[_selected_lane]
+		_lane_width.min_value = LANE_MEDIAN_WIDTH_MIN if is_median else LANE_WIDTH_MIN
 		_lane_dir.selected = LANE_DIRECTION_FORWARD if lane.forward else LANE_DIRECTION_REVERSE
 		_lane_width.set_value(lane.width)
 		_lane_kind.selected = Lane.clamp_kind(lane.kind)
-		var speed := _lane_speeds[_selected_lane] if _selected_lane < _lane_speeds.size() else 0
+		var speed := 0 if is_median else (_lane_speeds[_selected_lane] if _selected_lane < _lane_speeds.size() else 0)
 		_lane_speed.set_value(float(speed))
 	_is_syncing = false
 	_refresh_lane_total()
@@ -446,6 +480,9 @@ func _auto_marking_spec(slot: int) -> Vector3i:
 	if slot >= 1 and slot < _lanes.size():
 		var left := _lanes[slot - 1]
 		var right := _lanes[slot]
+		# @AI:WHY median edge lines are always solid white: direction pairing is meaningless there
+		if Lane.is_median(left.kind) or Lane.is_median(right.kind):
+			return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
 		if left.forward != right.forward:
 			var forward := 0
 			for lane in _lanes:

@@ -4,17 +4,22 @@ extends RefCounted
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=lane_model|deps=none|callers=road_edge.gd,road_graph.gd,hud.gd,road_mesh_builder.gd|risk=2
 #@ai:tags=lane,kind,width,direction
-# @AI:INVARIANT kind order is the HUD OptionButton order: MOTOR, BUS, BIKE
+# @AI:INVARIANT kind order is the HUD OptionButton order: MOTOR, BUS, BIKE then every median kind
+# @AI:INVARIANT median kinds append after the road kinds: stored kind ints stay valid
 # @AI:INVARIANT width is per-lane only; lane group layout and road width are independent
 
 enum Kind {
 	MOTOR,
 	BUS,
 	BIKE,
+	MEDIAN_GREEN,
+	MEDIAN_RAIL,
+	MEDIAN_BLOCK,
 }
 
-const KIND_COUNT := 3
+const KIND_COUNT := 6
 const DEFAULT_WIDTH := 3.5
+const DEFAULT_MEDIAN_WIDTH := 1.5
 
 # @AI:VAR kind stays int: enum assignment from stored ints must never fail
 var width := DEFAULT_WIDTH
@@ -41,7 +46,18 @@ static func kind_label(kind_id: int) -> String:
 			return "公交专用道"
 		Kind.BIKE:
 			return "非机动车道"
+		Kind.MEDIAN_GREEN:
+			return "绿化带"
+		Kind.MEDIAN_RAIL:
+			return "护栏"
+		Kind.MEDIAN_BLOCK:
+			return "隔离墩"
 	return "机动车道"
+
+
+# @AI:FN <=HUD, mesh, graph ; true for every median kind
+static func is_median(kind_id: int) -> bool:
+	return kind_id >= Kind.MEDIAN_GREEN and kind_id < KIND_COUNT
 
 
 # @AI:FN <=HUD, graph ; clamp raw indices to a valid kind

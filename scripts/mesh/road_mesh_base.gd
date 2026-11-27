@@ -73,6 +73,15 @@ const SOLID_STUB := 1.2
 const LANE_TINT_CLAMP := 0.12
 const MIN_TINT_WIDTH := 0.1
 
+# @AI:VAR median strips: heights per kind, rail band span, minimum visible width
+const MEDIAN_GREEN_HEIGHT := 0.35
+const MEDIAN_BLOCK_HEIGHT := 0.8
+const MEDIAN_RAIL_HEIGHT := 0.75
+const MEDIAN_RAIL_LOWER := 0.42
+const MEDIAN_RAIL_UPPER := 0.72
+const MEDIAN_RAIL_POST_STEP := 3
+const MIN_MEDIAN_WIDTH := 0.05
+
 # @AI:VAR corner fillet: trim margin + loop arc sampling + curb band thresholds
 const CORNER_RADIUS := 3.0
 const CORNER_ARC_STEPS := 8
@@ -150,6 +159,9 @@ var _markings_yellow: MeshLayer
 var _markings_orange: MeshLayer
 var _tint_bus: MeshLayer
 var _tint_bike: MeshLayer
+var _median_green: MeshLayer
+var _median_rail: MeshLayer
+var _median_block: MeshLayer
 var _selection: MeshLayer
 var _highlight: MeshLayer
 var _custom_white: MeshLayer
@@ -436,6 +448,9 @@ func _auto_boundary(edge: RoadEdge, lane_index: int) -> Vector3i:
 	var lanes := edge.lane_group.lanes
 	var left := lanes[lane_index - 1]
 	var right := lanes[lane_index]
+	# @AI:WHY median edge lines are solid white: both sides are edge lines, not a lane split
+	if Lane.is_median(left.kind) or Lane.is_median(right.kind):
+		return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
 	if left.forward != right.forward:
 		var each_way := mini(edge.lane_group.forward_count(), edge.lane_group.backward_count())
 		if each_way >= 2:
@@ -446,6 +461,16 @@ func _auto_boundary(edge: RoadEdge, lane_index: int) -> Vector3i:
 	if left.kind == Lane.Kind.BIKE or right.kind == Lane.Kind.BIKE:
 		return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
 	return Vector3i(RoadEdge.MarkingForm.DASH_2_4, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+
+
+# @AI:FN <=_arm_marking_specs, _arm_anchor_specs ; centre pairing needs opposing road lanes
+# @AI:WHY median edges are white edge lines: pairing them as centre would join the yellow line
+func _boundary_is_centre(edge: RoadEdge, lane_index: int) -> bool:
+	var left := edge.lane_group.lanes[lane_index - 1]
+	var right := edge.lane_group.lanes[lane_index]
+	if Lane.is_median(left.kind) or Lane.is_median(right.kind):
+		return false
+	return left.forward != right.forward
 
 
 # @AI:FN <=_paint_marking ; AUTO colour follows the slot role, explicit colour always wins

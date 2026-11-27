@@ -181,9 +181,12 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 	if edge_offset > MIN_EDGE_OFFSET:
 		_paint_marking(ctx, RoadEdge.SLOT_CURB_LEFT, edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
 		_paint_marking(ctx, RoadEdge.SLOT_CURB_RIGHT, -edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
-	# @AI:VAR special lane tints: bus red, bike green; motor skipped
+	# @AI:VAR special lane tints: bus red, bike green; motor and median skipped
 	cursor = -lane_total * 0.5 + lane_offset
 	for lane in lane_group.lanes:
+		if Lane.is_median(lane.kind):
+			cursor += lane.width
+			continue
 		if lane.kind != Lane.Kind.MOTOR:
 			var target := bus if lane.kind == Lane.Kind.BUS else bike
 			var lane_start := clampf(cursor, -half_width + LANE_TINT_CLAMP, half_width - LANE_TINT_CLAMP)
@@ -192,6 +195,104 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 				_build_lane_tint(lane_start, lane_end, s0, s1, curve, target)
 		cursor += lane.width
 	_build_stop_lines(curve, ctx)
+
+
+# @AI:BLOCK tags=median,strip,rail
+# @AI:FN <=_build_edge_paint ; raised strips for every median lane, one builder per kind
+# @AI:INVARIANT strip bands follow the lane layout, clamped inside the asphalt like paint
+func _build_edge_median(edge: RoadEdge, curve: CurveSample, green: SurfaceBuilder, rail: SurfaceBuilder, block: SurfaceBuilder) -> void:
+	var span := _marking_span(curve, edge)
+	if span.y - span.x < MIN_MARKING_SPAN:
+		return
+	var lane_group := edge.lane_group
+	var cursor := -lane_group.total_width() * 0.5 + lane_group.offset
+	for lane in lane_group.lanes:
+		if Lane.is_median(lane.kind):
+			var target := green
+			if lane.kind == Lane.Kind.MEDIAN_RAIL:
+				target = rail
+			elif lane.kind == Lane.Kind.MEDIAN_BLOCK:
+				target = block
+			_build_median_strip(curve, span, cursor, cursor + lane.width, lane.kind, target)
+		cursor += lane.width
+
+
+# @AI:FN <=_build_edge_median ; one strip between two lane-frame offsets
+func _build_median_strip(curve: CurveSample, span: Vector2, from_offset: float, to_offset: float, kind: int, builder: SurfaceBuilder) -> void:
+	var limit := curve.half_width - EDGE_LINE_INSET
+	var lo := clampf(from_offset, -limit, limit)
+	var hi := clampf(to_offset, -limit, limit)
+	if hi - lo < MIN_MEDIAN_WIDTH:
+		return
+	var points := RoadGeometry.clip_curve(curve, span.x, span.y)
+	if points.size() < 2:
+		return
+	var point_offsets := _point_offsets(points, span.x, curve)
+	var laterals := _build_laterals(points, curve, span.x, span.y)
+	var height := _median_height(kind)
+	var rail := kind == Lane.Kind.MEDIAN_RAIL
+	for i in range(points.size() - 1):
+		var a := points[i]
+		var b := points[i + 1]
+		var la := laterals[i]
+		var lb := laterals[i + 1]
+		var oa := point_offsets[i]
+		var ob := point_offsets[i + 1]
+		var a_lo := a + la * (oa + lo)
+		var a_hi := a + la * (oa + hi)
+		var b_lo := b + lb * (ob + lo)
+		var b_hi := b + lb * (ob + hi)
+		if rail:
+			_add_median_rail(builder, a_lo, a_hi, b_lo, b_hi, la, i % MEDIAN_RAIL_POST_STEP == 0)
+			continue
+		builder.add_quad(
+			RoadGeometry.at_height(a_lo, height), RoadGeometry.at_height(b_lo, height),
+			RoadGeometry.at_height(b_hi, height), RoadGeometry.at_height(a_hi, height), UP)
+		builder.add_wall(RoadGeometry.at_height(a_lo, 0.0), RoadGeometry.at_height(b_lo, 0.0), height, -la)
+		builder.add_wall(RoadGeometry.at_height(a_hi, 0.0), RoadGeometry.at_height(b_hi, 0.0), height, la)
+	# @AI:WHY end caps: an open tube would show the asphalt through the strip ends
+	if rail:
+		return
+	_add_median_cap(builder, points[0], point_offsets[0], laterals[0], lo, hi, height, -RoadGeometry.travel_from_lateral(laterals[0]))
+	var last := points.size() - 1
+	_add_median_cap(builder, points[last], point_offsets[last], laterals[last], lo, hi, height, RoadGeometry.travel_from_lateral(laterals[last]))
+
+
+# @AI:FN <=_build_median_strip ; two horizontal rail bands plus an optional post
+func _add_median_rail(builder: SurfaceBuilder, a_lo: Vector3, a_hi: Vector3, b_lo: Vector3, b_hi: Vector3, lateral: Vector3, post: bool) -> void:
+	_add_vertical_band(builder, a_lo, b_lo, MEDIAN_RAIL_LOWER, MEDIAN_RAIL_UPPER, -lateral)
+	_add_vertical_band(builder, a_hi, b_hi, MEDIAN_RAIL_LOWER, MEDIAN_RAIL_UPPER, lateral)
+	if not post:
+		return
+	var dir := RoadGeometry.travel_from_lateral(lateral)
+	builder.add_quad(
+		RoadGeometry.at_height(a_lo, 0.0), RoadGeometry.at_height(a_hi, 0.0),
+		RoadGeometry.at_height(a_hi, MEDIAN_RAIL_HEIGHT), RoadGeometry.at_height(a_lo, MEDIAN_RAIL_HEIGHT), dir)
+
+
+# @AI:FN <=_add_median_rail, _add_median_cap ; vertical band between two heights
+func _add_vertical_band(builder: SurfaceBuilder, p0: Vector3, p1: Vector3, bottom: float, top: float, normal: Vector3) -> void:
+	builder.add_quad(
+		RoadGeometry.at_height(p0, bottom), RoadGeometry.at_height(p1, bottom),
+		RoadGeometry.at_height(p1, top), RoadGeometry.at_height(p0, top), normal)
+
+
+# @AI:FN <=_build_median_strip ends ; one end cap so green/block strips read solid
+func _add_median_cap(builder: SurfaceBuilder, point: Vector3, offset: float, lateral: Vector3, lo: float, hi: float, height: float, normal: Vector3) -> void:
+	var lo_point := point + lateral * (offset + lo)
+	var hi_point := point + lateral * (offset + hi)
+	builder.add_quad(
+		RoadGeometry.at_height(lo_point, 0.0), RoadGeometry.at_height(hi_point, 0.0),
+		RoadGeometry.at_height(hi_point, height), RoadGeometry.at_height(lo_point, height), normal)
+
+
+# @AI:FN <=_build_median_strip ; strip height per median kind
+func _median_height(kind: int) -> float:
+	if kind == Lane.Kind.MEDIAN_BLOCK:
+		return MEDIAN_BLOCK_HEIGHT
+	if kind == Lane.Kind.MEDIAN_RAIL:
+		return MEDIAN_RAIL_HEIGHT
+	return MEDIAN_GREEN_HEIGHT
 
 
 # @AI:FN <=_build_edge_markings ; paint one slot by its MarkingForm rows
@@ -251,6 +352,9 @@ func _build_stop_lines(curve: CurveSample, ctx: EdgePaintContext) -> void:
 		var neg := cursor
 		var pos := cursor + lane.width
 		cursor += lane.width
+		# @AI:WHY a median never carries a stop line: it is not an approach lane
+		if Lane.is_median(lane.kind):
+			continue
 		# @AI:WHY only a group edge lane reaches the curb: inner lanes stop at the partition
 		if lane_index == 0 and curb > MIN_EDGE_OFFSET:
 			neg = -curb
@@ -505,7 +609,7 @@ func _add_slot_specs(specs: Array[SeamSpec], edge: RoadEdge, arm: ArmInfo, band_
 		var f := band_sign * frame / arm.half_width
 		if absf(f) > 1.0 - TRANSITION_MARK_MARGIN:
 			continue
-		var is_centre := slot > 0 and edge.lane_group.lanes[slot - 1].forward != edge.lane_group.lanes[slot].forward
+		var is_centre := slot > 0 and _boundary_is_centre(edge, slot)
 		var spec := SeamSpec.new()
 		spec.f = f
 		spec.width = row.width
@@ -540,7 +644,7 @@ func _arm_anchor_specs(arm: ArmInfo, band_sign: float) -> Array[SeamSpec]:
 			var boundary := cursor + lane_offset
 			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half - EDGE_LINE_INSET:
 				var auto := _auto_boundary(edge, lane_index)
-				var centre := lane_group.lanes[lane_index - 1].forward != lane.forward
+				var centre := _boundary_is_centre(edge, lane_index)
 				_append_anchor_spec(specs, arm, band_sign, lane_index, boundary, LINE_WIDTH, centre, auto.y == RoadEdge.MarkingColor.YELLOW)
 		cursor += lane.width
 	var layout_left := lane_total * 0.5 + lane_offset

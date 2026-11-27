@@ -229,6 +229,8 @@ func _arm_attributes_match(start_arm: ArmInfo, end_arm: ArmInfo) -> bool:
 		var end_lane := end_group.lanes[i]
 		if absf(start_lane.width - end_lane.width) > TRANSITION_EPS:
 			return false
+		if start_lane.kind != end_lane.kind:
+			return false
 		if start_lane.forward != end_lane.forward:
 			return false
 	return start_edge.marking_forms == end_edge.marking_forms and start_edge.marking_patterns == end_edge.marking_patterns

@@ -59,6 +59,7 @@ func _connect_hud() -> void:
 	hud.lane_speed_changed.connect(_on_lane_speed_changed)
 	hud.lane_speeds_changed.connect(_on_lane_speeds_changed)
 	hud.lane_add_requested.connect(_on_lane_add_requested)
+	hud.median_add_requested.connect(_on_median_add_requested)
 	hud.lane_remove_requested.connect(_on_lane_remove_requested)
 	hud.lane_offset_changed.connect(_on_lane_offset_changed)
 	hud.lane_preset_apply_requested.connect(_on_lane_preset_apply_requested)
