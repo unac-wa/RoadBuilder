@@ -71,6 +71,15 @@ enum SelectionMode {
 	JUNCTION,
 }
 
+# @AI:VAR inspector tabs: road mode shows 路面/标线/预设 (路面页含车道), junction mode 交口/标线
+enum Tab {
+	SURFACE,
+	LANES,
+	MARKINGS,
+	PRESETS,
+	JUNCTION,
+}
+
 # @AI:VAR panel chrome: size, spacing, ZBrush black/orange palette
 const STACK_OFFSET := Vector2(18.0, 18.0)
 const PANEL_COLUMN_GAP := 12.0
@@ -82,7 +91,6 @@ const CARD_RADIUS := 8
 const CARD_BORDER_WIDTH := 1
 const CARD_HEADER_HEIGHT := 30.0
 const CARD_CLICK_SLOP := 4.0
-const TOOL_TAG_WIDTH := 44.0
 const COLOR_CARD_BG := Color(0.09, 0.09, 0.098, 0.95)
 const COLOR_CARD_BORDER := Color(0.28, 0.28, 0.3, 0.9)
 const COLOR_CARD_SHADOW := Color(0.0, 0.0, 0.0, 0.5)
@@ -185,7 +193,11 @@ const STATUS_FLASH_TIME := 0.4
 const LAYOUT_PATH := "user://ui_layout.cfg"
 const CARD_MAIN := "main"
 const CARD_ROAD := "road"
-const CARD_JUNCTION := "junction"
+
+# @AI:VAR inspector tab bar: labels indexed by Tab
+const TAB_LABELS: Array[String] = ["路面", "标线", "预设", "交口"]
+const TAB_HEIGHT := 30.0
+const TAB_SEPARATION := 4
 
 # @AI:VAR option labels: index == RoadEdge.MarkingForm; dashed forms carry their GB scenario
 const MARKING_FORM_LABELS: Array[String] = ["自动", "无", "实线", "4-6线(对向可变)", "6-9线(同向可跨)", "3-9线(同向可跨)", "2-4线(同向可跨)", ".6-.3线(路侧开口)", ".5-.5线(待转区)", "1-1线(换道)", "2-2线(导向)"]
@@ -273,13 +285,11 @@ var _hover_marking := 0
 # @AI:VAR build card options: auto junction gates every split made while drawing
 var _auto_junction_check: CheckBox
 
-# @AI:VAR line tool options: painted link form + pattern + curve bulge percent
+# @AI:VAR line tool options: one compact block, only visible while the line tool is active
+var _line_options_box: VBoxContainer
 var _line_form_option: OptionButton
-var _line_pattern_row: HBoxContainer
 var _line_pattern_option: OptionButton
-var _line_color_row: HBoxContainer
 var _line_color_option: OptionButton
-var _line_curve_box: VBoxContainer
 var _line_curve_slider: HSlider
 var _line_curve_value: Label
 
@@ -306,9 +316,17 @@ var _lane_offset_field: DragNumber
 var _lane_width_lock: LockButton
 var _lane_width_locked := false
 
-# @AI:VAR junction/road cards: one visible at a time, driven by set_selection_mode
-var _road_panel: PanelContainer
-var _junction_panel: PanelContainer
+# @AI:VAR single inspector card: one tab set swaps road/junction pages
+var _prop_card: HudCard
+var _selection_mode := SelectionMode.NONE
+var _tab_buttons: Dictionary[int, Button] = {}
+var _tab_pages: Dictionary[int, VBoxContainer] = {}
+var _tab_current := -1
+# @AI:VAR marking page wraps both lists: road slots follow a road, junction rows a node
+var _road_marking_section: VBoxContainer
+var _junction_marking_section: VBoxContainer
+var _arm_all_button: Button
+var _arm_none_button: Button
 var _junction_arms_box: VBoxContainer
 var _junction_hint: Label
 var _curve_reset: Button
@@ -414,19 +432,11 @@ func _tool_button(parent: Container, text: String, group: ButtonGroup, tip: Stri
 	return button
 
 
-# @AI:FN <=hud.gd:_ready ; category tag + expanding tool strip, one row per group
-func _tool_row(parent: VBoxContainer, label: String) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	parent.add_child(row)
-	var tag := _label(label, FONT_SMALL, COLOR_MUTED)
-	tag.custom_minimum_size = Vector2(TOOL_TAG_WIDTH, 0.0)
-	tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(tag)
+# @AI:FN <=hud.gd:_ready ; full-width tool strip, two rows total instead of one row per group
+func _tool_strip(parent: VBoxContainer) -> HBoxContainer:
 	var strip := HBoxContainer.new()
-	strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	strip.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	row.add_child(strip)
+	parent.add_child(strip)
 	return strip
 
 
@@ -449,9 +459,9 @@ func _section(parent: VBoxContainer, title: String) -> void:
 	parent.add_child(_section_header(title))
 
 
-# @AI:FN <=hud.gd road card sections ; header toggles its own body, expanded by default
+# @AI:FN <=hud.gd road/junction sections ; header toggles its own body, expanded by default
 # @AI:WHY extra: the lane section shows the lane total inside its header
-func _collapsible_section(parent: VBoxContainer, title: String, extra: Label = null) -> VBoxContainer:
+func _collapsible_section(parent: VBoxContainer, title: String, extra: Label = null, expanded := true) -> VBoxContainer:
 	var header := _section_header(title)
 	for child in header.get_children():
 		(child as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -474,7 +484,9 @@ func _collapsible_section(parent: VBoxContainer, title: String, extra: Label = n
 	parent.add_child(header)
 	var body := VBoxContainer.new()
 	body.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	body.visible = expanded
 	parent.add_child(body)
+	arrow.set_expanded(expanded)
 	header.gui_input.connect(_on_collapsible_header_input.bind(body, arrow))
 	return body
 
@@ -605,6 +617,84 @@ func _set_card_collapsed(card: HudCard, folded: bool) -> void:
 	if card.collapse_button != null:
 		card.collapse_button.text = "▸" if folded else "▾"
 	_update_card_scrolls()
+
+
+# @AI:BLOCK tags=tab,inspector
+# @AI:FN <=hud.gd inspector card ; horizontal tab bar, one toggle per Tab id
+func _make_tabs(parent: VBoxContainer) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", TAB_SEPARATION)
+	parent.add_child(row)
+	var group := ButtonGroup.new()
+	for tab_id in TAB_LABELS.size():
+		var button := Button.new()
+		button.text = TAB_LABELS[tab_id]
+		button.toggle_mode = true
+		button.button_group = group
+		button.focus_mode = Control.FOCUS_NONE
+		button.theme_type_variation = &"TabButton"
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size = Vector2(0.0, TAB_HEIGHT)
+		button.add_theme_font_size_override("font_size", FONT_SMALL)
+		row.add_child(button)
+		button.pressed.connect(_switch_tab.bind(tab_id))
+		_tab_buttons[tab_id] = button
+
+
+# @AI:FN <=hud.gd inspector card ; page body for one tab, hidden until switched in
+func _tab_page(parent: VBoxContainer, tab_id: int) -> VBoxContainer:
+	var page := VBoxContainer.new()
+	page.add_theme_constant_override("separation", CARD_SEPARATION)
+	page.visible = false
+	parent.add_child(page)
+	_tab_pages[tab_id] = page
+	return page
+
+
+# @AI:FN <=tab press, set_selection_mode, open_marking_popup ; swap the visible page
+func _switch_tab(tab_id: int) -> void:
+	if not _tab_pages.has(tab_id):
+		return
+	_tab_current = tab_id
+	for id in _tab_pages:
+		_tab_pages[id].visible = id == tab_id
+	for id in _tab_buttons:
+		_tab_buttons[id].set_pressed_no_signal(id == tab_id)
+	_update_card_scrolls()
+
+
+# @AI:FN <=set_selection_mode ; tabs follow the selection type, marking page is shared
+func _rebuild_tabs(mode: int) -> void:
+	if mode == SelectionMode.NONE:
+		return
+	var wanted: Array[int] = []
+	if mode == SelectionMode.ROAD:
+		wanted = [Tab.SURFACE, Tab.MARKINGS, Tab.PRESETS]
+	elif mode == SelectionMode.JUNCTION:
+		wanted = [Tab.JUNCTION, Tab.MARKINGS]
+	for id in _tab_buttons:
+		_tab_buttons[id].visible = wanted.has(id)
+	if _road_marking_section != null:
+		_road_marking_section.visible = mode == SelectionMode.ROAD
+	if _junction_marking_section != null:
+		_junction_marking_section.visible = mode == SelectionMode.JUNCTION
+	if not wanted.has(_tab_current):
+		_switch_tab(Tab.SURFACE if mode == SelectionMode.ROAD else Tab.JUNCTION)
+
+
+# @AI:FN <=arm 全选/清空 buttons ; one emit for the whole arm set
+func _on_arm_select_all(on: bool) -> void:
+	if _is_syncing:
+		return
+	_arm_checked.clear()
+	for edge_id in _arm_edges:
+		var row: JunctionArmRow = _arm_rows.get(edge_id)
+		if row == null:
+			continue
+		row.check.set_pressed_no_signal(on)
+		if on:
+			_arm_checked.append(edge_id)
+	junction_arm_selection_changed.emit(_arm_checked.duplicate())
 
 
 # @AI:FN <=_update_card_scrolls end, reset button ; restore saved drag positions + folded states
@@ -938,10 +1028,7 @@ func _sync_tool_visuals(tool: int) -> void:
 	_line_button.button_pressed = tool == Tool.LINE
 	_merge_button.button_pressed = tool == Tool.MERGE
 	_auto_junction_check.visible = tool == Tool.BUILD
-	_line_form_option.visible = tool == Tool.LINE
-	_line_pattern_row.visible = tool == Tool.LINE
-	_line_color_row.visible = tool == Tool.LINE
-	_line_curve_box.visible = tool == Tool.LINE
+	_line_options_box.visible = tool == Tool.LINE
 
 
 # @AI:FN tool button callback -> main.gd:_on_tool_changed ; suppressed while syncing

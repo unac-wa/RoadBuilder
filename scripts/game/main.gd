@@ -450,7 +450,7 @@ func _split_click(point: Vector3) -> void:
 		return
 	var edge_id := builder.pick_edge_at(point, EDGE_PICK)
 	if edge_id == -1:
-		hud.set_info("切分工具: 点击道路在点击处插入节点")
+		hud.set_info("增节点: 点击道路在点击处插入节点")
 		return
 	# @AI:WHY lock_tangents off: a plain split node must stay draggable with pass-through smoothing
 	var split := _topology.split_edge(edge_id, point, -1, false)
@@ -473,7 +473,7 @@ func _merge_click(point: Vector3) -> void:
 		return
 	var node_id := graph.nearest_node(point, MERGE_PICK_RADIUS)
 	if node_id == -1:
-		hud.set_info("合并工具: 点击两段道路之间的节点,合为一段并删除该节点")
+		hud.set_info("删节点: 点击两段道路之间的节点,合为一段并删除该节点")
 		return
 	if graph.degree(node_id) != 2:
 		hud.set_info("该节点不是两段道路的连接点,无法合并")
@@ -540,7 +540,7 @@ func _line_click(point: Vector3) -> void:
 			hud.close_marking_popup()
 			hud.highlight_marking_row(0)
 			hud.highlight_junction_marking_row("")
-			hud.set_info("画线工具: 点击青色顶点选起点,再点另一个顶点连线\n顶点涵盖过渡段与路口端面,类型与弧度在顶部可选\n悬停标线高亮,点击可快捷改类型\n右键或 Esc 取消")
+			hud.set_info("设置标线: 点击青色顶点选起点,再点另一个顶点连线\n顶点涵盖过渡段与路口端面,类型与弧度在顶部可选\n悬停标线高亮,点击可快捷改类型\n右键或 Esc 取消")
 		else:
 			hud.set_info("已选起点顶点,再点击另一个青色顶点完成连线\n右键或 Esc 取消")
 		return

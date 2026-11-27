@@ -174,19 +174,19 @@ func _update_info(reload_lanes: bool = true) -> void:
 		elif _tool == RoadHUD.Tool.SELECT:
 			hud.set_info("点击节点或路段进行选择,拖动节点形成曲线")
 		elif _tool == RoadHUD.Tool.SPLIT:
-			hud.set_info("切分工具: 点击道路在点击处插入节点")
+			hud.set_info("增节点: 点击道路在点击处插入节点")
 		elif _tool == RoadHUD.Tool.CROSS:
 			if _cross_first_edge == -1:
-				hud.set_info("交口工具: 先后点击两条道路,在交叉处生成路口")
+				hud.set_info("成交口: 先后点击两条道路,在交叉处生成路口")
 			else:
 				hud.set_info("已选道路 #%d,再点击另一条道路\n在两条道路的交叉处生成路口" % _cross_first_edge)
 		elif _tool == RoadHUD.Tool.LINE:
 			if _line_first.is_empty():
-				hud.set_info("画线工具: 点击青色顶点选起点,再点另一个顶点连线\n顶点涵盖过渡段与路口端面,类型与弧度在顶部可选\n悬停标线高亮,点击可快捷改类型\n右键或 Esc 取消")
+				hud.set_info("设置标线: 点击青色顶点选起点,再点另一个顶点连线\n顶点涵盖过渡段与路口端面,类型与弧度在顶部可选\n悬停标线高亮,点击可快捷改类型\n右键或 Esc 取消")
 			else:
 				hud.set_info("已选起点顶点,再点击另一个顶点完成连线\n右键或 Esc 取消")
 		elif _tool == RoadHUD.Tool.MERGE:
-			hud.set_info("合并工具: 点击两段道路之间的节点,合为一段并删除该节点")
+			hud.set_info("删节点: 点击两段道路之间的节点,合为一段并删除该节点")
 		else:
 			hud.set_info("点击节点或路段将其删除")
 

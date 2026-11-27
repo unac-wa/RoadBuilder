@@ -484,6 +484,8 @@ func open_marking_popup(pos: Vector2, _title: String, form: int, pattern: int, c
 	_popup.reset_size()
 	_popup.position = _stack_local(pos)
 	_clamp_popup()
+	# @AI:WHY auto switch: the edited slot belongs to the marking rows, no manual tab hunt
+	_switch_tab(Tab.MARKINGS)
 
 
 # @AI:FN <=main.gd selection/tool changes ; hide the quick editor

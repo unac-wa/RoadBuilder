@@ -12,7 +12,7 @@ extends RoadHUDEditor
 const WINDOW_PRESETS: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
 const WINDOW_FULLSCREEN_INDEX := 3
 const WINDOW_MATCH_TOLERANCE := 8
-const HELP_TOGGLE_WIDTH := 56.0
+const HELP_TOGGLE_WIDTH := 34.0
 
 
 # @AI:VAR toolbar help foldout: hidden until the help toggle is pressed
@@ -55,36 +55,37 @@ func _ready() -> void:
 	style.shadow_offset = Vector2(0.0, 4.0)
 
 	var vbox := _card(stack, style, CARD_MAIN, "ROAD BUILDER")
-	vbox.add_child(_label("道路建造器 · 曲线道路与逐车道编辑", FONT_SUBTITLE, COLOR_SUBTITLE))
-
-	# @AI:VAR tool groups: one labelled row per category, shortcuts in tooltips
-	var tool_head := HBoxContainer.new()
-	vbox.add_child(tool_head)
-	var tool_title := _label("工具", FONT_SECTION, COLOR_SUBTITLE)
-	tool_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tool_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	tool_head.add_child(tool_title)
+	# @AI:VAR subtitle row hosts the help toggle: the old 工具 header row is gone
+	var subtitle_row := HBoxContainer.new()
+	subtitle_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	vbox.add_child(subtitle_row)
+	var subtitle := _label("道路建造器 · 曲线道路与逐车道编辑", FONT_SUBTITLE, COLOR_SUBTITLE)
+	subtitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	subtitle.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	subtitle_row.add_child(subtitle)
 	_help_toggle = Button.new()
-	_help_toggle.text = "帮助"
+	_help_toggle.text = "?"
 	_help_toggle.toggle_mode = true
 	_help_toggle.focus_mode = Control.FOCUS_NONE
 	_help_toggle.theme_type_variation = &"GhostButton"
 	_help_toggle.tooltip_text = "展开快捷键与操作说明"
 	_help_toggle.custom_minimum_size = Vector2(HELP_TOGGLE_WIDTH, 0.0)
-	tool_head.add_child(_help_toggle)
+	subtitle_row.add_child(_help_toggle)
 	_help_toggle.pressed.connect(_on_help_toggled)
 
+	# @AI:VAR tool grid: row1 select/build/dozer, row2 marking, row3 topology tools
 	# @AI:WHY ButtonGroup makes tools mutually exclusive; ids are Tool.*
 	var group := ButtonGroup.new()
-	_build_button = _tool_button(_tool_row(vbox, "建造"), "建造", group, "建造 · 快捷键 1\n左键连续放置节点，右键或 Esc 结束")
-	var node_row := _tool_row(vbox, "节点")
-	_select_button = _tool_button(node_row, "选择", group, "选择 · 快捷键 2\n点选节点/路段，拖动节点形成曲线")
-	_merge_button = _tool_button(node_row, "合并", group, "合并 · 快捷键 7\n合并两段道路并删除中间节点")
-	var edge_row := _tool_row(vbox, "路段")
-	_delete_button = _tool_button(edge_row, "删除", group, "删除 · 快捷键 3\n删除节点或路段")
-	_split_button = _tool_button(edge_row, "切分", group, "切分 · 快捷键 4\n在点击处插入节点")
-	_cross_button = _tool_button(edge_row, "交口", group, "交口 · 快捷键 5\n在两条道路交叉处生成路口")
-	_line_button = _tool_button(_tool_row(vbox, "标线"), "画线", group, "画线 · 快捷键 6\n连接端点顶点绘制自定义标线")
+	var tool_top := _tool_strip(vbox)
+	_select_button = _tool_button(tool_top, "选择 [1]", group, "选择 · 快捷键 1\n点选节点/路段，拖动节点形成曲线")
+	_build_button = _tool_button(tool_top, "建造 [2]", group, "建造 · 快捷键 2\n左键连续放置节点，右键或 Esc 结束")
+	_delete_button = _tool_button(tool_top, "推土机 [3]", group, "推土机 · 快捷键 3\n删除节点或路段")
+	var tool_middle := _tool_strip(vbox)
+	_line_button = _tool_button(tool_middle, "设置标线 [4]", group, "设置标线 · 快捷键 4\n连接端点顶点绘制自定义标线")
+	var tool_bottom := _tool_strip(vbox)
+	_split_button = _tool_button(tool_bottom, "增节点 [5]", group, "增节点 · 快捷键 5\n在点击处插入节点")
+	_merge_button = _tool_button(tool_bottom, "删节点 [6]", group, "删节点 · 快捷键 6\n合并两段道路并删除中间节点")
+	_cross_button = _tool_button(tool_bottom, "成交口 [7]", group, "成交口 · 快捷键 7\n在两条道路交叉处生成路口")
 	# @AI:WHY SELECT is the app default: build must be an explicit choice
 	_select_button.button_pressed = true
 	_build_button.pressed.connect(func(): _emit_tool(Tool.BUILD))
@@ -102,7 +103,7 @@ func _ready() -> void:
 	vbox.add_child(_help_box)
 	_help_box.add_child(HSeparator.new())
 	_help_box.add_child(_label(
-		"左键 按当前工具操作 · 右键或 Esc 结束连续建造\n选择模式拖动节点形成曲线\n拖动蓝/红球调整贝塞尔控制点\n选中路口勾选道路，拖动黄/青球偏移端面\n中键旋转  滚轮缩放  WASD 平移  Tab 隐藏界面",
+		"左键 按当前工具操作 · 右键或 Esc 结束连续建造\n选择模式拖动节点形成曲线\n拖动蓝/红球调整贝塞尔控制点\n选中路口勾选道路，拖动黄/青球偏移端面\n属性检查器按 路面/标线/预设 分页，选路口切到交口页\n中键旋转  滚轮缩放  WASD 平移  Tab 隐藏界面",
 		FONT_SMALL, COLOR_HINT))
 
 	# @AI:WHY default on: crossing an existing road should become a junction without extra steps
@@ -114,73 +115,59 @@ func _ready() -> void:
 	vbox.add_child(_auto_junction_check)
 	_auto_junction_check.toggled.connect(_on_auto_junction_toggled)
 
-	# @AI:VAR line options: hidden until the line tool is picked (only it paints links)
+	# @AI:VAR line options: one compact block, form fills the row, pattern/colour stay narrow
+	_line_options_box = VBoxContainer.new()
+	_line_options_box.visible = false
+	_line_options_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	vbox.add_child(_line_options_box)
+	_line_options_box.add_child(HSeparator.new())
+	var line_row := HBoxContainer.new()
+	line_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	_line_options_box.add_child(line_row)
 	_line_form_option = OptionButton.new()
 	_fill_marking_form_option(_line_form_option)
 	_line_form_option.select(RoadEdge.MarkingForm.SOLID)
-	_line_form_option.visible = false
-	vbox.add_child(_line_form_option)
+	_line_form_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_line_form_option.tooltip_text = "连线线型"
+	line_row.add_child(_line_form_option)
 	_line_form_option.item_selected.connect(_on_line_form_selected)
-
-	# @AI:VAR line pattern: single/double/mixed combined with the chosen form
-	_line_pattern_row = HBoxContainer.new()
-	_line_pattern_row.visible = false
-	vbox.add_child(_line_pattern_row)
-	var line_pattern_label := _label("线条组合", FONT_ROW, COLOR_ROW_LABEL)
-	line_pattern_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_line_pattern_row.add_child(line_pattern_label)
 	_line_pattern_option = OptionButton.new()
 	_fill_marking_pattern_option(_line_pattern_option)
 	_line_pattern_option.select(_line_pattern)
 	_line_pattern_option.custom_minimum_size = Vector2(MARKING_PATTERN_WIDTH, 0.0)
-	_line_pattern_row.add_child(_line_pattern_option)
+	_line_pattern_option.tooltip_text = "线条组合"
+	line_row.add_child(_line_pattern_option)
 	_line_pattern_option.item_selected.connect(_on_line_pattern_selected)
-
-	# @AI:VAR line colour: AUTO keeps white, yellow follows the centre-line starter anchor
-	_line_color_row = HBoxContainer.new()
-	_line_color_row.visible = false
-	vbox.add_child(_line_color_row)
-	var line_color_label := _label("标线颜色", FONT_ROW, COLOR_ROW_LABEL)
-	line_color_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_line_color_row.add_child(line_color_label)
 	_line_color_option = OptionButton.new()
 	_fill_marking_color_option(_line_color_option)
 	_line_color_option.select(_line_color)
 	_line_color_option.custom_minimum_size = Vector2(MARKING_COLOR_WIDTH, 0.0)
-	_line_color_row.add_child(_line_color_option)
+	_line_color_option.tooltip_text = "标线颜色"
+	line_row.add_child(_line_color_option)
 	_line_color_option.item_selected.connect(_on_line_color_selected)
-
-	_line_curve_box = VBoxContainer.new()
-	_line_curve_box.visible = false
-	vbox.add_child(_line_curve_box)
-	var curve_head := HBoxContainer.new()
-	_line_curve_box.add_child(curve_head)
+	var line_curve_row := HBoxContainer.new()
+	_line_options_box.add_child(line_curve_row)
 	var curve_title := _label("连线弧度", FONT_ROW, COLOR_ROW_LABEL)
 	curve_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	curve_head.add_child(curve_title)
+	curve_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	line_curve_row.add_child(curve_title)
 	_line_curve_value = _label("%d %%" % int(LINE_CURVE_DEFAULT), FONT_VALUE, COLOR_VALUE)
-	curve_head.add_child(_line_curve_value)
+	line_curve_row.add_child(_line_curve_value)
 	_line_curve_slider = HSlider.new()
 	_line_curve_slider.min_value = LINE_CURVE_MIN
 	_line_curve_slider.max_value = LINE_CURVE_MAX
 	_line_curve_slider.step = LINE_CURVE_STEP
 	_line_curve_slider.value = LINE_CURVE_DEFAULT
 	_line_curve_slider.custom_minimum_size = Vector2(0.0, SLIDER_HEIGHT)
-	_line_curve_box.add_child(_line_curve_slider)
+	_line_options_box.add_child(_line_curve_slider)
 	_bind_slider_reset(_line_curve_slider, LINE_CURVE_DEFAULT)
 	_line_curve_slider.value_changed.connect(_on_line_curve_slider)
 
 	vbox.add_child(HSeparator.new())
+	# @AI:VAR actions: safe reset first, destructive clear last so a misclick cannot wipe the net
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
 	vbox.add_child(actions)
-	var clear_button := Button.new()
-	clear_button.text = "清空路网"
-	clear_button.theme_type_variation = &"DangerButton"
-	clear_button.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
-	clear_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_child(clear_button)
-	clear_button.pressed.connect(func(): clear_requested.emit())
 	var reset_button := Button.new()
 	reset_button.text = "重置布局"
 	reset_button.tooltip_text = "恢复卡片默认位置与展开状态"
@@ -188,13 +175,16 @@ func _ready() -> void:
 	reset_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.add_child(reset_button)
 	reset_button.pressed.connect(reset_layout)
+	var clear_button := Button.new()
+	clear_button.text = "清空路网"
+	clear_button.theme_type_variation = &"DangerButton"
+	clear_button.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
+	clear_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_child(clear_button)
+	clear_button.pressed.connect(func(): clear_requested.emit())
 
-	# @AI:VAR display presets: canvas_items stretch keeps widget proportions on every size
-	vbox.add_child(HSeparator.new())
-	_section(vbox, "窗口大小")
-	var window_row := HBoxContainer.new()
-	window_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	vbox.add_child(window_row)
+	# @AI:VAR display presets folded by default: canvas_items stretch scales every preset uniformly
+	var display_body := _collapsible_section(vbox, "显示", null, false)
 	_resolution_option = OptionButton.new()
 	_resolution_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_resolution_option.tooltip_text = "切换窗口分辨率，HUD 会自动等比缩放"
@@ -202,14 +192,19 @@ func _ready() -> void:
 		_resolution_option.add_item("%d × %d" % [preset.x, preset.y])
 	_resolution_option.add_item("全屏")
 	_resolution_option.item_selected.connect(_on_resolution_selected)
-	window_row.add_child(_resolution_option)
+	display_body.add_child(_resolution_option)
 	_sync_resolution_option()
 
-	# @AI:VAR road card: visible only while an edge is selected
-	var road_card := _card_panel(stack, style, CARD_ROAD, "道路参数")
-	_road_panel = road_card.panel
-	var road_box := road_card.content
-	var road_body := _collapsible_section(road_box, "路面参数")
+	# @AI:VAR inspector card: tabs split the old stacked sections into one page each
+	var inspector := _card_panel(stack, style, CARD_ROAD, "属性检查器")
+	_prop_card = inspector
+	var inspector_box := inspector.content
+	_make_tabs(inspector_box)
+	var surface_page := _tab_page(inspector_box, Tab.SURFACE)
+	var marking_page := _tab_page(inspector_box, Tab.MARKINGS)
+	var preset_page := _tab_page(inspector_box, Tab.PRESETS)
+	var junction_page := _tab_page(inspector_box, Tab.JUNCTION)
+	var road_body := _collapsible_section(surface_page, "路面参数")
 	# @AI:VAR width row: lane-total lock sits immediately left of the width field
 	var width_row := HBoxContainer.new()
 	width_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
@@ -263,9 +258,9 @@ func _ready() -> void:
 	road_body.add_child(_curve_reset)
 	_curve_reset.pressed.connect(func(): curve_reset_requested.emit())
 
-	road_box.add_child(HSeparator.new())
+	# @AI:VAR lane editor shares the surface page: one tab holds road shape + lanes
 	_lane_total = _label("", FONT_SECTION, COLOR_TOTAL)
-	var lane_body := _collapsible_section(road_box, "车道设置", _lane_total)
+	var lane_body := _collapsible_section(surface_page, "车道设置", _lane_total)
 
 	_lane_hint = _label("选择一条路段以编辑车道", FONT_SECTION, COLOR_MUTED)
 	lane_body.add_child(_lane_hint)
@@ -344,9 +339,8 @@ func _ready() -> void:
 	_rebuild_lane_buttons()
 	_refresh_lane_controls()
 
-	# @AI:VAR lane preset editor: name + save, then pick + apply/delete
-	road_box.add_child(HSeparator.new())
-	var preset_body := _collapsible_section(road_box, "车道组预设")
+	# @AI:VAR lane preset editor: lives in its own tab, name + save then pick + apply/delete
+	var preset_body := _collapsible_section(preset_page, "车道组预设")
 	var preset_name_row := HBoxContainer.new()
 	preset_name_row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
 	preset_body.add_child(preset_name_row)
@@ -378,9 +372,11 @@ func _ready() -> void:
 	_preset_delete.pressed.connect(_on_preset_delete_pressed)
 	_reload_presets()
 
-	# @AI:VAR marking form editor: one row per slot, rebuilt when the lane count changes
-	road_box.add_child(HSeparator.new())
-	var marking_body := _collapsible_section(road_box, "标线设置")
+	# @AI:VAR road marking list: wrapper lets the junction list take the page over
+	_road_marking_section = VBoxContainer.new()
+	_road_marking_section.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	marking_page.add_child(_road_marking_section)
+	var marking_body := _collapsible_section(_road_marking_section, "路段标线")
 	var marking_scroll := ScrollContainer.new()
 	marking_scroll.custom_minimum_size = Vector2(0.0, MARKING_SCROLL_HEIGHT)
 	marking_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -390,21 +386,13 @@ func _ready() -> void:
 	_marking_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
 	marking_scroll.add_child(_marking_box)
 	_rebuild_marking_rows()
-	_road_panel.visible = false
 
-	# @AI:VAR junction card: visible only while a node is selected
-	var junction_card := _card_panel(stack, style, CARD_JUNCTION, "交口设置")
-	_junction_panel = junction_card.panel
-	var junction_box := junction_card.content
-	_section(junction_box, "交口手臂偏移")
-	_junction_hint = _label("勾选道路显示偏移控制柄，可多选", FONT_SECTION, COLOR_MUTED)
-	junction_box.add_child(_junction_hint)
-	_junction_arms_box = VBoxContainer.new()
-	_junction_arms_box.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	junction_box.add_child(_junction_arms_box)
-	junction_box.add_child(HSeparator.new())
-	var junction_marking_body := _collapsible_section(junction_box, "标线设置")
+	# @AI:VAR junction paint rows: same page as road markings, swapped by selection mode
+	_junction_marking_section = VBoxContainer.new()
+	_junction_marking_section.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	marking_page.add_child(_junction_marking_section)
 	# @AI:WHY per arm slots: junction paint is stored on each connected edge, like road paint
+	var junction_marking_body := _collapsible_section(_junction_marking_section, "路口标线")
 	var junction_marking_scroll := ScrollContainer.new()
 	junction_marking_scroll.custom_minimum_size = Vector2(0.0, MARKING_SCROLL_HEIGHT)
 	junction_marking_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -413,19 +401,46 @@ func _ready() -> void:
 	_junction_marking_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_junction_marking_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
 	junction_marking_scroll.add_child(_junction_marking_box)
-	junction_box.add_child(HSeparator.new())
-	_section(junction_box, "路口细节")
+
+	# @AI:VAR junction page: arm offsets with bulk check buttons, then the detail toggles
+	_section(junction_page, "交口手臂偏移")
+	_junction_hint = _label("勾选道路显示偏移控制柄，可多选", FONT_SECTION, COLOR_MUTED)
+	junction_page.add_child(_junction_hint)
+	var arm_tools := HBoxContainer.new()
+	arm_tools.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	junction_page.add_child(arm_tools)
+	_arm_all_button = Button.new()
+	_arm_all_button.text = "全选"
+	_arm_all_button.theme_type_variation = &"GhostButton"
+	_arm_all_button.focus_mode = Control.FOCUS_NONE
+	_arm_all_button.tooltip_text = "显示全部连接道路的偏移控制柄"
+	_arm_all_button.custom_minimum_size = Vector2(PRESET_BUTTON_WIDTH, 0.0)
+	arm_tools.add_child(_arm_all_button)
+	_arm_all_button.pressed.connect(_on_arm_select_all.bind(true))
+	_arm_none_button = Button.new()
+	_arm_none_button.text = "清空"
+	_arm_none_button.theme_type_variation = &"GhostButton"
+	_arm_none_button.focus_mode = Control.FOCUS_NONE
+	_arm_none_button.tooltip_text = "隐藏全部偏移控制柄"
+	_arm_none_button.custom_minimum_size = Vector2(PRESET_BUTTON_WIDTH, 0.0)
+	arm_tools.add_child(_arm_none_button)
+	_arm_none_button.pressed.connect(_on_arm_select_all.bind(false))
+	_junction_arms_box = VBoxContainer.new()
+	_junction_arms_box.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	junction_page.add_child(_junction_arms_box)
+	junction_page.add_child(HSeparator.new())
+	_section(junction_page, "路口细节")
 	_crosswalk_check = CheckBox.new()
 	_crosswalk_check.text = "自动生成斑马线"
 	_crosswalk_check.button_pressed = true
-	junction_box.add_child(_crosswalk_check)
+	junction_page.add_child(_crosswalk_check)
 	_crosswalk_check.toggled.connect(_on_crosswalks_toggled)
 	_lights_check = CheckBox.new()
 	_lights_check.text = "自动生成红绿灯"
 	_lights_check.button_pressed = true
-	junction_box.add_child(_lights_check)
+	junction_page.add_child(_lights_check)
 	_lights_check.toggled.connect(_on_lights_toggled)
-	_junction_panel.visible = false
+	_prop_card.panel.visible = false
 
 	# @AI:VAR bottom status pill: replaces the old info block inside the main card
 	_make_status_bar(stack)
@@ -648,10 +663,19 @@ func set_values(width: float, sidewalk_left: float, sidewalk_right: float) -> vo
 	_refresh_lane_total()
 
 
-# @AI:FN <=main_ui.gd:_update_info ; card visibility from SelectionMode
+# @AI:FN <=main_ui.gd:_update_info ; card visibility + tab set from SelectionMode
 func set_selection_mode(mode: int) -> void:
-	_road_panel.visible = mode == SelectionMode.ROAD
-	_junction_panel.visible = mode == SelectionMode.JUNCTION
+	var changed := mode != _selection_mode
+	_selection_mode = mode
+	_prop_card.panel.visible = mode != SelectionMode.NONE
+	_rebuild_tabs(mode)
+	if not changed:
+		return
+	# @AI:WHY switch only on mode change: manual tab picks survive repeated _update_info
+	if mode == SelectionMode.ROAD:
+		_switch_tab(Tab.SURFACE)
+	elif mode == SelectionMode.JUNCTION:
+		_switch_tab(Tab.JUNCTION)
 
 
 
@@ -683,6 +707,8 @@ func set_junction_arms(arms: Array[JunctionArm]) -> void:
 			_arm_rows[arm.edge_id] = _make_arm_row(arm)
 	_is_syncing = false
 	_junction_hint.text = "勾选道路显示偏移控制柄，可多选" if not _arm_rows.is_empty() else "此路口没有连接道路"
+	_arm_all_button.disabled = _arm_rows.is_empty()
+	_arm_none_button.disabled = _arm_rows.is_empty()
 	if not same:
 		junction_arm_selection_changed.emit(_arm_checked.duplicate())
 
@@ -695,6 +721,8 @@ func clear_junction_arms() -> void:
 	_arm_checked.clear()
 	_is_syncing = false
 	_junction_hint.text = "勾选道路显示偏移控制柄，可多选"
+	_arm_all_button.disabled = true
+	_arm_none_button.disabled = true
 
 
 # @AI:FN <=set_junction_arms, clear_junction_arms ; frees every arm row
