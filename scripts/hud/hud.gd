@@ -251,6 +251,8 @@ func _ready() -> void:
 	_stop_solid_field.value_changed.connect(_on_stop_solid_slider)
 	_lane_offset_field = _number_row(road_body, "车道组偏移", LANE_OFFSET_MIN, LANE_OFFSET_MAX, LANE_OFFSET_STEP, 0.0, 2, true, false)
 	_lane_offset_field.value_changed.connect(_on_lane_offset_slider)
+	# @AI:WHY extra hook: the bike row lives in the editor part, base cannot call it
+	_lane_offset_field.value_changed.connect(func(_value: float) -> void: _refresh_lane_total())
 	_curve_reset = Button.new()
 	_curve_reset.text = "重置曲线为平滑"
 	_curve_reset.custom_minimum_size = Vector2(0.0, CURVE_RESET_HEIGHT)
@@ -261,6 +263,19 @@ func _ready() -> void:
 	# @AI:VAR lane editor shares the surface page: one tab holds road shape + lanes
 	_lane_total = _label("", FONT_SECTION, COLOR_TOTAL)
 	var lane_body := _collapsible_section(surface_page, "车道设置", _lane_total)
+
+	# @AI:VAR fixed first row: derived side bike lanes, width + direction, grey under 1m
+	var bike_row := HBoxContainer.new()
+	bike_row.add_theme_constant_override("separation", LANE_FIELD_SEPARATION)
+	lane_body.add_child(bike_row)
+	bike_row.add_child(_label("非机动车道", FONT_SMALL, COLOR_MUTED))
+	_bike_left_label = _label("", FONT_SMALL, COLOR_ROW_LABEL)
+	_bike_left_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bike_row.add_child(_bike_left_label)
+	_bike_right_label = _label("", FONT_SMALL, COLOR_ROW_LABEL)
+	_bike_right_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bike_row.add_child(_bike_right_label)
+	_refresh_bike_row()
 
 	_lane_hint = _label("选择一条路段以编辑车道", FONT_SECTION, COLOR_MUTED)
 	lane_body.add_child(_lane_hint)

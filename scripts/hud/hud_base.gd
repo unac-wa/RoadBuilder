@@ -74,7 +74,6 @@ enum SelectionMode {
 # @AI:VAR inspector tabs: road mode shows 路面/标线/预设 (路面页含车道), junction mode 交口/标线
 enum Tab {
 	SURFACE,
-	LANES,
 	MARKINGS,
 	PRESETS,
 	JUNCTION,
@@ -352,6 +351,9 @@ var _lane_scroll: ScrollContainer
 var _lane_props: VBoxContainer
 var _lane_hint: Label
 var _lane_total: Label
+# @AI:VAR fixed top row: derived bike-lane width + travel direction per side
+var _bike_left_label: Label
+var _bike_right_label: Label
 var _lane_dir: OptionButton
 var _lane_width: DragNumber
 var _lane_kind: OptionButton

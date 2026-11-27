@@ -85,6 +85,7 @@ func _refresh_lane_buttons() -> void:
 
 # @AI:FN warning colour when lane widths exceed road width; road_mesh_builder clamps marks anyway
 func _refresh_lane_total() -> void:
+	_refresh_bike_row()
 	if _lanes.is_empty():
 		_lane_total.text = ""
 		return
@@ -96,6 +97,30 @@ func _refresh_lane_total() -> void:
 		_lane_total.add_theme_color_override("font_color", COLOR_TOTAL_WARN)
 	else:
 		_lane_total.add_theme_color_override("font_color", COLOR_TOTAL)
+
+
+# @AI:FN <=_refresh_lane_total ; side bike lanes = spare space, direction follows outer lane
+func _refresh_bike_row() -> void:
+	if _bike_left_label == null or _lane_offset_field == null:
+		return
+	var total := 0.0
+	for lane in _lanes:
+		total += lane.width
+	var widths := BikeLaneCalculator.compute(_road_width, total, _lane_offset_field.get_value())
+	var left_forward: bool = _lanes.back().forward if not _lanes.is_empty() else true
+	var right_forward: bool = _lanes[0].forward if not _lanes.is_empty() else true
+	_set_bike_side(_bike_left_label, "左", widths.x, left_forward)
+	_set_bike_side(_bike_right_label, "右", widths.y, right_forward)
+
+
+# @AI:FN <=_refresh_bike_row ; below MIN_BIKE_WIDTH the side has no bike lane and greys out
+func _set_bike_side(label: Label, prefix: String, width: float, forward: bool) -> void:
+	if width < BikeLaneCalculator.MIN_BIKE_WIDTH:
+		label.text = "%s 无" % prefix
+		label.add_theme_color_override("font_color", COLOR_MUTED)
+		return
+	label.text = "%s %.2f m %s" % [prefix, width, "正向" if forward else "反向"]
+	label.add_theme_color_override("font_color", COLOR_ROW_LABEL)
 
 
 # @AI:FN visibility/enable matrix + mirror->widget push (guarded)
