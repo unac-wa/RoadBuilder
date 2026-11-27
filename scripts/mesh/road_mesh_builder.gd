@@ -2,10 +2,13 @@ class_name RoadMeshBuilder
 extends RoadMeshJunction
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_part4_orchestrator|extends=road_mesh_junction.gd|deps=road_mesh_junction.gd,road_mesh_markings.gd,road_mesh_base.gd,marking_row.gd,paint_mark.gd|callers=main.gd|risk=5
+#@ai:role=mesh_part4_orchestrator|extends=road_mesh_junction.gd|deps=road_mesh_junction.gd,road_mesh_markings.gd,road_mesh_base.gd,marking_row.gd,paint_mark.gd|callers=main.gd,main_base.gd|risk=5
 #@ai:split=part4/4|parts=road_mesh_base.gd,road_mesh_markings.gd,road_mesh_junction.gd
-#@ai:tags=mesh,rebuild,sample,node.info,tangent,pick,highlight,hover,anchor,trim.absorb
+#@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb
 # @AI:INVARIANT full mesh invariant list + layer heights live in road_mesh_base.gd (part 1)
+# @AI:INVARIANT every upload composes cached clean parts + this job parts; no part is dropped
+# @AI:INVARIANT part cache and anchor tables are cleared only on an all=true job
+# @AI:SYNC road_graph.gd:take_dirty
 
 # @AI:VAR node info reuse: pick/gizmo paths must not recompute the whole graph per call
 var _info_cache: Dictionary[int, NodeInfo] = {}
@@ -19,6 +22,10 @@ func setup(g: RoadGraph) -> void:
 	graph = g
 	_info_cache.clear()
 	_info_dirty = true
+	_edge_parts.clear()
+	_node_parts.clear()
+	_crosswalk_parts.clear()
+	_cache_ready = false
 	_asphalt = MeshLayer.new(self, "Asphalt", ProceduralTextures.asphalt_material())
 	_sidewalk = MeshLayer.new(self, "Sidewalk", ProceduralTextures.sidewalk_material())
 	_markings_white = MeshLayer.new(self, "MarkingsWhite", ProceduralTextures.marking_material(Color(0.93, 0.94, 0.9)))
@@ -88,24 +95,46 @@ enum RebuildPhase { IDLE, COLLECT, BASE_EDGES, BASE_NODES, UPLOAD_BASE, EDGE_MAR
 const REBUILD_BUDGET_USEC := 5000
 const REBUILD_DELAY_MAX := 0.2
 const REBUILD_CONTINUOUS_MS := 700
+const REBUILD_SLOW_MS := 2000
+
+# @AI:VAR part cache keys: one SurfaceBuilder per edge/node and layer
+const LAYER_ASPHALT := "asphalt"
+const LAYER_SIDEWALK := "sidewalk"
+const LAYER_WHITE := "white"
+const LAYER_YELLOW := "yellow"
+const LAYER_ORANGE := "orange"
+const LAYER_BUS := "bus"
+const LAYER_BIKE := "bike"
 
 var _phase := RebuildPhase.IDLE
 var _pending_delay := -1.0
 var _restart_pending := false
 var _last_done_ms := 0
 
+# @AI:VAR rebuild timing: start of the staged job, drives the slow-rebuild warning
+var _job_start_ms := 0
+
+# @AI:VAR job scope: all=true rebuilds every id, otherwise only the dirty ids
+var _job_all := false
+var _job_custom := false
 var _job_edges: PackedInt32Array = []
 var _job_nodes: PackedInt32Array = []
 var _job_cursor := 0
 var _job_info: Dictionary[int, NodeInfo] = {}
 
-var _job_asphalt: SurfaceBuilder = null
-var _job_sidewalk: SurfaceBuilder = null
-var _job_white: SurfaceBuilder = null
-var _job_yellow: SurfaceBuilder = null
-var _job_orange: SurfaceBuilder = null
-var _job_bus: SurfaceBuilder = null
-var _job_bike: SurfaceBuilder = null
+# @AI:VAR drag state: input frames schedule the next job at a fixed throttle
+var _dragging := false
+
+# @AI:VAR true once the part cache mirrors the whole graph: incremental jobs are then safe
+var _cache_ready := false
+
+# @AI:VAR part cache: unchanged geometry survives every upload, only dirty parts are rebuilt
+# @AI:SCHEMA _edge_parts: eid:int -> (layer:String -> SurfaceBuilder)
+var _edge_parts: Dictionary[int, Dictionary] = {}
+# @AI:SCHEMA _node_parts: nid:int -> (layer:String -> SurfaceBuilder)
+var _node_parts: Dictionary[int, Dictionary] = {}
+# @AI:SCHEMA _crosswalk_parts: nid:int -> (layer:String -> SurfaceBuilder)
+var _crosswalk_parts: Dictionary[int, Dictionary] = {}
 
 
 # @AI:FN <=setup/setters ; schedule the staged rebuild, work starts on a later frame
@@ -117,8 +146,8 @@ func rebuild() -> void:
 	_schedule_rebuild(false)
 
 
-# @AI:FN <=rebuild, _on_graph_changed ; idle -> delay, busy -> restart once after the job
-# @AI:WHY random 0..1s only when idle: chained clicks and drags must keep following
+# @AI:FN <=rebuild, _on_graph_changed ; idle -> start, busy -> restart once after the job
+# @AI:WHY drag never staggers: one job per frame already coalesces the mouse-move churn
 func _schedule_rebuild(stagger: bool) -> void:
 	if _phase != RebuildPhase.IDLE:
 		_restart_pending = true
@@ -126,7 +155,7 @@ func _schedule_rebuild(stagger: bool) -> void:
 	if _pending_delay >= 0.0:
 		return
 	var delay := 0.0
-	if stagger and Time.get_ticks_msec() - _last_done_ms > REBUILD_CONTINUOUS_MS:
+	if not _dragging and stagger and Time.get_ticks_msec() - _last_done_ms > REBUILD_CONTINUOUS_MS:
 		delay = randf() * REBUILD_DELAY_MAX
 	_pending_delay = delay
 
@@ -150,125 +179,337 @@ func _process(delta: float) -> void:
 		return
 	_pending_delay = -1.0
 	_begin_rebuild()
+	# @AI:WHY same frame: starting the job and waiting for the next frame costs a visible step
+	_step_rebuild()
 
 
-# @AI:FN <=_process ; snapshot the work lists, stale curves stay usable until replaced
+# @AI:FN <=main_base.gd drag mirror ; only records the flag, drag skips the stagger delay
+# @AI:SYNC main_base.gd:_sync_builder_dragging
+func set_dragging(value: bool) -> void:
+	_dragging = value
+
+
+# @AI:FN <=_process ; snapshot the dirty scope, stale curves stay usable until replaced
+# @AI:INVARIANT all=true is the only path that clears the part and anchor caches
 func _begin_rebuild() -> void:
 	_restart_pending = false
 	_job_cursor = 0
-	_job_edges.clear()
-	for eid in graph.edges:
-		_job_edges.append(eid)
-	_job_nodes.clear()
-	for nid in graph.nodes:
-		_job_nodes.append(nid)
-	_paint_anchors.clear()
-	_transition_paints.clear()
-	_crosswalk_paints.clear()
-	_job_asphalt = SurfaceBuilder.new(SurfaceBuilder.ASPHALT_UV_SCALE)
-	_job_sidewalk = SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
-	_job_white = SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
-	_job_yellow = SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
-	_job_orange = SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
-	_job_bus = SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
-	_job_bike = SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	_job_start_ms = Time.get_ticks_msec()
+	var dirty := graph.take_dirty()
+	_job_all = bool(dirty["all"]) or not _cache_ready
+	_job_edges = PackedInt32Array()
+	_job_nodes = PackedInt32Array()
+	if _job_all:
+		# @AI:WHY escalation: an unscoped or incomplete cache would leave stale geometry
+		if not _cache_ready and not bool(dirty["all"]):
+			Log.debug("mesh rebuild escalated: part cache not ready", "road_mesh_builder", "_begin_rebuild")
+		_edge_parts.clear()
+		_node_parts.clear()
+		_crosswalk_parts.clear()
+		_paint_anchors.clear()
+		_transition_paints.clear()
+		_crosswalk_paints.clear()
+		_collect_all_scope()
+	else:
+		_merge_dirty_scope(dirty)
+	_job_custom = _job_all or _custom_links_touched()
+	Log.debug("mesh rebuild begin edges=%d nodes=%d all=%s" % [_job_edges.size(), _job_nodes.size(), str(_job_all)], "road_mesh_builder", "_begin_rebuild")
 	_phase = RebuildPhase.COLLECT
 
 
-# @AI:FN <=_process ; one phase budget per frame keeps every frame under REBUILD_BUDGET_USEC
+# @AI:FN <=_begin_rebuild all branch ; whole graph in edge-then-node draw order
+func _collect_all_scope() -> void:
+	for eid in graph.edges:
+		_job_edges.append(eid)
+	for nid in graph.nodes:
+		_job_nodes.append(nid)
+
+
+# @AI:FN <=_begin_rebuild incremental branch ; dirty ids + both ends of every dirty edge
+# @AI:WHY endpoints join the node set: hull, trim and seam paint read both faces
+func _merge_dirty_scope(dirty: Dictionary) -> void:
+	_job_edges = dirty["edges"]
+	_job_nodes = dirty["nodes"]
+	for eid in _job_edges:
+		var edge: RoadEdge = graph.edges.get(eid)
+		if edge == null:
+			continue
+		if not _job_nodes.has(edge.a):
+			_job_nodes.append(edge.a)
+		if not _job_nodes.has(edge.b):
+			_job_nodes.append(edge.b)
+	# @AI:WHY junction trim reads every arm width: a width edit reshapes the neighbour ribbons too
+	for nid in _job_nodes:
+		for inc in graph.incident_edges(nid):
+			if not _job_edges.has(inc):
+				_job_edges.append(inc)
+
+
+# @AI:FN <=_begin_rebuild ; custom links resolve node anchors: any touched node needs the pass
+# @AI:WHY skipped pass keeps the previous custom layers: they are separate from the base layers
+func _custom_links_touched() -> bool:
+	for link in graph.custom_markings:
+		for key in ["a", "b"]:
+			var vertex: Dictionary = link[key]
+			var nid := int(vertex.get("node", -1))
+			if _job_nodes.has(nid):
+				return true
+			for eid in graph.incident_edges(nid):
+				if _job_edges.has(eid):
+					return true
+	return false
+
+
+# @AI:FN <=_process ; phases chain inside one budget slice, small jobs land in a single frame
 # @AI:WHY staged uploads: asphalt/sidewalk first, paint next, details last so the base reads first
+# @AI:WHY one phase per frame added ~8 frames of drag latency: keep chaining until the budget is gone
 func _step_rebuild() -> void:
 	var deadline := Time.get_ticks_usec() + REBUILD_BUDGET_USEC
-	match _phase:
-		RebuildPhase.COLLECT:
-			_job_info = _collect_node_info()
-			_job_cursor = 0
-			_phase = RebuildPhase.BASE_EDGES
-		RebuildPhase.BASE_EDGES:
-			while _job_cursor < _job_edges.size():
-				var eid := _job_edges[_job_cursor]
-				_job_cursor += 1
-				if not graph.edges.has(eid):
-					continue
-				var curve := _sample_edge(eid, _job_info)
-				if curve == null:
-					_edge_curves.erase(eid)
-					continue
-				_edge_curves[eid] = curve
-				_build_edge_surface(eid, curve, _job_asphalt, _job_sidewalk)
-				if Time.get_ticks_usec() >= deadline:
-					return
-			_job_cursor = 0
-			_phase = RebuildPhase.BASE_NODES
-		RebuildPhase.BASE_NODES:
-			# @AI:WHY junction markings share the same pass: they are built inside the hull path
-			while _job_cursor < _job_nodes.size():
-				var nid := _job_nodes[_job_cursor]
-				_job_cursor += 1
-				if not graph.nodes.has(nid):
-					continue
-				_build_intersection_surface(nid, _job_info, _job_asphalt, _job_sidewalk, _job_white, _job_yellow, _job_orange)
-				if Time.get_ticks_usec() >= deadline:
-					return
-			_job_cursor = 0
-			_phase = RebuildPhase.UPLOAD_BASE
-		RebuildPhase.UPLOAD_BASE:
-			_asphalt.upload(_job_asphalt)
-			_sidewalk.upload(_job_sidewalk)
-			_job_cursor = 0
-			_phase = RebuildPhase.EDGE_MARKINGS
-		RebuildPhase.EDGE_MARKINGS:
-			while _job_cursor < _job_edges.size():
-				var eid := _job_edges[_job_cursor]
-				_job_cursor += 1
-				var curve: CurveSample = _edge_curves.get(eid)
-				if curve == null:
-					continue
-				_build_edge_markings(eid, curve, _job_info, _job_white, _job_yellow, _job_orange, _job_bus, _job_bike)
-				if Time.get_ticks_usec() >= deadline:
-					return
-			_job_cursor = 0
-			_phase = RebuildPhase.GLOBAL_MARKINGS
-		RebuildPhase.GLOBAL_MARKINGS:
-			# @AI:WHY custom links resolve after transitions: their vertex cache exists only now
-			_rebuild_custom_layer()
-			_build_crosswalks(_job_info, _job_white, _job_yellow, _job_orange)
-			_phase = RebuildPhase.UPLOAD_MARKINGS
-		RebuildPhase.UPLOAD_MARKINGS:
-			_markings_white.upload(_job_white)
-			_markings_yellow.upload(_job_yellow)
-			_markings_orange.upload(_job_orange)
-			_tint_bus.upload(_job_bus)
-			_tint_bike.upload(_job_bike)
-			_phase = RebuildPhase.DETAIL
-		RebuildPhase.DETAIL:
-			_build_traffic(_job_info)
-			_finish_rebuild()
-		_:
-			_phase = RebuildPhase.IDLE
+	while _phase != RebuildPhase.IDLE:
+		match _phase:
+			RebuildPhase.COLLECT:
+				_job_info = _collect_node_info()
+				_job_cursor = 0
+				_phase = RebuildPhase.BASE_EDGES
+			RebuildPhase.BASE_EDGES:
+				while _job_cursor < _job_edges.size():
+					var eid := _job_edges[_job_cursor]
+					_job_cursor += 1
+					_build_edge_base(eid)
+					if Time.get_ticks_usec() >= deadline:
+						return
+				_job_cursor = 0
+				_phase = RebuildPhase.BASE_NODES
+			RebuildPhase.BASE_NODES:
+				# @AI:WHY junction surfaces share the pass: they are built inside the hull path
+				while _job_cursor < _job_nodes.size():
+					var nid := _job_nodes[_job_cursor]
+					_job_cursor += 1
+					_build_node_part(nid)
+					if Time.get_ticks_usec() >= deadline:
+						return
+				_job_cursor = 0
+				_phase = RebuildPhase.UPLOAD_BASE
+			RebuildPhase.UPLOAD_BASE:
+				_asphalt.upload(_compose_layer(LAYER_ASPHALT))
+				_sidewalk.upload(_compose_layer(LAYER_SIDEWALK))
+				_job_cursor = 0
+				_phase = RebuildPhase.EDGE_MARKINGS
+			RebuildPhase.EDGE_MARKINGS:
+				while _job_cursor < _job_edges.size():
+					var eid := _job_edges[_job_cursor]
+					_job_cursor += 1
+					_build_edge_paint(eid)
+					if Time.get_ticks_usec() >= deadline:
+						return
+				_job_cursor = 0
+				_phase = RebuildPhase.GLOBAL_MARKINGS
+			RebuildPhase.GLOBAL_MARKINGS:
+				# @AI:WHY custom links resolve after transitions: their vertex cache exists only now
+				if _job_custom:
+					_rebuild_custom_layer()
+				for nid in _job_nodes:
+					_build_crosswalk_part(nid)
+				_phase = RebuildPhase.UPLOAD_MARKINGS
+			RebuildPhase.UPLOAD_MARKINGS:
+				_markings_white.upload(_compose_layer(LAYER_WHITE))
+				_markings_yellow.upload(_compose_layer(LAYER_YELLOW))
+				_markings_orange.upload(_compose_layer(LAYER_ORANGE))
+				_tint_bus.upload(_compose_layer(LAYER_BUS))
+				_tint_bike.upload(_compose_layer(LAYER_BIKE))
+				_phase = RebuildPhase.DETAIL
+			RebuildPhase.DETAIL:
+				_build_traffic(_job_info)
+				_finish_rebuild()
+			_:
+				_phase = RebuildPhase.IDLE
+		if Time.get_ticks_usec() >= deadline:
+			return
 
 
-# @AI:FN <=_step_rebuild ; drop stale data, then queue the pass that arrived mid-job
+# @AI:FN <=_step_rebuild ; drop dead ids, then queue the pass that arrived mid-job
+# @AI:INVARIANT deleted nodes and edges leave no cached geometry or pick record behind
 func _finish_rebuild() -> void:
-	for eid in _edge_curves.keys():
-		if not graph.edges.has(eid):
-			_edge_curves.erase(eid)
-	_job_asphalt = null
-	_job_sidewalk = null
-	_job_white = null
-	_job_yellow = null
-	_job_orange = null
-	_job_bus = null
-	_job_bike = null
+	_prune_dead_parts()
 	_job_info = {}
 	_spatial_dirty = true
 	_phase = RebuildPhase.IDLE
+	if _job_all:
+		_cache_ready = true
 	_last_done_ms = Time.get_ticks_msec()
+	var elapsed := _last_done_ms - _job_start_ms
+	var summary := "rebuilt edges=%d nodes=%d all=%s cost_ms=%d" % [_job_edges.size(), _job_nodes.size(), str(_job_all), elapsed]
+	if elapsed >= REBUILD_SLOW_MS:
+		Log.warn(summary, "road_mesh_builder", "_finish_rebuild")
+	else:
+		Log.debug(summary, "road_mesh_builder", "_finish_rebuild")
 	_flush_selection()
 	_rebuild_highlight()
+	# @AI:WHY restart also while dragging: the mesh must keep following the cursor
 	if _restart_pending:
 		_restart_pending = false
-		_pending_delay = 0.0
+		_schedule_rebuild(false)
+
+
+# @AI:FN <=_finish_rebuild ; part cache and anchor tables follow the graph
+func _prune_dead_parts() -> void:
+	for eid in _edge_curves.keys():
+		if not graph.edges.has(eid):
+			_edge_curves.erase(eid)
+	for eid in _edge_parts.keys():
+		if not graph.edges.has(eid):
+			_edge_parts.erase(eid)
+	for nid in _node_parts.keys():
+		if not graph.nodes.has(nid):
+			_node_parts.erase(nid)
+	for nid in _crosswalk_parts.keys():
+		if not graph.nodes.has(nid):
+			_crosswalk_parts.erase(nid)
+	for nid in _paint_anchors.keys():
+		if not graph.nodes.has(nid):
+			_paint_anchors.erase(nid)
+
+
+# @AI:BLOCK tags=part.cache,compose,upload
+# @AI:FN <=BASE_EDGES ; resample one edge, cache its ribbons, keep the curve for later phases
+func _build_edge_base(eid: int) -> void:
+	_edge_parts.erase(eid)
+	if not graph.edges.has(eid):
+		_edge_curves.erase(eid)
+		return
+	var curve := _sample_edge(eid, _job_info)
+	if curve == null:
+		_edge_curves.erase(eid)
+		return
+	_edge_curves[eid] = curve
+	var asphalt := SurfaceBuilder.new(SurfaceBuilder.ASPHALT_UV_SCALE)
+	var sidewalk := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
+	_build_edge_surface(eid, curve, asphalt, sidewalk)
+	var parts := {}
+	_store_part(parts, LAYER_ASPHALT, asphalt)
+	_store_part(parts, LAYER_SIDEWALK, sidewalk)
+	_edge_parts[eid] = parts
+
+
+# @AI:FN <=EDGE_MARKINGS ; one edge's paint rows appended to its cached parts
+func _build_edge_paint(eid: int) -> void:
+	var curve: CurveSample = _edge_curves.get(eid)
+	if curve == null or not graph.edges.has(eid):
+		return
+	var white := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	var yellow := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	var orange := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	var bus := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	var bike := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	_build_edge_markings(eid, curve, _job_info, white, yellow, orange, bus, bike)
+	var parts: Dictionary = _edge_parts.get(eid, {})
+	_store_part(parts, LAYER_WHITE, white)
+	_store_part(parts, LAYER_YELLOW, yellow)
+	_store_part(parts, LAYER_ORANGE, orange)
+	_store_part(parts, LAYER_BUS, bus)
+	_store_part(parts, LAYER_BIKE, bike)
+	_edge_parts[eid] = parts
+
+
+# @AI:FN <=BASE_NODES ; one node's hull/transition surface into cached parts
+# @AI:WHY anchors and seam records are keyed by node: stale entries die with the old parts
+func _build_node_part(nid: int) -> void:
+	_node_parts.erase(nid)
+	_drop_node_paint(nid)
+	if not graph.nodes.has(nid):
+		return
+	var node: NodeInfo = _job_info.get(nid)
+	if node == null:
+		return
+	var asphalt := SurfaceBuilder.new(SurfaceBuilder.ASPHALT_UV_SCALE)
+	var sidewalk := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
+	var white := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	var yellow := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	var orange := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	_build_intersection_surface(nid, _job_info, asphalt, sidewalk, white, yellow, orange)
+	var parts := {}
+	_store_part(parts, LAYER_ASPHALT, asphalt)
+	_store_part(parts, LAYER_SIDEWALK, sidewalk)
+	_store_part(parts, LAYER_WHITE, white)
+	_store_part(parts, LAYER_YELLOW, yellow)
+	_store_part(parts, LAYER_ORANGE, orange)
+	_node_parts[nid] = parts
+
+
+# @AI:FN <=_build_node_part ; forget one node's seam paint and vertex anchors
+func _drop_node_paint(nid: int) -> void:
+	_paint_anchors.erase(nid)
+	if _transition_paints.is_empty():
+		return
+	var kept: Array[Dictionary] = []
+	for paint in _transition_paints:
+		if int(paint["node"]) != nid:
+			kept.append(paint)
+	_transition_paints = kept
+
+
+# @AI:FN <=GLOBAL_MARKINGS ; one node's zebra parts, stale pick records dropped first
+# @AI:WHY node scoped: the zebra reads the node trim and every arm width, nothing else
+func _build_crosswalk_part(nid: int) -> void:
+	_crosswalk_parts.erase(nid)
+	_drop_crosswalk_paint(nid)
+	var node: NodeInfo = _job_info.get(nid)
+	if node == null or not node.is_junction() or not graph.nodes.has(nid):
+		return
+	var scope: Dictionary[int, NodeInfo] = {}
+	scope[nid] = node
+	var white := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	var yellow := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	var orange := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	_build_crosswalks(scope, white, yellow, orange)
+	var parts := {}
+	_store_part(parts, LAYER_WHITE, white)
+	_store_part(parts, LAYER_YELLOW, yellow)
+	_store_part(parts, LAYER_ORANGE, orange)
+	_crosswalk_parts[nid] = parts
+
+
+# @AI:FN <=_build_crosswalk_part ; forget one node's zebra pick records
+func _drop_crosswalk_paint(nid: int) -> void:
+	if _crosswalk_paints.is_empty():
+		return
+	var kept: Array[Dictionary] = []
+	for paint in _crosswalk_paints:
+		if int(paint["node"]) != nid:
+			kept.append(paint)
+	_crosswalk_paints = kept
+
+
+# @AI:FN <=_build_edge_base, _build_edge_paint, _build_node_part, _build_crosswalk_part
+# @AI:WHY empty parts are dropped: the cache must stay small on lane-only or paint-free edges
+func _store_part(parts: Dictionary, layer: String, builder: SurfaceBuilder) -> void:
+	if builder != null and not builder.is_empty():
+		parts[layer] = builder
+
+
+# @AI:FN <=UPLOAD_BASE, UPLOAD_MARKINGS ; cached parts into one layer
+# @AI:WHY MeshLayer.upload replaces the whole mesh: untouched geometry must be carried over
+# @AI:CONSTRAINT SurfaceBuilder.append_from copies buffers, no triangle is recomputed
+func _compose_layer(layer: String) -> SurfaceBuilder:
+	var result := SurfaceBuilder.new(_layer_uv_scale(layer))
+	for eid in graph.edges:
+		var edge_parts: Dictionary = _edge_parts.get(eid, {})
+		result.append_from(edge_parts.get(layer))
+	for nid in graph.nodes:
+		var node_parts: Dictionary = _node_parts.get(nid, {})
+		result.append_from(node_parts.get(layer))
+		var zebra_parts: Dictionary = _crosswalk_parts.get(nid, {})
+		result.append_from(zebra_parts.get(layer))
+	return result
+
+
+# @AI:FN <=_compose_layer ; uv density must match what the cached part was built with
+func _layer_uv_scale(layer: String) -> float:
+	if layer == LAYER_ASPHALT:
+		return SurfaceBuilder.ASPHALT_UV_SCALE
+	if layer == LAYER_SIDEWALK:
+		return SurfaceBuilder.SIDEWALK_UV_SCALE
+	return SurfaceBuilder.MARKING_UV_SCALE
 
 
 

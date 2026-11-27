@@ -92,6 +92,20 @@ func _append_tri(a: Vector3, b: Vector3, c: Vector3, normal: Vector3, ua: Vector
 	_indices[base + 2] = base + 2
 
 
+# @AI:FN <=road_mesh_builder._compose_layer ; concatenate another append-only surface
+# @AI:INVARIANT indices stay sequential: every appended vertex indexes itself
+func append_from(other: SurfaceBuilder) -> void:
+	if other == null or other._verts.is_empty():
+		return
+	_verts.append_array(other._verts)
+	_normals.append_array(other._normals)
+	_uvs.append_array(other._uvs)
+	var base := _indices.size()
+	var next := base + other._verts.size()
+	for index in range(base, next):
+		_indices.append(index)
+
+
 # @AI:FN <=MeshLayer.upload ; empty buffers still return a mesh so callers can clear layers
 func build(material: Material) -> ArrayMesh:
 	var mesh := ArrayMesh.new()

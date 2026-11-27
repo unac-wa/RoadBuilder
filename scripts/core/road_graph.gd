@@ -6,6 +6,8 @@ extends Node
 #@ai:tags=graph,edge,node,lane.group,marking.store,custom.line
 # @AI:INVARIANT road width independent of lane widths; lane widths only drive markings
 # @AI:INVARIANT every mutation emits changed; mesh builder rebuilds via deferred flush
+# @AI:INVARIANT every changed.emit is preceded by mark_all/mark_edge/mark_node
+# @AI:INVARIANT structural edits(clear/add/remove/weld/restore/bulk) always mark_all
 # @AI:HAZARD never edit edge/lane fields from outside: use setters so changed fires
 
 signal changed
@@ -44,10 +46,16 @@ var _next_node := 1
 var _next_edge := 1
 var _next_custom := 1
 
+# @AI:VAR dirty set: incremental rebuild scope; _dirty_all wins over the id lists
+var _dirty_edges: PackedInt32Array = PackedInt32Array()
+var _dirty_nodes: PackedInt32Array = PackedInt32Array()
+var _dirty_all := true
+
 
 # @AI:BLOCK tags=graph.reset,custom.line.crud,anchor.identity
 # @AI:FN <=main_ui.gd:_on_clear_requested ; resets ids so redo starts at 1
 func clear() -> void:
+	Log.info("graph clear nodes=%d edges=%d custom=%d" % [nodes.size(), edges.size(), custom_markings.size()], "road_graph", "clear")
 	nodes.clear()
 	edges.clear()
 	_invalidate_incident()
@@ -59,6 +67,7 @@ func clear() -> void:
 	_next_node = 1
 	_next_edge = 1
 	_next_custom = 1
+	mark_all()
 	changed.emit()
 
 
@@ -75,6 +84,7 @@ func add_custom_marking(a: Dictionary, b: Dictionary, form: int, color: int = Ro
 		"pattern": int(pattern),
 		"curve": float(curve),
 	})
+	mark_all()
 	changed.emit()
 	return id
 
@@ -84,6 +94,7 @@ func remove_custom_marking(id: int) -> void:
 	for i in custom_markings.size():
 		if int(custom_markings[i]["id"]) == id:
 			custom_markings.remove_at(i)
+			mark_all()
 			changed.emit()
 			return
 
@@ -95,6 +106,7 @@ func set_custom_marking_form(id: int, form: int) -> void:
 			if int(custom_markings[i]["form"]) == form:
 				return
 			custom_markings[i]["form"] = int(form)
+			mark_all()
 			changed.emit()
 			return
 
@@ -106,6 +118,7 @@ func set_custom_marking_color(id: int, color: int) -> void:
 			if int(custom_markings[i].get("color", RoadEdge.MarkingColor.AUTO)) == color:
 				return
 			custom_markings[i]["color"] = int(color)
+			mark_all()
 			changed.emit()
 			return
 
@@ -159,6 +172,7 @@ func set_custom_marking_pattern(id: int, pattern: int) -> void:
 			if int(custom_markings[i].get("pattern", RoadEdge.MarkingPattern.AUTO)) == pattern:
 				return
 			custom_markings[i]["pattern"] = int(pattern)
+			mark_all()
 			changed.emit()
 			return
 
@@ -178,6 +192,7 @@ func set_custom_marking_curve(id: int, curve: float) -> void:
 			if is_equal_approx(float(custom_markings[i].get("curve", DEFAULT_CUSTOM_CURVE)), curve):
 				return
 			custom_markings[i]["curve"] = float(curve)
+			mark_all()
 			changed.emit()
 			return
 
@@ -228,6 +243,7 @@ func set_transition_form(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b
 		if not transition_markings.has(nid):
 			transition_markings[nid] = {}
 		transition_markings[nid][key] = int(form)
+	mark_node(nid)
 	changed.emit()
 
 
@@ -252,6 +268,7 @@ func set_transition_color(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_
 		if not transition_colors.has(nid):
 			transition_colors[nid] = {}
 		transition_colors[nid][key] = int(color)
+	mark_node(nid)
 	changed.emit()
 
 
@@ -276,6 +293,7 @@ func set_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slo
 		if not transition_patterns.has(nid):
 			transition_patterns[nid] = {}
 		transition_patterns[nid][key] = int(pattern)
+	mark_node(nid)
 	changed.emit()
 
 
@@ -285,6 +303,7 @@ func add_node(pos: Vector3) -> int:
 	var id := _next_node
 	_next_node += 1
 	nodes[id] = Vector3(pos.x, 0.0, pos.z)
+	Log.debug("node add id=%d pos=(%.1f, %.1f)" % [id, pos.x, pos.z], "road_graph", "add_node")
 	# @AI:WHY no emit: a node without edges has no mesh, so the first build click stays free
 	return id
 
@@ -294,6 +313,10 @@ func move_node(id: int, pos: Vector3) -> void:
 	if not nodes.has(id):
 		return
 	nodes[id] = Vector3(pos.x, 0.0, pos.z)
+	# @AI:WHY incident curves follow the node: both the edges and the node faces change
+	mark_node(id)
+	for eid in incident_edges(id):
+		mark_edge(eid)
 	changed.emit()
 
 
@@ -301,6 +324,7 @@ func move_node(id: int, pos: Vector3) -> void:
 # @AI:WHY two-pass: erase after iteration avoids dictionary mutation during loop
 func remove_node(id: int) -> void:
 	if not nodes.has(id):
+		Log.warn("node remove ignored: id=%d missing" % id, "road_graph", "remove_node")
 		return
 	var doomed := incident_edges(id)
 	for eid in doomed:
@@ -310,15 +334,22 @@ func remove_node(id: int) -> void:
 	transition_markings.erase(id)
 	transition_colors.erase(id)
 	transition_patterns.erase(id)
+	Log.info("node remove id=%d cascade_edges=%d" % [id, doomed.size()], "road_graph", "remove_node")
+	mark_all()
 	changed.emit()
 
 
 # @AI:FN <=main.gd build click, demo network ; rejects self/duplicate/missing
 # @AI:HAZARD lane group is deep-copied: callers may pass one shared source group
 func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: LaneGroup = null) -> int:
-	if a == b or not nodes.has(a) or not nodes.has(b):
+	if a == b:
+		Log.warn("edge add rejected: self loop node=%d" % a, "road_graph", "add_edge")
+		return -1
+	if not nodes.has(a) or not nodes.has(b):
+		Log.warn("edge add rejected: missing node %d-%d" % [a, b], "road_graph", "add_edge")
 		return -1
 	if edge_between(a, b) != -1:
+		Log.debug("edge add skipped: %d-%d already linked" % [a, b], "road_graph", "add_edge")
 		return -1
 	var id := _next_edge
 	_next_edge += 1
@@ -331,6 +362,8 @@ func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: LaneGr
 	edge.lane_group = lane_source.copy() if lane_source != null else LaneGroup.make_default()
 	edges[id] = edge
 	_invalidate_incident()
+	Log.info("edge add id=%d %d-%d width=%.2f lanes=%d" % [id, a, b, edge.width, edge.lane_group.lane_count()], "road_graph", "add_edge")
+	mark_all()
 	changed.emit()
 	return id
 
@@ -338,9 +371,12 @@ func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: LaneGr
 # @AI:FN <=main.gd delete handlers
 func remove_edge(id: int) -> void:
 	if not edges.has(id):
+		Log.warn("edge remove ignored: id=%d missing" % id, "road_graph", "remove_edge")
 		return
 	edges.erase(id)
 	_invalidate_incident()
+	Log.info("edge remove id=%d" % id, "road_graph", "remove_edge")
+	mark_all()
 	changed.emit()
 
 
@@ -350,6 +386,7 @@ func set_edge_param(id: int, param: int, value: float) -> void:
 	if edge == null:
 		return
 	edge.set_param(param, value)
+	mark_edge(id)
 	changed.emit()
 
 
@@ -359,6 +396,7 @@ func set_marking_form(edge_id: int, slot: int, form: int) -> void:
 	if edge == null:
 		return
 	edge.set_marking_form(slot, form)
+	mark_edge(edge_id)
 	changed.emit()
 
 
@@ -368,6 +406,7 @@ func set_marking_color(edge_id: int, slot: int, color: int) -> void:
 	if edge == null:
 		return
 	edge.set_marking_color(slot, color)
+	mark_edge(edge_id)
 	changed.emit()
 
 
@@ -377,6 +416,7 @@ func set_marking_pattern(edge_id: int, slot: int, pattern: int) -> void:
 	if edge == null:
 		return
 	edge.set_marking_pattern(slot, pattern)
+	mark_edge(edge_id)
 	changed.emit()
 
 
@@ -386,6 +426,7 @@ func set_lane_offset(edge_id: int, value: float) -> void:
 	if edge == null:
 		return
 	edge.lane_group.offset = value
+	mark_edge(edge_id)
 	changed.emit()
 
 
@@ -400,6 +441,7 @@ func set_edge_end_offset(edge_id: int, at_b: bool, lateral: float, slide: float)
 	if is_equal_approx(edge.get_offset(at_b), lateral) and is_equal_approx(edge.get_slide(at_b), setback):
 		return
 	edge.set_end_offset(at_b, lateral, slide)
+	mark_edge(edge_id)
 	changed.emit()
 
 
@@ -413,6 +455,7 @@ func set_edge_curve(edge_id: int, ctrl_a: Vector3, ctrl_b: Vector3) -> void:
 	edge.ctrl_b = Vector3(ctrl_b.x, 0.0, ctrl_b.z)
 	edge.manual_curve = true
 	last_curve_edge = edge_id
+	_mark_tangent_scope(edge_id)
 	changed.emit()
 
 
@@ -422,6 +465,7 @@ func reset_edge_curve(edge_id: int) -> void:
 	if edge == null:
 		return
 	edge.manual_curve = false
+	_mark_tangent_scope(edge_id)
 	changed.emit()
 
 
@@ -433,6 +477,7 @@ func set_edge_tangents(edge_id: int, start_outward: Vector3, end_outward: Vector
 		return
 	edge.tangent_start = RoadGeometry.flat_normalized(start_outward)
 	edge.tangent_end = RoadGeometry.flat_normalized(end_outward)
+	_mark_tangent_scope(edge_id)
 	changed.emit()
 
 
@@ -443,6 +488,7 @@ func set_lane_width(edge_id: int, lane_index: int, width: float) -> void:
 	if lane == null:
 		return
 	lane.width = width
+	mark_edge(edge_id)
 	changed.emit()
 
 
@@ -452,6 +498,7 @@ func set_lane_forward(edge_id: int, lane_index: int, forward: bool) -> void:
 	if lane == null:
 		return
 	lane.forward = forward
+	mark_edge(edge_id)
 	changed.emit()
 
 
@@ -461,6 +508,7 @@ func set_lane_kind(edge_id: int, lane_index: int, kind: int) -> void:
 	if lane == null:
 		return
 	lane.kind = Lane.clamp_kind(kind)
+	mark_edge(edge_id)
 	changed.emit()
 
 
@@ -477,6 +525,7 @@ func add_lane(edge_id: int, after_index: int = -1) -> int:
 		forward = group.lanes[after_index].forward
 		insert_at = after_index + 1
 	group.insert_lane(insert_at, Lane.new(Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR, forward), 0)
+	mark_edge(edge_id)
 	changed.emit()
 	return insert_at
 
@@ -491,6 +540,7 @@ func remove_lane(edge_id: int, lane_index: int) -> int:
 	if group.lanes.size() <= LaneGroup.MIN_LANES or lane_index < 0 or lane_index >= group.lanes.size():
 		return lane_index
 	group.remove_lane_at(lane_index)
+	mark_edge(edge_id)
 	changed.emit()
 	return clampi(lane_index, 0, group.lanes.size() - 1)
 
@@ -501,6 +551,7 @@ func set_lane_speed(edge_id: int, lane_index: int, speed: int) -> void:
 	if edge == null:
 		return
 	edge.lane_group.set_speed_limit(lane_index, speed)
+	mark_edge(edge_id)
 	changed.emit()
 
 
@@ -512,6 +563,7 @@ func set_lane_speeds(edge_id: int, speeds: PackedInt32Array) -> void:
 	var group := edge.lane_group
 	for i in mini(speeds.size(), group.lanes.size()):
 		group.set_speed_limit(i, speeds[i])
+	mark_edge(edge_id)
 	changed.emit()
 
 
@@ -521,6 +573,7 @@ func apply_lane_preset(edge_id: int, preset: LanePreset) -> void:
 	if edge == null or preset == null or preset.lanes.is_empty():
 		return
 	preset.apply_to(edge)
+	mark_edge(edge_id)
 	changed.emit()
 
 
@@ -605,7 +658,10 @@ func nearest_node(pos: Vector3, max_dist: float) -> int:
 # @AI:WHY self loops and parallel doubles are dropped: weld must never emit them
 func weld_node(from_id: int, to_id: int) -> void:
 	if from_id == to_id or not nodes.has(from_id) or not nodes.has(to_id):
+		Log.warn("weld ignored: invalid pair %d-%d" % [from_id, to_id], "road_graph", "weld_node")
 		return
+	Log.info("weld node %d -> %d" % [from_id, to_id], "road_graph", "weld_node")
+	mark_all()
 	var moved := incident_edges(from_id)
 	for eid in moved:
 		if not edges.has(eid):
@@ -631,6 +687,7 @@ func weld_node(from_id: int, to_id: int) -> void:
 func weld_nearby(radius: float, keep: PackedInt32Array = []) -> void:
 	if radius <= 0.0:
 		return
+	Log.debug("weld nearby radius=%.2f keep=%s" % [radius, str(keep)], "road_graph", "weld_nearby")
 	var ids: PackedInt32Array = []
 	for nid in nodes:
 		ids.append(nid)
@@ -671,6 +728,7 @@ func nearest_edge(pos: Vector3, max_dist: float) -> int:
 # @AI:FN <=set_edge_param, set_edge_end_offset, lane setters
 func _edge_or_null(id: int) -> RoadEdge:
 	if not edges.has(id):
+		Log.warn("edge lookup miss id=%d" % id, "road_graph", "_edge_or_null")
 		return null
 	return edges[id]
 
@@ -688,11 +746,15 @@ func restore_ids(saved: PackedInt32Array) -> void:
 	_next_node = maxi(int(saved[0]), _max_id(nodes) + 1)
 	_next_edge = maxi(int(saved[1]), _max_id(edges) + 1)
 	_next_custom = maxi(int(saved[2]), _max_custom_id() + 1)
+	Log.debug("ids restored node=%d edge=%d custom=%d" % [_next_node, _next_edge, _next_custom], "road_graph", "restore_ids")
+	mark_all()
 
 
 # @AI:FN <=road_state.gd:apply_to ; one changed emit after an external bulk write
 func rebuild() -> void:
 	_invalidate_incident()
+	Log.debug("graph rebuild nodes=%d edges=%d custom=%d" % [nodes.size(), edges.size(), custom_markings.size()], "road_graph", "rebuild")
+	mark_all()
 	changed.emit()
 
 
@@ -718,3 +780,56 @@ func _lane_at(edge_id: int, lane_index: int) -> Lane:
 	if edge == null or lane_index < 0 or lane_index >= edge.lane_group.lanes.size():
 		return null
 	return edge.lane_group.lanes[lane_index]
+
+
+# @AI:BLOCK tags=dirty.set,runtime,rebuild.scope
+# @AI:FN <=mesh builder ; dedup append, never emits changed
+func mark_edge(eid: int) -> void:
+	if eid < 0 or _dirty_edges.has(eid):
+		return
+	_dirty_edges.append(eid)
+
+
+# @AI:FN <=mesh builder ; dedup append, never emits changed
+func mark_node(nid: int) -> void:
+	if nid < 0 or _dirty_nodes.has(nid):
+		return
+	_dirty_nodes.append(nid)
+
+
+# @AI:FN <=any unmigrated writer ; full rebuild, keeps legacy behaviour
+func mark_all() -> void:
+	_dirty_all = true
+
+
+# @AI:FN <=set_edge_curve, reset_edge_curve, set_edge_tangents ; edge + its ends + deg-2 partners
+# @AI:WHY a degree-2 node resolves one shared travel tangent: the far edge sweeps with it too
+func _mark_tangent_scope(eid: int) -> void:
+	mark_edge(eid)
+	var edge := _edge_or_null(eid)
+	if edge == null:
+		return
+	for nid in [edge.a, edge.b]:
+		mark_node(nid)
+		if degree(nid) != 2:
+			continue
+		for inc in incident_edges(nid):
+			if inc != eid:
+				mark_edge(inc)
+
+
+# @AI:FN =>mesh builder:_begin_rebuild ; take-and-clear, one frame of writes merges
+# @AI:SCHEMA dirty: all:bool ; edges:PackedInt32Array ; nodes:PackedInt32Array
+# @AI:INVARIANT empty scope escalates to all: an unscoped rebuild must never guess
+# @AI:SYNC road_mesh_builder.gd:_begin_rebuild
+func take_dirty() -> Dictionary:
+	var all := _dirty_all or (_dirty_edges.is_empty() and _dirty_nodes.is_empty())
+	var result := {
+		"all": all,
+		"edges": _dirty_edges,
+		"nodes": _dirty_nodes,
+	}
+	_dirty_edges = PackedInt32Array()
+	_dirty_nodes = PackedInt32Array()
+	_dirty_all = false
+	return result

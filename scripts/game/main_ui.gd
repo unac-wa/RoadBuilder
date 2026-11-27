@@ -555,6 +555,7 @@ func _on_junction_arm_selection_changed(edges: PackedInt32Array) -> void:
 
 # @AI:FN <=hud.clear_requested ; resets all selection + graph (ids restart at 1)
 func _on_clear_requested() -> void:
+	Log.info("clear requested nodes=%d edges=%d" % [graph.nodes.size(), graph.edges.size()], "main_ui", "_on_clear_requested")
 	_chain_anchor = -1
 	_chain_pending_edge = -1
 	_dragging = false
@@ -571,6 +572,7 @@ func _on_clear_requested() -> void:
 # @AI:FN <=road_graph.gd:changed ; GC stale selection ids, then refresh markers
 # @AI:WHY selection may outlive its entity when remove_node cascades edges or clear runs
 func _on_graph_changed() -> void:
+	Log.debug("graph changed nodes=%d edges=%d" % [graph.nodes.size(), graph.edges.size()], "main_ui", "_on_graph_changed")
 	if _selected_node != -1 and not graph.nodes.has(_selected_node):
 		_selected_node = -1
 	if _selected_edge != -1 and not graph.edges.has(_selected_edge):
@@ -651,7 +653,9 @@ func _on_setting_changed(value: float, param: int) -> void:
 # @AI:FN <=hud.save_requested ; freeze the live session into one slot
 # @AI:WHY slot 0 means create: the HUD needs no free-slot bookkeeping
 func _on_save_requested(slot_index: int, slot_name: String) -> void:
+	Log.begin_trace("save")
 	if graph.nodes.is_empty():
+		Log.warn("save rejected: empty road network", "main_ui", "_on_save_requested")
 		hud.set_info("路网为空,没有可存档的内容")
 		return
 	var index := slot_index if slot_index > 0 else SaveSlot.next_index()
@@ -659,15 +663,22 @@ func _on_save_requested(slot_index: int, slot_name: String) -> void:
 	# @AI:WHY date suffix: same text saved twice must still read differently in the dropdown
 	var saved_name := "%s · %s" % [base_name, SaveSlot.date_stamp()]
 	var snapshot := SessionSnapshot.capture(graph, _road_defaults, camera_rig, builder, _auto_junction)
-	SaveSlot.write(index, saved_name, snapshot)
+	if not SaveSlot.write(index, saved_name, snapshot):
+		Log.error("save failed slot=%d name=%s" % [index, saved_name], "", "main_ui", "_on_save_requested")
+		hud.reload_saves(index)
+		hud.set_info("保存失败,请检查日志")
+		return
+	Log.info("save ok slot=%d name=%s nodes=%d edges=%d" % [index, saved_name, graph.nodes.size(), graph.edges.size()], "main_ui", "_on_save_requested")
 	hud.reload_saves(index)
 	hud.set_info("已保存到档位 %d · %s" % [index, saved_name])
 
 
 # @AI:FN <=hud.load_requested ; rebuild topology, defaults, camera pose and display gates
 func _on_load_requested(slot_index: int) -> void:
+	Log.begin_trace("load")
 	var snapshot := SaveSlot.read(slot_index)
 	if snapshot == null:
+		Log.error("load failed slot=%d: missing or corrupt snapshot" % slot_index, "", "main_ui", "_on_load_requested")
 		hud.set_info("档位 %d 没有可读取的存档" % slot_index)
 		hud.reload_saves()
 		return
@@ -680,12 +691,18 @@ func _on_load_requested(slot_index: int) -> void:
 	_push_default_params()
 	_update_markers()
 	_update_info()
+	Log.info("load ok slot=%d nodes=%d edges=%d" % [slot_index, graph.nodes.size(), graph.edges.size()], "main_ui", "_on_load_requested")
 	hud.set_info("已读取档位 %d · %d 节点 %d 路段" % [slot_index, graph.nodes.size(), graph.edges.size()])
 
 
 # @AI:FN <=hud.slot_delete_requested ; one slot dropped, the dropdown keeps its order
 func _on_slot_delete_requested(slot_index: int) -> void:
-	SaveSlot.erase(slot_index)
+	Log.begin_trace("delete_slot")
+	if not SaveSlot.erase(slot_index):
+		Log.error("delete slot failed slot=%d" % slot_index, "", "main_ui", "_on_slot_delete_requested")
+		hud.set_info("删除档位 %d 失败" % slot_index)
+		return
+	Log.info("delete slot ok slot=%d" % slot_index, "main_ui", "_on_slot_delete_requested")
 	hud.reload_saves()
 	hud.set_info("已删除档位 %d" % slot_index)
 

@@ -12,6 +12,7 @@ extends RoadBuilderUI
 # @AI:FN entry: build world -> graph -> builder -> hud -> markers -> demo -> initial sync
 # @AI:WHY builder.setup before hud.connect: rebuild must exist before any slider emit
 func _ready() -> void:
+	Log.info("app start", "main", "_ready")
 	_setup_world()
 	graph = RoadGraph.new()
 	graph.name = "RoadGraph"
@@ -32,6 +33,7 @@ func _ready() -> void:
 	_push_default_params()
 	_update_markers()
 	_update_info()
+	Log.info("app ready nodes=%d edges=%d" % [graph.nodes.size(), graph.edges.size()], "main", "_ready")
 
 
 # @AI:BLOCK tags=hud.wiring,signal
@@ -86,6 +88,7 @@ func _connect_hud() -> void:
 
 # @AI:FN <=hud_base.gd:tool_changed ; clears chain/drag/handle state on any tool switch
 func _on_tool_changed(tool: int) -> void:
+	Log.info("tool switch -> %s" % _tool_name(tool), "main", "_on_tool_changed")
 	_tool = tool
 	_chain_anchor = -1
 	_chain_pending_edge = -1
@@ -272,6 +275,8 @@ func _unhandled_input(event: InputEvent) -> void:
 # @AI:BLOCK tags=click,fsm
 # @AI:FN <=_unhandled_input left press ; tool dispatch table
 func _handle_left_click(point: Vector3) -> void:
+	Log.begin_trace("tool:%s" % _tool_name(_tool))
+	Log.info("left click tool=%s point=(%.1f, %.1f)" % [_tool_name(_tool), point.x, point.z], "main", "_handle_left_click")
 	match _tool:
 		RoadHUD.Tool.BUILD:
 			_build_click(point)
@@ -294,6 +299,7 @@ func _handle_left_click(point: Vector3) -> void:
 # @AI:FN build tool: snap target then chain edge through every auto junction
 # @AI:WHY chain never closes on _chain_anchor itself: duplicate edges are rejected silently
 func _build_click(point: Vector3) -> void:
+	Log.debug("build click point=(%.1f, %.1f) anchor=%d pending_edge=%d" % [point.x, point.z, _chain_anchor, _chain_pending_edge], "main", "_build_click")
 	# @AI:WHY weld first: a junction beside an existing node leaves an untrimmable sliver
 	if _auto_junction:
 		var keep: PackedInt32Array = []
@@ -309,13 +315,16 @@ func _build_click(point: Vector3) -> void:
 		_chain_anchor = start
 	if _chain_anchor == -1:
 		_chain_anchor = _begin_anchor(point)
+		Log.info("build anchor=%d" % _chain_anchor, "main", "_build_click")
 		_update_info()
 		return
 	var target := _build_target(point)
 	if target == -1:
+		Log.warn("build target rejected at (%.1f, %.1f)" % [point.x, point.z], "main", "_build_click")
 		return
 	if target != _chain_anchor:
 		_chain_anchor = _create_chain(_chain_anchor, target)
+		Log.info("chain built -> anchor=%d" % _chain_anchor, "main", "_build_click")
 	_update_info()
 
 
@@ -453,13 +462,16 @@ func _split_click(point: Vector3) -> void:
 		return
 	var edge_id := builder.pick_edge_at(point, EDGE_PICK)
 	if edge_id == -1:
+		Log.warn("split rejected: no edge at (%.1f, %.1f)" % [point.x, point.z], "main", "_split_click")
 		hud.set_info("增节点: 点击道路在点击处插入节点")
 		return
 	# @AI:WHY lock_tangents off: a plain split node must stay draggable with pass-through smoothing
 	var split := _topology.split_edge(edge_id, point, -1, false)
 	if split.is_empty():
+		Log.warn("split failed edge=%d point=(%.1f, %.1f)" % [edge_id, point.x, point.z], "main", "_split_click")
 		hud.set_info("此处太靠近路口或道路端点,无法切分")
 		return
+	Log.info("split edge=%d -> node=%d" % [edge_id, int(split["node"])], "main", "_split_click")
 	_selected_node = int(split["node"])
 	_selected_edge = -1
 	_selected_lane = -1
@@ -476,14 +488,18 @@ func _merge_click(point: Vector3) -> void:
 		return
 	var node_id := graph.nearest_node(point, MERGE_PICK_RADIUS)
 	if node_id == -1:
+		Log.warn("merge rejected: no node near (%.1f, %.1f)" % [point.x, point.z], "main", "_merge_click")
 		hud.set_info("删节点: 点击两段道路之间的节点,合为一段并删除该节点")
 		return
 	if graph.degree(node_id) != 2:
+		Log.warn("merge rejected: node=%d degree=%d" % [node_id, graph.degree(node_id)], "main", "_merge_click")
 		hud.set_info("该节点不是两段道路的连接点,无法合并")
 		return
 	if _topology.dissolve_node(node_id) == -1:
+		Log.warn("merge failed node=%d" % node_id, "main", "_merge_click")
 		hud.set_info("合并失败:两端之间已存在道路或几何非法")
 		return
+	Log.info("merge node=%d dissolved" % node_id, "main", "_merge_click")
 	_chain_anchor = -1
 	_clear_selection()
 	_update_markers()
@@ -498,6 +514,7 @@ func _cross_click(point: Vector3) -> void:
 		return
 	var edge_id := builder.pick_edge_at(point, EDGE_PICK)
 	if edge_id == -1:
+		Log.warn("cross rejected: no edge at (%.1f, %.1f)" % [point.x, point.z], "main", "_cross_click")
 		return
 	if _cross_first_edge == -1:
 		_selected_node = -1
@@ -506,15 +523,20 @@ func _cross_click(point: Vector3) -> void:
 		_update_markers()
 		_cross_first_edge = edge_id
 		builder.set_selected_edge(edge_id)
+		Log.info("cross armed edge=%d" % edge_id, "main", "_cross_click")
 		hud.set_info("已选道路 #%d,再点击另一条道路在交叉处生成路口" % edge_id)
 		return
 	if edge_id == _cross_first_edge:
+		Log.warn("cross rejected: same edge %d" % edge_id, "main", "_cross_click")
 		hud.set_info("请选择另一条道路")
 		return
-	var node_id := _topology.join_edges(_cross_first_edge, edge_id, point)
+	var first_edge := _cross_first_edge
+	var node_id := _topology.join_edges(first_edge, edge_id, point)
+	Log.info("cross join edges=%d,%d -> node=%d" % [first_edge, edge_id, node_id], "main", "_cross_click")
 	_cross_first_edge = -1
 	builder.set_selected_edge(-1)
 	if node_id == -1:
+		Log.warn("cross failed: no intersection between %d and %d" % [first_edge, edge_id], "main", "_cross_click")
 		hud.set_info("两条道路没有可用的交叉点,无法生成路口")
 		return
 	_selected_node = node_id
@@ -561,6 +583,7 @@ func _line_click(point: Vector3) -> void:
 		hud.set_info("起点与终点是同一个顶点,请点击另一个顶点")
 		return
 	var created := builder.add_custom_line(first, anchor, _line_form, _line_color, _line_pattern)
+	Log.info("custom line created=%s form=%d pattern=%d color=%d" % [str(created), _line_form, _line_pattern, _line_color], "main", "_line_click")
 	_update_info(false)
 	if created:
 		hud.set_info("连线已创建,再次点击同一对顶点即可删除\n类型与弧度在顶部可选")
@@ -631,6 +654,7 @@ func _apply_arm_drag(point: Vector3) -> void:
 func _delete_click(point: Vector3) -> void:
 	var node_id := graph.nearest_node(point, NODE_PICK)
 	if node_id != -1:
+		Log.info("delete node=%d" % node_id, "main", "_delete_click")
 		graph.remove_node(node_id)
 		_clear_selection()
 		_update_markers()
@@ -638,20 +662,25 @@ func _delete_click(point: Vector3) -> void:
 		return
 	var edge_id := graph.nearest_edge(point, EDGE_PICK)
 	if edge_id != -1:
+		Log.info("delete edge=%d" % edge_id, "main", "_delete_click")
 		graph.remove_edge(edge_id)
 		_clear_selection()
 		_update_markers()
 		_update_info()
+	else:
+		Log.debug("delete miss at (%.1f, %.1f)" % [point.x, point.z], "main", "_delete_click")
 
 
 # @AI:FN <=delete_selected action ; node branch wins over edge branch
 func _delete_selection() -> void:
 	if _selected_node != -1 and graph.nodes.has(_selected_node):
+		Log.info("delete selection node=%d" % _selected_node, "main", "_delete_selection")
 		graph.remove_node(_selected_node)
 		_clear_selection()
 		_update_markers()
 		_update_info()
 	elif _selected_edge != -1 and graph.edges.has(_selected_edge):
+		Log.info("delete selection edge=%d" % _selected_edge, "main", "_delete_selection")
 		graph.remove_edge(_selected_edge)
 		_selected_edge = -1
 		_selected_lane = -1
@@ -664,3 +693,23 @@ func _on_curve_reset_requested() -> void:
 	if _selected_edge != -1 and graph.edges.has(_selected_edge):
 		graph.reset_edge_curve(_selected_edge)
 		_update_markers()
+
+
+# @AI:FN <=_on_tool_changed, _handle_left_click ; stable tool label for log rows
+func _tool_name(tool: int) -> String:
+	match tool:
+		RoadHUD.Tool.BUILD:
+			return "build"
+		RoadHUD.Tool.SELECT:
+			return "select"
+		RoadHUD.Tool.DELETE:
+			return "delete"
+		RoadHUD.Tool.SPLIT:
+			return "split"
+		RoadHUD.Tool.CROSS:
+			return "cross"
+		RoadHUD.Tool.LINE:
+			return "line"
+		RoadHUD.Tool.MERGE:
+			return "merge"
+	return "unknown(%d)" % tool

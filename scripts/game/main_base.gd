@@ -102,7 +102,13 @@ enum HandleId {
 # @AI:FN drag session state; empty edge_id == not dragging
 # @AI:INVARIANT anchor is captured at press time: slide never drifts while lateral changes
 class ArmDrag extends RefCounted:
-	var edge_id := -1
+	# @AI:FN <=_sync_builder_dragging ; session open/close must reach the mesh builder
+	var on_change: Callable = Callable()
+	var edge_id: int = -1:
+		set(value):
+			edge_id = value
+			if on_change.is_valid():
+				on_change.call()
 	var at_b := false
 	var kind: int = ArmHandleData.Kind.LATERAL
 	var anchor := Vector3.ZERO
@@ -145,7 +151,12 @@ var _chain_pending_point := Vector3.ZERO
 var _selected_node := -1
 var _selected_edge := -1
 var _selected_lane := -1
-var _dragging := false
+# @AI:VAR drag mirror: the setter keeps builder.set_dragging in step with every input branch
+# @AI:WHY setter instead of call sites: main.gd clears this from four unrelated handlers
+var _dragging: bool = false:
+	set(value):
+		_dragging = value
+		_sync_builder_dragging()
 
 # @AI:VAR cross tool first pick; -1 = waiting for the first road
 var _cross_first_edge := -1
@@ -166,7 +177,10 @@ var _drag_grab := Vector3.ZERO
 
 # @AI:VAR press pixel + threshold: a click that selects a node must not nudge it
 var _press_px := Vector2.ZERO
-var _drag_started := false
+var _drag_started: bool = false:
+	set(value):
+		_drag_started = value
+		_sync_builder_dragging()
 
 # @AI:VAR hover/preview/selection markers (created in _setup_markers, never freed)
 var _hover_marker: MeshInstance3D
@@ -182,7 +196,10 @@ var _ctrl_end_a: MeshInstance3D
 var _ctrl_end_b: MeshInstance3D
 var _ctrl_handle_a: MeshInstance3D
 var _ctrl_handle_b: MeshInstance3D
-var _dragging_handle: int = HandleId.NONE
+var _dragging_handle: int = HandleId.NONE:
+	set(value):
+		_dragging_handle = value
+		_sync_builder_dragging()
 
 # @AI:VAR junction arm gizmos: checked arms in the HUD, two handles each (lateral/slide)
 var _selected_arms: PackedInt32Array = []
@@ -414,9 +431,11 @@ func _on_lane_forward_changed(index: int, forward: bool) -> void:
 # @AI:FN <=hud.lane_width_changed -> RoadGraph.set_lane_width ; locked width follows delta
 func _on_lane_width_changed(index: int, width: float) -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
+		Log.warn("lane width ignored: no selected edge", "main_base", "_on_lane_width_changed")
 		return
 	var edge := graph.edges[_selected_edge]
 	if index < 0 or index >= edge.lane_group.lanes.size():
+		Log.warn("lane width ignored: edge=%d index=%d out of range" % [_selected_edge, index], "main_base", "_on_lane_width_changed")
 		return
 	var previous := edge.lane_group.lanes[index].width
 	graph.set_lane_width(_selected_edge, index, width)
@@ -464,6 +483,7 @@ func _lane_total_width(edge: RoadEdge) -> float:
 func _apply_lane_width_delta(edge: RoadEdge, delta: float) -> void:
 	if not hud.is_lane_width_locked() or is_zero_approx(delta):
 		return
+	Log.debug("locked road width follows lane delta=%.3f edge_width=%.3f" % [delta, edge.width], "main_base", "_apply_lane_width_delta")
 	graph.set_edge_param(_selected_edge, RoadEdge.Param.WIDTH, edge.width + delta)
 	hud.set_road_width(edge.width)
 
@@ -584,6 +604,7 @@ func _try_pick_arm_handle(point: Vector3) -> ArmHandleData:
 # @AI:FN <=_select_click ; captures a press-time anchor so slide never drifts
 func _begin_arm_drag(data: ArmHandleData) -> void:
 	var face := data.face
+	_dragging_arm.on_change = _sync_builder_dragging
 	_dragging_arm.edge_id = data.edge_id
 	_dragging_arm.at_b = data.at_b
 	_dragging_arm.kind = data.kind
@@ -594,6 +615,17 @@ func _begin_arm_drag(data: ArmHandleData) -> void:
 	_dragging_arm.slide = face.slide
 	_dragging = false
 	_dragging_handle = HandleId.NONE
+	_sync_builder_dragging()
+
+
+# @AI:FN <=_dragging/_drag_started/_dragging_handle setters, ArmDrag.edge_id ; mirror the drag
+# @AI:WHY builder side needs the base layers only while a drag emits on every mouse move
+# @AI:SYNC road_mesh_builder.gd:set_dragging
+func _sync_builder_dragging() -> void:
+	if builder == null:
+		return
+	var active := _dragging or _drag_started or _dragging_handle != HandleId.NONE or _dragging_arm.is_active()
+	builder.set_dragging(active)
 
 
 
@@ -635,11 +667,15 @@ func _snap_target(point: Vector3) -> int:
 # @AI:FN <=_build_click ; one edge, or a chain that stops at every auto junction
 func _create_chain(from_node: int, to_node: int) -> int:
 	if not graph.nodes.has(from_node):
+		Log.warn("chain rejected: from_node=%d missing" % from_node, "main_base", "_create_chain")
 		return to_node if graph.nodes.has(to_node) else -1
 	if not graph.nodes.has(to_node):
+		Log.warn("chain rejected: to_node=%d missing" % to_node, "main_base", "_create_chain")
 		return from_node
 	if graph.edge_between(from_node, to_node) != -1:
+		Log.debug("chain skipped: edge %d-%d exists" % [from_node, to_node], "main_base", "_create_chain")
 		return to_node
+	Log.debug("chain start %d -> %d" % [from_node, to_node], "main_base", "_create_chain")
 	if not _auto_junction:
 		_add_subdivided_edge(from_node, to_node)
 		return to_node
@@ -699,12 +735,15 @@ func _add_subdivided_edge(a: int, b: int) -> void:
 	var from_pos := graph.nodes[a]
 	var to_pos := graph.nodes[b]
 	if _has_node_on_leg(a, b, from_pos, to_pos):
+		Log.debug("subdivide skipped: leg %d-%d already carries a node" % [a, b], "main_base", "_add_subdivided_edge")
 		return
 	var count := clampi(int(ceil(from_pos.distance_to(to_pos) / AUTO_SEGMENT_LENGTH)), 1, AUTO_SEGMENT_MAX)
+	Log.debug("subdivide leg %d-%d segments=%d" % [a, b, count], "main_base", "_add_subdivided_edge")
 	var previous := a
 	for i in range(1, count):
 		var node_id := graph.add_node(from_pos.lerp(to_pos, float(i) / float(count)))
 		if graph.add_edge(previous, node_id, _road_defaults) == -1:
+			Log.error("subdivide failed: add_edge %d-%d" % [previous, node_id], "", "main_base", "_add_subdivided_edge")
 			return
 		previous = node_id
 	graph.add_edge(previous, b, _road_defaults)

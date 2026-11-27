@@ -11,12 +11,13 @@ extends RefCounted
 const STORAGE_PATH := "user://saves.cfg"
 const SECTION_PREFIX := "slot_"
 
-# @AI:VAR list row: index is the section id, list_all never loads the payload
+# @AI:VAR list row: index is the section id, version is the stored schema, 0 when absent
 var index := 0
 var name := ""
 var saved_at := ""
 var node_count := 0
 var edge_count := 0
+var version := 0
 
 
 
@@ -25,6 +26,7 @@ static func list_all() -> Array[SaveSlot]:
 	var slots: Array[SaveSlot] = []
 	var config := ConfigFile.new()
 	if config.load(STORAGE_PATH) != OK:
+		Log.debug("save list: no storage yet", "save_slot", "list_all")
 		return slots
 	for section in config.get_sections():
 		if not section.begins_with(SECTION_PREFIX):
@@ -36,6 +38,7 @@ static func list_all() -> Array[SaveSlot]:
 		if slot != null:
 			slots.append(slot)
 	slots.sort_custom(func(a: SaveSlot, b: SaveSlot) -> bool: return a.index < b.index)
+	Log.debug("save list slots=%d" % slots.size(), "save_slot", "list_all")
 	return slots
 
 
@@ -51,9 +54,12 @@ static func next_index() -> int:
 
 
 # @AI:FN <=main_ui.gd:_on_save_requested ; overwrite one slot with a detached snapshot
-static func write(slot_index: int, slot_name: String, record: SessionSnapshot) -> void:
+static func write(slot_index: int, slot_name: String, record: SessionSnapshot) -> bool:
 	if slot_index <= 0 or record == null:
-		return
+		Log.warn("save write rejected slot=%d record=%s" % [slot_index, str(record == null)], "save_slot", "write")
+		return false
+	Log.debug("save write begin slot=%d name=%s nodes=%d edges=%d" % [
+		slot_index, slot_name, record.road.nodes.size(), record.road.edges.size()], "save_slot", "write")
 	var config := ConfigFile.new()
 	config.load(STORAGE_PATH)
 	var section := section_name(slot_index)
@@ -61,40 +67,74 @@ static func write(slot_index: int, slot_name: String, record: SessionSnapshot) -
 	config.set_value(section, "time", Time.get_datetime_string_from_system(false, true))
 	config.set_value(section, "nodes", record.road.nodes.size())
 	config.set_value(section, "edges", record.road.edges.size())
+	config.set_value(section, "version", SessionSnapshot.CURRENT_VERSION)
 	# @AI:WHY to_dict: the file freezes a copy, later scene edits stay isolated
 	config.set_value(section, "data", record.to_dict())
-	config.save(STORAGE_PATH)
+	var err := config.save(STORAGE_PATH)
+	if err != OK:
+		Log.error("save write failed slot=%d path=%s" % [slot_index, STORAGE_PATH], err, "save_slot", "write")
+		return false
+	Log.info("save write ok slot=%d bytes=%d" % [slot_index, _file_size(STORAGE_PATH)], "save_slot", "write")
+	return true
 
 
-# @AI:FN <=main_ui.gd:_on_load_requested ; null when the slot is missing or has no payload
+# @AI:FN <=main_ui.gd:_on_load_requested ; null when the slot is missing, empty or too new
 static func read(slot_index: int) -> SessionSnapshot:
 	var config := ConfigFile.new()
-	if config.load(STORAGE_PATH) != OK:
+	var load_err := config.load(STORAGE_PATH)
+	if load_err != OK:
+		Log.warn("save read: storage load failed slot=%d" % slot_index, "save_slot", "read")
 		return null
 	var raw: Variant = config.get_value(section_name(slot_index), "data", {})
 	if not raw is Dictionary or raw.is_empty():
+		Log.warn("save read: slot=%d has no payload" % slot_index, "save_slot", "read")
 		return null
-	var record := SessionSnapshot.from_dict(raw)
+	# @AI:WHY missing version == legacy v1: never guess forward, upgrade step by step
+	var version := int(raw.get("version", 1))
+	if version > SessionSnapshot.CURRENT_VERSION:
+		Log.warn("save read: slot=%d version=%d newer than %d" % [slot_index, version, SessionSnapshot.CURRENT_VERSION], "save_slot", "read")
+		return null
+	var record := SessionSnapshot.from_dict(SessionSnapshot.migrate(raw, version))
 	if not record.road.has_content():
+		Log.warn("save read: slot=%d payload has no road content" % slot_index, "save_slot", "read")
 		return null
+	Log.info("save read ok slot=%d nodes=%d edges=%d" % [
+		slot_index, record.road.nodes.size(), record.road.edges.size()], "save_slot", "read")
 	return record
 
 
 # @AI:FN <=main_ui.gd:_on_slot_delete_requested ; one section dropped, file rewritten
-static func erase(slot_index: int) -> void:
+static func erase(slot_index: int) -> bool:
 	var config := ConfigFile.new()
 	if config.load(STORAGE_PATH) != OK:
-		return
+		Log.warn("save erase: storage load failed slot=%d" % slot_index, "save_slot", "erase")
+		return false
 	var section := section_name(slot_index)
 	if not config.has_section(section):
-		return
+		Log.warn("save erase: slot=%d not found" % slot_index, "save_slot", "erase")
+		return false
 	config.erase_section(section)
-	config.save(STORAGE_PATH)
+	var err := config.save(STORAGE_PATH)
+	if err != OK:
+		Log.error("save erase failed slot=%d" % slot_index, err, "save_slot", "erase")
+		return false
+	Log.info("save erase ok slot=%d" % slot_index, "save_slot", "erase")
+	return true
 
 
 # @AI:FN <=list_all, write, read, erase ; single source of the section name
 static func section_name(slot_index: int) -> String:
 	return "%s%d" % [SECTION_PREFIX, slot_index]
+
+
+# @AI:FN <=write ; bytes on disk, 0 when the file is missing
+static func _file_size(path: String) -> int:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return 0
+	var size := file.get_length()
+	file.close()
+	return size
 
 
 # @AI:FN <=main_ui.gd:_on_save_requested ; YYMMDD:HH:MM suffix appended to the user name
@@ -118,6 +158,7 @@ static func _meta_from(config: ConfigFile, section: String, slot_index: int) -> 
 	slot.saved_at = String(config.get_value(section, "time", ""))
 	slot.node_count = int(config.get_value(section, "nodes", 0))
 	slot.edge_count = int(config.get_value(section, "edges", 0))
+	slot.version = int(config.get_value(section, "version", 0))
 	if slot.name.is_empty():
 		slot.name = "存档 %d" % slot_index
 	return slot
