@@ -371,10 +371,6 @@ var _lane_total: Label
 # @AI:VAR fixed top row: derived bike-lane width + travel direction per side
 var _bike_left_label: Label
 var _bike_right_label: Label
-var _bike_left_width := 0.0
-var _bike_right_width := 0.0
-# @AI:VAR selected bike side drives add-lane placement: -1 head, 1 tail, 0 unselected
-var _bike_insert_side := 0
 var _lane_dir: OptionButton
 var _lane_width: DragNumber
 var _lane_kind: OptionButton

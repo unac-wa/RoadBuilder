@@ -109,48 +109,20 @@ func _refresh_bike_row() -> void:
 	for lane in _lanes:
 		total += lane.width
 	var widths := BikeLaneCalculator.compute(_road_width, total, _lane_offset_field.get_value())
-	_bike_left_width = widths.x
-	_bike_right_width = widths.y
-	# @AI:WHY drop the selection when that side loses its bike lane: placement has no target
-	if _bike_insert_side < 0 and _bike_left_width < BikeLaneCalculator.MIN_BIKE_WIDTH:
-		_bike_insert_side = 0
-	elif _bike_insert_side > 0 and _bike_right_width < BikeLaneCalculator.MIN_BIKE_WIDTH:
-		_bike_insert_side = 0
 	var left_forward: bool = _lanes.back().forward if not _lanes.is_empty() else true
 	var right_forward: bool = _lanes[0].forward if not _lanes.is_empty() else true
-	_set_bike_side(_bike_left_label, "左", _bike_left_width, left_forward, -1)
-	_set_bike_side(_bike_right_label, "右", _bike_right_width, right_forward, 1)
+	_set_bike_side(_bike_left_label, "左", widths.x, left_forward)
+	_set_bike_side(_bike_right_label, "右", widths.y, right_forward)
 
 
 # @AI:FN <=_refresh_bike_row ; below MIN_BIKE_WIDTH the side has no bike lane and greys out
-# @AI:WHY selected side turns accent: the add-lane button then targets the group head or tail
-func _set_bike_side(label: Label, prefix: String, width: float, forward: bool, side: int) -> void:
+func _set_bike_side(label: Label, prefix: String, width: float, forward: bool) -> void:
 	if width < BikeLaneCalculator.MIN_BIKE_WIDTH:
 		label.text = "%s 无" % prefix
 		label.add_theme_color_override("font_color", COLOR_MUTED)
 		return
 	label.text = "%s %.2f m %s" % [prefix, width, "正向" if forward else "反向"]
-	label.add_theme_color_override("font_color", COLOR_ACCENT if _bike_insert_side == side else COLOR_ROW_LABEL)
-
-
-# @AI:FN <=bike side labels ; click selects where the add-lane button inserts
-func _on_bike_side_input(event: InputEvent, side: int) -> void:
-	if not (event is InputEventMouseButton):
-		return
-	var button := event as InputEventMouseButton
-	if button.button_index != MOUSE_BUTTON_LEFT or not button.pressed:
-		return
-	if side < 0 and _bike_left_width < BikeLaneCalculator.MIN_BIKE_WIDTH:
-		return
-	if side > 0 and _bike_right_width < BikeLaneCalculator.MIN_BIKE_WIDTH:
-		return
-	_bike_insert_side = side
-	_refresh_bike_row()
-
-
-# @AI:FN <=main_ui._on_lane_add_requested ; -1 head, 1 tail, 0 right after the selected lane
-func get_bike_insert_side() -> int:
-	return _bike_insert_side
+	label.add_theme_color_override("font_color", COLOR_ROW_LABEL)
 
 
 # @AI:FN visibility/enable matrix + mirror->widget push (guarded)
