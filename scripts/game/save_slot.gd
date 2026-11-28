@@ -10,6 +10,10 @@ extends RefCounted
 
 const STORAGE_PATH := "user://saves.cfg"
 const SECTION_PREFIX := "slot_"
+# @AI:CONST boot target: a slot whose user name part is this one is loaded at startup
+const DEFAULT_NAME := "default"
+# @AI:CONST name layout is `user text · YYMMDD:HH:MM`, the separator splits the two halves
+const NAME_SEPARATOR := " · "
 
 # @AI:VAR list row: index is the section id, version is the stored schema, 0 when absent
 var index := 0
@@ -51,6 +55,17 @@ static func next_index() -> int:
 	while used.has(candidate):
 		candidate += 1
 	return candidate
+
+
+# @AI:FN <=main_ui.gd:_try_load_default_slot ; newest slot whose user name part equals base, null when none
+static func find_by_base_name(base: String) -> SaveSlot:
+	var found: SaveSlot = null
+	for slot in list_all():
+		if slot.name.get_slice(NAME_SEPARATOR, 0).strip_edges() != base:
+			continue
+		if found == null or slot.saved_at > found.saved_at:
+			found = slot
+	return found
 
 
 # @AI:FN <=main_ui.gd:_on_save_requested ; overwrite one slot with a detached snapshot

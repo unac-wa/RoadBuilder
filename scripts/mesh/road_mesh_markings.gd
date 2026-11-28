@@ -439,12 +439,16 @@ func _add_stop_band(painter: SurfaceBuilder, curve: CurveSample, clipped: Packed
 	var from_points := _offset_points(clipped, from_offset, Vector3.ZERO, Vector3.ZERO, curve, s_lo)
 	var to_points := _offset_points(clipped, to_offset, Vector3.ZERO, Vector3.ZERO, curve, s_lo)
 	var count := mini(from_points.size(), to_points.size())
+	var run := 0.0
 	for i in range(count - 1):
-		painter.add_quad(
+		var next_run := run + from_points[i].distance_to(from_points[i + 1])
+		painter.add_band_quad(
 			RoadGeometry.at_height(from_points[i], MARK_Y),
 			RoadGeometry.at_height(from_points[i + 1], MARK_Y),
 			RoadGeometry.at_height(to_points[i + 1], MARK_Y),
-			RoadGeometry.at_height(to_points[i], MARK_Y), UP)
+			RoadGeometry.at_height(to_points[i], MARK_Y), UP,
+			Vector2(0.0, run), Vector2(0.0, next_run), Vector2(1.0, next_run), Vector2(1.0, run))
+		run = next_run
 
 
 
@@ -860,11 +864,13 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 				var start := -arm.half_width + ZEBRA_SIDE_PAD + (span - used) * 0.5
 				for i in mini(count, ZEBRA_STRIPE_LIMIT):
 					var stripe := start + pitch * float(i)
-					painter.add_quad(
+					var span_len := near_pos.distance_to(far_pos)
+					painter.add_band_quad(
 						near_pos + lat * stripe + yv,
 						far_pos + lat * stripe + yv,
 						far_pos + lat * (stripe + ZEBRA_WIDTH) + yv,
-						near_pos + lat * (stripe + ZEBRA_WIDTH) + yv, UP)
+						near_pos + lat * (stripe + ZEBRA_WIDTH) + yv, UP,
+						Vector2(0.0, 0.0), Vector2(0.0, span_len), Vector2(1.0, span_len), Vector2(1.0, 0.0))
 
 
 # @AI:FN <=_build_crosswalks ; explicit form replaces zebra with line rows across the arm

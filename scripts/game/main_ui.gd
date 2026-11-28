@@ -781,7 +781,7 @@ func _on_save_requested(slot_index: int, slot_name: String) -> void:
 	var index := slot_index if slot_index > 0 else SaveSlot.next_index()
 	var base_name := slot_name if not slot_name.is_empty() else "存档 %d" % index
 	# @AI:WHY date suffix: same text saved twice must still read differently in the dropdown
-	var saved_name := "%s · %s" % [base_name, SaveSlot.date_stamp()]
+	var saved_name := "%s%s%s" % [base_name, SaveSlot.NAME_SEPARATOR, SaveSlot.date_stamp()]
 	var snapshot := SessionSnapshot.capture(graph, _road_defaults, camera_rig, builder, _auto_junction)
 	if not SaveSlot.write(index, saved_name, snapshot):
 		Log.error("save failed slot=%d name=%s" % [index, saved_name], "", "main_ui", "_on_save_requested")
@@ -791,6 +791,17 @@ func _on_save_requested(slot_index: int, slot_name: String) -> void:
 	Log.info("save ok slot=%d name=%s nodes=%d edges=%d" % [index, saved_name, graph.nodes.size(), graph.edges.size()], "main_ui", "_on_save_requested")
 	hud.reload_saves(index)
 	hud.set_info("已保存到档位 %d · %s" % [index, saved_name])
+
+
+# @AI:FN <=main.gd:_ready ; boot into the default slot, false means the caller builds a new scene
+func _try_load_default_slot() -> bool:
+	var slot := SaveSlot.find_by_base_name(SaveSlot.DEFAULT_NAME)
+	if slot == null:
+		Log.info("boot: no %s slot, start a new scene" % SaveSlot.DEFAULT_NAME, "main_ui", "_try_load_default_slot")
+		return false
+	Log.info("boot: loading %s slot=%d" % [SaveSlot.DEFAULT_NAME, slot.index], "main_ui", "_try_load_default_slot")
+	_on_load_requested(slot.index)
+	return not graph.nodes.is_empty()
 
 
 # @AI:FN <=hud.load_requested ; rebuild topology, defaults, camera pose and display gates

@@ -2,10 +2,10 @@ class_name ProceduralTextures
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=texture_material_cache|deps=godot.Image,FastNoiseLite,RandomNumberGenerator,asphalt.gdshader|callers=main.gd,road_mesh_builder.gd|risk=2
+#@ai:role=texture_material_cache|deps=godot.Image,FastNoiseLite,RandomNumberGenerator,asphalt.gdshader,marking.gdshader|callers=main.gd,road_mesh_builder.gd|risk=2
 #@ai:tags=texture,material,asphalt,sidewalk,ground,marking
 # @AI:INVARIANT explicit static caches: second call returns the same instance
-# @AI:INVARIANT albedo is grayscale-ish; markings/tints rely on unshaded override
+# @AI:INVARIANT albedo is grayscale-ish; markings and lane tints are lit paint shaders, no unshaded override
 # @AI:INVARIANT cull disabled on all materials; SurfaceBuilder winding is already correct
 # @AI:INVARIANT asphalt blends world-space procedural noise with UV-tiled Asphalt002 PBR maps
 
@@ -39,6 +39,7 @@ const GROUND_CELL_BLEND := 0.35
 
 # @AI:VAR asphalt is procedural in the shader, blended with Asphalt002 8K PBR textures
 const ASPHALT_SHADER := preload("res://scripts/mesh/asphalt.gdshader")
+const MARKING_SHADER := preload("res://scripts/mesh/marking.gdshader")
 const ASPHALT_ALBEDO := preload("res://materials/asphalt/1/Asphalt002_8K_Color_seamless.jpg")
 const ASPHALT_NORMAL := preload("res://materials/asphalt/1/Asphalt002_8K_NormalGL_seamless.jpg")
 const ASPHALT_ROUGH := preload("res://materials/asphalt/1/Asphalt002_8K_Roughness_seamless.jpg")
@@ -47,7 +48,6 @@ const ASPHALT_AO := preload("res://materials/asphalt/1/Asphalt002_8K_AO_seamless
 # @AI:VAR material tuning
 const SIDEWALK_ROUGHNESS := 0.9
 const GROUND_ROUGHNESS := 1.0
-const TINT_RENDER_PRIORITY := 1
 
 # @AI:VAR median strips: green belt, steel rail, concrete block
 const MEDIAN_GREEN_COLOR := Color(0.22, 0.44, 0.18)
@@ -67,7 +67,8 @@ static var _ground_material: StandardMaterial3D
 static var _median_green_material: StandardMaterial3D
 static var _median_rail_material: StandardMaterial3D
 static var _median_block_material: StandardMaterial3D
-static var _marking_materials: Dictionary[Color, StandardMaterial3D] = {}
+static var _marking_materials: Dictionary[Color, ShaderMaterial] = {}
+static var _tint_materials: Dictionary[Color, ShaderMaterial] = {}
 
 
 # @AI:FN =>road_mesh_builder.setup via sidewalk_material ; tile grid + seam darkening
@@ -165,15 +166,14 @@ static func ground_material() -> StandardMaterial3D:
 	return _ground_material
 
 
-# @AI:FN =>road_mesh_builder.setup (white/yellow) ; unshaded so shadows never dim paint
+# @AI:FN =>road_mesh_builder.setup (white/yellow) ; lit paint shader keeps relief and sheen
 # @AI:VAR cache key is the color itself: no string encoding
-static func marking_material(color: Color) -> StandardMaterial3D:
+static func marking_material(color: Color) -> ShaderMaterial:
 	if _marking_materials.has(color):
 		return _marking_materials[color]
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mat := ShaderMaterial.new()
+	mat.shader = MARKING_SHADER
+	mat.set_shader_parameter("albedo_color", color)
 	_marking_materials[color] = mat
 	return mat
 
@@ -189,16 +189,20 @@ static func marker_material(color: Color) -> StandardMaterial3D:
 	return mat
 
 
-# @AI:FN =>road_mesh_builder.setup (bus/bike) ; flat overlay tint above asphalt
-static func lane_tint_material(color: Color) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	# @AI:WHY transparent overlay above asphalt; no depth write
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.render_priority = TINT_RENDER_PRIORITY
+# @AI:FN =>road_mesh_builder.setup (bus/bike) ; same asphalt shader, pigment swapped
+# @AI:WHY tint_amount=1: the layer is opaque paint, matching the asphalt surface underneath
+static func lane_tint_material(color: Color) -> ShaderMaterial:
+	if _tint_materials.has(color):
+		return _tint_materials[color]
+	var mat := ShaderMaterial.new()
+	mat.shader = ASPHALT_SHADER
+	mat.set_shader_parameter("albedo_tex", ASPHALT_ALBEDO)
+	mat.set_shader_parameter("normal_tex", ASPHALT_NORMAL)
+	mat.set_shader_parameter("roughness_tex", ASPHALT_ROUGH)
+	mat.set_shader_parameter("ao_tex", ASPHALT_AO)
+	mat.set_shader_parameter("tint_color", Vector3(color.r, color.g, color.b))
+	mat.set_shader_parameter("tint_amount", 1.0)
+	_tint_materials[color] = mat
 	return mat
 
 

@@ -29,7 +29,9 @@ func _ready() -> void:
 	_setup_markers()
 	_connect_hud()
 	graph.changed.connect(_on_graph_changed)
-	_create_demo_network()
+	# @AI:WHY boot slot first: a saved default scene must win over the demo network
+	if not _try_load_default_slot():
+		_create_demo_network()
 	_push_default_params()
 	_update_markers()
 	_update_info()

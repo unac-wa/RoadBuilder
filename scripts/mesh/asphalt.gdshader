@@ -40,10 +40,16 @@ uniform sampler2D ao_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float tile_scale : hint_range(0.25, 4.0) = 1.0;
 uniform float texture_blend : hint_range(0.0, 1.0) = 1.0;
 uniform float normal_tex_strength : hint_range(0.0, 0.5) = 0.2;
-uniform float albedo_gain : hint_range(0.5, 1.5) = 0.6;
+uniform float albedo_gain : hint_range(0.2, 1.5) = 0.45;
 uniform float roughness_tex_weight : hint_range(0.0, 1.0) = 0.2;
 uniform float tex_fade_start : hint_range(0.0, 0.3) = 0.04;
 uniform float tex_fade_end : hint_range(0.0, 0.6) = 0.16;
+
+// @AI:VAR lane paint: same surface as the asphalt below, only the pigment changes
+uniform vec3 tint_color : source_color = vec3(1.0);
+uniform float tint_amount : hint_range(0.0, 1.0) = 0.0;
+uniform float tint_luma : hint_range(0.02, 0.4) = 0.16;
+uniform float tint_saturation : hint_range(0.0, 1.0) = 0.6;
 
 varying vec3 world_pos;
 varying vec3 world_normal;
@@ -187,7 +193,12 @@ void fragment() {
 
 	vec3 tinted = mix(albedo, tex_alb.rgb * albedo_gain, tex_w);
 	tinted *= mix(1.0, tex_ao, tex_w);
-	ALBEDO = tinted;
+	// @AI:WHY paint keeps the luminance variation of the asphalt: cracks and aggregate still read through
+	float lum = dot(tinted, vec3(0.2126, 0.7152, 0.0722));
+	vec3 paint = clamp(tint_color * (lum / tint_luma), vec3(0.0), vec3(1.0));
+	// @AI:WHY worn road paint is desaturated: pure pigment reads as a sticker on asphalt
+	paint = mix(vec3(dot(paint, vec3(0.2126, 0.7152, 0.0722))), paint, tint_saturation);
+	ALBEDO = mix(tinted, paint, tint_amount);
 
 	// @AI:WHY manual TBN: road mesh has no TANGENT, NORMAL_MAP would rebuild a mismatched basis
 	vec2 duvx = dFdx(tuv);
@@ -201,6 +212,7 @@ void fragment() {
 	// @AI:WHY roughness varies only at large scale: per-chip gloss reads as white dots
 	float rough = roughness_base;
 	rough += (binder - 0.5) * 0.03 + (coarse - 0.5) * 0.04 + crack * 0.06;
-	ROUGHNESS = clamp(mix(rough, tex_rough, tex_w * roughness_tex_weight), 0.78, 1.0);
+	rough = clamp(mix(rough, tex_rough, tex_w * roughness_tex_weight), 0.78, 1.0);
+	ROUGHNESS = mix(rough, 0.8, tint_amount * 0.6);
 	SPECULAR = specular_amount;
 }

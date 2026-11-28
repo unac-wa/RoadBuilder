@@ -692,7 +692,10 @@ func _marking_quad(builder: SurfaceBuilder, a: Vector3, b: Vector3, width: float
 	var lat := RoadGeometry.lateral(delta.normalized()) * (width * 0.5)
 	var p0 := RoadGeometry.at_height(a, y)
 	var p1 := RoadGeometry.at_height(b, y)
-	builder.add_quad(p0 - lat, p1 - lat, p1 + lat, p0 + lat, UP)
+	var run := delta.length()
+	# @AI:WHY band-local uv: the paint shader bevels the two long edges into a rounded film
+	builder.add_band_quad(p0 - lat, p1 - lat, p1 + lat, p0 + lat, UP,
+		Vector2(0.0, 0.0), Vector2(0.0, run), Vector2(1.0, run), Vector2(1.0, 0.0))
 
 
 # @AI:FN <=_build_custom_lines ; parallel copy at a signed lateral offset (double lines)
