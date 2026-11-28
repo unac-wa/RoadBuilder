@@ -21,7 +21,7 @@ config/icon="res://icon.svg"
 
 [autoload]
 
-Log="*res://scripts/core/logger.gd"
+Log="*res://scripts/core/log/logger.gd"
 
 [display]
 

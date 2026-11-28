@@ -48,6 +48,7 @@ Project extensions:
 `WHY` non-obvious rationale only · `VAR` variable-group meaning · `FN` function index
 `HAZARD` known trap (replaces old `!` mark) · `SPARE` exported but currently unused
 `BLOCK` region index (see 7.2) · `SCHEMA` dictionary record schema (see 8)
+`SIG` signal wiring index, same line as the declaration (see 9)
 
 `VAR` annotates a var/const/param group only. Return records and stored dictionaries use
 `SCHEMA`; never describe a function result with `VAR`.
@@ -205,3 +206,29 @@ A file over ~1000 lines must be split by inheritance, never by copy:
 - Tradeoff test: a class costs one file + one allocation, and buys grep-able fields,
   static checking, and safe renaming. Convert when a key is read twice or more.
 - Never annotate a `Dictionary` variable with `Variant` values when the schema is known.
+
+## 9. Signal wiring index (`@AI:SIG`, mandatory)
+
+Every `signal` declaration carries one `# @AI:SIG` comment **on the same line**, after the
+declaration, so the definition and its wiring never drift apart.
+
+```
+signal width_changed(value: float)  # @AI:SIG emit=hud.gd:_on_width_slider ; connect=main.gd:_connect_hud
+signal picked(snapshot)  # @AI:SIG emit=_capture ; connect=none
+```
+
+Rules:
+- `emit=` every place that fires the signal; `connect=` every place that connects it.
+- Locations are `file.gd:function`. Omit `file.gd:` when the emitter lives in the
+  declaring file; omit it for a connector only when the connector is the declaring file.
+- One function emitting/connecting N times is `file.gd:func xN`; never repeat the same
+  location twice.
+- Comma separates locations, `;` separates `emit=` from `connect=`, `none` marks an empty
+  side. Signals are never renamed without updating this comment in the same edit.
+- **Sync duty**: adding, moving or deleting an `emit` / `connect` requires editing the
+  matching `@AI:SIG` line in the same change. A stale `@AI:SIG` is a defect, exactly like
+  a stale `@AI:SYNC`.
+- `@AI:SIG` replaces the per-emitter `# @AI:FN =>` prose for signals; `@AI:FN` keeps
+  indexing plain function calls only.
+- Verify with one grep: `grep -rn '@AI:SIG' scripts` lists the whole wiring map;
+  `grep -rn '\.emit(\|\.connect(' scripts` must reconcile with it.

@@ -1,8 +1,8 @@
 class_name VehicleStore
-extends RefCounted
+extends EntitySlotStore
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=sim.vehicle_store|deps=none|callers=follow_system.gd,crossing_system.gd|risk=3
+#@ai:role=sim.vehicle_store|deps=entity_slot_store.gd|callers=follow_system.gd,crossing_system.gd|risk=3
 #@ai:tags=sim,vehicle,column,store,slot,time.headway,accel.max,noise,eta
 # @AI:SKELETON empty implementation, signature change must sync docs/PLAN_P0_P2.md 4.3
 # @AI:INVARIANT row index is the entity id; released ids are reused via the free slot stack
@@ -26,42 +26,6 @@ var noise := PackedFloat32Array()
 const DEFAULT_TIME_HEADWAY := 1.2
 const DEFAULT_ACCEL_MAX := 1.5
 
-# @AI:VAR _alive: 1 = occupied row | _free: released ids, LIFO | _live: active count
-var _alive := PackedByteArray()
-var _free := PackedInt32Array()
-var _live := 0
-
-
-# @AI:FN =>FollowSystem,CrossingSystem ; reuses a free slot before growing the columns
-func alloc() -> int:
-	var id := -1
-	if _free.is_empty():
-		id = _alive.size()
-		_push_row()
-	else:
-		id = _free[_free.size() - 1]
-		_free.resize(_free.size() - 1)
-	_alive[id] = 1
-	_live += 1
-	return id
-
-
-# @AI:FN <=FollowSystem,CrossingSystem ; invalid or already released id is a no-op
-# @AI:WHY release, not free: Object already owns free(), an override would be a parse error
-func release(id: int) -> void:
-	if id < 0 or id >= _alive.size():
-		return
-	if _alive[id] == 0:
-		return
-	_alive[id] = 0
-	_free.append(id)
-	_live -= 1
-
-
-# @AI:FN =>metrics,HUD ; active entities only
-func count() -> int:
-	return _live
-
 
 # @AI:FN =>systems ; name -> Packed*Array, caller reads by name and never by index
 func columns() -> Dictionary:
@@ -77,8 +41,9 @@ func columns() -> Dictionary:
 	}
 
 
-# @AI:FN <=alloc ; appends one default row to every column
+# @AI:FN <=EntitySlotStore.alloc ; appends one default row to every column
 func _push_row() -> void:
+	super._push_row()
 	lane.append(-1)
 	s.append(0.0)
 	speed.append(0.0)
@@ -87,4 +52,3 @@ func _push_row() -> void:
 	time_headway.append(DEFAULT_TIME_HEADWAY)
 	accel_max.append(DEFAULT_ACCEL_MAX)
 	noise.append(0.0)
-	_alive.append(0)

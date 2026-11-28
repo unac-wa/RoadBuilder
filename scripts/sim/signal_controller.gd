@@ -23,9 +23,10 @@ func tick(delta: float) -> void:
 
 # @AI:FN <=FollowSystem ; phase timeline lookup, no per-frame allocation
 func state_for(node_id: int, arm_index: int) -> int:
-	if not _plans.has(node_id):
+	# @AI:WHY single lookup: has() + [] resolved node_id twice per call on the per-vehicle path
+	var plan := _plans.get(node_id) as SignalPlan
+	if plan == null:
 		return STATE_NONE
-	var plan: SignalPlan = _plans[node_id]
 	var cycle := plan.cycle_length()
 	if cycle <= 0.0:
 		return STATE_NONE

@@ -69,7 +69,8 @@ static func tick(store: VehicleStore, lane_graph: RefCounted, dt: float, noise_s
 	if rows == 0:
 		return
 
-	if noise_std > 0.0:
+	var has_noise := noise_std > 0.0
+	if has_noise:
 		_prepare_noise(dt, noise_std)
 
 	# @AI:VAR bucket: lane id -> row ids. The key stays an int, no string key travels through the sim
@@ -86,9 +87,11 @@ static func tick(store: VehicleStore, lane_graph: RefCounted, dt: float, noise_s
 
 	# @AI:BLOCK tags=idm,sort,leader ; sort inside a lane only, so index k+1 is the current leader
 	var by_s := func(a: int, b: int) -> bool:
-		if store.s[a] == store.s[b]:
+		var s_a := store.s[a]
+		var s_b := store.s[b]
+		if s_a == s_b:
 			return a < b
-		return store.s[a] < store.s[b]
+		return s_a < s_b
 
 	for lane_key in groups:
 		var lane_rows: Array = groups[lane_key]
@@ -102,7 +105,7 @@ static func tick(store: VehicleStore, lane_graph: RefCounted, dt: float, noise_s
 				leader = lane_rows[k + 1]
 			var accel := _accel_for(store, id, leader)
 			# @AI:WHY residual on top of IDM: a deterministic chain never seeds a stop-and-go wave
-			if noise_std > 0.0:
+			if has_noise:
 				accel = clampf(accel + _advance_noise(store, id), -BRAKE_MAX, maxf(store.accel_max[id], ACCEL_MAX) + NOISE_STD)
 			_integrate(store, id, accel, dt, lane_graph, lane_key)
 
@@ -135,7 +138,7 @@ static func _integrate(store: VehicleStore, id: int, accel: float, dt: float, la
 	var h := dt / float(steps)
 	var v := store.speed[id]
 	var pos := store.s[id]
-	for _step in steps:
+	for step_index in steps:
 		var v_new := maxf(v + accel * h, 0.0)
 		# @AI:INVARIANT trapezoid on the speed pair avoids the overshoot of pure Euler
 		pos += 0.5 * (v + v_new) * h
@@ -180,18 +183,20 @@ static func _advance_noise(store: VehicleStore, id: int) -> float:
 static func sample_driver(store: VehicleStore, id: int, seed: int) -> void:
 	if store == null or id < 0 or id >= store.lane.size():
 		return
-	var v0_base := store.desired_speed[id]
-	if v0_base <= 0.0:
-		v0_base = HIER_V0_MEDIAN
-	var headway_base := store.time_headway[id]
-	if headway_base <= 0.0:
-		headway_base = HIER_T_MEDIAN
-	var accel_base := store.accel_max[id]
-	if accel_base <= 0.0:
-		accel_base = HIER_A_MEDIAN
+	var v0_base := _positive_or(store.desired_speed, id, HIER_V0_MEDIAN)
+	var headway_base := _positive_or(store.time_headway, id, HIER_T_MEDIAN)
+	var accel_base := _positive_or(store.accel_max, id, HIER_A_MEDIAN)
 	store.desired_speed[id] = clampf(v0_base * exp(HIER_V0_SPREAD * _gauss(seed, 1)), MIN_DESIRED_SPEED, v0_base * 1.5)
 	store.time_headway[id] = clampf(headway_base * exp(HIER_T_SPREAD * _gauss(seed, 2)), 0.5, 4.0)
 	store.accel_max[id] = clampf(accel_base * exp(HIER_A_SPREAD * _gauss(seed, 3)), 0.5, 4.0)
+
+
+# @AI:FN <=sample_driver ; row value, median when the column is unset (<= 0)
+static func _positive_or(column: PackedFloat32Array, id: int, fallback: float) -> float:
+	var value := column[id]
+	if value <= 0.0:
+		return fallback
+	return value
 
 
 # @AI:FN <=_advance_noise,sample_driver ; Box-Muller on an integer hash, no global RNG state

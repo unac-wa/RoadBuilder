@@ -1,0 +1,152 @@
+class_name UndoHistory
+extends RefCounted
+
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+#@ai:role=undo.history|deps=road_state.gd,road_graph.gd|callers=main.gd,main_ui.gd,main_base.gd|risk=3
+#@ai:tags=undo,redo,history,transaction,merge.window,slider.drag,snapshot,undo.stack,redo.stack
+# @AI:INVARIANT the game graph is never stored: history owns frozen RoadState copies only
+# @AI:INVARIANT begin is idempotent: a nested begin must not overwrite the transaction start
+# @AI:INVARIANT undo/redo always leaves _before null: no half-open transaction survives a jump
+# @AI:HAZARD apply_to rebuilds the whole graph: callers must refresh markers/selection afterwards
+
+# @AI:VAR depth cap: an unbounded stack would keep every past road network alive
+const MAX_DEPTH := 60
+const MERGE_WINDOW := 0.8
+
+# @AI:VAR story stacks: _undo holds states before each step, _redo holds states after an undo
+var _undo: Array[RoadState] = []
+var _redo: Array[RoadState] = []
+
+# @AI:VAR open transaction seed; null = no begin in flight
+var _before: RoadState = null
+
+# @AI:VAR merge bookkeeping: same tag inside the window collapses into the previous step
+var _merge_tag: String = ""
+var _merge_at: float = 0.0
+
+
+
+# @AI:BLOCK tags=transaction,begin,commit
+# @AI:FN <=main.gd press branch, every graph handler ; opens the pre-state snapshot
+# @AI:WHY ignore when _before exists: slider handlers may nest inside one mouse transaction
+func begin(graph: RoadGraph) -> void:
+	if _before != null or graph == null:
+		return
+	_before = RoadState.capture(graph)
+
+
+# @AI:FN <=main.gd release branch, every graph handler ; closes the transaction, may merge
+# @AI:WHY compare before pushing: a click that changed nothing must not fill the undo stack
+func commit(graph: RoadGraph, tag: String = "") -> void:
+	if _before == null:
+		return
+	if graph == null:
+		_before = null
+		return
+	var current := RoadState.capture(graph)
+	if _same_state(_before, current):
+		_before = null
+		return
+	var now := float(Time.get_ticks_msec())
+	var mergeable := not tag.is_empty() and tag == _merge_tag and now - _merge_at < float(MERGE_WINDOW) * 1000.0
+	# @AI:WHY keep the existing top: it already holds the state from before this drag began
+	# @AI:WHY a merged frame must not push: one slider drag has to read as one undo step
+	var merged := mergeable and not _undo.is_empty()
+	if not merged:
+		_undo.append(_before)
+		if _undo.size() > MAX_DEPTH:
+			_undo.pop_front()
+	_before = null
+	# @AI:WHY clear redo on any new step: a divergent future would resurrect stale roads
+	_redo.clear()
+	_merge_tag = tag
+	_merge_at = now
+
+
+# @AI:FN <=cancel paths ; drops the open transaction without touching the graph
+func cancel() -> void:
+	_before = null
+
+
+
+# @AI:BLOCK tags=jump,undo,redo
+# @AI:FN <=main.gd:_history_undo, hud.undo_requested ; restores the newest undo state
+# @AI:WHY capture first: the current state becomes the redo entry for a later redo
+func undo(graph: RoadGraph) -> bool:
+	return _jump(_undo, _redo, graph)
+
+
+# @AI:FN <=main.gd:_history_redo, hud.redo_requested ; restores the newest redo state
+func redo(graph: RoadGraph) -> bool:
+	return _jump(_redo, _undo, graph)
+
+
+# @AI:FN <=undo, redo ; capture live graph into the other stack, then install the popped state
+func _jump(from_stack: Array[RoadState], to_stack: Array[RoadState], graph: RoadGraph) -> bool:
+	if graph == null or from_stack.is_empty():
+		return false
+	to_stack.append(RoadState.capture(graph))
+	var state: RoadState = from_stack.pop_back()
+	_after_jump(state, graph)
+	return true
+
+
+# @AI:FN <=_jump ; shared install path so both directions reset the merge bookkeeping
+func _after_jump(state: RoadState, graph: RoadGraph) -> void:
+	state.apply_to(graph)
+	_reset_merge()
+
+
+# @AI:FN <=_after_jump, reset ; drop the open transaction and the merge window
+func _reset_merge() -> void:
+	_before = null
+	_merge_tag = ""
+	_merge_at = 0.0
+
+
+# @AI:FN <=main.gd:_sync_history_buttons ; true while a state is waiting on the undo stack
+func can_undo() -> bool:
+	return not _undo.is_empty()
+
+
+# @AI:FN <=main.gd:_sync_history_buttons ; true while a state is waiting on the redo stack
+func can_redo() -> bool:
+	return not _redo.is_empty()
+
+
+# @AI:FN <=main_ui.gd:_on_clear_requested, _on_load_requested ; a new document starts clean
+func reset() -> void:
+	_undo.clear()
+	_redo.clear()
+	_reset_merge()
+
+
+
+# @AI:BLOCK tags=compare,diff,snapshot
+# @AI:FN <=commit ; true when both snapshots describe the same road network
+# @AI:WHY id-keyed compare: node and edge ids are part of the state, a re-id is a real change
+static func _same_state(a: RoadState, b: RoadState) -> bool:
+	if a == null or b == null:
+		return a == b
+	if a.nodes.size() != b.nodes.size() or a.edges.size() != b.edges.size():
+		return false
+	if a.custom_markings.size() != b.custom_markings.size():
+		return false
+	if a.counters != b.counters or a.last_curve_edge != b.last_curve_edge:
+		return false
+	for nid in a.nodes:
+		if not b.nodes.has(nid) or a.nodes[nid] != b.nodes[nid]:
+			return false
+	for eid in a.edges:
+		if not b.edges.has(eid) or a.edges[eid].to_dict() != b.edges[eid].to_dict():
+			return false
+	for i in a.custom_markings.size():
+		if a.custom_markings[i] != b.custom_markings[i]:
+			return false
+	if a.transition_markings != b.transition_markings:
+		return false
+	if a.transition_colors != b.transition_colors:
+		return false
+	if a.transition_patterns != b.transition_patterns:
+		return false
+	return true
