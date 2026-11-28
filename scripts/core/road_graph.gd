@@ -502,6 +502,30 @@ func set_lane_width(edge_id: int, lane_index: int, width: float) -> void:
 	changed.emit()
 
 
+# @AI:FN <=main_base.gd:_on_lane_setback_changed ; manual junction stop-line retreat
+func set_lane_setback(edge_id: int, lane_index: int, value: float) -> void:
+	var lane := _lane_at(edge_id, lane_index)
+	if lane == null:
+		return
+	lane.setback = clampf(snappedf(value, 0.5), 0.0, Lane.SETBACK_MAX)
+	mark_edge(edge_id)
+	changed.emit()
+
+
+# @AI:FN <=main_base.gd:_on_bike_setback_changed ; side strips recede independently
+func set_bike_setback(edge_id: int, left: bool, value: float) -> void:
+	var edge := _edge_or_null(edge_id)
+	if edge == null:
+		return
+	var clamped := clampf(snappedf(value, 0.5), 0.0, Lane.SETBACK_MAX)
+	if left:
+		edge.bike_setback_left = clamped
+	else:
+		edge.bike_setback_right = clamped
+	mark_edge(edge_id)
+	changed.emit()
+
+
 # @AI:FN <=main.gd lane direction toggle
 func set_lane_forward(edge_id: int, lane_index: int, forward: bool) -> void:
 	var lane := _lane_at(edge_id, lane_index)

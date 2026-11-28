@@ -20,11 +20,14 @@ enum Kind {
 const KIND_COUNT := 6
 const DEFAULT_WIDTH := 3.5
 const DEFAULT_MEDIAN_WIDTH := 1.5
+const SETBACK_MAX := 15.0
 
 # @AI:VAR kind stays int: enum assignment from stored ints must never fail
 var width := DEFAULT_WIDTH
 var kind: int = Kind.MOTOR
 var forward := true
+# @AI:VAR junction setback: manual stop-line retreat in metres, 0 = flush with the crosswalk
+var setback := 0.0
 
 
 # @AI:FN <=Lane.new call sites
@@ -36,7 +39,9 @@ func _init(p_width: float = DEFAULT_WIDTH, p_kind: int = Kind.MOTOR, p_forward: 
 
 # @AI:FN <=RoadGraph.add_edge, HUD lane mirror ; deep copy keeps per-edge lanes isolated
 func copy() -> Lane:
-	return Lane.new(width, kind, forward)
+	var result := Lane.new(width, kind, forward)
+	result.setback = setback
+	return result
 
 
 # @AI:FN <=HUD lane buttons/option labels ; match keeps types static, labels are Chinese

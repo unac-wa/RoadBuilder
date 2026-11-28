@@ -58,6 +58,8 @@ func _connect_hud() -> void:
 	hud.lane_forward_changed.connect(_on_lane_forward_changed)
 	hud.lane_width_changed.connect(_on_lane_width_changed)
 	hud.lane_kind_changed.connect(_on_lane_kind_changed)
+	hud.lane_setback_changed.connect(_on_lane_setback_changed)
+	hud.bike_setback_changed.connect(_on_bike_setback_changed)
 	hud.lane_speed_changed.connect(_on_lane_speed_changed)
 	hud.lane_speeds_changed.connect(_on_lane_speeds_changed)
 	hud.lane_add_requested.connect(_on_lane_add_requested)

@@ -165,25 +165,42 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 		if lane_index > 0:
 			var boundary := cursor + lane_offset
 			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half_width - EDGE_LINE_INSET:
+				# @AI:WHY setback pockets: a receded lane drags its two boundaries back with it
 				var auto := _auto_boundary(edge, lane_index)
 				_paint_marking(ctx, lane_index, boundary, LINE_WIDTH, auto.x, auto.y, auto.z,
 					_boundary_approach(edge, lane_index, false),
-					_boundary_approach(edge, lane_index, true), true)
+					_boundary_approach(edge, lane_index, true), true,
+					_boundary_trim(edge, lane_index, true), _boundary_trim(edge, lane_index, false))
 		cursor += lane.width
 	# @AI:WHY layout edge lines: skip when coincident with the road edge to avoid double paint
 	var layout_left := lane_total * 0.5 + lane_offset
 	var layout_right := -lane_total * 0.5 + lane_offset
+	var last_lane := lane_group.lanes.size() - 1
+	# @AI:WHY group edge lines border the bike strip: same direction, so the shallower retreat wins
+	var has_bike_l := BikeLaneCalculator.left_width(edge.width, lane_total, lane_offset) > BikeLaneCalculator.MIN_BIKE_WIDTH
+	var has_bike_r := BikeLaneCalculator.right_width(edge.width, lane_total, lane_offset) > BikeLaneCalculator.MIN_BIKE_WIDTH
+	var trim_la := _lane_end_trim(edge, last_lane, true)
+	var trim_lb := _lane_end_trim(edge, last_lane, false)
+	if has_bike_l:
+		trim_la = minf(trim_la, _bike_end_trim(edge, true, true))
+		trim_lb = minf(trim_lb, _bike_end_trim(edge, true, false))
+	var trim_ra := _lane_end_trim(edge, 0, true)
+	var trim_rb := _lane_end_trim(edge, 0, false)
+	if has_bike_r:
+		trim_ra = minf(trim_ra, _bike_end_trim(edge, false, true))
+		trim_rb = minf(trim_rb, _bike_end_trim(edge, false, false))
 	if absf(layout_left) < half_width - EDGE_LINE_MIN_CLEAR:
-		_paint_marking(ctx, RoadEdge.SLOT_LANE_LEFT, layout_left, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
+		_paint_marking(ctx, RoadEdge.SLOT_LANE_LEFT, layout_left, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false, trim_la, trim_lb)
 	if absf(layout_right) < half_width - EDGE_LINE_MIN_CLEAR:
-		_paint_marking(ctx, RoadEdge.SLOT_LANE_RIGHT, layout_right, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
+		_paint_marking(ctx, RoadEdge.SLOT_LANE_RIGHT, layout_right, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false, trim_ra, trim_rb)
 	var edge_offset := half_width - EDGE_LINE_INSET
 	if edge_offset > MIN_EDGE_OFFSET:
 		_paint_marking(ctx, RoadEdge.SLOT_CURB_LEFT, edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
 		_paint_marking(ctx, RoadEdge.SLOT_CURB_RIGHT, -edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
 	# @AI:VAR special lane tints: bus red, bike green; motor and median skipped
 	cursor = -lane_total * 0.5 + lane_offset
-	for lane in lane_group.lanes:
+	for lane_index in lane_group.lanes.size():
+		var lane := lane_group.lanes[lane_index]
 		if Lane.is_median(lane.kind):
 			cursor += lane.width
 			continue
@@ -192,7 +209,9 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 			var lane_start := clampf(cursor, -half_width + LANE_TINT_CLAMP, half_width - LANE_TINT_CLAMP)
 			var lane_end := clampf(cursor + lane.width, -half_width + LANE_TINT_CLAMP, half_width - LANE_TINT_CLAMP)
 			if lane_end - lane_start >= MIN_TINT_WIDTH:
-				_build_lane_tint(lane_start, lane_end, s0, s1, curve, target)
+				var tint_s0 := s0 + _lane_end_trim(edge, lane_index, true)
+				var tint_s1 := maxf(tint_s0, s1 - _lane_end_trim(edge, lane_index, false))
+				_build_lane_tint(lane_start, lane_end, tint_s0, tint_s1, curve, target)
 		cursor += lane.width
 	_build_stop_lines(curve, ctx)
 
@@ -206,15 +225,82 @@ func _build_edge_median(edge: RoadEdge, curve: CurveSample, green: SurfaceBuilde
 		return
 	var lane_group := edge.lane_group
 	var cursor := -lane_group.total_width() * 0.5 + lane_group.offset
-	for lane in lane_group.lanes:
+	for lane_index in lane_group.lanes.size():
+		var lane := lane_group.lanes[lane_index]
 		if Lane.is_median(lane.kind):
 			var target := green
 			if lane.kind == Lane.Kind.MEDIAN_RAIL:
 				target = rail
 			elif lane.kind == Lane.Kind.MEDIAN_BLOCK:
 				target = block
-			_build_median_strip(curve, span, cursor, cursor + lane.width, lane.kind, target)
+			# @AI:WHY median follows its own two edge lines: each side resolves separately
+			var strip_a := span.x + maxf(_boundary_trim(edge, lane_index, true), _boundary_trim(edge, lane_index + 1, true))
+			var strip_b := maxf(strip_a, span.y - maxf(_boundary_trim(edge, lane_index, false), _boundary_trim(edge, lane_index + 1, false)))
+			_build_median_strip(curve, Vector2(strip_a, strip_b), cursor, cursor + lane.width, lane.kind, target)
 		cursor += lane.width
+
+
+# @AI:FN <=_build_edge_markings, _build_edge_median, main_ui HUD ; effective retreat at one end
+# @AI:INVARIANT forward lanes stop at the a end, reverse lanes at the b end, so the other end is 0
+func _lane_end_trim(edge: RoadEdge, index: int, at_a: bool) -> float:
+	var lanes := edge.lane_group.lanes
+	if index < 0 or index >= lanes.size():
+		return 0.0
+	var lane := lanes[index]
+	if not Lane.is_median(lane.kind):
+		return lane.setback if lane.forward == at_a else 0.0
+	# @AI:WHY walk across the whole median run: a wide strip still belongs to both road sides
+	var trim := 0.0
+	var i := index - 1
+	while i >= 0:
+		if not Lane.is_median(lanes[i].kind):
+			trim = maxf(trim, _lane_end_trim(edge, i, at_a))
+			break
+		i -= 1
+	var j := index + 1
+	while j < lanes.size():
+		if not Lane.is_median(lanes[j].kind):
+			trim = maxf(trim, _lane_end_trim(edge, j, at_a))
+			break
+		j += 1
+	return trim
+
+
+# @AI:FN <=_build_edge_markings ; boundary retreat: same direction keeps the shallower, opposite the deeper
+# @AI:WHY median edges look across the whole strip: both side lines resolve on their own road lanes
+func _boundary_trim(edge: RoadEdge, slot: int, at_a: bool) -> float:
+	var lanes := edge.lane_group.lanes
+	if slot <= 0 or slot >= lanes.size():
+		return 0.0
+	var trim_left := _lane_end_trim(edge, slot - 1, at_a)
+	var trim_right := _lane_end_trim(edge, slot, at_a)
+	var left := _flow_forward(lanes, slot - 1, -1)
+	var right := _flow_forward(lanes, slot, 1)
+	# @AI:WHY no road lane on one side (outer median): keep the conservative deeper retreat
+	if left < 0 or right < 0:
+		return maxf(trim_left, trim_right)
+	return minf(trim_left, trim_right) if left == right else maxf(trim_left, trim_right)
+
+
+# @AI:FN <=_build_edge_markings ; bike strip retreat at one end, follows its outer lane direction
+func _bike_end_trim(edge: RoadEdge, left: bool, at_a: bool) -> float:
+	var lanes := edge.lane_group.lanes
+	if lanes.is_empty():
+		return 0.0
+	var forward: bool = lanes.back().forward if left else lanes[0].forward
+	if forward != at_a:
+		return 0.0
+	return edge.bike_setback_left if left else edge.bike_setback_right
+
+
+# @AI:FN <=_boundary_trim ; travel direction of the nearest non-median lane, -1 = none
+func _flow_forward(lanes: Array[Lane], index: int, step: int) -> int:
+	var i := index
+	while i >= 0 and i < lanes.size():
+		if not Lane.is_median(lanes[i].kind):
+			return 1 if lanes[i].forward else 0
+		i += step
+	return -1
 
 
 # @AI:FN <=_build_edge_median ; one strip between two lane-frame offsets
@@ -297,11 +383,12 @@ func _median_height(kind: int) -> float:
 
 # @AI:FN <=_build_edge_markings ; paint one slot by its MarkingForm rows
 # @AI:INVARIANT offset already includes lane_offset
-func _paint_marking(ctx: EdgePaintContext, slot: int, offset: float, width: float, auto_form: int, auto_color: int, auto_pattern: int, approach_a: bool, approach_b: bool, zoned: bool) -> void:
+func _paint_marking(ctx: EdgePaintContext, slot: int, offset: float, width: float, auto_form: int, auto_color: int, auto_pattern: int, approach_a: bool, approach_b: bool, zoned: bool, trim_a := 0.0, trim_b := 0.0) -> void:
 	var edge := ctx.edge
 	var curve := ctx.curve
-	var s0 := ctx.s0
-	var s1 := ctx.s1
+	# @AI:WHY per end: forward lanes stop at the a face, reverse lanes at the b face
+	var s0 := minf(ctx.s1, ctx.s0 + trim_a)
+	var s1 := maxf(s0, ctx.s1 - trim_b)
 	var a_deg := ctx.a_deg
 	var b_deg := ctx.b_deg
 	var solid_len := ctx.solid_len
@@ -345,6 +432,11 @@ func _build_stop_lines(curve: CurveSample, ctx: EdgePaintContext) -> void:
 	if lane_total <= RoadGeometry.EPS:
 		return
 	var curb := curve.half_width - EDGE_LINE_INSET
+	var group_lo := clampf(-lane_total * 0.5 + lane_group.offset, -curb, curb)
+	var group_hi := clampf(lane_total * 0.5 + lane_group.offset, -curb, curb)
+	# @AI:VAR side bike strips: they own a separate stop line with an independent retreat
+	var bike_left := BikeLaneCalculator.left_width(edge.width, lane_total, lane_group.offset)
+	var bike_right := BikeLaneCalculator.right_width(edge.width, lane_total, lane_group.offset)
 	# @AI:VAR outer medians must not steal the curb extension from the road lane beside them
 	var first_road := -1
 	var last_road := -1
@@ -362,10 +454,10 @@ func _build_stop_lines(curve: CurveSample, ctx: EdgePaintContext) -> void:
 		# @AI:WHY a median never carries a stop line: it is not an approach lane
 		if Lane.is_median(lane.kind):
 			continue
-		# @AI:WHY outermost road lanes reach the curb even behind a median: the side bike lane keeps its stop line
-		if lane_index == first_road and curb > MIN_EDGE_OFFSET:
+		# @AI:WHY outermost road lanes reach the curb only when no bike strip takes that space
+		if lane_index == first_road and bike_right <= BikeLaneCalculator.MIN_BIKE_WIDTH and curb > MIN_EDGE_OFFSET:
 			neg = -curb
-		if lane_index == last_road and curb > MIN_EDGE_OFFSET:
+		if lane_index == last_road and bike_left <= BikeLaneCalculator.MIN_BIKE_WIDTH and curb > MIN_EDGE_OFFSET:
 			pos = curb
 		# @AI:WHY lane_offset can push a lane past the curb: keep paint on the asphalt
 		neg = clampf(neg, -curb, curb)
@@ -373,23 +465,39 @@ func _build_stop_lines(curve: CurveSample, ctx: EdgePaintContext) -> void:
 		if pos - neg <= RoadGeometry.MIN_LENGTH:
 			continue
 		if a_deg >= 3 and lane.forward:
-			_paint_stop_form(curve, painter, neg, pos, true, form, edge.get_crosswalk_length(false))
+			_paint_stop_form(curve, painter, neg, pos, true, form, edge.get_crosswalk_length(false), lane.setback)
 		if b_deg >= 3 and not lane.forward:
-			_paint_stop_form(curve, painter, neg, pos, false, form, edge.get_crosswalk_length(true))
+			_paint_stop_form(curve, painter, neg, pos, false, form, edge.get_crosswalk_length(true), lane.setback)
+	# @AI:WHY bike strip band: independent from the first lane so each side can recede alone
+	var lanes := lane_group.lanes
+	if bike_right > BikeLaneCalculator.MIN_BIKE_WIDTH and not lanes.is_empty():
+		_paint_bike_stop(curve, painter, -curb, group_lo, form, edge, lanes[0].forward, a_deg, b_deg, edge.bike_setback_right)
+	if bike_left > BikeLaneCalculator.MIN_BIKE_WIDTH and not lanes.is_empty():
+		_paint_bike_stop(curve, painter, group_hi, curb, form, edge, lanes.back().forward, a_deg, b_deg, edge.bike_setback_left)
+
+
+# @AI:FN <=_build_stop_lines ; one bike strip band, follows the outer lane direction
+func _paint_bike_stop(curve: CurveSample, painter: SurfaceBuilder, neg: float, pos: float, form: int, edge: RoadEdge, forward: bool, a_deg: int, b_deg: int, setback: float) -> void:
+	if pos - neg <= RoadGeometry.MIN_LENGTH:
+		return
+	if a_deg >= 3 and forward:
+		_paint_stop_form(curve, painter, neg, pos, true, form, edge.get_crosswalk_length(false), setback)
+	if b_deg >= 3 and not forward:
+		_paint_stop_form(curve, painter, neg, pos, false, form, edge.get_crosswalk_length(true), setback)
 
 
 # @AI:FN <=_build_stop_lines ; MarkingForm -> stop line paint, AUTO = solid band
 # @AI:WHY period = segment + gap: the stop band must not squeeze its gaps
-func _paint_stop_form(curve: CurveSample, painter: SurfaceBuilder, neg: float, pos: float, at_a: bool, form: int, band: float) -> void:
+func _paint_stop_form(curve: CurveSample, painter: SurfaceBuilder, neg: float, pos: float, at_a: bool, form: int, band: float, setback := 0.0) -> void:
 	var resolved := RoadEdge.MarkingForm.SOLID if form == RoadEdge.MarkingForm.AUTO else form
 	var shape := _dash_shape(resolved)
-	_paint_stop_line(curve, painter, neg, pos, at_a, band, shape.x, shape.x + shape.y)
+	_paint_stop_line(curve, painter, neg, pos, at_a, band, shape.x, shape.x + shape.y, setback)
 
 
 # @AI:FN <=_paint_stop_form ; short cross-road band at the stop position
 # @AI:INVARIANT spans two lane-frame offsets: neighbouring lane bands stay parallel
-func _paint_stop_line(curve: CurveSample, painter: SurfaceBuilder, neg: float, pos: float, at_a: bool, band: float, dash_len: float, dash_period: float) -> void:
-	var reach := ZEBRA_START_PAD + band + STOP_LINE_GAP
+func _paint_stop_line(curve: CurveSample, painter: SurfaceBuilder, neg: float, pos: float, at_a: bool, band: float, dash_len: float, dash_period: float, setback := 0.0) -> void:
+	var reach := ZEBRA_START_PAD + band + STOP_LINE_GAP + setback
 	var s_lo := curve.total - curve.trim_b - reach - STOP_LINE_WIDTH
 	var s_hi := curve.total - curve.trim_b - reach
 	if at_a:

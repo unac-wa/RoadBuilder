@@ -31,7 +31,11 @@ func setup(g: RoadGraph) -> void:
 	_markings_white = MeshLayer.new(self, "MarkingsWhite", ProceduralTextures.marking_material(Color(0.78, 0.79, 0.76)))
 	_markings_yellow = MeshLayer.new(self, "MarkingsYellow", ProceduralTextures.marking_material(Color(0.95, 0.78, 0.18)))
 	_markings_orange = MeshLayer.new(self, "MarkingsOrange", ProceduralTextures.marking_material(Color(0.95, 0.34, 0.12)))
-	_tint_bus = MeshLayer.new(self, "LaneTintBus", ProceduralTextures.lane_tint_material(Color(0.33, 0.09, 0.07)))
+	# @AI:WHY rubber feel: bus red is heavily desaturated and matte, bike green keeps the defaults
+	var bus_tint := ProceduralTextures.lane_tint_material(Color(0.3, 0.12, 0.1))
+	bus_tint.set_shader_parameter("tint_saturation", 0.32)
+	bus_tint.set_shader_parameter("tint_roughness", 0.97)
+	_tint_bus = MeshLayer.new(self, "LaneTintBus", bus_tint)
 	_tint_bike = MeshLayer.new(self, "LaneTintBike", ProceduralTextures.lane_tint_material(Color(0.08, 0.27, 0.14)))
 	_median_green = MeshLayer.new(self, "MedianGreen", ProceduralTextures.median_green_material())
 	_median_rail = MeshLayer.new(self, "MedianRail", ProceduralTextures.median_rail_material())

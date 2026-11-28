@@ -50,6 +50,7 @@ uniform vec3 tint_color : source_color = vec3(1.0);
 uniform float tint_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float tint_luma : hint_range(0.02, 0.4) = 0.16;
 uniform float tint_saturation : hint_range(0.0, 1.0) = 0.6;
+uniform float tint_roughness : hint_range(0.5, 1.0) = 0.8;
 
 varying vec3 world_pos;
 varying vec3 world_normal;
@@ -213,6 +214,6 @@ void fragment() {
 	float rough = roughness_base;
 	rough += (binder - 0.5) * 0.03 + (coarse - 0.5) * 0.04 + crack * 0.06;
 	rough = clamp(mix(rough, tex_rough, tex_w * roughness_tex_weight), 0.78, 1.0);
-	ROUGHNESS = mix(rough, 0.8, tint_amount * 0.6);
+	ROUGHNESS = mix(rough, tint_roughness, tint_amount * 0.6);
 	SPECULAR = specular_amount;
 }

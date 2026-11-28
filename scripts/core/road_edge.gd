@@ -99,6 +99,10 @@ var slide_b := 0.0
 var crosswalk_length_a := DEFAULT_CROSSWALK_LENGTH
 var crosswalk_length_b := DEFAULT_CROSSWALK_LENGTH
 
+# @AI:VAR bike strip stop-line retreat per side, metres, 0 = flush with the crosswalk
+var bike_setback_left := 0.0
+var bike_setback_right := 0.0
+
 # @AI:VAR marking overrides: slot -> MarkingForm, sparse
 var marking_forms: Dictionary[int, int] = {}
 
@@ -253,6 +257,8 @@ func copy() -> RoadEdge:
 	result.slide_b = slide_b
 	result.crosswalk_length_a = crosswalk_length_a
 	result.crosswalk_length_b = crosswalk_length_b
+	result.bike_setback_left = bike_setback_left
+	result.bike_setback_right = bike_setback_right
 	result.marking_forms = marking_forms.duplicate()
 	result.marking_colors = marking_colors.duplicate()
 	result.marking_patterns = marking_patterns.duplicate()
@@ -280,6 +286,8 @@ func to_dict() -> Dictionary:
 		"slide_b": slide_b,
 		"crosswalk_length_a": crosswalk_length_a,
 		"crosswalk_length_b": crosswalk_length_b,
+		"bike_setback_left": bike_setback_left,
+		"bike_setback_right": bike_setback_right,
 		"forms": _flat_pairs(marking_forms),
 		"colors": _flat_pairs(marking_colors),
 		"patterns": _flat_pairs(marking_patterns),
@@ -306,6 +314,8 @@ static func from_dict(data: Dictionary) -> RoadEdge:
 	edge.slide_b = maxf(0.0, float(data.get("slide_b", 0.0)))
 	edge.crosswalk_length_a = clampf(float(data.get("crosswalk_length_a", DEFAULT_CROSSWALK_LENGTH)), CROSSWALK_LENGTH_MIN, CROSSWALK_LENGTH_MAX)
 	edge.crosswalk_length_b = clampf(float(data.get("crosswalk_length_b", DEFAULT_CROSSWALK_LENGTH)), CROSSWALK_LENGTH_MIN, CROSSWALK_LENGTH_MAX)
+	edge.bike_setback_left = clampf(float(data.get("bike_setback_left", 0.0)), 0.0, Lane.SETBACK_MAX)
+	edge.bike_setback_right = clampf(float(data.get("bike_setback_right", 0.0)), 0.0, Lane.SETBACK_MAX)
 	_read_flat_pairs(data.get("forms", PackedInt32Array()), edge.marking_forms, MARKING_FORM_COUNT)
 	_read_flat_pairs(data.get("colors", PackedInt32Array()), edge.marking_colors, MARKING_COLOR_COUNT)
 	_read_flat_pairs(data.get("patterns", PackedInt32Array()), edge.marking_patterns, MARKING_PATTERN_COUNT)
