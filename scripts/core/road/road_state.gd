@@ -15,6 +15,8 @@ var custom_markings: Array[Dictionary] = []
 var transition_markings: Dictionary[int, Dictionary] = {}
 var transition_colors: Dictionary[int, Dictionary] = {}
 var transition_patterns: Dictionary[int, Dictionary] = {}
+# @AI:VAR per node transition median switch; a missing key means true (old save files)
+var transition_medians: Dictionary[int, bool] = {}
 
 # @AI:VAR [next_node, next_edge, next_custom]: restored ids never collide with saved ones
 var counters: PackedInt32Array = PackedInt32Array([1, 1, 1])
@@ -36,6 +38,7 @@ static func capture(graph: RoadGraph) -> RoadState:
 	state.transition_markings = _copy_nested(graph.transition_markings)
 	state.transition_colors = _copy_nested(graph.transition_colors)
 	state.transition_patterns = _copy_nested(graph.transition_patterns)
+	state.transition_medians = _copy_flag_map(graph.transition_medians)
 	state.counters = graph.id_counters()
 	state.last_curve_edge = graph.last_curve_edge
 	return state
@@ -58,6 +61,7 @@ func apply_to(graph: RoadGraph) -> void:
 	graph.transition_markings = _copy_nested(transition_markings)
 	graph.transition_colors = _copy_nested(transition_colors)
 	graph.transition_patterns = _copy_nested(transition_patterns)
+	graph.transition_medians = _copy_flag_map(transition_medians)
 	graph.last_curve_edge = last_curve_edge
 	graph.restore_ids(counters)
 	graph.rebuild()
@@ -84,6 +88,7 @@ func to_dict() -> Dictionary:
 		"transitions": _nested_rows(transition_markings),
 		"transition_colors": _nested_rows(transition_colors),
 		"transition_patterns": _nested_rows(transition_patterns),
+		"transition_medians": _flag_rows(transition_medians),
 		"counters": counters,
 		"last_curve": last_curve_edge,
 	}
@@ -119,6 +124,8 @@ static func from_dict(data: Dictionary) -> RoadState:
 	state.transition_markings = _nested_from(data.get("transitions", []))
 	state.transition_colors = _nested_from(data.get("transition_colors", []))
 	state.transition_patterns = _nested_from(data.get("transition_patterns", []))
+	# @AI:WHY absent field: an old save file keeps every transition median on
+	state.transition_medians = _flag_from(data.get("transition_medians", []))
 	state.counters = _read_counters(data.get("counters", PackedInt32Array()))
 	state.last_curve_edge = int(data.get("last_curve", -1))
 	return state
@@ -158,6 +165,36 @@ static func _copy_nested(source: Dictionary[int, Dictionary]) -> Dictionary[int,
 	var result: Dictionary[int, Dictionary] = {}
 	for nid in source:
 		result[int(nid)] = source[nid].duplicate()
+	return result
+
+
+# @AI:FN <=capture, apply_to ; flag maps are value types, a plain copy is enough
+static func _copy_flag_map(source: Dictionary[int, bool]) -> Dictionary[int, bool]:
+	var result: Dictionary[int, bool] = {}
+	for nid in source:
+		result[int(nid)] = bool(source[nid])
+	return result
+
+
+# @AI:FN <=to_dict ; nid -> [nid, bool] pairs so ConfigFile round-trips
+static func _flag_rows(source: Dictionary[int, bool]) -> Array:
+	var rows: Array = []
+	for nid in source:
+		rows.append([int(nid), bool(source[nid])])
+	return rows
+
+
+# @AI:FN <=from_dict ; bad rows skipped, missing field yields an empty map (= all on)
+static func _flag_from(raw: Variant) -> Dictionary[int, bool]:
+	var result: Dictionary[int, bool] = {}
+	if not raw is Array:
+		return result
+	for row in raw:
+		if not row is Array or row.size() != 2:
+			continue
+		if not (row[1] is bool or row[1] is int):
+			continue
+		result[int(row[0])] = bool(row[1])
 	return result
 
 

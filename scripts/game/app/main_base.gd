@@ -673,6 +673,26 @@ func _on_lane_setback_changed(index: int, value: float) -> void:
 	_history.commit(graph, "lane.setback")
 
 
+# @AI:FN <=hud.lane_group_reverse_requested -> RoadGraph.reverse_lane_group ; mirror the stack
+# @AI:WHY resync the lane mirror here: the HUD owns a copy, a graph-only flip leaves it stale
+func _on_lane_group_reverse_requested() -> void:
+	_history.begin(graph)
+	if _selected_edge == -1:
+		_history.commit(graph, "lane.reverse")
+		return
+	graph.reverse_lane_group(_selected_edge)
+	if graph.edges.has(_selected_edge):
+		var group := graph.edges[_selected_edge].lane_group
+		var count := group.lane_count()
+		if count == 0:
+			_selected_lane = -1
+		elif _selected_lane >= 0:
+			# @AI:WHY mirrored index: the selected lane moved to the opposite end of the stack
+			_selected_lane = count - 1 - mini(_selected_lane, count - 1)
+		hud.set_lanes(group, _selected_lane)
+	_history.commit(graph, "lane.reverse")
+
+
 # @AI:FN <=hud.bike_setback_changed -> RoadGraph.set_bike_setback ; side strip retreat
 func _on_bike_setback_changed(left: bool, value: float) -> void:
 	_history.begin(graph)

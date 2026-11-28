@@ -412,6 +412,13 @@ func _ready() -> void:
 	lane_setback_row.add_child(_lane_setback)
 	_lane_setback.value_changed.connect(_on_lane_setback_changed)
 	lane_setback_row.add_child(_label("m", FONT_SMALL, COLOR_MUTED))
+	# @AI:VAR full-row mirror button: lane 0 is the leftmost, so the order flips with it
+	_lane_reverse = Button.new()
+	_lane_reverse.text = "反转车道组"
+	_lane_reverse.tooltip_text = "左右镜像车道顺序, 并翻转每条行驶车道的方向\n隔离带只换位置, 限速跟随车道"
+	_lane_reverse.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lane_props.add_child(_lane_reverse)
+	_lane_reverse.pressed.connect(func(): lane_group_reverse_requested.emit())
 	# @AI:VAR separator above the add buttons: visual break from the per-lane fields
 	lane_props.add_child(HSeparator.new())
 	var lane_buttons_row := HBoxContainer.new()
@@ -453,7 +460,7 @@ func _ready() -> void:
 	_rebuild_lane_buttons()
 	_refresh_lane_controls()
 
-	# @AI:VAR lane preset editor: lives in its own tab, name + save then pick + apply/delete
+	# @AI:VAR lane preset editor: lives in its own tab, item 0 = new preset, save swaps to overwrite
 	var preset_body := _collapsible_section(preset_page, "车道组预设")
 	var preset_name_row := HBoxContainer.new()
 	preset_name_row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
@@ -462,28 +469,29 @@ func _ready() -> void:
 	_preset_name.placeholder_text = "预设名称"
 	_preset_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	preset_name_row.add_child(_preset_name)
-	_preset_save = Button.new()
-	_preset_save.text = "保存"
-	_preset_save.custom_minimum_size = Vector2(PRESET_BUTTON_WIDTH, 0.0)
+	_preset_save = SaveConfirmButton.new()
+	_preset_save.set_action_tooltip("保存为新预设\n选中已有预设时变为覆盖")
 	preset_name_row.add_child(_preset_save)
+	_preset_save.confirmed.connect(_on_preset_save_pressed)
 	var preset_row := HBoxContainer.new()
 	preset_row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
 	preset_body.add_child(preset_row)
 	_preset_option = OptionButton.new()
 	_preset_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_preset_option.fit_to_longest_item = false
+	_preset_option.clip_text = true
 	preset_row.add_child(_preset_option)
+	_preset_option.item_selected.connect(_on_preset_option_selected)
 	_preset_apply = Button.new()
 	_preset_apply.text = "应用"
 	_preset_apply.custom_minimum_size = Vector2(PRESET_BUTTON_WIDTH, 0.0)
 	preset_row.add_child(_preset_apply)
-	_preset_delete = Button.new()
-	_preset_delete.text = "删除"
-	_preset_delete.theme_type_variation = &"DangerButton"
-	_preset_delete.custom_minimum_size = Vector2(PRESET_BUTTON_WIDTH, 0.0)
+	_preset_delete = SaveConfirmButton.new()
+	_preset_delete.set_action("删除", true)
+	_preset_delete.set_action_tooltip("删除选中预设")
 	preset_row.add_child(_preset_delete)
-	_preset_save.pressed.connect(_on_preset_save_pressed)
 	_preset_apply.pressed.connect(_on_preset_apply_pressed)
-	_preset_delete.pressed.connect(_on_preset_delete_pressed)
+	_preset_delete.confirmed.connect(_on_preset_delete_pressed)
 	_reload_presets()
 
 	# @AI:VAR road marking list: wrapper lets the junction list take the page over
@@ -515,6 +523,15 @@ func _ready() -> void:
 	_junction_marking_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_junction_marking_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
 	junction_marking_scroll.add_child(_junction_marking_box)
+	# @AI:VAR clear-all row: outside the scroll so it never scrolls away with the paint rows
+	_junction_markings_clear = SaveConfirmButton.new()
+	_junction_markings_clear.set_action("清除所有", true)
+	_junction_markings_clear.set_action_tooltip("清除本节点全部路口/过渡段标线,斑马线不受影响")
+	_junction_markings_clear.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
+	_junction_markings_clear.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_junction_markings_clear.visible = false
+	junction_marking_body.add_child(_junction_markings_clear)
+	_junction_markings_clear.confirmed.connect(func(): junction_markings_clear_requested.emit())
 
 	# @AI:VAR crosswalk rows: child menu of 路口标线, per arm band length + colour
 	_crosswalk_section = VBoxContainer.new()
@@ -566,6 +583,12 @@ func _ready() -> void:
 	_lights_check.button_pressed = true
 	junction_page.add_child(_lights_check)
 	_lights_check.toggled.connect(_on_lights_toggled)
+	_transition_median_check = CheckBox.new()
+	_transition_median_check.text = "自动生成过渡隔离带"
+	_transition_median_check.button_pressed = true
+	_transition_median_check.tooltip_text = "过渡段自动连接两侧道路的绿化带与护栏"
+	junction_page.add_child(_transition_median_check)
+	_transition_median_check.toggled.connect(_on_transition_median_toggled)
 	_prop_card.panel.visible = false
 
 	# @AI:VAR bottom status pill: replaces the old info block inside the main card
@@ -746,24 +769,45 @@ func _on_lane_dir_selected(index: int) -> void:
 
 
 # @AI:FN -> main_base.gd:_on_lane_width_changed ; mirror updated first so UI stays responsive
+# @AI:WHY clamp here: the graph stores raw metres, so the median legal span is enforced once
 func _on_lane_width_changed(value: float) -> void:
 	if not _can_edit_lane():
 		return
-	_lanes[_selected_lane].width = value
+	var lane := _lanes[_selected_lane]
+	var clamped := value
+	if Lane.is_median(lane.kind):
+		clamped = Lane.fit_width(lane.kind, value)
+		var limits := Lane.width_range(lane.kind)
+		if not is_equal_approx(clamped, value):
+			# @AI:WHY silent write: the field must show the clamped value without a second emit
+			_lane_width.set_value(clamped)
+		# @AI:WHY bound hint: a typed 0.1 or 25 is clamped by the field before the signal fires
+		if not is_equal_approx(clamped, lane.width) and (is_equal_approx(clamped, limits.x) or is_equal_approx(clamped, limits.y)):
+			set_info(Lane.width_hint(lane.kind))
+	lane.width = clamped
 	_refresh_lane_buttons()
 	_refresh_lane_total()
-	lane_width_changed.emit(_selected_lane, value)
+	lane_width_changed.emit(_selected_lane, clamped)
 
 
 # @AI:FN -> main_base.gd:_on_lane_kind_changed ; option index == Lane.Kind
+# @AI:WHY fit_width: a rail locks to 0.25 m and green falls back into its legal span
 func _on_lane_kind_selected(index: int) -> void:
 	if not _can_edit_lane():
 		return
 	var kind := Lane.clamp_kind(index)
-	_lanes[_selected_lane].kind = kind
+	var lane := _lanes[_selected_lane]
+	lane.kind = kind
+	var fitted := Lane.fit_width(kind, lane.width) if Lane.is_median(kind) else clampf(lane.width, LANE_WIDTH_MIN, LANE_WIDTH_MAX)
+	var width_shifted := not is_equal_approx(fitted, lane.width)
+	lane.width = fitted
 	_refresh_lane_buttons()
+	_refresh_lane_controls()
 	_refresh_marking_auto_labels()
 	lane_kind_changed.emit(_selected_lane, kind)
+	# @AI:WHY second emit: turning a wide median into a road lane must not keep its old metres
+	if width_shifted:
+		lane_width_changed.emit(_selected_lane, fitted)
 
 
 # @AI:FN -> main_base.gd:_on_lane_setback_changed ; manual stop-line retreat of this lane
@@ -947,6 +991,13 @@ func set_crosswalks(on: bool) -> void:
 func set_lights(on: bool) -> void:
 	_is_syncing = true
 	_lights_check.button_pressed = on
+	_is_syncing = false
+
+
+# @AI:FN <=main_ui.gd:_update_info junction branch ; per node switch read back, echo guarded
+func set_transition_median(on: bool) -> void:
+	_is_syncing = true
+	_transition_median_check.button_pressed = on
 	_is_syncing = false
 
 

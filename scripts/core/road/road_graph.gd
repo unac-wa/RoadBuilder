@@ -10,7 +10,7 @@ extends Node
 # @AI:INVARIANT structural edits(clear/add/remove/weld/restore/bulk) always mark_all
 # @AI:HAZARD never edit edge/lane fields from outside: use setters so changed fires
 
-signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,move_node,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,rebuild ; connect=main.gd:_ready,road_mesh_builder.gd:setup
+signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,clear_junction_markings,move_node,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,reverse_lane_group,rebuild ; connect=main.gd:_ready,road_mesh_builder.gd:setup
 
 # @AI:VAR custom link bulge default, percent of chord; stored per link so links never share a curve
 const DEFAULT_CUSTOM_CURVE := 50.0
@@ -39,6 +39,10 @@ var transition_colors: Dictionary[int, Dictionary] = {}
 # @AI:SCHEMA transition_patterns: nid:int -> (seam_key:String -> MarkingPattern:int)
 var transition_patterns: Dictionary[int, Dictionary] = {}
 
+# @AI:VAR per node switch: true = medians of both roads are joined across a deg-2 transition
+# @AI:SCHEMA transition_medians: nid:int -> bool; a missing key means true (old save files)
+var transition_medians: Dictionary[int, bool] = {}
+
 # @AI:VAR last handle-driven edge: degree-2 tangent reload follows the edited edge
 var last_curve_edge := -1
 
@@ -63,6 +67,7 @@ func clear() -> void:
 	transition_markings.clear()
 	transition_colors.clear()
 	transition_patterns.clear()
+	transition_medians.clear()
 	last_curve_edge = -1
 	_next_node = 1
 	_next_edge = 1
@@ -294,6 +299,55 @@ func set_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slo
 	changed.emit()
 
 
+# @AI:FN <=road_mesh_markings._build_transition_median, main_ui._update_info ; default on
+func get_transition_median(nid: int) -> bool:
+	return bool(transition_medians.get(nid, true))
+
+
+# @AI:FN <=hud.transition_median_toggled -> main_ui._on_transition_median_toggled ; per node switch
+func set_transition_median(nid: int, on: bool) -> void:
+	if get_transition_median(nid) == on:
+		return
+	transition_medians[nid] = on
+	mark_node(nid)
+	changed.emit()
+
+
+# @AI:BLOCK tags=junction.marking.clear,transition.override,custom.line
+# @AI:FN <=main_ui.gd:_on_junction_markings_clear_requested ; one mark_all + one emit for the whole wipe
+# @AI:INVARIANT crosswalk slots are never touched here: they can only be hidden, not deleted
+func clear_junction_markings(node_id: int, seam_keys: PackedStringArray = PackedStringArray()) -> void:
+	if not nodes.has(node_id):
+		return
+	var dirty := false
+	# @AI:WHY explicit NONE: an AUTO seam keeps painting, so the row would survive the clear
+	var forms: Dictionary = transition_markings.get(node_id, {})
+	for key in seam_keys:
+		if forms.has(key) and int(forms[key]) == RoadEdge.MarkingForm.NONE:
+			continue
+		forms[key] = RoadEdge.MarkingForm.NONE
+		dirty = true
+	for key in forms.keys():
+		if int(forms[key]) == RoadEdge.MarkingForm.NONE:
+			continue
+		forms[key] = RoadEdge.MarkingForm.NONE
+		dirty = true
+	if not forms.is_empty():
+		transition_markings[node_id] = forms
+	var kept: Array[Dictionary] = []
+	for link in custom_markings:
+		if int(link["a"].get("node", -1)) == node_id or int(link["b"].get("node", -1)) == node_id:
+			dirty = true
+			continue
+		kept.append(link)
+	if kept.size() != custom_markings.size():
+		custom_markings = kept
+	if not dirty:
+		return
+	mark_all()
+	changed.emit()
+
+
 # @AI:BLOCK tags=node.crud,edge.crud,face.offset,curve
 # @AI:FN <=main_base.gd:_create_demo_network ; <=main.gd:_build_click ; returns new id
 func add_node(pos: Vector3) -> int:
@@ -331,6 +385,7 @@ func remove_node(id: int) -> void:
 	transition_markings.erase(id)
 	transition_colors.erase(id)
 	transition_patterns.erase(id)
+	transition_medians.erase(id)
 	Log.info("node remove id=%d cascade_edges=%d" % [id, doomed.size()], "road_graph", "remove_node")
 	mark_all()
 	changed.emit()
@@ -560,12 +615,27 @@ func set_lane_forward(edge_id: int, lane_index: int, forward: bool) -> void:
 	changed.emit()
 
 
+# @AI:FN <=main_base.gd:_on_lane_group_reverse_requested ; mirror the whole lane stack
+# @AI:INVARIANT lane count and total width survive: only the order and forward flip
+func reverse_lane_group(edge_id: int) -> void:
+	var edge := _edge_or_null(edge_id)
+	if edge == null:
+		return
+	edge.lane_group.reverse_order()
+	mark_edge(edge_id)
+	changed.emit()
+
+
 # @AI:FN <=main.gd lane kind option, demo overrides
+# @AI:WHY fit_width: a rail is fixed at 0.25 m and green stays inside its legal range
 func set_lane_kind(edge_id: int, lane_index: int, kind: int) -> void:
 	var lane := _lane_at(edge_id, lane_index)
 	if lane == null:
 		return
 	lane.kind = Lane.clamp_kind(kind)
+	# @AI:WHY median only: road lanes keep their width until the HUD clamps and re-emits it
+	if Lane.is_median(lane.kind):
+		lane.width = Lane.fit_width(lane.kind, lane.width)
 	mark_edge(edge_id)
 	changed.emit()
 

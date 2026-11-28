@@ -238,6 +238,129 @@ func _build_edge_median(edge: RoadEdge, curve: CurveSample, green: SurfaceBuilde
 		cursor += lane.width
 
 
+# @AI:BLOCK tags=transition.median,median.run,strip.points,pairing
+# @AI:FN <=_build_transition ; joins both faces' median runs across a deg-2 seam
+# @AI:INVARIANT run fractions use the arm frame of _add_slot_specs: b-end arms mirror it
+# @AI:WHY one face without medians tapers to a point instead of a floating stub
+func _build_transition_median(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, left_points: PackedVector3Array, right_points: PackedVector3Array, green: SurfaceBuilder, rail: SurfaceBuilder) -> void:
+	if graph == null or not graph.get_transition_median(nid):
+		return
+	if left_points.size() < 2 or right_points.size() < 2:
+		return
+	var start_runs := _arm_median_runs(start_arm, -1.0)
+	var end_runs := _arm_median_runs(end_arm, 1.0)
+	if start_runs.is_empty() and end_runs.is_empty():
+		return
+	for band in _pair_median_runs(start_runs, end_runs):
+		var builder := rail if int(band["kind"]) == Lane.Kind.MEDIAN_RAIL else green
+		_build_median_band(
+			left_points, right_points,
+			float(band["lo0"]), float(band["hi0"]), float(band["lo1"]), float(band["hi1"]),
+			int(band["kind"]), builder)
+
+
+# @AI:FN <=_build_transition_median ; one face-fraction run per median lane
+# @AI:INVARIANT same lane frame as _build_edge_median: offset + accumulated lane widths
+func _arm_median_runs(arm: ArmInfo, band_sign: float) -> Array[Dictionary]:
+	var runs: Array[Dictionary] = []
+	if graph == null or arm.half_width <= RoadGeometry.EPS:
+		return runs
+	var edge: RoadEdge = graph.edges.get(arm.edge_id)
+	if edge == null:
+		return runs
+	var lane_group := edge.lane_group
+	var cursor := -lane_group.total_width() * 0.5 + lane_group.offset
+	for lane in lane_group.lanes:
+		var lo := cursor
+		var hi := cursor + lane.width
+		cursor = hi
+		if not Lane.is_median(lane.kind):
+			continue
+		var f_lo := band_sign * (lo if arm.at_a else -lo) / arm.half_width
+		var f_hi := band_sign * (hi if arm.at_a else -hi) / arm.half_width
+		var run_lo := minf(f_lo, f_hi)
+		var run_hi := maxf(f_lo, f_hi)
+		if run_hi - run_lo < MIN_MEDIAN_WIDTH:
+			continue
+		runs.append({"lo": run_lo, "hi": run_hi, "kind": lane.kind})
+	return runs
+
+
+# @AI:FN <=_build_transition_median ; nearest-centre pairs, unmatched runs taper to a point
+# @AI:WHY drop an extra run when the far face has other medians: two strips would overlap
+func _pair_median_runs(start_runs: Array[Dictionary], end_runs: Array[Dictionary]) -> Array[Dictionary]:
+	var bands: Array[Dictionary] = []
+	if end_runs.is_empty():
+		for run in start_runs:
+			var centre := _run_centre(run)
+			bands.append(_median_band_row(float(run["lo"]), float(run["hi"]), centre, centre, int(run["kind"])))
+		return bands
+	if start_runs.is_empty():
+		for run in end_runs:
+			var centre := _run_centre(run)
+			bands.append(_median_band_row(centre, centre, float(run["lo"]), float(run["hi"]), int(run["kind"])))
+		return bands
+	var taken_end: Dictionary[int, bool] = {}
+	for run in start_runs:
+		var best := -1
+		var best_delta := INF
+		for j in end_runs.size():
+			if taken_end.has(j):
+				continue
+			var other := end_runs[j]
+			var delta := absf(_run_centre(run) - _run_centre(other))
+			# @AI:WHY kind bonus: a green run must prefer a green partner over a closer rail
+			if int(other["kind"]) == int(run["kind"]):
+				delta -= TRANSITION_MARK_MATCH
+			if delta < best_delta:
+				best_delta = delta
+				best = j
+		if best < 0:
+			continue
+		taken_end[best] = true
+		var far := end_runs[best]
+		var kind := int(run["kind"])
+		if int(far["kind"]) != kind:
+			# @AI:WHY wider side wins: a rail meeting green keeps the heavier profile
+			kind = int(far["kind"]) if _run_width(far) > _run_width(run) else kind
+		bands.append(_median_band_row(float(run["lo"]), float(run["hi"]), float(far["lo"]), float(far["hi"]), kind))
+	return bands
+
+
+# @AI:FN <=_pair_median_runs ; flat band record: both faces plus the shared kind
+func _median_band_row(lo0: float, hi0: float, lo1: float, hi1: float, kind: int) -> Dictionary:
+	return {"lo0": lo0, "hi0": hi0, "lo1": lo1, "hi1": hi1, "kind": kind}
+
+
+# @AI:FN <=_pair_median_runs ; mid fraction of one run
+func _run_centre(run: Dictionary) -> float:
+	return (float(run["lo"]) + float(run["hi"])) * 0.5
+
+
+# @AI:FN <=_pair_median_runs ; face fraction width of one run
+func _run_width(run: Dictionary) -> float:
+	return absf(float(run["hi"]) - float(run["lo"]))
+
+
+# @AI:FN <=_build_transition_median ; strip between two face fraction pairs
+# @AI:WHY smoothstep: a linear width ramp kinks at both faces
+func _build_median_band(left_points: PackedVector3Array, right_points: PackedVector3Array, lo0: float, hi0: float, lo1: float, hi1: float, kind: int, builder: SurfaceBuilder) -> void:
+	var count := mini(left_points.size(), right_points.size())
+	if count < 2:
+		return
+	var lo_points: PackedVector3Array = []
+	var hi_points: PackedVector3Array = []
+	for i in count:
+		var t := _smoothstep(float(i) / float(count - 1))
+		var lo_f := lerpf(lo0, lo1, t)
+		var hi_f := lerpf(hi0, hi1, t)
+		# @AI:WHY same mapping as _transition_band_points: f spans -1..1 across the band
+		lo_points.append(left_points[i].lerp(right_points[i], (1.0 - lo_f) * 0.5))
+		hi_points.append(left_points[i].lerp(right_points[i], (1.0 - hi_f) * 0.5))
+	# @AI:WHY no caps: the edge strips cap the same face planes, a second cap would z-fight
+	_build_median_strip_points(lo_points, hi_points, kind, builder, false)
+
+
 # @AI:FN <=_build_edge_markings, _build_edge_median, main_ui HUD ; effective retreat at one end
 # @AI:INVARIANT forward lanes stop at the a end, reverse lanes at the b end, so the other end is 0
 func _lane_end_trim(edge: RoadEdge, index: int, at_a: bool) -> float:
@@ -313,33 +436,53 @@ func _build_median_strip(curve: CurveSample, span: Vector2, from_offset: float, 
 		return
 	var point_offsets := _point_offsets(points, span.x, curve)
 	var laterals := _build_laterals(points, curve, span.x, span.y)
+	var lo_points: PackedVector3Array = []
+	var hi_points: PackedVector3Array = []
+	for i in points.size():
+		lo_points.append(points[i] + laterals[i] * (point_offsets[i] + lo))
+		hi_points.append(points[i] + laterals[i] * (point_offsets[i] + hi))
+	_build_median_strip_points(lo_points, hi_points, kind, builder, true)
+
+
+# @AI:FN <=_build_median_strip, _build_median_band ; strip between two boundary polylines
+# @AI:INVARIANT lo_points is the right boundary, hi_points the left one of the strip
+# @AI:WHY shared body: edge strips and transition bands must loft identically
+func _build_median_strip_points(lo_points: PackedVector3Array, hi_points: PackedVector3Array, kind: int, builder: SurfaceBuilder, caps: bool) -> void:
+	var count := mini(lo_points.size(), hi_points.size())
+	if count < 2:
+		return
 	var height := _median_height(kind)
 	var rail := kind == Lane.Kind.MEDIAN_RAIL
-	for i in range(points.size() - 1):
-		var a := points[i]
-		var b := points[i + 1]
-		var la := laterals[i]
-		var lb := laterals[i + 1]
-		var oa := point_offsets[i]
-		var ob := point_offsets[i + 1]
-		var a_lo := a + la * (oa + lo)
-		var a_hi := a + la * (oa + hi)
-		var b_lo := b + lb * (ob + lo)
-		var b_hi := b + lb * (ob + hi)
+	var lateral := Vector3.RIGHT
+	for i in range(count - 1):
+		var a_lo := lo_points[i]
+		var a_hi := hi_points[i]
+		var b_lo := lo_points[i + 1]
+		var b_hi := hi_points[i + 1]
+		var across := a_hi - a_lo
+		if across.length() >= RoadGeometry.EPS:
+			lateral = across.normalized()
 		if rail:
-			_add_median_rail(builder, a_lo, a_hi, b_lo, b_hi, la, i % MEDIAN_RAIL_POST_STEP == 0)
+			# @AI:WHY skip: a tapered tail has no rail line left to draw
+			if a_hi.distance_to(a_lo) < MIN_MEDIAN_WIDTH:
+				continue
+			_add_median_rail(builder, a_lo, a_hi, b_lo, b_hi, lateral, i % MEDIAN_RAIL_POST_STEP == 0)
 			continue
 		builder.add_quad(
 			RoadGeometry.at_height(a_lo, height), RoadGeometry.at_height(b_lo, height),
 			RoadGeometry.at_height(b_hi, height), RoadGeometry.at_height(a_hi, height), UP)
-		builder.add_wall(RoadGeometry.at_height(a_lo, 0.0), RoadGeometry.at_height(b_lo, 0.0), height, -la)
-		builder.add_wall(RoadGeometry.at_height(a_hi, 0.0), RoadGeometry.at_height(b_hi, 0.0), height, la)
+		builder.add_wall(RoadGeometry.at_height(a_lo, 0.0), RoadGeometry.at_height(b_lo, 0.0), height, -lateral)
+		builder.add_wall(RoadGeometry.at_height(a_hi, 0.0), RoadGeometry.at_height(b_hi, 0.0), height, lateral)
 	# @AI:WHY end caps: an open tube would show the asphalt through the strip ends
-	if rail:
+	if rail or not caps:
 		return
-	_add_median_cap(builder, points[0], point_offsets[0], laterals[0], lo, hi, height, -RoadGeometry.travel_from_lateral(laterals[0]))
-	var last := points.size() - 1
-	_add_median_cap(builder, points[last], point_offsets[last], laterals[last], lo, hi, height, RoadGeometry.travel_from_lateral(laterals[last]))
+	var last := count - 1
+	var travel := lo_points[1] - lo_points[0]
+	if travel.length() >= RoadGeometry.EPS:
+		_add_median_cap(builder, lo_points[0], hi_points[0], height, -travel.normalized())
+	travel = lo_points[last] - lo_points[last - 1]
+	if travel.length() >= RoadGeometry.EPS:
+		_add_median_cap(builder, lo_points[last], hi_points[last], height, travel.normalized())
 
 
 # @AI:FN <=_build_median_strip ; two horizontal rail bands plus an optional post
@@ -361,10 +504,8 @@ func _add_vertical_band(builder: SurfaceBuilder, p0: Vector3, p1: Vector3, botto
 		RoadGeometry.at_height(p1, top), RoadGeometry.at_height(p0, top), normal)
 
 
-# @AI:FN <=_build_median_strip ends ; one end cap so green/block strips read solid
-func _add_median_cap(builder: SurfaceBuilder, point: Vector3, offset: float, lateral: Vector3, lo: float, hi: float, height: float, normal: Vector3) -> void:
-	var lo_point := point + lateral * (offset + lo)
-	var hi_point := point + lateral * (offset + hi)
+# @AI:FN <=_build_median_strip_points ends ; one end cap so green strips read solid
+func _add_median_cap(builder: SurfaceBuilder, lo_point: Vector3, hi_point: Vector3, height: float, normal: Vector3) -> void:
 	builder.add_quad(
 		RoadGeometry.at_height(lo_point, 0.0), RoadGeometry.at_height(hi_point, 0.0),
 		RoadGeometry.at_height(hi_point, height), RoadGeometry.at_height(lo_point, height), normal)

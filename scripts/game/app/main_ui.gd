@@ -225,6 +225,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.set_junction_arms(_build_junction_arms(_selected_node))
 		hud.set_junction_markings(_build_junction_markings(_selected_node))
 		hud.set_crosswalk_rows(_build_crosswalk_rows(_selected_node))
+		hud.set_transition_median(graph.get_transition_median(_selected_node))
 		hud.set_info("已选中路口 #%d\n连接 %d 条道路,拖动节点可变形" % [_selected_node, graph.degree(_selected_node)])
 	else:
 		_selected_arms.clear()
@@ -367,13 +368,14 @@ func _build_junction_markings(nid: int) -> Array[JunctionMarkingEntry]:
 			var sa := int(seam["slot_a"])
 			var eb := int(seam["edge_b"])
 			var sb := int(seam["slot_b"])
+			var seam_form := graph.get_transition_form(nid, ea, sa, eb, sb)
 			# @AI:WHY AUTO text: the seam inherits the a-side road slot, so resolve against that edge
 			var auto_spec := Vector3i(-1, -1, -1)
 			if graph.edges.has(ea):
 				auto_spec = hud.auto_marking_spec(graph.edges[ea].lane_group.lanes, sa)
 			entries.append(JunctionMarkingEntry.new(
 				_junction_transition_key(nid, ea, sa, eb, sb),
-				graph.get_transition_form(nid, ea, sa, eb, sb),
+				seam_form,
 				graph.get_transition_pattern(nid, ea, sa, eb, sb),
 				graph.get_transition_color(nid, ea, sa, eb, sb),
 				auto_spec))
@@ -762,6 +764,23 @@ func _on_junction_marking_remove_requested(key: String) -> void:
 	_update_info(false)
 
 
+# @AI:FN <=hud.junction_markings_clear_requested ; one undo step wipes every seam + custom link
+# @AI:INVARIANT crosswalk paint stays: it can only be hidden, never deleted from a junction
+func _on_junction_markings_clear_requested() -> void:
+	_history.begin(graph)
+	if _selected_node == -1 or not graph.nodes.has(_selected_node):
+		_history.commit(graph, "marking.clear.all")
+		return
+	var seam_keys := PackedStringArray()
+	if builder != null:
+		for seam in builder.get_transition_seams(_selected_node):
+			seam_keys.append(graph.transition_mark_key(
+				int(seam["edge_a"]), int(seam["slot_a"]), int(seam["edge_b"]), int(seam["slot_b"])))
+	graph.clear_junction_markings(_selected_node, seam_keys)
+	_update_info(false)
+	_history.commit(graph, "marking.clear.all")
+
+
 # @AI:FN <=hud.crosswalk_length_changed ; "x:<edge>:<slot>" -> per-end band length
 func _on_crosswalk_length_changed(key: String, value: float) -> void:
 	_history.begin(graph)
@@ -830,6 +849,16 @@ func _on_crosswalks_toggled(on: bool) -> void:
 # @AI:FN <=hud.lights_toggled ; delegates to builder.set_show_traffic_lights
 func _on_lights_toggled(on: bool) -> void:
 	builder.set_show_traffic_lights(on)
+
+
+# @AI:FN <=hud.transition_median_toggled ; per node switch, the graph emit rebuilds the seam
+func _on_transition_median_toggled(on: bool) -> void:
+	if _selected_node == -1 or not graph.nodes.has(_selected_node):
+		return
+	_history.begin(graph)
+	graph.set_transition_median(_selected_node, on)
+	_history.commit(graph, "transition.median")
+	_update_markers()
 
 
 # @AI:FN <=hud.auto_junction_toggled ; build tool gates every split behind this flag

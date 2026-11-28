@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=lane_group_model|deps=lane.gd|callers=road_edge.gd,road_graph.gd,road_topology.gd,hud_editor.gd|risk=3
-#@ai:tags=lane.group,offset,total,direction
+#@ai:tags=lane.group,offset,total,direction,reverse,mirror
 # @AI:INVARIANT index 0 is leftmost viewed from a to b
 # @AI:INVARIANT offset is lateral metres: +left of a->b, paint follows
 # @AI:INVARIANT at least MIN_LANES lanes: zero lanes break markings
@@ -26,7 +26,7 @@ var speed_limits: PackedInt32Array = []
 var offset := 0.0
 
 
-# @AI:BLOCK tags=lane.group.crud,speed.limit
+# @AI:BLOCK tags=lane.group.crud,speed.limit,reverse
 # @AI:FN <=RoadGraph.add_edge when no lane source is given
 static func make_default() -> LaneGroup:
 	var group := LaneGroup.new()
@@ -103,6 +103,24 @@ func remove_lane_at(index: int) -> void:
 	lanes.remove_at(index)
 	if index < speed_limits.size():
 		speed_limits.remove_at(index)
+
+
+# @AI:FN <=RoadGraph.reverse_lane_group ; mirror the stack, flip every travel lane
+# @AI:INVARIANT total_width is unchanged: the same widths are only reordered
+# @AI:WHY median lanes keep forward: their slot mirrors, direction has no meaning
+func reverse_order() -> void:
+	if speed_limits.size() != lanes.size():
+		speed_limits.resize(lanes.size())
+	var mirrored: Array[Lane] = []
+	var mirrored_speeds := PackedInt32Array()
+	for i in range(lanes.size() - 1, -1, -1):
+		var lane := lanes[i]
+		if not Lane.is_median(lane.kind):
+			lane.forward = not lane.forward
+		mirrored.append(lane)
+		mirrored_speeds.append(speed_limits[i])
+	lanes = mirrored
+	speed_limits = mirrored_speeds
 
 
 # @AI:FN <=HUD selection clamp ; caller checks is_empty first

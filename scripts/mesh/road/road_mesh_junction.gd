@@ -11,10 +11,10 @@ extends RoadMeshMarkings
 # @AI:BLOCK tags=junction,surface,curb
 # @AI:FN <=rebuild per node ; deg>=3 one panel loop, deg-2 mismatch one curved seam band
 # @AI:WHY deg<3 without mismatch returns early: arms already cover the node
-func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder) -> void:
+func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, green: SurfaceBuilder, rail: SurfaceBuilder) -> void:
 	var node: NodeInfo = info[nid]
 	if node.transition_length > 0.0:
-		_build_transition(nid, node, asphalt, sidewalk, white, yellow, orange)
+		_build_transition(nid, node, asphalt, sidewalk, white, yellow, orange, green, rail)
 		return
 	if not node.is_junction():
 		return
@@ -47,7 +47,7 @@ func _build_corner_bands(node: NodeInfo, sidewalk: SurfaceBuilder) -> void:
 # @AI:WHY Hermite + real face tangents: a linear smoothstep band kinks at both faces
 # @AI:WHY band sides mirror: start left = arm right, end left = arm left
 # @AI:HAZARD every face/attribute mismatch now draws a band: widths alone no longer skip
-func _build_transition(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder) -> void:
+func _build_transition(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, green: SurfaceBuilder, rail: SurfaceBuilder) -> void:
 	var start_arm := node.arms[0]
 	var end_arm := node.arms[1]
 	var start_sides := _transition_sides(start_arm)
@@ -74,6 +74,8 @@ func _build_transition(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewa
 		var right_outer := _transition_curve_points(start_right.outer, end_right.outer, start_dir, end_dir, segments)
 		_transition_band(node.pos, sidewalk, right_points, right_outer)
 	_build_transition_markings(nid, start_arm, end_arm, left_points, right_points, white, yellow, orange)
+	# @AI:WHY per node switch: the inspector toggle hides the joined medians of this seam
+	_build_transition_median(nid, start_arm, end_arm, left_points, right_points, green, rail)
 
 
 # @AI:FN <=_build_transition ; loft one curb band between the asphalt edge and its outer offset

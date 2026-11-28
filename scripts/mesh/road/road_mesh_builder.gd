@@ -441,13 +441,18 @@ func _build_node_part(nid: int) -> void:
 	var white := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
 	var yellow := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
 	var orange := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
-	_build_intersection_surface(nid, _job_info, asphalt, sidewalk, white, yellow, orange)
+	# @AI:WHY sidewalk uv scale: joined medians must match the edge strip builders
+	var median_green := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
+	var median_rail := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
+	_build_intersection_surface(nid, _job_info, asphalt, sidewalk, white, yellow, orange, median_green, median_rail)
 	var parts := {}
 	_store_part(parts, LAYER_ASPHALT, asphalt)
 	_store_part(parts, LAYER_SIDEWALK, sidewalk)
 	_store_part(parts, LAYER_WHITE, white)
 	_store_part(parts, LAYER_YELLOW, yellow)
 	_store_part(parts, LAYER_ORANGE, orange)
+	_store_part(parts, LAYER_MEDIAN_GREEN, median_green)
+	_store_part(parts, LAYER_MEDIAN_RAIL, median_rail)
 	_node_parts[nid] = parts
 
 

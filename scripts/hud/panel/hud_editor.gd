@@ -156,11 +156,13 @@ func _refresh_lane_controls() -> void:
 	var has_lane := _selected_lane >= 0 and _selected_lane < _lanes.size()
 	# @AI:WHY median rows carry no travel direction and no speed limit: both stay read-only
 	var is_median := has_lane and Lane.is_median(_lanes[_selected_lane].kind)
+	# @AI:WHY rail width is fixed at Lane.RAIL_WIDTH: the field is read-only for that kind
+	var is_rail := has_lane and _lanes[_selected_lane].kind == Lane.Kind.MEDIAN_RAIL
 	_lane_scroll.visible = has_lane
 	_lane_props.visible = has_lane
 	_lane_hint.visible = not has_lane
 	_lane_dir.disabled = not has_lane or is_median
-	_lane_width.editable = has_lane
+	_lane_width.editable = has_lane and not is_rail
 	_lane_kind.disabled = not has_lane
 	_lane_speed.editable = has_lane and not is_median
 	_lane_setback.editable = has_lane and not is_median
@@ -172,8 +174,13 @@ func _refresh_lane_controls() -> void:
 	if has_lane:
 		var lane := _lanes[_selected_lane]
 		_lane_width.min_value = LANE_MEDIAN_WIDTH_MIN if is_median else LANE_WIDTH_MIN
+		_lane_width.max_value = LANE_MEDIAN_WIDTH_MAX if is_median else LANE_WIDTH_MAX
+		_lane_width.tooltip_text = Lane.width_hint(lane.kind) if is_median else ""
 		_lane_dir.selected = LANE_DIRECTION_FORWARD if lane.forward else LANE_DIRECTION_REVERSE
-		_lane_width.set_value(lane.width)
+		# @AI:WHY clamp off: a stored value outside the field range must still read truthfully
+		_lane_width.clamp_enabled = false
+		_lane_width.set_value(Lane.fit_width(lane.kind, lane.width) if is_median else lane.width)
+		_lane_width.clamp_enabled = true
 		_lane_kind.selected = Lane.clamp_kind(lane.kind)
 		var speed := 0 if is_median else (_lane_speeds[_selected_lane] if _selected_lane < _lane_speeds.size() else 0)
 		_lane_speed.set_value(float(speed))
@@ -717,6 +724,7 @@ func set_junction_markings(entries: Array[JunctionMarkingEntry]) -> void:
 	for entry in entries:
 		keys.append(entry.key)
 	var same := _keys_match(keys, _junction_marking_keys)
+	_abort_junction_clear()
 	_is_syncing = true
 	_junction_marking_keys = keys
 	_junction_auto_specs.clear()
@@ -738,6 +746,7 @@ func set_junction_markings(entries: Array[JunctionMarkingEntry]) -> void:
 	_apply_junction_auto_labels()
 	_is_syncing = false
 	_apply_junction_marking_hover()
+	_refresh_junction_clear_button()
 
 
 # @AI:FN <=set_junction_markings ; AUTO items show the resolved spec like the road rows
@@ -764,6 +773,24 @@ func clear_junction_markings() -> void:
 	_junction_marking_color_rows.clear()
 	_free_children(_junction_marking_box)
 	_hover_junction_marking = ""
+	_refresh_junction_clear_button()
+
+
+# @AI:FN <=set_junction_markings, clear_junction_markings ; button follows the clearable row count
+func _refresh_junction_clear_button() -> void:
+	if _junction_markings_clear == null:
+		return
+	var has_rows := not _junction_marking_keys.is_empty()
+	_junction_markings_clear.visible = has_rows
+	_junction_markings_clear.set_enabled(has_rows)
+	if not has_rows:
+		_junction_markings_clear.abort()
+
+
+# @AI:FN <=set_junction_markings, _rebuild_junction_marking_rows ; a pending confirm dies with its rows
+func _abort_junction_clear() -> void:
+	if _junction_markings_clear != null:
+		_junction_markings_clear.abort()
 
 
 # @AI:FN <=main_ui.gd:_update_info junction branch ; crosswalk rows: band length + colour
@@ -854,6 +881,7 @@ func _on_crosswalk_color_selected(index: int, key: String) -> void:
 
 # @AI:FN <=set_junction_markings ; one row per custom link or crosswalk, key comes from main
 func _rebuild_junction_marking_rows(entries: Array[JunctionMarkingEntry]) -> void:
+	_abort_junction_clear()
 	_free_children(_junction_marking_box)
 	_junction_marking_rows.clear()
 	_junction_marking_pattern_rows.clear()
@@ -993,65 +1021,112 @@ func _on_junction_marking_remove_pressed(key: String) -> void:
 
 
 # @AI:BLOCK tags=lane.preset,storage
-# @AI:FN <=_ready, save/delete ; reload the stored list into the dropdown
-func _reload_presets(select_index: int = 0) -> void:
+# @AI:FN <=_ready, save/delete, option switch ; reload the stored list, item 0 = new preset
+# @AI:INVARIANT dropdown item 0 is the create entry: saving never needs a free slot in advance
+func _reload_presets(select_index: int = -1) -> void:
 	if _preset_option == null:
 		return
+	_abort_preset_confirms()
 	_presets = LanePreset.load_all()
+	_is_syncing = true
 	_preset_option.clear()
-	if _presets.is_empty():
-		_preset_option.add_item("(无预设)")
-		_preset_option.disabled = true
-	else:
-		for preset in _presets:
-			_preset_option.add_item(preset.name)
-		_preset_option.disabled = false
-		_preset_option.select(clampi(select_index, 0, _presets.size() - 1))
+	_preset_option.add_item("+ 新建预设位")
+	for preset in _presets:
+		_preset_option.add_item(preset.name)
+	_preset_option.disabled = false
+	_preset_option.select(_preset_position(select_index))
+	_is_syncing = false
 	_refresh_preset_buttons()
 
 
-# @AI:FN <=_refresh_lane_controls, _reload_presets ; save needs a selected edge
+# @AI:FN <=_reload_presets ; dropdown position of a preset index, 0 for the create entry
+func _preset_position(preset_index: int) -> int:
+	if preset_index < 0 or preset_index >= _presets.size():
+		return 0
+	return preset_index + 1
+
+
+# @AI:FN <=_on_preset_save_pressed, _on_preset_apply_pressed, _on_preset_delete_pressed ; -1 = create entry
+func _selected_preset_index() -> int:
+	var position := _preset_option.selected
+	if position <= 0 or position > _presets.size():
+		return -1
+	return position - 1
+
+
+# @AI:FN <=_refresh_lane_controls, _reload_presets, _on_preset_option_selected ; saved edge + picked preset
 func _refresh_preset_buttons() -> void:
 	if _preset_save == null:
 		return
-	var has_preset := not _presets.is_empty()
-	_preset_save.disabled = _lanes.is_empty()
+	var has_preset := _selected_preset_index() >= 0
+	_preset_save.set_enabled(not _lanes.is_empty())
+	_preset_save.set_action("覆盖" if has_preset else "保存", has_preset)
 	_preset_apply.disabled = not has_preset
-	_preset_delete.disabled = not has_preset
+	_preset_delete.set_enabled(has_preset)
+	if not has_preset:
+		_abort_preset_confirms()
 
 
-# @AI:FN <=preset save button ; snapshot the HUD mirror (lanes + marking overrides)
+# @AI:FN <=_reload_presets, _on_preset_option_selected ; drop pending confirms
+func _abort_preset_confirms() -> void:
+	if _preset_save != null:
+		_preset_save.abort()
+	if _preset_delete != null:
+		_preset_delete.abort()
+
+
+# @AI:FN <=preset dropdown ; switching presets aborts pending confirms and mirrors the stored name
+func _on_preset_option_selected(_position: int) -> void:
+	if _is_syncing:
+		return
+	_abort_preset_confirms()
+	var index := _selected_preset_index()
+	_preset_name.text = _presets[index].name if index >= 0 else ""
+	_refresh_preset_buttons()
+
+
+# @AI:FN <=preset save button ; snapshot the HUD mirror, overwrite replaces the picked preset in place
 func _on_preset_save_pressed() -> void:
 	if _lanes.is_empty():
 		return
+	var index := _selected_preset_index()
+	var typed := _preset_name.text.strip_edges()
 	var preset := LanePreset.new()
-	preset.name = _preset_name.text.strip_edges()
-	if preset.name.is_empty():
-		preset.name = "预设 %d" % (_presets.size() + 1)
+	if index >= 0 and not typed.is_empty():
+		preset.name = typed
+	elif index >= 0:
+		preset.name = _presets[index].name
+		# @AI:WHY empty field on overwrite: keep the stored name instead of renaming to a placeholder
 	for lane in _lanes:
 		preset.lanes.append(lane.copy())
 	preset.speeds = _lane_speeds.duplicate()
 	preset.forms = _marking_forms.duplicate()
 	preset.patterns = _marking_patterns.duplicate()
 	preset.colors = _marking_colors.duplicate()
-	_presets.append(preset)
+	if preset.name.is_empty():
+		preset.name = "预设 %d" % (_presets.size() + 1)
+	if index >= 0:
+		_presets[index] = preset
+	else:
+		_presets.append(preset)
+		index = _presets.size() - 1
 	LanePreset.save_all(_presets)
 	_preset_name.text = ""
-	_reload_presets(_presets.size() - 1)
+	_reload_presets(index)
 
 
 # @AI:FN <=preset apply button ; main writes the preset into the selected edge
 func _on_preset_apply_pressed() -> void:
-	var index := _preset_option.selected
-	if index < 0 or index >= _presets.size():
+	var index := _selected_preset_index()
+	if index < 0:
 		return
 	lane_preset_apply_requested.emit(_presets[index])
 
 
-# @AI:FN <=preset delete button ; drop by index and rewrite the whole file
+# @AI:FN <=_preset_delete confirmed ; drop by index and rewrite the whole file
 func _on_preset_delete_pressed() -> void:
-	var index := _preset_option.selected
-	if index < 0 or index >= _presets.size():
+	var index := _selected_preset_index()
+	if index < 0:
 		return
 	_presets.remove_at(index)
 	LanePreset.save_all(_presets)
@@ -1132,6 +1207,17 @@ func _selected_slot_index() -> int:
 	return _slots[position - 1].index
 
 
+# @AI:FN <=_on_save_option_selected ; the picked slot row, null on the create entry
+func _selected_slot() -> SaveSlot:
+	var slot_index := _selected_slot_index()
+	if slot_index <= 0:
+		return null
+	for slot in _slots:
+		if slot.index == slot_index:
+			return slot
+	return null
+
+
 # @AI:FN <=reload_saves, _on_save_option_selected ; an existing slot swaps save to overwrite
 func _refresh_save_buttons() -> void:
 	if _save_action == null:
@@ -1177,11 +1263,14 @@ func _abort_confirms() -> void:
 		_save_delete.abort()
 
 
-# @AI:FN <=slot dropdown ; switching slots aborts pending confirms, load/delete follow the pick
+# @AI:FN <=slot dropdown ; switching slots aborts pending confirms and mirrors the base name
 func _on_save_option_selected(_position: int) -> void:
 	if _is_syncing:
 		return
 	_abort_confirms()
+	var slot := _selected_slot()
+	# @AI:WHY base name only: the date suffix is storage metadata, editing it back in would stack dates
+	_save_name.text = slot.name.get_slice(SaveSlot.NAME_SEPARATOR, 0).strip_edges() if slot != null else ""
 	_refresh_save_buttons()
 
 

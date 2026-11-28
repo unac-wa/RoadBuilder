@@ -24,6 +24,7 @@ signal crosswalks_toggled(on: bool)  # @AI:SIG emit=_on_crosswalks_toggled ; con
 signal crosswalk_length_changed(key: String, value: float)  # @AI:SIG emit=hud_editor.gd:_on_crosswalk_length_field_changed ; connect=main.gd:_connect_hud
 signal crosswalk_color_changed(key: String, value: int)  # @AI:SIG emit=hud_editor.gd:_on_crosswalk_color_selected ; connect=main.gd:_connect_hud
 signal lights_toggled(on: bool)  # @AI:SIG emit=_on_lights_toggled ; connect=main.gd:_connect_hud
+signal transition_median_toggled(on: bool)  # @AI:SIG emit=_on_transition_median_toggled ; connect=main.gd:_connect_hud
 signal auto_junction_toggled(on: bool)  # @AI:SIG emit=_on_auto_junction_toggled ; connect=main.gd:_connect_hud
 signal clear_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_connect_hud
 signal curve_reset_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_connect_hud
@@ -39,6 +40,7 @@ signal lane_remove_requested  # @AI:SIG emit=hud_editor.gd:_on_lane_row_remove_p
 signal lane_offset_changed(value: float)  # @AI:SIG emit=_on_lane_offset_slider ; connect=main.gd:_connect_hud
 signal lane_setback_changed(index: int, value: float)  # @AI:SIG emit=hud.gd:_on_lane_setback_changed ; connect=main.gd:_connect_hud
 signal bike_setback_changed(left: bool, value: float)  # @AI:SIG emit=hud.gd:_on_bike_setback_changed ; connect=main.gd:_connect_hud
+signal lane_group_reverse_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_connect_hud
 signal lane_preset_apply_requested(preset: LanePreset)  # @AI:SIG emit=hud_editor.gd:_on_preset_apply_pressed ; connect=main.gd:_connect_hud
 signal marking_form_changed(slot: int, form: int)  # @AI:SIG emit=_on_marking_form_selected ; connect=main.gd:_connect_hud
 signal marking_pattern_changed(slot: int, pattern: int)  # @AI:SIG emit=_on_marking_pattern_selected ; connect=main.gd:_connect_hud
@@ -60,6 +62,7 @@ signal junction_marking_pattern_changed(key: String, pattern: int)  # @AI:SIG em
 signal junction_marking_color_changed(key: String, color: int)  # @AI:SIG emit=hud_editor.gd:_on_junction_marking_color_selected ; connect=main.gd:_connect_hud
 signal junction_marking_hovered(key: String)  # @AI:SIG emit=hud_editor.gd:_on_junction_marking_hover,_drop_junction_marking_hover ; connect=main.gd:_connect_hud
 signal junction_marking_remove_requested(key: String)  # @AI:SIG emit=hud_editor.gd:_on_junction_marking_remove_pressed ; connect=main.gd:_connect_hud
+signal junction_markings_clear_requested  # @AI:SIG emit=hud.gd:_ready(clear-all confirm) ; connect=main.gd:_connect_hud
 signal save_requested(slot: int, slot_name: String)  # @AI:SIG emit=hud_editor.gd:_on_save_pressed ; connect=main.gd:_connect_hud
 signal load_requested(slot: int)  # @AI:SIG emit=hud_editor.gd:_on_load_pressed ; connect=main.gd:_connect_hud
 signal slot_delete_requested(slot: int)  # @AI:SIG emit=hud_editor.gd:_on_slot_delete_pressed ; connect=main.gd:_connect_hud
@@ -177,8 +180,9 @@ const STOP_SOLID_STEP := 0.25
 const LANE_WIDTH_MIN := 2.0
 const LANE_WIDTH_MAX := 5.0
 const LANE_WIDTH_STEP := 0.25
-# @AI:VAR median kinds are narrower than a motor lane: rail 0.3m, block 0.6m
-const LANE_MEDIAN_WIDTH_MIN := 0.2
+# @AI:VAR median kinds are narrower than a motor lane: Lane owns the legal span, HUD reuses it
+const LANE_MEDIAN_WIDTH_MIN := Lane.MEDIAN_WIDTH_MIN
+const LANE_MEDIAN_WIDTH_MAX := Lane.MEDIAN_WIDTH_MAX
 # @AI:VAR insert position buttons, display order maps 1:1 onto InsertPos
 const INSERT_POS_LABELS: Array[String] = ["头部", "上方", "下方", "尾部"]
 const LANE_OFFSET_MIN := -4.0
@@ -292,13 +296,13 @@ var _status_panel: PanelContainer
 var _status_tween: Tween
 var _status_last := ""
 
-# @AI:VAR lane preset editor: storage lives in LanePreset, the HUD keeps the list
+# @AI:VAR lane preset editor: storage lives in LanePreset, the HUD keeps the list, item 0 = new preset
 var _presets: Array[LanePreset] = []
 var _preset_name: LineEdit
 var _preset_option: OptionButton
-var _preset_save: Button
+var _preset_save: SaveConfirmButton
 var _preset_apply: Button
-var _preset_delete: Button
+var _preset_delete: SaveConfirmButton
 
 # @AI:VAR save/load editor: slots mirror SaveSlot.list_all, option item 0 = new slot
 var _slots: Array[SaveSlot] = []
@@ -385,6 +389,7 @@ var _junction_hint: Label
 var _curve_reset: Button
 var _crosswalk_check: CheckBox
 var _lights_check: CheckBox
+var _transition_median_check: CheckBox
 var _info: Label
 
 # @AI:VAR arm rows mirror the selected junction; checked edge ids drive 3D gizmos
@@ -422,6 +427,8 @@ var _lane_speed_single_button: LockButton
 var _lane_speed_single := false
 var _lane_add: Button
 var _lane_add_median: Button
+# @AI:VAR full-row mirror button: flips the lane order and every travel direction
+var _lane_reverse: Button
 # @AI:VAR insert position toggle group: default 下方
 var _lane_insert_buttons: Array[Button] = []
 var _lane_insert_pos := InsertPos.BELOW
@@ -451,6 +458,9 @@ var _junction_marking_pattern_rows: Dictionary[String, OptionButton] = {}
 var _junction_marking_color_rows: Dictionary[String, OptionButton] = {}
 var _junction_marking_keys: Array[String] = []
 var _hover_junction_marking := ""
+
+# @AI:VAR clear-all row: countdown confirm, visible only while the node has clearable rows
+var _junction_markings_clear: SaveConfirmButton
 
 # @AI:VAR crosswalk editor: one row per junction arm, key = "x:edge:slot"
 var _crosswalk_section: VBoxContainer
@@ -1267,6 +1277,13 @@ func _on_lights_toggled(on: bool) -> void:
 	if _is_syncing:
 		return
 	lights_toggled.emit(on)
+
+
+# @AI:FN <=transition median checkbox ; gated emit
+func _on_transition_median_toggled(on: bool) -> void:
+	if _is_syncing:
+		return
+	transition_median_toggled.emit(on)
 
 
 # @AI:FN <=auto junction checkbox ; gated emit
