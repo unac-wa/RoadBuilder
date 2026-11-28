@@ -219,7 +219,7 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 # @AI:BLOCK tags=median,strip,rail
 # @AI:FN <=_build_edge_paint ; raised strips for every median lane, one builder per kind
 # @AI:INVARIANT strip bands follow the lane layout, clamped inside the asphalt like paint
-func _build_edge_median(edge: RoadEdge, curve: CurveSample, green: SurfaceBuilder, rail: SurfaceBuilder, block: SurfaceBuilder) -> void:
+func _build_edge_median(edge: RoadEdge, curve: CurveSample, green: SurfaceBuilder, rail: SurfaceBuilder) -> void:
 	var span := _marking_span(curve, edge)
 	if span.y - span.x < MIN_MARKING_SPAN:
 		return
@@ -231,8 +231,6 @@ func _build_edge_median(edge: RoadEdge, curve: CurveSample, green: SurfaceBuilde
 			var target := green
 			if lane.kind == Lane.Kind.MEDIAN_RAIL:
 				target = rail
-			elif lane.kind == Lane.Kind.MEDIAN_BLOCK:
-				target = block
 			# @AI:WHY median follows its own two edge lines: each side resolves separately
 			var strip_a := span.x + maxf(_boundary_trim(edge, lane_index, true), _boundary_trim(edge, lane_index + 1, true))
 			var strip_b := maxf(strip_a, span.y - maxf(_boundary_trim(edge, lane_index, false), _boundary_trim(edge, lane_index + 1, false)))
@@ -374,8 +372,6 @@ func _add_median_cap(builder: SurfaceBuilder, point: Vector3, offset: float, lat
 
 # @AI:FN <=_build_median_strip ; strip height per median kind
 func _median_height(kind: int) -> float:
-	if kind == Lane.Kind.MEDIAN_BLOCK:
-		return MEDIAN_BLOCK_HEIGHT
 	if kind == Lane.Kind.MEDIAN_RAIL:
 		return MEDIAN_RAIL_HEIGHT
 	return MEDIAN_GREEN_HEIGHT
@@ -814,21 +810,15 @@ func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_poin
 		dash_period = to.dash_period
 	var f0 := from.f
 	var f1 := to.f
-	# @AI:VAR seam dash continues the start road's phase and lands on the far road's phase
+	# @AI:VAR seam dash continues the start road's phase, always with the standard spec
 	var phase_advance := 0.0
-	var phase_target := 0.0
 	var phase_sign := 1.0
-	var phase_align := false
 	var from_edge: RoadEdge = graph.edges.get(from.edge)
-	var to_edge: RoadEdge = graph.edges.get(to.edge)
 	if from_edge != null:
 		var from_at_a := from.at_a
 		phase_advance = _road_dash_advance(from_edge, from.edge, from_at_a, from.slot)
 		# @AI:WHY A-end seams run against the road: their phase must wind backwards
 		phase_sign = -1.0 if from_at_a else 1.0
-	if to_edge != null and from_edge != null:
-		phase_target = _road_dash_advance(to_edge, to.edge, to.at_a, to.slot)
-		phase_align = true
 	# @AI:WHY cache before drawing: hovering and clicking need the polyline and both slots
 	_transition_paints.append({
 		"points": _transition_band_points(left_points, right_points, f0, f1, 0.0),
@@ -847,9 +837,7 @@ func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_poin
 			var painter := _paint_builder(painters, row.color)
 			var points := _transition_band_points(left_points, right_points, f0, f1, row.offset)
 			if row.dash_len > 0.0:
-				var row_period := row.dash_period
-				var row_scale := _transition_phase_scale(phase_advance, phase_target, points, row.dash_len, row_period, phase_sign, phase_align, from, to)
-				_draw_transition_dashes(painter, points, row.width, row.dash_len, row_period, phase_advance, phase_sign, row_scale)
+				_draw_transition_dashes(painter, points, row.width, row.dash_len, row.dash_period, phase_advance, phase_sign)
 			else:
 				_draw_solid_polyline(painter, points, row.width)
 		return
@@ -857,52 +845,22 @@ func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_poin
 	var painter := _paint_builder(painters, auto_color)
 	var points := _transition_band_points(left_points, right_points, f0, f1, 0.0)
 	if dash_len > 0.0:
-		var seam_scale := _transition_phase_scale(phase_advance, phase_target, points, dash_len, dash_period, phase_sign, phase_align, from, to)
-		_draw_transition_dashes(painter, points, width, dash_len, dash_period, phase_advance, phase_sign, seam_scale)
+		_draw_transition_dashes(painter, points, width, dash_len, dash_period, phase_advance, phase_sign)
 		return
 	_draw_solid_polyline(painter, points, width)
 
 
-# @AI:FN <=_draw_transition_mark ; dashed seam in the road's own phase, direction included
-# @AI:VAR phase_scale < 1 shortens the seam dash: the far face then lands on its own road's phase
+# @AI:FN <=_draw_transition_mark ; dashed seam in the start road's own phase, direction included
+# @AI:INVARIANT the dash spec is never rescaled: a 2-4 line keeps 2 m segments and 4 m gaps
+# @AI:WHY no gap flex: re-phasing the whole band on every slide step made segments pop in and out
 # @AI:WHY reverse the run when it opposes the road: forward-only dashes keep the pattern in step
-func _draw_transition_dashes(painter: SurfaceBuilder, points: PackedVector3Array, width: float, dash_len: float, dash_period: float, advance: float, sign: float, phase_scale: float) -> void:
-	var draw_points := points
-	var phase_start := advance / phase_scale
-	if sign < 0.0:
-		draw_points = points.duplicate()
-		draw_points.reverse()
-		phase_start -= _polyline_length(points)
-	_draw_dashed_polyline(painter, draw_points, width, dash_len / phase_scale, dash_period / phase_scale, MARK_Y, phase_start)
-
-
-# @AI:FN <=_draw_transition_mark ; phase scale that lands the seam on the far road's dash phase
-# @AI:INVARIANT 1.0 unless every dashed side shares the drawn spec
-# @AI:WHY stretch instead of resetting: a long setback band would break the far face otherwise
-func _transition_phase_scale(advance: float, target: float, points: PackedVector3Array, dash_len: float, dash_period: float, sign: float, align: bool, from: SeamSpec, to: SeamSpec) -> float:
-	if not align or dash_len <= 0.0 or dash_period <= 0.0:
-		return 1.0
-	if from.dash_len <= 0.0 and to.dash_len <= 0.0:
-		return 1.0
-	if not _dash_spec_matches(from, dash_len, dash_period) or not _dash_spec_matches(to, dash_len, dash_period):
-		return 1.0
-	var length := _polyline_length(points)
-	if length < dash_period * 0.25:
-		return 1.0
-	var delta := target - advance
-	var cycles := roundf((sign * length - delta) / dash_period)
-	var phase_scale := (delta + cycles * dash_period) / (sign * length)
-	if phase_scale < 0.65 or phase_scale > 1.55:
-		return 1.0
-	return phase_scale
-
-
-# @AI:FN <=_transition_phase_scale ; a dashed side must share the seam spec, a solid side never blocks
-func _dash_spec_matches(spec: SeamSpec, dash_len: float, dash_period: float) -> bool:
-	var side_len := spec.dash_len
-	if side_len <= 0.0:
-		return true
-	return absf(side_len - dash_len) <= TRANSITION_EPS and absf(spec.dash_period - dash_period) <= TRANSITION_EPS
+func _draw_transition_dashes(painter: SurfaceBuilder, points: PackedVector3Array, width: float, dash_len: float, dash_period: float, advance: float, sign: float) -> void:
+	if sign >= 0.0:
+		_draw_dashed_polyline(painter, points, width, dash_len, dash_period, MARK_Y, advance)
+		return
+	var draw_points := points.duplicate()
+	draw_points.reverse()
+	_draw_dashed_polyline(painter, draw_points, width, dash_len, dash_period, MARK_Y, advance - _polyline_length(points))
 
 
 

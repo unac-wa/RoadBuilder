@@ -39,7 +39,6 @@ func setup(g: RoadGraph) -> void:
 	_tint_bike = MeshLayer.new(self, "LaneTintBike", ProceduralTextures.lane_tint_material(Color(0.08, 0.27, 0.14)))
 	_median_green = MeshLayer.new(self, "MedianGreen", ProceduralTextures.median_green_material())
 	_median_rail = MeshLayer.new(self, "MedianRail", ProceduralTextures.median_rail_material())
-	_median_block = MeshLayer.new(self, "MedianBlock", ProceduralTextures.median_block_material())
 	_selection = MeshLayer.new(self, "EdgeSelection", ProceduralTextures.marker_material(Color(1.0, 0.78, 0.2, 0.22)))
 	_highlight = MeshLayer.new(self, "HoverHighlight", ProceduralTextures.marker_material(Color(0.25, 0.9, 1.0, 0.42)))
 	_custom_white = MeshLayer.new(self, "CustomLinesWhite", ProceduralTextures.marking_material(Color(0.78, 0.79, 0.76)))
@@ -114,7 +113,6 @@ const LAYER_BUS := "bus"
 const LAYER_BIKE := "bike"
 const LAYER_MEDIAN_GREEN := "median_green"
 const LAYER_MEDIAN_RAIL := "median_rail"
-const LAYER_MEDIAN_BLOCK := "median_block"
 
 var _phase := RebuildPhase.IDLE
 var _pending_delay := -1.0
@@ -329,7 +327,6 @@ func _step_rebuild() -> void:
 				_tint_bike.upload(_compose_layer(LAYER_BIKE))
 				_median_green.upload(_compose_layer(LAYER_MEDIAN_GREEN))
 				_median_rail.upload(_compose_layer(LAYER_MEDIAN_RAIL))
-				_median_block.upload(_compose_layer(LAYER_MEDIAN_BLOCK))
 				_phase = RebuildPhase.DETAIL
 			RebuildPhase.DETAIL:
 				_build_traffic(_job_info)
@@ -416,9 +413,8 @@ func _build_edge_paint(eid: int) -> void:
 	var bike := SurfaceBuilder.new(SurfaceBuilder.ASPHALT_UV_SCALE)
 	var median_green := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
 	var median_rail := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
-	var median_block := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
 	_build_edge_markings(eid, curve, _job_info, white, yellow, orange, bus, bike)
-	_build_edge_median(graph.edges[eid], curve, median_green, median_rail, median_block)
+	_build_edge_median(graph.edges[eid], curve, median_green, median_rail)
 	var parts: Dictionary = _edge_parts.get(eid, {})
 	_store_part(parts, LAYER_WHITE, white)
 	_store_part(parts, LAYER_YELLOW, yellow)
@@ -427,7 +423,6 @@ func _build_edge_paint(eid: int) -> void:
 	_store_part(parts, LAYER_BIKE, bike)
 	_store_part(parts, LAYER_MEDIAN_GREEN, median_green)
 	_store_part(parts, LAYER_MEDIAN_RAIL, median_rail)
-	_store_part(parts, LAYER_MEDIAN_BLOCK, median_block)
 	_edge_parts[eid] = parts
 
 

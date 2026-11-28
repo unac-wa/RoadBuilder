@@ -41,62 +41,33 @@
   ```
 - 顶部 INVARIANT 注释同步改为“仅在无过渡带时补短桩”。
 
-### 2. 过渡带两端相位都对齐
+### 2. 过渡带按来路相位续画，规格绝不缩放
 
-- `_draw_transition_mark`：
-  - 由 `to` 的 `edge` / `at_a` / `slot` 用同一个 `_road_dash_advance` 算出 `phase_target`，并记 `phase_align`（两端 edge 都能取到才对齐）。
-  - AUTO 行与 override 行都在调用 `_draw_transition_dashes` 前算 `scale`：
-    ```gdscript
-    var scale := _transition_phase_scale(phase_advance, phase_target, points, dash_len, dash_period, phase_sign, phase_align, from, to)
-    ```
-  - 缓存 `_transition_paints` 的逻辑不变。
-- `_draw_transition_dashes` 增加 `scale` 参数：
-  ```gdscript
-  var phase_start := advance / scale
-  if sign < 0.0:
-  	draw_points = points.duplicate()
-  	draw_points.reverse()
-  	phase_start -= _polyline_length(points)
-  _draw_dashed_polyline(painter, draw_points, width, dash_len / scale, dash_period / scale, MARK_Y, phase_start)
-  ```
-  （`scale == 1.0` 时与现有行为完全一致；`sign < 0` 的 `phase_start = advance / scale - L` 是同一公式的推广。）
-- 新增两个辅助函数：
-  ```gdscript
-  # @AI:FN <=_draw_transition_mark ; phase scale that lands the seam on the far road's dash phase
-  # @AI:INVARIANT 1.0 unless every dashed side shares the drawn spec
-  func _transition_phase_scale(advance: float, target: float, points: Array[Vector3], dash_len: float, dash_period: float, sign: float, align: bool, from: Dictionary, to: Dictionary) -> float:
-  	if not align or dash_len <= 0.0 or dash_period <= 0.0:
-  		return 1.0
-  	if float(from.get("dash_len", 0.0)) <= 0.0 and float(to.get("dash_len", 0.0)) <= 0.0:
-  		return 1.0
-  	if not _dash_spec_matches(from, dash_len, dash_period) or not _dash_spec_matches(to, dash_len, dash_period):
-  		return 1.0
-  	var length := _polyline_length(points)
-  	if length < dash_period * 0.25:
-  		return 1.0
-  	var delta := target - advance
-  	var cycles := roundf((sign * length - delta) / dash_period)
-  	var scale := (delta + cycles * dash_period) / (sign * length)
-  	if scale < 0.65 or scale > 1.55:
-  		return 1.0
-  	return scale
+旧做法把 `dash_len` 和 `dash_period` 一起按 `phase_scale` 缩放：2-4 线的实段被拉成 1.3~3.0 m，显示残缺。
+再后来改成“只让间隙吸收余量、闭合远端相位”：闭合会让整条过渡带的周期随长度离散跳变，滑移时子段会整段跳出带外再跳回（闪烁、偶发消失）。
 
+现在只做相位平移，不改任何规格：
 
-  # @AI:FN <=_transition_phase_scale ; a dashed side must share the seam spec, a solid side never blocks
-  func _dash_spec_matches(spec: Dictionary, dash_len: float, dash_period: float) -> bool:
-  	var side_len := float(spec.get("dash_len", 0.0))
-  	if side_len <= 0.0:
-  		return true
-  	return absf(side_len - dash_len) <= TRANSITION_EPS and absf(float(spec.get("dash_period", 0.0)) - dash_period) <= TRANSITION_EPS
-  ```
+- `phase_advance = _road_dash_advance(from ...)`：来路在交界面的虚线相位；
+- `sign > 0`（from 在 b 端）：从起点面按原相位正向画；
+- `sign < 0`（from 在 a 端）：反向画，起点相位取 `advance - L`；
+- 远端不再做闭合。过渡带只是在来路图案上继续铺，带尾被端面裁掉多少就是多少，因此每帧都是连续变化，不会整段消失。
+
+代价：去路的虚线在自己的端面重新从相位 0 起画，接缝处可能被裁短一个间隔或让两段实线连成一段。要做到两端都严格对齐，必须把相位偏移传播到去路（跨边相位，链路式），那是另一套改动。
+
+改动只在 `scripts/mesh/road_mesh_markings.gd`：
+
+- `_draw_transition_mark` 只算 `phase_advance` / `phase_sign`，直接交给 `_draw_transition_dashes`。
+- `_draw_transition_dashes(painter, points, width, dash_len, dash_period, advance, sign)`：规格原样，反向时起点为 `advance - L`。
 
 ## 验证
 
 1. headless 语法检查（无 SCRIPT ERROR / Parse Error）：
    ```
-   & "G:\GodotOFv4.7.1.Net\Godot_v4.7.1-stable_mono_win64_console.exe" --headless --path "c:\Users\unac\Desktop\Road Engine\temp\temp_20261123_03\RoadBuilder" --quit-after 150 2>&1 | Select-String -Pattern "ERROR|SCRIPT|Parse|Invalid|Cannot" -Context 1,1
+   & "G:\GodotOFv4.7.1.Net\Godot_v4.7.1-stable_mono_win64_console.exe" --headless --path "c:\Users\unac\Desktop\Road Engine\temp\temp_20261123_03\RoadBuilder" --quit-after 120 2>&1 | Select-String -Pattern "ERROR|SCRIPT|Parse|Invalid|Cannot" -Context 1,1
    ```
-2. 场景复测：路口 #16，退距 12.0 / 5.5，接口标线 2-4 线。
-   - 接口两侧虚线在端面处应为“线段对接间隔 / 间隔对接线段”，不得出现额外 1.2 m 短实线。
-   - 过渡带内部线段/间隔仍保持 2-4 比例（`scale` 只做 ≤ ±(period/2L) 的微调）。
-   - 过渡带两端都应与各自路段相位对齐。
+2. 场景复测：路口 #16，退距 12.0 / 5.5，接口标线 2-4 线，来回拖滑移。
+   - 滑移过程中过渡带的实段/间隔平滑移动，不再整段消失或闪烁。
+   - 实段始终为 2 m，间隔始终为 4 m。
+
+

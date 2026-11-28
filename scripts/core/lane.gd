@@ -14,10 +14,9 @@ enum Kind {
 	BIKE,
 	MEDIAN_GREEN,
 	MEDIAN_RAIL,
-	MEDIAN_BLOCK,
 }
 
-const KIND_COUNT := 6
+const KIND_COUNT := 5
 const DEFAULT_WIDTH := 3.5
 const DEFAULT_MEDIAN_WIDTH := 1.5
 const SETBACK_MAX := 15.0
@@ -55,8 +54,6 @@ static func kind_label(kind_id: int) -> String:
 			return "绿化带"
 		Kind.MEDIAN_RAIL:
 			return "护栏"
-		Kind.MEDIAN_BLOCK:
-			return "隔离墩"
 	return "机动车道"
 
 

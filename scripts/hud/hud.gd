@@ -391,7 +391,7 @@ func _ready() -> void:
 	lane_buttons_row.add_child(_lane_add)
 	_lane_add_median = Button.new()
 	_lane_add_median.text = "+ 隔离带"
-	_lane_add_median.tooltip_text = "在选中车道之后插入隔离带\n可切换为绿化带/护栏/隔离墩"
+	_lane_add_median.tooltip_text = "在选中车道之后插入隔离带\n可切换为绿化带/护栏"
 	_lane_add_median.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lane_buttons_row.add_child(_lane_add_median)
 	# @AI:VAR insert position group under the add buttons, default 下方

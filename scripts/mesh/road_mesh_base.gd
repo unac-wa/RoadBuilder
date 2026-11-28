@@ -75,7 +75,6 @@ const MIN_TINT_WIDTH := 0.1
 
 # @AI:VAR median strips: heights per kind, rail band span, minimum visible width
 const MEDIAN_GREEN_HEIGHT := 0.35
-const MEDIAN_BLOCK_HEIGHT := 0.8
 const MEDIAN_RAIL_HEIGHT := 0.75
 const MEDIAN_RAIL_LOWER := 0.42
 const MEDIAN_RAIL_UPPER := 0.72
@@ -165,7 +164,6 @@ var _tint_bus: MeshLayer
 var _tint_bike: MeshLayer
 var _median_green: MeshLayer
 var _median_rail: MeshLayer
-var _median_block: MeshLayer
 var _selection: MeshLayer
 var _highlight: MeshLayer
 var _custom_white: MeshLayer

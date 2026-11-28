@@ -62,12 +62,10 @@ const PREVIEW_BORDER_GAIN := 0.95
 const GIZMO_HOVER_WHITEN := 0.45
 const GIZMO_HOVER_RIM_GAIN := 1.45
 
-# @AI:VAR median strips: green belt, steel rail, concrete block
-const MEDIAN_GREEN_COLOR := Color(0.22, 0.44, 0.18)
-const MEDIAN_BLOCK_COLOR := Color(0.62, 0.62, 0.6)
+# @AI:VAR median strips: grey belt, steel rail
+const MEDIAN_GREEN_COLOR := Color(0.62, 0.62, 0.6)
 const MEDIAN_RAIL_COLOR := Color(0.68, 0.7, 0.72)
-const MEDIAN_GREEN_ROUGHNESS := 1.0
-const MEDIAN_BLOCK_ROUGHNESS := 0.9
+const MEDIAN_GREEN_ROUGHNESS := 0.9
 const MEDIAN_RAIL_ROUGHNESS := 0.45
 const MEDIAN_RAIL_METALLIC := 0.55
 
@@ -79,7 +77,6 @@ static var _sidewalk_material: StandardMaterial3D
 static var _ground_material: StandardMaterial3D
 static var _median_green_material: StandardMaterial3D
 static var _median_rail_material: StandardMaterial3D
-static var _median_block_material: StandardMaterial3D
 static var _marking_materials: Dictionary[Color, ShaderMaterial] = {}
 static var _tint_materials: Dictionary[Color, ShaderMaterial] = {}
 static var _gizmo_materials: Dictionary[Color, ShaderMaterial] = {}
@@ -265,7 +262,7 @@ static func lane_tint_material(color: Color) -> ShaderMaterial:
 	return mat
 
 
-# @AI:FN =>road_mesh_builder.setup (median green) ; solid green belt, no texture
+# @AI:FN =>road_mesh_builder.setup (median green) ; solid grey belt, no texture
 static func median_green_material() -> StandardMaterial3D:
 	if _median_green_material != null:
 		return _median_green_material
@@ -288,15 +285,3 @@ static func median_rail_material() -> StandardMaterial3D:
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_median_rail_material = mat
 	return _median_rail_material
-
-
-# @AI:FN =>road_mesh_builder.setup (median block) ; concrete barrier finish
-static func median_block_material() -> StandardMaterial3D:
-	if _median_block_material != null:
-		return _median_block_material
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = MEDIAN_BLOCK_COLOR
-	mat.roughness = MEDIAN_BLOCK_ROUGHNESS
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_median_block_material = mat
-	return _median_block_material
