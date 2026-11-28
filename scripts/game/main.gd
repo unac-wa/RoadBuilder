@@ -179,6 +179,7 @@ func _process(_delta: float) -> void:
 		_hover_marker.position = _snap_point(hit.point) + Vector3(0.0, HOVER_LIFT, 0.0)
 	else:
 		_hover_marker.visible = false
+	_update_gizmo_hover(hit, blocked)
 	# @AI:VAR eyedropper hover: ribbon highlight only, the graph stays untouched
 	if _tool == RoadHUD.Tool.EYEDROPPER and builder != null:
 		builder.set_selected_edge(_eyedropper.probe_edge(hit.point) if hit.is_hit() and _eyedropper != null else -1)
@@ -660,13 +661,10 @@ func _select_click(point: Vector3) -> void:
 
 # @AI:BLOCK tags=arm.drag,gizmo
 # @AI:FN <=_unhandled_input motion ; absolute mapping from the captured anchor
-# @AI:INVARIANT lateral/outward axes are orthogonal, so both kinds share one anchor
+# @AI:INVARIANT lateral offsets stay untouched: only the slide is user driven
 func _apply_arm_drag(point: Vector3) -> void:
 	var delta := point - _dragging_arm.anchor
-	if _dragging_arm.kind == ArmHandleData.Kind.LATERAL:
-		_dragging_arm.lateral = clampf(delta.dot(_dragging_arm.left), -ARM_LATERAL_LIMIT, ARM_LATERAL_LIMIT)
-	else:
-		_dragging_arm.slide = clampf(delta.dot(_dragging_arm.outward) - ARM_SLIDE_GAP, 0.0, ARM_SLIDE_LIMIT)
+	_dragging_arm.slide = clampf(delta.dot(_dragging_arm.outward) - ARM_SLIDE_GAP, 0.0, ARM_SLIDE_LIMIT)
 	graph.set_edge_end_offset(_dragging_arm.edge_id, _dragging_arm.at_b, _dragging_arm.lateral, _dragging_arm.slide)
 	if _selected_node != -1:
 		hud.set_junction_arms(_build_junction_arms(_selected_node))

@@ -69,6 +69,23 @@ func _update_curve_markers() -> void:
 	_ctrl_end_b.visible = true
 	_ctrl_handle_a.visible = true
 	_ctrl_handle_b.visible = true
+	_aim_link(_ctrl_link_a, controls.p0, controls.ctrl_a)
+	_aim_link(_ctrl_link_b, controls.p3, controls.ctrl_b)
+
+
+# @AI:FN <=_update_curve_markers ; unit rod stretched along the tangent, drawn flat on the asphalt
+# @AI:WHY ground projection: the guide must not cut through the lifted core or the road mesh
+func _aim_link(link: MeshInstance3D, from: Vector3, to: Vector3) -> void:
+	var delta := to - from
+	var length := delta.length()
+	link.visible = length > 0.05
+	if not link.visible:
+		return
+	var axis := delta / length
+	var side := Vector3.UP.cross(axis).normalized()
+	var up := side.cross(axis)
+	var mid := (from + to) * 0.5 + Vector3(0.0, LINK_LIFT, 0.0)
+	link.transform = Transform3D(Basis(side, axis * length, up), mid)
 
 
 # @AI:FN <=_update_curve_markers early-outs ; one place hides the Bezier marker set
@@ -77,12 +94,15 @@ func _hide_curve_markers() -> void:
 	_ctrl_end_b.visible = false
 	_ctrl_handle_a.visible = false
 	_ctrl_handle_b.visible = false
+	_ctrl_link_a.visible = false
+	_ctrl_link_b.visible = false
 
 
-# @AI:FN <=_update_markers ; one lateral + one slide gizmo per checked arm
+# @AI:FN <=_update_markers ; one slide gizmo per checked arm
 # @AI:INVARIANT handle centres derive from get_arm_face: they always sit on the drawn face
 func _rebuild_arm_handles() -> void:
 	# @AI:WHY free() not queue_free(): stale gizmos must not linger one frame at old spots
+	_clear_hover_gizmo()
 	for handle in _arm_handles:
 		handle.free()
 	_arm_handles.clear()
@@ -98,26 +118,76 @@ func _rebuild_arm_handles() -> void:
 		if face == null:
 			continue
 		var at_b := graph.edges[edge_id].b == _selected_node
-		var lateral_pos := face.center + Vector3(0.0, ARM_HANDLE_LIFT, 0.0)
-		_arm_handles.append(_make_arm_handle("ArmLateral", _arm_mat_lateral, lateral_pos))
-		_arm_handle_data.append(ArmHandleData.new(edge_id, at_b, ArmHandleData.Kind.LATERAL, lateral_pos, face))
 		# @AI:WHY anchor strips slide so the gizmo does not drift while slide changes
 		var anchor := face.center - face.left * face.lateral - face.outward * face.slide
 		var slide_pos := anchor + face.outward * (face.slide + ARM_SLIDE_GAP) + Vector3(0.0, ARM_HANDLE_LIFT, 0.0)
-		_arm_handles.append(_make_arm_handle("ArmSlide", _arm_mat_slide, slide_pos))
-		_arm_handle_data.append(ArmHandleData.new(edge_id, at_b, ArmHandleData.Kind.SLIDE, slide_pos, face))
+		_arm_handles.append(_make_arm_handle("ArmSlide", _arm_mat_slide, slide_pos, face.outward))
+		_arm_handle_data.append(ArmHandleData.new(edge_id, at_b, slide_pos, face))
 
 
-# @AI:FN <=_rebuild_arm_handles ; sphere instance, shadow off, visible immediately
-func _make_arm_handle(handle_name: String, material: Material, pos: Vector3) -> MeshInstance3D:
-	var handle := MeshInstance3D.new()
+# @AI:FN <=main.gd:_process ; one gizmo lights up under the cursor, same radii as _select_click
+# @AI:WHY select tool only: no other tool acts on a handle, a highlight would promise a drag
+func _update_gizmo_hover(hit: PointHit, blocked: bool) -> void:
+	if blocked or not hit.is_hit() or _tool != RoadHUD.Tool.SELECT:
+		_clear_hover_gizmo()
+		return
+	if _dragging_arm.is_active() or _dragging_handle != HandleId.NONE:
+		_clear_hover_gizmo()
+		return
+	var point := hit.point
+	var arm := _try_pick_arm_handle(point)
+	if arm != null:
+		var index := _arm_handle_data.find(arm)
+		if index != -1:
+			_set_hover_gizmo(_arm_handles[index], COLOR_ARM_SLIDE)
+			return
+	if _selected_edge != -1 and graph.edges.has(_selected_edge) and builder != null:
+		var controls := builder.get_edge_control_points(_selected_edge)
+		if controls != null:
+			if RoadGeometry.flat_distance(point, controls.ctrl_a) < CONTROL_HANDLE_PICK:
+				_set_hover_gizmo(_ctrl_handle_a, COLOR_HANDLE_A)
+				return
+			if RoadGeometry.flat_distance(point, controls.ctrl_b) < CONTROL_HANDLE_PICK:
+				_set_hover_gizmo(_ctrl_handle_b, COLOR_HANDLE_B)
+				return
+	_clear_hover_gizmo()
+
+
+# @AI:FN <=_rebuild_arm_handles ; single headed arrow pointing away from the junction
+func _make_arm_handle(handle_name: String, material: Material, pos: Vector3, dir: Vector3) -> Node3D:
+	var handle := Node3D.new()
 	handle.name = handle_name
-	handle.mesh = _arm_handle_mesh
-	handle.material_override = material
-	handle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	handle.position = pos
+	handle.rotation.y = atan2(dir.x, dir.z)
+	_add_arm_rod(handle, 0.0, ARM_SLIDE_LENGTH - ARM_HEAD_LENGTH * 0.5, material)
+	_add_arm_head(handle, ARM_SLIDE_LENGTH, material)
 	add_child(handle)
 	return handle
+
+
+# @AI:FN <=_make_arm_handle ; shared unit rod stretched along local z
+func _add_arm_rod(handle: Node3D, from_z: float, to_z: float, material: Material) -> void:
+	var rod := MeshInstance3D.new()
+	rod.name = "Rod"
+	rod.mesh = _arm_shaft_mesh
+	rod.material_override = material
+	rod.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rod.rotation.x = PI * 0.5
+	rod.scale = Vector3(1.0, absf(to_z - from_z), 1.0)
+	rod.position.z = (from_z + to_z) * 0.5
+	handle.add_child(rod)
+
+
+# @AI:FN <=_make_arm_handle ; cone tip points to local +z
+func _add_arm_head(handle: Node3D, z: float, material: Material) -> void:
+	var head := MeshInstance3D.new()
+	head.name = "Head"
+	head.mesh = _arm_head_mesh
+	head.material_override = material
+	head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	head.rotation.x = PI * 0.5
+	head.position.z = z
+	handle.add_child(head)
 
 
 
