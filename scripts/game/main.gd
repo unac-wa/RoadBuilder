@@ -76,6 +76,7 @@ func _connect_hud() -> void:
 	hud.marking_popup_pattern_changed.connect(_on_popup_pattern_changed)
 	hud.marking_popup_color_changed.connect(_on_popup_color_changed)
 	hud.marking_popup_curve_changed.connect(_on_popup_curve_changed)
+	hud.marking_popup_length_changed.connect(_on_popup_length_changed)
 	hud.marking_popup_delete_requested.connect(_on_popup_delete_requested)
 	hud.junction_marking_form_changed.connect(_on_junction_marking_form_changed)
 	hud.junction_marking_pattern_changed.connect(_on_junction_marking_pattern_changed)

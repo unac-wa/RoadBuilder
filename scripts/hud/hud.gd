@@ -344,6 +344,8 @@ func _ready() -> void:
 	_lane_speed_single_button.set_pressed_no_signal(true)
 	_lane_speed_single_button.toggled.connect(_on_lane_speed_single_toggled)
 	_lane_speed.value_changed.connect(_on_lane_speed_changed)
+	# @AI:VAR separator above the add buttons: visual break from the per-lane fields
+	lane_props.add_child(HSeparator.new())
 	var lane_buttons_row := HBoxContainer.new()
 	lane_buttons_row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
 	lane_props.add_child(lane_buttons_row)
@@ -357,6 +359,24 @@ func _ready() -> void:
 	_lane_add_median.tooltip_text = "在选中车道之后插入隔离带\n可切换为绿化带/护栏/隔离墩"
 	_lane_add_median.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lane_buttons_row.add_child(_lane_add_median)
+	# @AI:VAR insert position group under the add buttons, default 下方
+	var insert_row := HBoxContainer.new()
+	insert_row.add_theme_constant_override("separation", LANE_FIELD_SEPARATION)
+	lane_props.add_child(insert_row)
+	insert_row.add_child(_label("新建位置", FONT_SMALL, COLOR_MUTED))
+	var insert_group := ButtonGroup.new()
+	_lane_insert_buttons.clear()
+	for pos in INSERT_POS_LABELS.size():
+		var insert_button := Button.new()
+		insert_button.text = INSERT_POS_LABELS[pos]
+		insert_button.toggle_mode = true
+		insert_button.button_group = insert_group
+		insert_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		insert_button.add_theme_font_size_override("font_size", FONT_SMALL)
+		insert_button.button_pressed = pos == InsertPos.BELOW
+		insert_button.pressed.connect(_on_lane_insert_pos_pressed.bind(pos))
+		insert_row.add_child(insert_button)
+		_lane_insert_buttons.append(insert_button)
 	_lane_dir.item_selected.connect(_on_lane_dir_selected)
 	_lane_width.value_changed.connect(_on_lane_width_changed)
 	_lane_kind.item_selected.connect(_on_lane_kind_selected)
@@ -433,9 +453,11 @@ func _ready() -> void:
 	_crosswalk_section.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
 	junction_marking_body.add_child(_crosswalk_section)
 	var crosswalk_body := _collapsible_section(_crosswalk_section, "斑马线")
-	_crosswalk_box = VBoxContainer.new()
+	_crosswalk_box = GridContainer.new()
+	_crosswalk_box.columns = 2
 	_crosswalk_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_crosswalk_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	_crosswalk_box.add_theme_constant_override("h_separation", LANE_ROW_SEPARATION)
+	_crosswalk_box.add_theme_constant_override("v_separation", LANE_ROW_SEPARATION)
 	crosswalk_body.add_child(_crosswalk_box)
 
 	# @AI:VAR junction page: arm offsets with bulk check buttons, then the detail toggles
@@ -515,13 +537,27 @@ func _ready() -> void:
 	_popup_color.custom_minimum_size = Vector2(0.0, POPUP_ROW_HEIGHT)
 	popup_box.add_child(_popup_color)
 	_popup_color.item_selected.connect(_on_popup_color_selected)
-	var popup_curve_head := HBoxContainer.new()
-	popup_box.add_child(popup_curve_head)
+	# @AI:VAR zebra band length: only shown while a crosswalk paint is edited
+	_popup_length_row = HBoxContainer.new()
+	_popup_length_row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	popup_box.add_child(_popup_length_row)
+	_popup_length = _make_number_field(
+		RoadEdge.CROSSWALK_LENGTH_MIN, RoadEdge.CROSSWALK_LENGTH_MAX, 0.25,
+		RoadEdge.DEFAULT_CROSSWALK_LENGTH, 2)
+	_popup_length.tooltip_text = "斑马线条带长度(行人左右方向)"
+	_popup_length.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_popup_length_row.add_child(_popup_length)
+	_popup_length.value_changed.connect(_on_popup_length_changed)
+	var popup_length_unit := _label("m", FONT_SMALL, COLOR_MUTED)
+	popup_length_unit.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_popup_length_row.add_child(popup_length_unit)
+	_popup_curve_head = HBoxContainer.new()
+	popup_box.add_child(_popup_curve_head)
 	var popup_curve_title := _label("连线弧度", FONT_SMALL, COLOR_ROW_LABEL)
 	popup_curve_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	popup_curve_head.add_child(popup_curve_title)
+	_popup_curve_head.add_child(popup_curve_title)
 	_popup_curve_value = _label("%d %%" % int(LINE_CURVE_DEFAULT), FONT_SMALL, COLOR_VALUE)
-	popup_curve_head.add_child(_popup_curve_value)
+	_popup_curve_head.add_child(_popup_curve_value)
 	_popup_curve = HSlider.new()
 	_popup_curve.min_value = LINE_CURVE_MIN
 	_popup_curve.max_value = LINE_CURVE_MAX
@@ -640,7 +676,6 @@ func _on_lane_kind_selected(index: int) -> void:
 	var kind := Lane.clamp_kind(index)
 	_lanes[_selected_lane].kind = kind
 	_refresh_lane_buttons()
-	_refresh_lane_controls()
 	_refresh_marking_auto_labels()
 	lane_kind_changed.emit(_selected_lane, kind)
 

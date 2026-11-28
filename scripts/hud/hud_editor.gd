@@ -139,6 +139,8 @@ func _refresh_lane_controls() -> void:
 	_lane_speed.editable = has_lane and not is_median
 	_lane_add.disabled = _lanes.is_empty()
 	_lane_add_median.disabled = _lanes.is_empty()
+	for insert_button in _lane_insert_buttons:
+		insert_button.disabled = _lanes.is_empty()
 	_is_syncing = true
 	if has_lane:
 		var lane := _lanes[_selected_lane]
@@ -161,6 +163,24 @@ func _on_lane_button_pressed(index: int) -> void:
 	_refresh_lane_buttons()
 	_refresh_lane_controls()
 	lane_selected.emit(index)
+
+
+# @AI:FN <=insert position buttons ; only the mode changes, insertion happens on add
+func _on_lane_insert_pos_pressed(pos: int) -> void:
+	_lane_insert_pos = pos
+
+
+# @AI:FN <=main_ui.gd lane/median add handlers ; absolute insertion index for the mode
+func lane_insert_index() -> int:
+	var count := _lanes.size()
+	match _lane_insert_pos:
+		InsertPos.HEAD:
+			return 0
+		InsertPos.ABOVE:
+			return clampi(_selected_lane, 0, count)
+		InsertPos.TAIL:
+			return count
+	return clampi(_selected_lane + 1, 0, count)
 
 
 # @AI:FN <=lane buttons ; forwards hover to main.gd so the 3D lane band lights up
@@ -449,18 +469,23 @@ func _refresh_marking_auto_labels() -> void:
 # @AI:FN <=_refresh_marking_auto_labels ; mirrors the mesh AUTO resolution, x=form y=color z=pattern
 # @AI:INVARIANT interior slots are the right-lane index 1..n-1, negatives are group/curb/stop/crosswalk
 func _auto_marking_spec(slot: int) -> Vector3i:
-	if slot >= 1 and slot < _lanes.size():
-		var left := _lanes[slot - 1]
-		var right := _lanes[slot]
+	return auto_marking_spec(_lanes, slot)
+
+
+# @AI:FN <=_auto_marking_spec, main_ui.gd:_build_junction_markings ; lane list in, resolved spec out
+func auto_marking_spec(lanes: Array[Lane], slot: int) -> Vector3i:
+	if slot >= 1 and slot < lanes.size():
+		var left := lanes[slot - 1]
+		var right := lanes[slot]
 		# @AI:WHY median edge lines are always solid white: direction pairing is meaningless there
 		if Lane.is_median(left.kind) or Lane.is_median(right.kind):
 			return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
 		if left.forward != right.forward:
 			var forward := 0
-			for lane in _lanes:
+			for lane in lanes:
 				if lane.forward:
 					forward += 1
-			if mini(forward, _lanes.size() - forward) >= 2:
+			if mini(forward, lanes.size() - forward) >= 2:
 				return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.YELLOW, RoadEdge.MarkingPattern.DOUBLE)
 			return Vector3i(RoadEdge.MarkingForm.DASH_4_6, RoadEdge.MarkingColor.YELLOW, RoadEdge.MarkingPattern.SINGLE)
 		if left.kind == Lane.Kind.BUS or right.kind == Lane.Kind.BUS:
@@ -502,7 +527,8 @@ func marking_label(slot: int) -> String:
 # @AI:BLOCK tags=popup,inspector,drag
 # @AI:FN <=main_ui.gd:_open_marking_popup ; small panel beside the cursor, no title
 # @AI:WHY title removed: the row/slot already identifies the paint, the panel stays compact
-func open_marking_popup(pos: Vector2, _title: String, form: int, pattern: int, color: int, percent: float, can_delete := true) -> void:
+# @AI:WHY crosswalk mode: a zebra only owns colour + band length, no form/pattern/curve
+func open_marking_popup(pos: Vector2, _title: String, form: int, pattern: int, color: int, percent: float, can_delete := true, is_crosswalk := false, length := RoadEdge.DEFAULT_CROSSWALK_LENGTH) -> void:
 	if _popup == null:
 		return
 	_is_syncing = true
@@ -510,8 +536,15 @@ func open_marking_popup(pos: Vector2, _title: String, form: int, pattern: int, c
 	_popup_pattern.select(clampi(pattern, 0, RoadEdge.MARKING_PATTERN_COUNT - 1))
 	_popup_color.select(clampi(color, 0, RoadEdge.MARKING_COLOR_COUNT - 1))
 	_popup_curve.value = clampf(percent, LINE_CURVE_MIN, LINE_CURVE_MAX)
+	_popup_length.set_value(length, false)
 	_is_syncing = false
+	_popup_form.visible = not is_crosswalk
+	_popup_pattern.visible = not is_crosswalk
+	_popup_curve_head.visible = not is_crosswalk
+	_popup_curve.visible = not is_crosswalk
+	_popup_length_row.visible = is_crosswalk
 	_popup_curve_value.text = "%d %%" % int(_popup_curve.value)
+	_popup_delete.text = "隐藏斑马线" if is_crosswalk else "删除标线"
 	_popup_delete.visible = can_delete
 	_popup_drag = false
 	_popup.visible = true
@@ -627,6 +660,13 @@ func _on_popup_curve_slider(value: float) -> void:
 	marking_popup_curve_changed.emit(value)
 
 
+# @AI:FN <=popup zebra length field ; gated emit, one graph write per change
+func _on_popup_length_changed(value: float) -> void:
+	if _is_syncing:
+		return
+	marking_popup_length_changed.emit(value)
+
+
 
 # @AI:BLOCK tags=junction.marking,row
 # @AI:FN <=main_ui.gd:_update_info junction branch ; rows are custom links + crosswalks of this node
@@ -643,6 +683,9 @@ func set_junction_markings(entries: Array[JunctionMarkingEntry]) -> void:
 				break
 	_is_syncing = true
 	_junction_marking_keys = keys
+	_junction_auto_specs.clear()
+	for entry in entries:
+		_junction_auto_specs[entry.key] = entry.auto_spec
 	if same:
 		for entry in entries:
 			var option := _junction_marking_rows.get(entry.key) as OptionButton
@@ -656,13 +699,30 @@ func set_junction_markings(entries: Array[JunctionMarkingEntry]) -> void:
 				color_option.select(clampi(entry.color, 0, RoadEdge.MARKING_COLOR_COUNT - 1))
 	else:
 		_rebuild_junction_marking_rows(entries)
+	_apply_junction_auto_labels()
 	_is_syncing = false
 	_apply_junction_marking_hover()
+
+
+# @AI:FN <=set_junction_markings ; AUTO items show the resolved spec like the road rows
+func _apply_junction_auto_labels() -> void:
+	for key in _junction_marking_rows:
+		var spec: Vector3i = _junction_auto_specs.get(key, Vector3i(-1, -1, -1))
+		if spec.x < 0:
+			continue
+		_junction_marking_rows[key].set_item_text(0, "自动(%s)" % MARKING_FORM_SHORT[spec.x])
+		var pattern_option := _junction_marking_pattern_rows.get(key) as OptionButton
+		if pattern_option != null:
+			pattern_option.set_item_text(0, "自动(%s)" % MARKING_PATTERN_SHORT[spec.z])
+		var color_option := _junction_marking_color_rows.get(key) as OptionButton
+		if color_option != null:
+			color_option.set_item_text(0, "自动(%s)" % MARKING_COLOR_SHORT[spec.y])
 
 
 # @AI:FN <=main_ui.gd:_update_info road/none branch ; drop per-arm rows
 func clear_junction_markings() -> void:
 	_junction_marking_keys.clear()
+	_junction_auto_specs.clear()
 	_junction_marking_rows.clear()
 	_junction_marking_pattern_rows.clear()
 	_junction_marking_color_rows.clear()
@@ -707,18 +767,20 @@ func clear_crosswalk_rows() -> void:
 	_crosswalk_keys.clear()
 	_crosswalk_length_rows.clear()
 	_crosswalk_color_rows.clear()
+	_crosswalk_rows.clear()
 	for child in _crosswalk_box.get_children():
 		_crosswalk_box.remove_child(child)
 		child.queue_free()
 
 
-# @AI:FN <=set_crosswalk_rows ; length field + colour dropdown, no name column
+# @AI:FN <=set_crosswalk_rows ; length field + unit + colour dropdown, two arms per grid row
 func _rebuild_crosswalk_rows(entries: Array[CrosswalkEntry]) -> void:
 	for child in _crosswalk_box.get_children():
 		_crosswalk_box.remove_child(child)
 		child.queue_free()
 	_crosswalk_length_rows.clear()
 	_crosswalk_color_rows.clear()
+	_crosswalk_rows.clear()
 	for entry in entries:
 		var key := entry.key
 		var row := HBoxContainer.new()
@@ -735,15 +797,20 @@ func _rebuild_crosswalk_rows(entries: Array[CrosswalkEntry]) -> void:
 		row.add_child(unit)
 		var color_option := OptionButton.new()
 		_fill_marking_color_option(color_option)
-		color_option.custom_minimum_size = Vector2(MARKING_COLOR_WIDTH, 0.0)
+		color_option.custom_minimum_size = Vector2(CROSSWALK_COLOR_WIDTH, 0.0)
 		color_option.select(clampi(entry.color, 0, RoadEdge.MARKING_COLOR_COUNT - 1))
 		color_option.mouse_filter = Control.MOUSE_FILTER_PASS
 		color_option.item_selected.connect(_on_crosswalk_color_selected.bind(key))
+		color_option.mouse_entered.connect(_on_junction_marking_hover.bind(key))
+		color_option.mouse_exited.connect(_on_junction_marking_unhover.bind(key))
 		row.add_child(color_option)
 		row.mouse_entered.connect(_on_junction_marking_hover.bind(key))
 		row.mouse_exited.connect(_on_junction_marking_unhover.bind(key))
 		_crosswalk_length_rows[key] = field
 		_crosswalk_color_rows[key] = color_option
+		_crosswalk_rows[key] = row
+	if _hover_junction_marking != "" and not _crosswalk_rows.has(_hover_junction_marking) and not _junction_marking_rows.has(_hover_junction_marking):
+		_hover_junction_marking = ""
 
 
 # @AI:FN <=crosswalk length field ; gated emit, one graph write per change
@@ -803,7 +870,7 @@ func _rebuild_junction_marking_rows(entries: Array[JunctionMarkingEntry]) -> voi
 		_junction_marking_rows[key] = option
 		_junction_marking_pattern_rows[key] = pattern_option
 		_junction_marking_color_rows[key] = color_option
-	if _hover_junction_marking != "" and not _junction_marking_rows.has(_hover_junction_marking):
+	if _hover_junction_marking != "" and not _junction_marking_rows.has(_hover_junction_marking) and not _crosswalk_rows.has(_hover_junction_marking):
 		_hover_junction_marking = ""
 
 
@@ -834,19 +901,30 @@ func _drop_junction_marking_hover(key: String) -> void:
 	if _hover_junction_marking != key:
 		return
 	var option := _junction_marking_rows.get(key) as OptionButton
+	var row: Control = _crosswalk_rows.get(key) as Control
 	if option != null:
-		var row := option.get_parent() as Control
-		if row != null and row.get_global_rect().has_point(row.get_global_mouse_position()):
-			return
+		row = option.get_parent() as Control
+	if row != null and row.get_global_rect().has_point(row.get_global_mouse_position()):
+		return
 	_hover_junction_marking = ""
 	_apply_junction_marking_hover()
 	junction_marking_hovered.emit("")
 
 
-# @AI:FN <=junction hover helpers ; restyle every junction row
+# @AI:FN <=junction hover helpers ; restyle every junction row and crosswalk row
 func _apply_junction_marking_hover() -> void:
 	for key in _junction_marking_rows:
 		_style_junction_marking_row(key, key == _hover_junction_marking)
+	for key in _crosswalk_rows:
+		_style_crosswalk_row(key, key == _hover_junction_marking)
+
+
+# @AI:FN <=_apply_junction_marking_hover ; crosswalk rows only own a length field + colour
+func _style_crosswalk_row(key: String, active: bool) -> void:
+	var row := _crosswalk_rows.get(key) as Control
+	if row == null:
+		return
+	row.modulate = COLOR_ROW_ACTIVE_TINT if active else Color.WHITE
 
 
 # @AI:FN <=_apply_junction_marking_hover ; same label colour + tint as the road rows

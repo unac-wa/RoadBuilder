@@ -522,40 +522,38 @@ func set_lane_kind(edge_id: int, lane_index: int, kind: int) -> void:
 	changed.emit()
 
 
-# @AI:FN <=main.gd add lane ; returns inserted index for HUD selection
+# @AI:FN <=main_ui.gd lane add handler ; insert_at is absolute, -1 appends
 # @AI:WHY inherit direction from neighbour: avoids accidental opposing lane in one half
-func add_lane(edge_id: int, after_index: int = -1) -> int:
+func add_lane(edge_id: int, insert_at: int = -1) -> int:
 	var edge := _edge_or_null(edge_id)
 	if edge == null:
 		return -1
 	var group := edge.lane_group
+	var index := group.lanes.size() if insert_at < 0 else clampi(insert_at, 0, group.lanes.size())
 	var forward := true
-	var insert_at := group.lanes.size()
-	if after_index >= 0 and after_index < group.lanes.size():
-		forward = group.lanes[after_index].forward
-		insert_at = after_index + 1
-	group.insert_lane(insert_at, Lane.new(Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR, forward), 0)
+	if not group.lanes.is_empty():
+		forward = group.lanes[mini(index, group.lanes.size() - 1)].forward
+	group.insert_lane(index, Lane.new(Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR, forward), 0)
 	mark_edge(edge_id)
 	changed.emit()
-	return insert_at
+	return index
 
 
-# @AI:FN <=main.gd median handler ; inserts one median lane after the selected index
+# @AI:FN <=main_ui.gd median handler ; inserts one median lane at the absolute index
 # @AI:WHY inherit direction from neighbour: a median must not flip one half's flow
-func add_median(edge_id: int, after_index: int = -1) -> int:
+func add_median(edge_id: int, insert_at: int = -1) -> int:
 	var edge := _edge_or_null(edge_id)
 	if edge == null:
 		return -1
 	var group := edge.lane_group
+	var index := group.lanes.size() if insert_at < 0 else clampi(insert_at, 0, group.lanes.size())
 	var forward := true
-	var insert_at := group.lanes.size()
-	if after_index >= 0 and after_index < group.lanes.size():
-		forward = group.lanes[after_index].forward
-		insert_at = after_index + 1
-	group.insert_lane(insert_at, Lane.new(Lane.DEFAULT_MEDIAN_WIDTH, Lane.Kind.MEDIAN_GREEN, forward), 0)
+	if not group.lanes.is_empty():
+		forward = group.lanes[mini(index, group.lanes.size() - 1)].forward
+	group.insert_lane(index, Lane.new(Lane.DEFAULT_MEDIAN_WIDTH, Lane.Kind.MEDIAN_GREEN, forward), 0)
 	mark_edge(edge_id)
 	changed.emit()
-	return insert_at
+	return index
 
 
 # @AI:FN <=main.gd remove lane ; returns clamped new selection

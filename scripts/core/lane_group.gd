@@ -155,9 +155,12 @@ static func from_dict(data: Dictionary) -> LaneGroup:
 		for row in lane_rows:
 			if not row is Dictionary:
 				continue
+			var kind := Lane.clamp_kind(int(row.get("kind", Lane.Kind.MOTOR)))
+			# @AI:WHY per kind fallback: a median row without width must not inflate to 3.5 m
+			var fallback := Lane.DEFAULT_MEDIAN_WIDTH if Lane.is_median(kind) else Lane.DEFAULT_WIDTH
 			group.lanes.append(Lane.new(
-				clampf(float(row.get("width", Lane.DEFAULT_WIDTH)), 0.2, 20.0),
-				Lane.clamp_kind(int(row.get("kind", Lane.Kind.MOTOR))),
+				clampf(float(row.get("width", fallback)), 0.2, 20.0),
+				kind,
 				bool(row.get("forward", true))))
 	var raw_speeds: Variant = data.get("speeds", [])
 	if raw_speeds is Array or raw_speeds is PackedInt32Array:

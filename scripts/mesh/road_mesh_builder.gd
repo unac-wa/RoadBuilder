@@ -986,6 +986,12 @@ func set_pending_anchor(anchor: Dictionary) -> void:
 	_rebuild_highlight()
 
 
+# @AI:FN <=main_ui.gd:_build_junction_markings ; AUTO colour of a custom link reads its anchors
+func anchor_is_yellow(ref: Dictionary) -> bool:
+	var anchor := _resolve_anchor(ref)
+	return bool(anchor.get("yellow", false))
+
+
 # @AI:FN <=main.gd tool switch ; line tool shows every exposed vertex
 func set_show_anchors(on: bool) -> void:
 	if _show_anchors == on:

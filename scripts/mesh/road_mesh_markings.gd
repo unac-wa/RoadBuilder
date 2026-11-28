@@ -789,7 +789,7 @@ func _dash_spec_matches(spec: SeamSpec, dash_len: float, dash_period: float) -> 
 
 # @AI:BLOCK tags=crosswalk,traffic,zebra
 # @AI:FN <=rebuild ; zebra stripes per junction arm, form read from the edge's end slot
-# @AI:WHY s0=trim+0.8 clears the hull edge; stripes 2.2m long, 0.45m wide, 1.05m pitch
+# @AI:WHY s0=trim+0.8 clears the hull edge; stripes 0.45m wide with an adaptive 0.6~0.8m gap
 # @AI:WHY stop lines live on the road segment, not in this crosswalk block
 func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder) -> void:
 	if not show_crosswalks:
@@ -842,16 +842,22 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 			if form != RoadEdge.MarkingForm.AUTO:
 				_draw_crosswalk_form(center, dir, lat, reach, form, painters, color, yv, edge.get_marking_pattern(slot))
 				continue
-			var stripe := -arm.half_width + ZEBRA_SIDE_PAD
-			var guard := 0
-			while stripe + ZEBRA_WIDTH <= reach and guard < ZEBRA_STRIPE_LIMIT:
-				guard += 1
-				painter.add_quad(
-					near_pos + lat * stripe + yv,
-					far_pos + lat * stripe + yv,
-					far_pos + lat * (stripe + ZEBRA_WIDTH) + yv,
-					near_pos + lat * (stripe + ZEBRA_WIDTH) + yv, UP)
-				stripe += ZEBRA_PITCH
+			# @AI:VAR adaptive pitch: stripe count from the span, then centre them with a 0.6~0.8m gap
+			var span := (reach - ZEBRA_WIDTH) - (-arm.half_width + ZEBRA_SIDE_PAD)
+			if span > 0.0:
+				var count := maxi(1, int(span / ZEBRA_PITCH_TARGET) + 1)
+				var pitch := ZEBRA_PITCH_MIN
+				if count > 1:
+					pitch = clampf(span / float(count - 1), ZEBRA_PITCH_MIN, ZEBRA_PITCH_MAX)
+				var used := pitch * float(count - 1)
+				var start := -arm.half_width + ZEBRA_SIDE_PAD + (span - used) * 0.5
+				for i in mini(count, ZEBRA_STRIPE_LIMIT):
+					var stripe := start + pitch * float(i)
+					painter.add_quad(
+						near_pos + lat * stripe + yv,
+						far_pos + lat * stripe + yv,
+						far_pos + lat * (stripe + ZEBRA_WIDTH) + yv,
+						near_pos + lat * (stripe + ZEBRA_WIDTH) + yv, UP)
 
 
 # @AI:FN <=_build_crosswalks ; explicit form replaces zebra with line rows across the arm

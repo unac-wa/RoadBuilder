@@ -50,6 +50,7 @@ signal marking_popup_form_changed(form: int)
 signal marking_popup_pattern_changed(pattern: int)
 signal marking_popup_color_changed(color: int)
 signal marking_popup_curve_changed(percent: float)
+signal marking_popup_length_changed(value: float)
 signal marking_popup_delete_requested
 signal junction_marking_form_changed(key: String, form: int)
 signal junction_marking_pattern_changed(key: String, pattern: int)
@@ -76,6 +77,14 @@ enum SelectionMode {
 	NONE,
 	ROAD,
 	JUNCTION,
+}
+
+# @AI:VAR add lane / median insertion spot relative to the selected lane
+enum InsertPos {
+	HEAD,
+	ABOVE,
+	BELOW,
+	TAIL,
 }
 
 # @AI:VAR inspector tabs: road mode shows 路面/标线/预设 (路面页含车道), junction mode 交口/标线
@@ -162,6 +171,8 @@ const LANE_WIDTH_MAX := 5.0
 const LANE_WIDTH_STEP := 0.25
 # @AI:VAR median kinds are narrower than a motor lane: rail 0.3m, block 0.6m
 const LANE_MEDIAN_WIDTH_MIN := 0.2
+# @AI:VAR insert position buttons, display order maps 1:1 onto InsertPos
+const INSERT_POS_LABELS: Array[String] = ["头部", "上方", "下方", "尾部"]
 const LANE_OFFSET_MIN := -4.0
 const LANE_OFFSET_MAX := 4.0
 const LANE_OFFSET_STEP := 0.25
@@ -237,6 +248,7 @@ const MARKING_PATTERN_SHORT: Array[String] = ["自动", "单线", "双线", "虚
 const MARKING_COLOR_SHORT: Array[String] = ["自动", "白", "黄", "橙红"]
 const MARKING_COLOR_WIDTH := 70.0
 const MARKING_PATTERN_WIDTH := 70.0
+const CROSSWALK_COLOR_WIDTH := 62.0
 const MARKING_FORM_MIN_WIDTH := 150.0
 const MARKING_SCROLL_HEIGHT := 168.0
 const MARKING_REMOVE_WIDTH := 30.0
@@ -316,6 +328,9 @@ var _popup_pattern: OptionButton
 var _popup_color: OptionButton
 var _popup_curve: HSlider
 var _popup_curve_value: Label
+var _popup_curve_head: HBoxContainer
+var _popup_length_row: HBoxContainer
+var _popup_length: DragNumber
 var _popup_delete: Button
 # @AI:VAR popup drag: press on its blank area moves the window anywhere on the stack
 var _popup_drag := false
@@ -379,6 +394,9 @@ var _lane_speed_single_button: LockButton
 var _lane_speed_single := false
 var _lane_add: Button
 var _lane_add_median: Button
+# @AI:VAR insert position toggle group: default 下方
+var _lane_insert_buttons: Array[Button] = []
+var _lane_insert_pos := InsertPos.BELOW
 
 # @AI:VAR marking editor: slots depend on lane count, rows rebuilt when it changes
 var _marking_box: VBoxContainer
@@ -408,10 +426,14 @@ var _hover_junction_marking := ""
 
 # @AI:VAR crosswalk editor: one row per junction arm, key = "x:edge:slot"
 var _crosswalk_section: VBoxContainer
-var _crosswalk_box: VBoxContainer
+var _crosswalk_box: GridContainer
 var _crosswalk_length_rows: Dictionary[String, DragNumber] = {}
 var _crosswalk_color_rows: Dictionary[String, OptionButton] = {}
+var _crosswalk_rows: Dictionary[String, Control] = {}
 var _crosswalk_keys: Array[String] = []
+
+# @AI:VAR junction auto spec: key -> resolved AUTO spec, x=form y=color z=pattern
+var _junction_auto_specs: Dictionary[String, Vector3i] = {}
 
 
 # @AI:BLOCK tags=widget,factory

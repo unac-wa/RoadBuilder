@@ -120,10 +120,14 @@ const CUSTOM_LINE_CURVE_PERCENT_MAX := 100.0
 # @AI:VAR UI percent is eased (t*t): 50 percent keeps the old bulge, 100 percent reaches 0.90 chord
 const CUSTOM_LINE_CURVE_RATIO_MAX := 0.90
 
-# @AI:VAR crosswalk stripes: per-edge band depth, 0.45m wide, 1.05m pitch
+# @AI:VAR crosswalk stripes: per-edge band depth, 0.45m wide, adaptive 0.6~0.8m gap
 const ZEBRA_START_PAD := 0.8
 const ZEBRA_WIDTH := 0.45
-const ZEBRA_PITCH := 1.05
+const ZEBRA_GAP_MIN := 0.6
+const ZEBRA_GAP_MAX := 0.8
+const ZEBRA_PITCH_MIN := ZEBRA_WIDTH + ZEBRA_GAP_MIN
+const ZEBRA_PITCH_MAX := ZEBRA_WIDTH + ZEBRA_GAP_MAX
+const ZEBRA_PITCH_TARGET := (ZEBRA_PITCH_MIN + ZEBRA_PITCH_MAX) * 0.5
 const ZEBRA_SIDE_PAD := 0.35
 const ZEBRA_EDGE_PAD := 0.3
 const CROSSWALK_PAD_MARGIN := 0.2

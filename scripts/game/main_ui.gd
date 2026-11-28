@@ -224,20 +224,39 @@ func _build_junction_markings(nid: int) -> Array[JunctionMarkingEntry]:
 			var sa := int(seam["slot_a"])
 			var eb := int(seam["edge_b"])
 			var sb := int(seam["slot_b"])
+			# @AI:WHY AUTO text: the seam inherits the a-side road slot, so resolve against that edge
+			var auto_spec := Vector3i(-1, -1, -1)
+			if graph.edges.has(ea):
+				auto_spec = hud.auto_marking_spec(graph.edges[ea].lane_group.lanes, sa)
 			entries.append(JunctionMarkingEntry.new(
 				_junction_transition_key(nid, ea, sa, eb, sb),
 				graph.get_transition_form(nid, ea, sa, eb, sb),
 				graph.get_transition_pattern(nid, ea, sa, eb, sb),
-				graph.get_transition_color(nid, ea, sa, eb, sb)))
+				graph.get_transition_color(nid, ea, sa, eb, sb),
+				auto_spec))
 	for link in graph.custom_markings:
 		if not _link_touches_node(link, nid):
 			continue
 		var id := int(link["id"])
+		var link_form := int(link["form"])
+		var link_pattern := int(link.get("pattern", RoadEdge.MarkingPattern.AUTO))
+		var link_color := int(link.get("color", RoadEdge.MarkingColor.AUTO))
+		# @AI:WHY custom link AUTO mirrors the mesh: solid form, single strand, anchor colour
+		var link_auto := Vector3i(-1, -1, -1)
+		if link_form == RoadEdge.MarkingForm.AUTO or link_pattern == RoadEdge.MarkingPattern.AUTO or link_color == RoadEdge.MarkingColor.AUTO:
+			var yellow := false
+			if builder != null:
+				yellow = builder.anchor_is_yellow(link.get("a", {}) as Dictionary) or builder.anchor_is_yellow(link.get("b", {}) as Dictionary)
+			link_auto = Vector3i(
+				RoadEdge.MarkingForm.SOLID if link_form == RoadEdge.MarkingForm.AUTO else link_form,
+				RoadEdge.MarkingColor.YELLOW if yellow else RoadEdge.MarkingColor.WHITE,
+				RoadEdge.MarkingPattern.SINGLE if link_pattern == RoadEdge.MarkingPattern.AUTO else link_pattern)
 		entries.append(JunctionMarkingEntry.new(
 			_junction_custom_key(id),
-			int(link["form"]),
-			int(link.get("pattern", RoadEdge.MarkingPattern.AUTO)),
-			int(link.get("color", RoadEdge.MarkingColor.AUTO))))
+			link_form,
+			link_pattern,
+			link_color,
+			link_auto))
 	return entries
 
 
@@ -313,7 +332,7 @@ func _sync_marking_hover_visual(paint: PaintMark) -> void:
 
 # @AI:FN <=_sync_marking_hover_visual ; paint -> junction row key, "" when not owned
 func _junction_marking_key_for(mark: PaintMark) -> String:
-	if mark == null or _selected_node == -1:
+	if mark == null:
 		return ""
 	if mark.kind == PaintMark.Kind.CUSTOM:
 		var id := mark.id
@@ -328,12 +347,13 @@ func _junction_marking_key_for(mark: PaintMark) -> String:
 		if mark.node != _selected_node:
 			return ""
 		return _junction_transition_key(mark.node, mark.edge_a, mark.slot_a, mark.edge_b, mark.slot_b)
-	if mark.kind != PaintMark.Kind.CROSSWALK or graph.degree(_selected_node) < 3:
+	# @AI:WHY crosswalk key ignores the selection: the arm node is fixed by the slot end
+	if mark.kind != PaintMark.Kind.CROSSWALK or not graph.edges.has(mark.edge):
 		return ""
-	var edge := mark.edge
-	if not _edge_touches_node(edge, _selected_node):
+	var arm_node := graph.edges[mark.edge].b if mark.slot == RoadEdge.SLOT_CROSSWALK_B else graph.edges[mark.edge].a
+	if graph.degree(arm_node) < 3:
 		return ""
-	return _junction_crosswalk_key(edge, mark.slot)
+	return _junction_crosswalk_key(mark.edge, mark.slot)
 
 
 
@@ -390,8 +410,13 @@ func _open_marking_popup(paint: PaintMark, point: Vector3 = Vector3.INF) -> void
 	var curve_percent := RoadMeshBuilder.curve_percent_from_ratio(builder.custom_line_curve_ratio)
 	if _popup_mark.kind == PaintMark.Kind.CUSTOM:
 		curve_percent = graph.get_custom_marking_curve(paint.id)
+	# @AI:WHY zebra mode: a crosswalk only owns colour + band length on its arm end
+	var is_crosswalk := _popup_mark.kind == PaintMark.Kind.CROSSWALK
+	var crosswalk_length := RoadEdge.DEFAULT_CROSSWALK_LENGTH
+	if is_crosswalk and graph.edges.has(_popup_mark.edge):
+		crosswalk_length = graph.edges[_popup_mark.edge].get_crosswalk_length(_popup_mark.slot == RoadEdge.SLOT_CROSSWALK_B)
 	hud.open_marking_popup(
-		get_viewport().get_mouse_position(), title, form, pattern, color, curve_percent, can_delete)
+		get_viewport().get_mouse_position(), title, form, pattern, color, curve_percent, can_delete, is_crosswalk, crosswalk_length)
 	_sync_marking_hover_visual(_popup_mark)
 
 
@@ -449,7 +474,21 @@ func _on_popup_color_changed(color: int) -> void:
 		return
 	graph.set_marking_color(_popup_mark.edge, _popup_mark.slot, color)
 	_update_info(false)
+	if kind == PaintMark.Kind.CROSSWALK:
+		hud.highlight_junction_marking_row(_junction_crosswalk_key(_popup_mark.edge, _popup_mark.slot))
+		return
 	hud.highlight_marking_row(_marking_slot_for_row(_popup_mark))
+
+
+# @AI:FN <=hud.marking_popup_length_changed ; zebra band length of this arm end
+func _on_popup_length_changed(value: float) -> void:
+	if _popup_mark == null or _popup_mark.kind != PaintMark.Kind.CROSSWALK:
+		return
+	if not graph.edges.has(_popup_mark.edge):
+		return
+	graph.set_crosswalk_length(_popup_mark.edge, _popup_mark.slot == RoadEdge.SLOT_CROSSWALK_B, value)
+	_update_info(false)
+	hud.highlight_junction_marking_row(_junction_crosswalk_key(_popup_mark.edge, _popup_mark.slot))
 
 
 # @AI:FN <=hud.marking_popup_curve_changed ; custom link keeps its own curve, others drive the tool default
@@ -675,19 +714,19 @@ func _on_lane_add_requested() -> void:
 		return
 	var edge := graph.edges[_selected_edge]
 	var before := _lane_total_width(edge)
-	_selected_lane = graph.add_lane(_selected_edge, _selected_lane)
+	_selected_lane = graph.add_lane(_selected_edge, hud.lane_insert_index())
 	hud.set_lanes(edge.lane_group, _selected_lane)
 	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
 	_update_info(false)
 
 
-# @AI:FN <=hud.median_add_requested ; inserts a median after the selected lane
+# @AI:FN <=hud.median_add_requested ; inserts a median at the chosen position
 func _on_median_add_requested() -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		return
 	var edge := graph.edges[_selected_edge]
 	var before := _lane_total_width(edge)
-	_selected_lane = graph.add_median(_selected_edge, _selected_lane)
+	_selected_lane = graph.add_median(_selected_edge, hud.lane_insert_index())
 	hud.set_lanes(edge.lane_group, _selected_lane)
 	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
 	_update_info(false)
