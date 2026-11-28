@@ -1,0 +1,30 @@
+class_name MedianPairEntry
+extends RefCounted
+
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+#@ai:role=median_pair_entry|callers=main_ui.gd,hud.gd|risk=1
+#@ai:tags=hud,transition.median,pairing,row,entry
+
+# @AI:INVARIANT one entry per median lane run of the two transition arms
+# @AI:INVARIANT mode uses RoadGraph.MedianLink; peer_edge < 0 means the run stays unjoined
+var edge := -1
+var lane := -1
+var kind := 0
+var label := ""
+
+# @AI:VAR current manual state read back from the graph
+var mode := 0
+var peer_edge := -1
+var peer_lane := -1
+
+# @AI:VAR candidate partners of the other arm: same kind only, labels stay parallel
+var peers: Array[Vector2i] = []
+var peer_labels: PackedStringArray = PackedStringArray()
+
+
+# @AI:FN <=main_ui.gd:_build_median_pair_entries ; positional record copy
+func _init(p_edge: int = -1, p_lane: int = -1, p_kind: int = 0, p_label: String = "") -> void:
+	edge = p_edge
+	lane = p_lane
+	kind = p_kind
+	label = p_label

@@ -17,6 +17,8 @@ var transition_colors: Dictionary[int, Dictionary] = {}
 var transition_patterns: Dictionary[int, Dictionary] = {}
 # @AI:VAR per node transition median switch; a missing key means true (old save files)
 var transition_medians: Dictionary[int, bool] = {}
+# @AI:VAR per node manual median pairing; a missing key means fully auto
+var transition_median_pairs: Dictionary[int, Array] = {}
 
 # @AI:VAR [next_node, next_edge, next_custom]: restored ids never collide with saved ones
 var counters: PackedInt32Array = PackedInt32Array([1, 1, 1])
@@ -39,6 +41,7 @@ static func capture(graph: RoadGraph) -> RoadState:
 	state.transition_colors = _copy_nested(graph.transition_colors)
 	state.transition_patterns = _copy_nested(graph.transition_patterns)
 	state.transition_medians = _copy_flag_map(graph.transition_medians)
+	state.transition_median_pairs = _copy_link_map(graph.transition_median_pairs)
 	state.counters = graph.id_counters()
 	state.last_curve_edge = graph.last_curve_edge
 	return state
@@ -62,6 +65,7 @@ func apply_to(graph: RoadGraph) -> void:
 	graph.transition_colors = _copy_nested(transition_colors)
 	graph.transition_patterns = _copy_nested(transition_patterns)
 	graph.transition_medians = _copy_flag_map(transition_medians)
+	graph.transition_median_pairs = _copy_link_map(transition_median_pairs)
 	graph.last_curve_edge = last_curve_edge
 	graph.restore_ids(counters)
 	graph.rebuild()
@@ -89,6 +93,7 @@ func to_dict() -> Dictionary:
 		"transition_colors": _nested_rows(transition_colors),
 		"transition_patterns": _nested_rows(transition_patterns),
 		"transition_medians": _flag_rows(transition_medians),
+		"transition_median_pairs": _link_rows(transition_median_pairs),
 		"counters": counters,
 		"last_curve": last_curve_edge,
 	}
@@ -126,6 +131,7 @@ static func from_dict(data: Dictionary) -> RoadState:
 	state.transition_patterns = _nested_from(data.get("transition_patterns", []))
 	# @AI:WHY absent field: an old save file keeps every transition median on
 	state.transition_medians = _flag_from(data.get("transition_medians", []))
+	state.transition_median_pairs = _link_from(data.get("transition_median_pairs", []))
 	state.counters = _read_counters(data.get("counters", PackedInt32Array()))
 	state.last_curve_edge = int(data.get("last_curve", -1))
 	return state
@@ -195,6 +201,46 @@ static func _flag_from(raw: Variant) -> Dictionary[int, bool]:
 		if not (row[1] is bool or row[1] is int):
 			continue
 		result[int(row[0])] = bool(row[1])
+	return result
+
+
+# @AI:FN <=capture, apply_to ; link rows are arrays of small int arrays, duplicate two levels
+static func _copy_link_map(source: Dictionary[int, Array]) -> Dictionary[int, Array]:
+	var result: Dictionary[int, Array] = {}
+	for nid in source:
+		var rows: Array = []
+		for row in source[nid]:
+			rows.append(PackedInt32Array(row))
+		result[int(nid)] = rows
+	return result
+
+
+# @AI:FN <=to_dict ; nid -> [nid, [[edge_a, lane_a, edge_b, lane_b], ...]]
+static func _link_rows(source: Dictionary[int, Array]) -> Array:
+	var rows: Array = []
+	for nid in source:
+		var pairs: Array = []
+		for row in source[nid]:
+			pairs.append(Array(row))
+		rows.append([int(nid), pairs])
+	return rows
+
+
+# @AI:FN <=from_dict ; bad rows skipped, missing field yields an empty map (= all auto)
+static func _link_from(raw: Variant) -> Dictionary[int, Array]:
+	var result: Dictionary[int, Array] = {}
+	if not raw is Array:
+		return result
+	for row in raw:
+		if not row is Array or row.size() != 2 or not row[1] is Array:
+			continue
+		var pairs: Array = []
+		for pair in row[1]:
+			if not (pair is Array or pair is PackedInt32Array) or pair.size() != 4:
+				continue
+			pairs.append(PackedInt32Array(pair))
+		if not pairs.is_empty():
+			result[int(row[0])] = pairs
 	return result
 
 

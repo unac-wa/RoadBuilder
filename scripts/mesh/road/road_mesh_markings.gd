@@ -251,7 +251,7 @@ func _build_transition_median(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, le
 	var end_runs := _arm_median_runs(end_arm, 1.0)
 	if start_runs.is_empty() and end_runs.is_empty():
 		return
-	for band in _pair_median_runs(start_runs, end_runs):
+	for band in _pair_median_runs(start_runs, end_runs, graph.get_transition_median_pairs(nid)):
 		var builder := rail if int(band["kind"]) == Lane.Kind.MEDIAN_RAIL else green
 		_build_median_band(
 			left_points, right_points,
@@ -269,8 +269,10 @@ func _arm_median_runs(arm: ArmInfo, band_sign: float) -> Array[Dictionary]:
 	if edge == null:
 		return runs
 	var lane_group := edge.lane_group
+	var lanes := lane_group.lanes
 	var cursor := -lane_group.total_width() * 0.5 + lane_group.offset
-	for lane in lane_group.lanes:
+	for lane_index in lanes.size():
+		var lane := lanes[lane_index]
 		var lo := cursor
 		var hi := cursor + lane.width
 		cursor = hi
@@ -280,34 +282,50 @@ func _arm_median_runs(arm: ArmInfo, band_sign: float) -> Array[Dictionary]:
 		var f_hi := band_sign * (hi if arm.at_a else -hi) / arm.half_width
 		var run_lo := minf(f_lo, f_hi)
 		var run_hi := maxf(f_lo, f_hi)
-		if run_hi - run_lo < MIN_MEDIAN_WIDTH:
+		# @AI:WHY metre compare: the run span is a half-width ratio, a 0.25 m rail is only ~0.036
+		if (run_hi - run_lo) * arm.half_width < MIN_MEDIAN_WIDTH:
 			continue
-		runs.append({"lo": run_lo, "hi": run_hi, "kind": lane.kind})
+		runs.append({
+			"lo": run_lo, "hi": run_hi, "kind": lane.kind,
+			"edge": arm.edge_id, "lane": lane_index,
+		})
 	return runs
 
 
-# @AI:FN <=_build_transition_median ; nearest-centre pairs, unmatched runs taper to a point
+# @AI:FN <=_build_transition_median ; manual links first, nearest-centre auto for the rest
+# @AI:WHY manual rows carry edge+lane identity: widths and centres drift, the lane itself does not
 # @AI:WHY drop an extra run when the far face has other medians: two strips would overlap
-func _pair_median_runs(start_runs: Array[Dictionary], end_runs: Array[Dictionary]) -> Array[Dictionary]:
+func _pair_median_runs(start_runs: Array[Dictionary], end_runs: Array[Dictionary], manual: Array) -> Array[Dictionary]:
 	var bands: Array[Dictionary] = []
-	if end_runs.is_empty():
-		for run in start_runs:
+	var taken_start: Dictionary[int, bool] = {}
+	var taken_end: Dictionary[int, bool] = {}
+	_apply_manual_runs(start_runs, end_runs, manual, bands, taken_start, taken_end)
+	var free_start: Array[Dictionary] = []
+	var free_end: Array[Dictionary] = []
+	for i in start_runs.size():
+		if not taken_start.has(i):
+			free_start.append(start_runs[i])
+	for j in end_runs.size():
+		if not taken_end.has(j):
+			free_end.append(end_runs[j])
+	if free_end.is_empty():
+		for run in free_start:
 			var centre := _run_centre(run)
 			bands.append(_median_band_row(float(run["lo"]), float(run["hi"]), centre, centre, int(run["kind"])))
 		return bands
-	if start_runs.is_empty():
-		for run in end_runs:
+	if free_start.is_empty():
+		for run in free_end:
 			var centre := _run_centre(run)
 			bands.append(_median_band_row(centre, centre, float(run["lo"]), float(run["hi"]), int(run["kind"])))
 		return bands
-	var taken_end: Dictionary[int, bool] = {}
-	for run in start_runs:
+	var used_end: Dictionary[int, bool] = {}
+	for run in free_start:
 		var best := -1
 		var best_delta := INF
-		for j in end_runs.size():
-			if taken_end.has(j):
+		for j in free_end.size():
+			if used_end.has(j):
 				continue
-			var other := end_runs[j]
+			var other := free_end[j]
 			var delta := absf(_run_centre(run) - _run_centre(other))
 			# @AI:WHY kind bonus: a green run must prefer a green partner over a closer rail
 			if int(other["kind"]) == int(run["kind"]):
@@ -317,14 +335,64 @@ func _pair_median_runs(start_runs: Array[Dictionary], end_runs: Array[Dictionary
 				best = j
 		if best < 0:
 			continue
-		taken_end[best] = true
-		var far := end_runs[best]
-		var kind := int(run["kind"])
-		if int(far["kind"]) != kind:
-			# @AI:WHY wider side wins: a rail meeting green keeps the heavier profile
-			kind = int(far["kind"]) if _run_width(far) > _run_width(run) else kind
-		bands.append(_median_band_row(float(run["lo"]), float(run["hi"]), float(far["lo"]), float(far["hi"]), kind))
+		used_end[best] = true
+		var far := free_end[best]
+		bands.append(_median_band_row(
+			float(run["lo"]), float(run["hi"]), float(far["lo"]), float(far["hi"]), _band_kind(run, far)))
 	return bands
+
+
+# @AI:FN <=_pair_median_runs ; consume the per node manual rows of graph.transition_median_pairs
+# @AI:INVARIANT row = [edge_a, lane_a, edge_b, lane_b]; lane_b < 0 means that run stays unjoined
+func _apply_manual_runs(start_runs: Array[Dictionary], end_runs: Array[Dictionary], manual: Array, bands: Array[Dictionary], taken_start: Dictionary[int, bool], taken_end: Dictionary[int, bool]) -> void:
+	for entry in manual:
+		if not entry is PackedInt32Array or entry.size() < 4:
+			continue
+		var edge_a := int(entry[0])
+		var lane_a := int(entry[1])
+		var edge_b := int(entry[2])
+		var lane_b := int(entry[3])
+		var start_index := _run_index(start_runs, edge_a, lane_a)
+		if lane_b < 0 or edge_b < 0:
+			if start_index >= 0:
+				taken_start[start_index] = true
+			else:
+				var skip_index := _run_index(end_runs, edge_a, lane_a)
+				if skip_index >= 0:
+					taken_end[skip_index] = true
+			continue
+		var end_index := _run_index(end_runs, edge_b, lane_b)
+		# @AI:WHY reversed lookup: the stored pair may start on the end face
+		if start_index < 0 or end_index < 0:
+			start_index = _run_index(start_runs, edge_b, lane_b)
+			end_index = _run_index(end_runs, edge_a, lane_a)
+		if start_index < 0 or end_index < 0:
+			continue
+		if taken_start.has(start_index) or taken_end.has(end_index):
+			continue
+		taken_start[start_index] = true
+		taken_end[end_index] = true
+		var first := start_runs[start_index]
+		var second := end_runs[end_index]
+		bands.append(_median_band_row(
+			float(first["lo"]), float(first["hi"]), float(second["lo"]), float(second["hi"]), _band_kind(first, second)))
+
+
+# @AI:FN <=_apply_manual_runs ; index of the run stored for one edge-lane pair, -1 = absent
+func _run_index(runs: Array[Dictionary], edge: int, lane: int) -> int:
+	for i in runs.size():
+		if int(runs[i]["edge"]) == edge and int(runs[i]["lane"]) == lane:
+			return i
+	return -1
+
+
+# @AI:FN <=_pair_median_runs, _apply_manual_runs ; shared profile of one band
+# @AI:WHY wider side wins: a rail meeting green keeps the heavier profile
+func _band_kind(near: Dictionary, far: Dictionary) -> int:
+	var kind := int(near["kind"])
+	if int(far["kind"]) == kind:
+		return kind
+	return int(far["kind"]) if _run_width(far) > _run_width(near) else kind
 
 
 # @AI:FN <=_pair_median_runs ; flat band record: both faces plus the shared kind

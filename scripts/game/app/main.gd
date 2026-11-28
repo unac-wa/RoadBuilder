@@ -57,6 +57,7 @@ func _connect_hud() -> void:
 	hud.crosswalks_toggled.connect(_on_crosswalks_toggled)
 	hud.lights_toggled.connect(_on_lights_toggled)
 	hud.transition_median_toggled.connect(_on_transition_median_toggled)
+	hud.transition_median_pair_changed.connect(_on_transition_median_pair_changed)
 	hud.auto_junction_toggled.connect(_on_auto_junction_toggled)
 	hud.clear_requested.connect(_on_clear_requested)
 	hud.curve_reset_requested.connect(_on_curve_reset_requested)

@@ -10,10 +10,17 @@ extends Node
 # @AI:INVARIANT structural edits(clear/add/remove/weld/restore/bulk) always mark_all
 # @AI:HAZARD never edit edge/lane fields from outside: use setters so changed fires
 
-signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,clear_junction_markings,move_node,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,reverse_lane_group,rebuild ; connect=main.gd:_ready,road_mesh_builder.gd:setup
+signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,clear_junction_markings,move_node,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,reverse_lane_group,rebuild ; connect=main.gd:_ready,road_mesh_builder.gd:setup
 
 # @AI:VAR custom link bulge default, percent of chord; stored per link so links never share a curve
 const DEFAULT_CUSTOM_CURVE := 50.0
+
+# @AI:VAR manual median link modes: shared by the HUD dropdown and set_transition_median_link
+enum MedianLink {
+	AUTO,
+	NONE,
+	PAIR,
+}
 
 # @AI:VAR id -> node position (y=0); id -> edge; ids start at 1 (0 == invalid)
 var nodes: Dictionary[int, Vector3] = {}
@@ -43,6 +50,10 @@ var transition_patterns: Dictionary[int, Dictionary] = {}
 # @AI:SCHEMA transition_medians: nid:int -> bool; a missing key means true (old save files)
 var transition_medians: Dictionary[int, bool] = {}
 
+# @AI:VAR manual median pairing per node: overrides the nearest-centre auto pairing
+# @AI:SCHEMA transition_median_pairs: nid:int -> Array[PackedInt32Array [edge_a, lane_a, edge_b, lane_b]]; lane_b < 0 = keep unjoined
+var transition_median_pairs: Dictionary[int, Array] = {}
+
 # @AI:VAR last handle-driven edge: degree-2 tangent reload follows the edited edge
 var last_curve_edge := -1
 
@@ -68,6 +79,7 @@ func clear() -> void:
 	transition_colors.clear()
 	transition_patterns.clear()
 	transition_medians.clear()
+	transition_median_pairs.clear()
 	last_curve_edge = -1
 	_next_node = 1
 	_next_edge = 1
@@ -313,6 +325,45 @@ func set_transition_median(nid: int, on: bool) -> void:
 	changed.emit()
 
 
+# @AI:FN <=road_mesh_markings._build_transition_median ; raw manual rows, empty = fully auto
+func get_transition_median_pairs(nid: int) -> Array:
+	return transition_median_pairs.get(nid, [])
+
+
+# @AI:FN <=hud.transition_median_pair_changed -> main_ui._on_transition_median_pair_changed
+# @AI:INVARIANT mode: 0 = auto, 1 = keep unjoined, 2 = join peer; a rewrite drops every conflicting row
+# @AI:WHY one method for all three: the HUD row is a single dropdown, a split API would rebuild twice
+func set_transition_median_link(nid: int, edge: int, lane: int, mode: int, peer_edge: int, peer_lane: int) -> void:
+	if not nodes.has(nid) or edge < 0 or lane < 0:
+		return
+	if mode == MedianLink.PAIR and (peer_edge < 0 or peer_lane < 0):
+		return
+	var kept: Array = []
+	for row in transition_median_pairs.get(nid, []):
+		if _median_link_touches(row, edge, lane):
+			continue
+		if mode == MedianLink.PAIR and _median_link_touches(row, peer_edge, peer_lane):
+			continue
+		kept.append(row)
+	if mode == MedianLink.NONE:
+		kept.append(PackedInt32Array([edge, lane, -1, -1]))
+	elif mode == MedianLink.PAIR:
+		kept.append(PackedInt32Array([edge, lane, peer_edge, peer_lane]))
+	if kept.is_empty():
+		transition_median_pairs.erase(nid)
+	else:
+		transition_median_pairs[nid] = kept
+	mark_node(nid)
+	changed.emit()
+
+
+# @AI:FN <=set_transition_median_link ; true when the row references this edge-lane run
+func _median_link_touches(row: Variant, edge: int, lane: int) -> bool:
+	if not row is PackedInt32Array or row.size() < 4:
+		return false
+	return (int(row[0]) == edge and int(row[1]) == lane) or (int(row[2]) == edge and int(row[3]) == lane)
+
+
 # @AI:BLOCK tags=junction.marking.clear,transition.override,custom.line
 # @AI:FN <=main_ui.gd:_on_junction_markings_clear_requested ; one mark_all + one emit for the whole wipe
 # @AI:INVARIANT crosswalk slots are never touched here: they can only be hidden, not deleted
@@ -386,6 +437,7 @@ func remove_node(id: int) -> void:
 	transition_colors.erase(id)
 	transition_patterns.erase(id)
 	transition_medians.erase(id)
+	transition_median_pairs.erase(id)
 	Log.info("node remove id=%d cascade_edges=%d" % [id, doomed.size()], "road_graph", "remove_node")
 	mark_all()
 	changed.emit()
@@ -454,9 +506,28 @@ func remove_edge(id: int) -> void:
 		return
 	edges.erase(id)
 	_invalidate_incident()
+	_prune_median_links(id)
 	Log.info("edge remove id=%d" % id, "road_graph", "remove_edge")
 	mark_all()
 	changed.emit()
+
+
+# @AI:FN <=remove_edge ; forget every manual median row that referenced the removed edge
+func _prune_median_links(edge: int) -> void:
+	if transition_median_pairs.is_empty():
+		return
+	for nid in transition_median_pairs.keys():
+		var kept: Array = []
+		for row in transition_median_pairs[nid]:
+			if not row is PackedInt32Array or row.size() < 4:
+				continue
+			if int(row[0]) == edge or (int(row[2]) >= 0 and int(row[2]) == edge):
+				continue
+			kept.append(row)
+		if kept.is_empty():
+			transition_median_pairs.erase(nid)
+		else:
+			transition_median_pairs[nid] = kept
 
 
 # @AI:FN <=main_ui.gd:_on_setting_changed ; RoadEdge.Param whitelist

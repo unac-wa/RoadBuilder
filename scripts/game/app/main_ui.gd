@@ -206,6 +206,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.set_markings(edge.marking_forms, edge.marking_patterns, edge.marking_colors, edge.lane_group.lane_count(), graph.degree(edge.a) >= 3, graph.degree(edge.b) >= 3)
 		hud.set_curve_reset_enabled(true)
 		hud.clear_junction_markings()
+		hud.set_transition_median_pairs([])
 		if builder != null and _popup_mark == null:
 			builder.set_hover_paint(null)
 		if reload_lanes:
@@ -226,6 +227,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.set_junction_markings(_build_junction_markings(_selected_node))
 		hud.set_crosswalk_rows(_build_crosswalk_rows(_selected_node))
 		hud.set_transition_median(graph.get_transition_median(_selected_node))
+		hud.set_transition_median_pairs(_build_median_pair_entries(_selected_node))
 		hud.set_info("已选中路口 #%d\n连接 %d 条道路,拖动节点可变形" % [_selected_node, graph.degree(_selected_node)])
 	else:
 		_selected_arms.clear()
@@ -233,6 +235,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.clear_junction_arms()
 		hud.clear_junction_markings()
 		hud.clear_crosswalk_rows()
+		hud.set_transition_median_pairs([])
 		if builder != null and _popup_mark == null:
 			builder.set_hover_paint(null)
 		_push_default_params()
@@ -859,6 +862,63 @@ func _on_transition_median_toggled(on: bool) -> void:
 	graph.set_transition_median(_selected_node, on)
 	_history.commit(graph, "transition.median")
 	_update_markers()
+
+
+# @AI:FN <=_update_info junction branch ; one row per median lane of both transition arms
+# @AI:WHY deg-2 only: a real junction has no single seam to bridge
+func _build_median_pair_entries(nid: int) -> Array[MedianPairEntry]:
+	var entries: Array[MedianPairEntry] = []
+	if not graph.nodes.has(nid) or graph.degree(nid) != 2 or not graph.get_transition_median(nid):
+		return entries
+	var incidents := graph.incident_edges(nid)
+	incidents.sort()
+	if incidents.size() != 2:
+		return entries
+	var runs: Array[MedianPairEntry] = []
+	for eid in incidents:
+		var lanes := graph.edges[eid].lane_group.lanes
+		for lane_index in lanes.size():
+			var lane := lanes[lane_index]
+			if not Lane.is_median(lane.kind):
+				continue
+			runs.append(MedianPairEntry.new(eid, lane_index, lane.kind,
+				"道路 #%d · %s %.2fm" % [eid, Lane.kind_label(lane.kind), lane.width]))
+	for entry in runs:
+		var current := _manual_median_link(nid, entry.edge, entry.lane)
+		entry.mode = current.x
+		entry.peer_edge = current.y
+		entry.peer_lane = current.z
+		# @AI:WHY same kind only: joining green to rail would rebuild the old mismatched band
+		for other in runs:
+			if other.edge == entry.edge or other.kind != entry.kind:
+				continue
+			entry.peers.append(Vector2i(other.edge, other.lane))
+			entry.peer_labels.append("→ 道路 #%d · %s" % [other.edge, Lane.kind_label(other.kind)])
+		entries.append(entry)
+	return entries
+
+
+# @AI:FN <=_build_median_pair_entries ; read back one run's manual state, x = RoadGraph.MedianLink
+func _manual_median_link(nid: int, edge: int, lane: int) -> Vector3i:
+	for row in graph.get_transition_median_pairs(nid):
+		if int(row[0]) == edge and int(row[1]) == lane:
+			if int(row[2]) < 0:
+				return Vector3i(RoadGraph.MedianLink.NONE, -1, -1)
+			return Vector3i(RoadGraph.MedianLink.PAIR, int(row[2]), int(row[3]))
+		if int(row[2]) == edge and int(row[3]) == lane:
+			return Vector3i(RoadGraph.MedianLink.PAIR, int(row[0]), int(row[1]))
+	return Vector3i(RoadGraph.MedianLink.AUTO, -1, -1)
+
+
+# @AI:FN <=hud.transition_median_pair_changed ; manual medians pairing, one graph emit rebuilds the seam
+func _on_transition_median_pair_changed(edge: int, lane: int, mode: int, peer_edge: int, peer_lane: int) -> void:
+	if _selected_node == -1 or not graph.nodes.has(_selected_node):
+		return
+	_history.begin(graph)
+	graph.set_transition_median_link(_selected_node, edge, lane, mode, peer_edge, peer_lane)
+	_history.commit(graph, "transition.median.link")
+	# @AI:WHY deferred: the row must not rewrite its own dropdown inside the selection callback
+	call_deferred("_update_info")
 
 
 # @AI:FN <=hud.auto_junction_toggled ; build tool gates every split behind this flag

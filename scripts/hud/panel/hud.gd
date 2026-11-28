@@ -589,6 +589,11 @@ func _ready() -> void:
 	_transition_median_check.tooltip_text = "过渡段自动连接两侧道路的绿化带与护栏"
 	junction_page.add_child(_transition_median_check)
 	_transition_median_check.toggled.connect(_on_transition_median_toggled)
+	# @AI:VAR manual pairing rows: shown only for a deg-2 node whose arms carry medians
+	_transition_pair_box = VBoxContainer.new()
+	_transition_pair_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	_transition_pair_box.visible = false
+	junction_page.add_child(_transition_pair_box)
 	_prop_card.panel.visible = false
 
 	# @AI:VAR bottom status pill: replaces the old info block inside the main card
@@ -999,6 +1004,59 @@ func set_transition_median(on: bool) -> void:
 	_is_syncing = true
 	_transition_median_check.button_pressed = on
 	_is_syncing = false
+
+
+# @AI:FN <=main_ui.gd:_update_info junction branch ; one dropdown per median run of the seam
+# @AI:INVARIANT row indexes stay parallel to _transition_pair_entries: signals bind by int
+func set_transition_median_pairs(entries: Array[MedianPairEntry]) -> void:
+	_is_syncing = true
+	_transition_pair_entries = entries
+	_ensure_transition_pair_rows(entries.size())
+	for i in entries.size():
+		_fill_transition_pair_row(_transition_pair_rows[i], entries[i])
+	_transition_pair_box.visible = not entries.is_empty()
+	_is_syncing = false
+	# @AI:WHY refresh after the rows exist: the card scroll height is cached per tab switch
+	_update_card_scrolls()
+
+
+# @AI:FN <=set_transition_median_pairs ; reuse row widgets so a sync keeps the panel layout
+func _ensure_transition_pair_rows(count: int) -> void:
+	while _transition_pair_rows.size() > count:
+		var extra: OptionButton = _transition_pair_rows.pop_back()
+		extra.get_parent().queue_free()
+	while _transition_pair_rows.size() < count:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+		_transition_pair_box.add_child(row)
+		var label := _label("", FONT_SECTION, COLOR_MUTED)
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.clip_text = true
+		row.add_child(label)
+		var option := OptionButton.new()
+		option.fit_to_longest_item = false
+		option.clip_text = true
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(option)
+		option.item_selected.connect(_on_transition_pair_selected.bind(_transition_pair_rows.size()))
+		_transition_pair_rows.append(option)
+
+
+# @AI:FN <=set_transition_median_pairs ; label + items: auto, unjoined, same-kind partners
+func _fill_transition_pair_row(option: OptionButton, entry: MedianPairEntry) -> void:
+	var label := option.get_parent().get_child(0) as Label
+	if label != null:
+		label.text = entry.label
+	option.clear()
+	option.add_item("自动(就近)")
+	option.add_item("不连接")
+	var selected := 1 if entry.mode == RoadGraph.MedianLink.NONE else 0
+	for i in entry.peers.size():
+		var peer := entry.peers[i]
+		option.add_item(entry.peer_labels[i] if i < entry.peer_labels.size() else "同类隔离带")
+		if entry.mode == RoadGraph.MedianLink.PAIR and peer.x == entry.peer_edge and peer.y == entry.peer_lane:
+			selected = i + 2
+	option.select(selected)
 
 
 # @AI:FN <=main_base.gd:_sync_history_buttons ; the history stacks own the button state

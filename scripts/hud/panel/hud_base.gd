@@ -2,7 +2,7 @@ class_name RoadHUDBase
 extends CanvasLayer
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_part1_style|deps=lane.gd,road_edge.gd,junction_arm.gd,junction_arm_row.gd,hud_card.gd,save_slot.gd,save_confirm_button.gd|next=hud_editor.gd|risk=2
+#@ai:role=hud_part1_style|deps=lane.gd,road_edge.gd,junction_arm.gd,junction_arm_row.gd,hud_card.gd,save_slot.gd,save_confirm_button.gd,median_pair_entry.gd|next=hud_editor.gd|risk=2
 #@ai:split=part1/3|next=hud_editor.gd
 #@ai:tags=hud,theme,layout,widget,slider,arm.row,drag.panel,responsive,hide,lane.preset,save.slot,card.header,collapse,status.bar,undo,redo,history,measure,stats,network,mileage,signal
 # @AI:INVARIANT lane editor hidden unless an edge is selected (has_lane)
@@ -25,6 +25,7 @@ signal crosswalk_length_changed(key: String, value: float)  # @AI:SIG emit=hud_e
 signal crosswalk_color_changed(key: String, value: int)  # @AI:SIG emit=hud_editor.gd:_on_crosswalk_color_selected ; connect=main.gd:_connect_hud
 signal lights_toggled(on: bool)  # @AI:SIG emit=_on_lights_toggled ; connect=main.gd:_connect_hud
 signal transition_median_toggled(on: bool)  # @AI:SIG emit=_on_transition_median_toggled ; connect=main.gd:_connect_hud
+signal transition_median_pair_changed(edge: int, lane: int, mode: int, peer_edge: int, peer_lane: int)  # @AI:SIG emit=_on_transition_pair_selected ; connect=main.gd:_connect_hud
 signal auto_junction_toggled(on: bool)  # @AI:SIG emit=_on_auto_junction_toggled ; connect=main.gd:_connect_hud
 signal clear_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_connect_hud
 signal curve_reset_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_connect_hud
@@ -390,6 +391,10 @@ var _curve_reset: Button
 var _crosswalk_check: CheckBox
 var _lights_check: CheckBox
 var _transition_median_check: CheckBox
+# @AI:VAR manual median pairing rows: one dropdown per median run of a transition node
+var _transition_pair_box: VBoxContainer
+var _transition_pair_rows: Array[OptionButton] = []
+var _transition_pair_entries: Array[MedianPairEntry] = []
 var _info: Label
 
 # @AI:VAR arm rows mirror the selected junction; checked edge ids drive 3D gizmos
@@ -1284,6 +1289,24 @@ func _on_transition_median_toggled(on: bool) -> void:
 	if _is_syncing:
 		return
 	transition_median_toggled.emit(on)
+
+
+# @AI:FN <=median pairing dropdowns ; gated emit, mode values follow RoadGraph.MedianLink
+func _on_transition_pair_selected(index: int, row: int) -> void:
+	if _is_syncing or row < 0 or row >= _transition_pair_entries.size():
+		return
+	var entry := _transition_pair_entries[row]
+	if index == 0:
+		transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.AUTO, -1, -1)
+		return
+	if index == 1:
+		transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.NONE, -1, -1)
+		return
+	var peer_index := index - 2
+	if peer_index < 0 or peer_index >= entry.peers.size():
+		return
+	var peer := entry.peers[peer_index]
+	transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.PAIR, peer.x, peer.y)
 
 
 # @AI:FN <=auto junction checkbox ; gated emit
