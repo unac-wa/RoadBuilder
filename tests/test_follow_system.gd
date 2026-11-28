@@ -2,7 +2,7 @@ extends SceneTree
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=follow_system_selftest|deps=vehicle_store.gd,follow_system.gd|callers=none|risk=2
-#@ai:tags=test,sim,follow,idm,lane,free_flow,car_following,substep,isolation
+#@ai:tags=test,sim,follow,idm,lane,free_flow,car_following,substep,isolation,noise,eta,reproducible
 # @AI:INVARIANT exits 0 only when every assertion passed
 # @AI:CONSTRAINT public api only: no private field is read here
 # @AI:FN run: godot --headless --path <project> --script res://tests/test_follow_system.gd
@@ -10,6 +10,7 @@ extends SceneTree
 const DT := 0.1
 const FREE_FLOW_TICKS := 50
 const CAR_FOLLOW_TICKS := 30
+const NOISE_TICKS := 600
 
 var _failures := 0
 
@@ -21,6 +22,7 @@ func _initialize() -> void:
 	_test_car_following()
 	_test_guards()
 	_test_lane_isolation()
+	_test_stochastic()
 	print("follow system: %s" % ("ALL PASS" if _failures == 0 else "FAIL(%d)" % _failures))
 	quit(0 if _failures == 0 else 1)
 
@@ -38,7 +40,7 @@ func _test_free_flow() -> void:
 	var monotonic := true
 	var previous := store.s[id]
 	for _tick in FREE_FLOW_TICKS:
-		FollowSystem.tick(store, null, DT)
+		FollowSystem.tick(store, null, DT, 0.0)
 		if store.s[id] <= previous:
 			monotonic = false
 		previous = store.s[id]
@@ -64,7 +66,7 @@ func _test_car_following() -> void:
 	store.desired_speed[follower] = 20.0
 
 	for _tick in CAR_FOLLOW_TICKS:
-		FollowSystem.tick(store, null, DT)
+		FollowSystem.tick(store, null, DT, 0.0)
 
 	var limit := store.s[leader] - FollowSystem.VEHICLE_LENGTH + 0.5
 	_assert(store.speed[follower] < 13.0, "car following: speed dropped from 15 to %.3f" % store.speed[follower])
@@ -75,10 +77,10 @@ func _test_car_following() -> void:
 
 # @AI:FN <=_initialize ; null store, empty store and dt=0 must be inert
 func _test_guards() -> void:
-	FollowSystem.tick(null, null, DT)
+	FollowSystem.tick(null, null, DT, 0.0)
 
 	var empty := VehicleStore.new()
-	FollowSystem.tick(empty, null, DT)
+	FollowSystem.tick(empty, null, DT, 0.0)
 	_assert(empty.count() == 0 and empty.lane.size() == 0, "guard: empty store untouched")
 
 	var store := VehicleStore.new()
@@ -87,7 +89,7 @@ func _test_guards() -> void:
 	store.s[id] = 12.0
 	store.speed[id] = 5.0
 	store.desired_speed[id] = 20.0
-	FollowSystem.tick(store, null, 0.0)
+	FollowSystem.tick(store, null, 0.0, 0.0)
 	_assert(store.s[id] == 12.0, "guard: dt=0 leaves s untouched, got %.3f" % store.s[id])
 	_assert(store.speed[id] == 5.0, "guard: dt=0 leaves speed untouched, got %.3f" % store.speed[id])
 
@@ -97,7 +99,7 @@ func _test_guards() -> void:
 	unset.s[idle] = 12.0
 	unset.speed[idle] = 5.0
 	unset.desired_speed[idle] = 20.0
-	FollowSystem.tick(unset, null, DT)
+	FollowSystem.tick(unset, null, DT, 0.0)
 	_assert(unset.count() == 1, "guard: lane -1 row keeps the count")
 	_assert(unset.s[idle] == 12.0, "guard: lane -1 row is not simulated, got %.3f" % unset.s[idle])
 
@@ -122,12 +124,65 @@ func _test_lane_isolation() -> void:
 	store.desired_speed[lonely] = 20.0
 
 	for _tick in 10:
-		FollowSystem.tick(store, null, DT)
+		FollowSystem.tick(store, null, DT, 0.0)
 
 	_assert(store.speed[lonely] > 10.0, "isolation: lonely car keeps accelerating, got %.3f" % store.speed[lonely])
 	_assert(store.speed[blocked_follower] <= 10.0, "isolation: blocked car did not accelerate, got %.3f" % store.speed[blocked_follower])
 	_assert(store.speed[lonely] > store.speed[blocked_follower], "isolation: lane 1 is unaffected by lane 0 leader")
 	_assert(store.s[lonely] > store.s[blocked_follower], "isolation: lane 1 advanced further, %.3f vs %.3f" % [store.s[lonely], store.s[blocked_follower]])
+
+
+# @AI:FN <=_initialize ; MA-IDM residual: zero mean, sigma_k scale, serial correlation, replayable
+func _test_stochastic() -> void:
+	var store := VehicleStore.new()
+	var id := store.alloc()
+	store.lane[id] = 0
+	store.speed[id] = 20.0
+	store.desired_speed[id] = 20.0
+
+	FollowSystem.tick(store, null, DT, 0.0)
+	_assert(store.noise[id] == 0.0, "noise: noise_std=0 leaves the residual column untouched")
+
+	# @AI:VAR sample the residual process long enough for the OU statistics to settle
+	var samples := PackedFloat32Array()
+	for _tick in NOISE_TICKS:
+		FollowSystem.tick(store, null, DT)
+		samples.append(store.noise[id])
+
+	var mean := 0.0
+	for value in samples:
+		mean += value
+	mean /= float(samples.size())
+
+	var variance := 0.0
+	var lag := 0.0
+	for k in samples.size():
+		variance += (samples[k] - mean) * (samples[k] - mean)
+		if k > 0:
+			lag += (samples[k] - mean) * (samples[k - 1] - mean)
+	variance /= float(samples.size())
+	var std := sqrt(variance)
+	var autocorr := lag / maxf(variance * float(samples.size() - 1), 0.000001)
+
+	_assert(absf(mean) < 0.05, "noise: residual mean near zero, got %.3f" % mean)
+	_assert(std > 0.12 and std < 0.30, "noise: residual std near sigma_k, got %.3f" % std)
+	_assert(autocorr > 0.7, "noise: residual is serially correlated, lag1=%.3f" % autocorr)
+
+	# @AI:VAR hierarchical draw: same spawn seed must reproduce, and it must off the pooled mean
+	var first := VehicleStore.new()
+	var second := VehicleStore.new()
+	var first_id := first.alloc()
+	var second_id := second.alloc()
+	first.desired_speed[first_id] = 18.0
+	second.desired_speed[second_id] = 18.0
+	FollowSystem.sample_driver(first, first_id, 7)
+	FollowSystem.sample_driver(second, second_id, 7)
+	_assert(is_equal_approx(first.desired_speed[first_id], second.desired_speed[second_id]), "noise: same spawn seed replays v0")
+	_assert(is_equal_approx(first.time_headway[first_id], second.time_headway[second_id]), "noise: same spawn seed replays T")
+	_assert(is_equal_approx(first.accel_max[first_id], second.accel_max[second_id]), "noise: same spawn seed replays a")
+	var drawn := absf(first.time_headway[first_id] - FollowSystem.HIER_T_MEDIAN)
+	drawn = maxf(drawn, absf(first.accel_max[first_id] - FollowSystem.HIER_A_MEDIAN))
+	_assert(drawn > 0.0001, "noise: driver draw leaves the pooled mean, delta=%.5f" % drawn)
 
 
 # @AI:FN <=tests ; assertion sink
