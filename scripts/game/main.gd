@@ -279,6 +279,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_drag_started = false
 				_history.commit(graph, "mouse")
 				_sync_history_buttons()
+				_refresh_network_stats()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
 			# @AI:WHY right-click first ends chain, second clears selection (two-stage cancel)
 			if _chain_anchor != -1 or _chain_pending_edge != -1:

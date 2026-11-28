@@ -4,7 +4,7 @@ extends RoadBuilderBase
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part2_ui_sync|extends=main_base.gd|deps=main_base.gd,junction_marking_entry.gd,marking_row.gd,junction_arm_row.gd,paint_mark.gd,save_slot.gd,session_snapshot.gd|next=main.gd|risk=4
 #@ai:split=part2/3|next=main.gd
-#@ai:tags=ui.sync,info,markup,arm.gizmo,popup,graph.changed,save.slot,session
+#@ai:tags=ui.sync,info,markup,arm.gizmo,popup,graph.changed,save.slot,session,stats,network,mileage
 
 
 
@@ -267,6 +267,39 @@ func _update_info(reload_lanes: bool = true) -> void:
 				hud.set_info("吸管: 点击一条道路吸取其全部参数\n吸取后自动进入建造模式,新道路与原道路完全一致")
 		else:
 			hud.set_info("点击节点或路段将其删除")
+	_refresh_network_stats()
+
+
+# @AI:BLOCK tags=stats,network,mileage
+# @AI:FN <=_on_graph_changed, _update_info ; segments + mileage + junctions, selected leg appended
+# @AI:WHY curve arclength: straight node distance under-reports curved roads
+func _refresh_network_stats() -> void:
+	if hud == null:
+		return
+	# @AI:WHY skip mid-drag: the curve cache is cold while geometry moves, a per-frame resample would stutter
+	if _dragging or _dragging_handle != HandleId.NONE or _dragging_arm.is_active():
+		return
+	var total_length := 0.0
+	for eid in graph.edges:
+		var curve: CurveSample = builder.get_edge_curve(int(eid)) if builder != null else null
+		if curve != null:
+			total_length += curve.drawn_length()
+		else:
+			total_length += graph.edge_length(int(eid))
+	var junctions := 0
+	for nid in graph.nodes:
+		if graph.degree(int(nid)) >= 3:
+			junctions += 1
+	var text := "路网 %d 段 · %.2f km · 路口 %d" % [graph.edges.size(), total_length / 1000.0, junctions]
+	if _selected_edge != -1 and graph.edges.has(_selected_edge):
+		var selected := 0.0
+		var selected_curve: CurveSample = builder.get_edge_curve(_selected_edge) if builder != null else null
+		if selected_curve != null:
+			selected = selected_curve.drawn_length()
+		else:
+			selected = graph.edge_length(_selected_edge)
+		text += "  |  选中 %.1f m" % selected
+	hud.set_network_stats(text)
 
 
 # @AI:FN <=_update_info, _apply_arm_drag ; arm rows shown in the junction card
@@ -829,6 +862,7 @@ func _on_graph_changed() -> void:
 		_selected_arms.clear()
 		_dragging_arm.clear()
 	_update_markers()
+	_refresh_network_stats()
 
 
 # @AI:FN <=hud.lane_add_requested ; selection follows the inserted lane returned by graph

@@ -4,7 +4,7 @@ extends RoadHUDEditor
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_part3_shell|extends=hud_editor.gd|callers=main.gd|risk=2
 #@ai:split=part3/3|parts=hud_base.gd,hud_editor.gd
-#@ai:tags=hud,panel,toolbar,selection,junction.arm,info,lane.preset,hide,status.bar,help,undo,redo,history,measure
+#@ai:tags=hud,panel,toolbar,selection,junction.arm,info,lane.preset,hide,status.bar,help,undo,redo,history,measure,stats,network,mileage
 
 # @AI:INVARIANT full HUD invariant list + palette live in hud_base.gd (part 1)
 
@@ -123,6 +123,11 @@ func _ready() -> void:
 	_measure_label.visible = false
 	_measure_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(_measure_label)
+
+	# @AI:VAR stats row: always visible so an empty network still reports zero
+	_stats_label = _label("", FONT_SMALL, COLOR_HINT)
+	_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(_stats_label)
 
 	# @AI:VAR help foldout: collapsed by default so the main card stays short
 	_help_box = VBoxContainer.new()
@@ -951,3 +956,11 @@ func set_measure(text: String) -> void:
 	_measure_label.visible = not text.is_empty()
 	if _measure_label.text != text:
 		_measure_label.text = text
+
+
+# @AI:FN <=main_ui.gd:_refresh_network_stats ; same text is skipped, empty never hides
+func set_network_stats(text: String) -> void:
+	if _stats_label == null:
+		return
+	if _stats_label.text != text:
+		_stats_label.text = text
