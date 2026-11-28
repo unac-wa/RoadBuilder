@@ -1,0 +1,22 @@
+[gd_resource type="StandardMaterial3D" format=3 uid="uid://dce7qeveuaxai"]
+
+[ext_resource type="Texture2D" uid="uid://duqxqw7kfo1cj" path="res://materials/asphalt/1/Asphalt002_8K_Color_seamless.jpg" id="1_n8eb6"]
+[ext_resource type="Texture2D" uid="uid://gfeo7p2lstmr" path="res://materials/asphalt/1/Asphalt002_8K_NormalGL_seamless.jpg" id="2_dsh3v"]
+[ext_resource type="Texture2D" uid="uid://qbbmbma41u2y" path="res://materials/asphalt/1/Asphalt002_8K_AO_seamless.png" id="2_quil2"]
+[ext_resource type="Texture2D" uid="uid://bk5602v6aq74t" path="res://materials/asphalt/1/Asphalt002_8K_Roughness_seamless.jpg" id="3_quil2"]
+
+[resource]
+albedo_color = Color(0.45581734, 0.45581734, 0.45581716, 1)
+albedo_texture = ExtResource("1_n8eb6")
+albedo_texture_force_srgb = true
+metallic_specular = 0.25
+roughness = 0.4
+roughness_texture = ExtResource("3_quil2")
+normal_enabled = true
+normal_scale = 4.65
+normal_texture = ExtResource("2_dsh3v")
+ao_enabled = true
+ao_light_affect = 0.25
+ao_texture = ExtResource("2_quil2")
+uv1_scale = Vector3(2.07, 2.524, 2.524)
+texture_filter = 5

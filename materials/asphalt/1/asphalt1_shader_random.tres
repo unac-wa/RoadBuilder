@@ -1,0 +1,15 @@
+[gd_resource type="ShaderMaterial" format=3 uid="uid://crcvjgj82d2tx"]
+
+[ext_resource type="Shader" uid="uid://bwdjn6qxxs2di" path="res://materials/asphalt/1/asphalt1_shader_random.gdshader" id="1_0oj55"]
+[ext_resource type="Texture2D" uid="uid://uefb4xyfa3ii" path="res://materials/asphalt/1/Asphalt002_8K_Color.jpg" id="2_7cm24"]
+[ext_resource type="Texture2D" uid="uid://d0wujl0kixdo6" path="res://materials/asphalt/1/Asphalt002_8K_NormalGL.jpg" id="3_c6wgw"]
+[ext_resource type="Texture2D" uid="uid://dphs0fpl5pofp" path="res://materials/asphalt/1/Asphalt002_8K_Roughness.jpg" id="5_ao"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_0oj55")
+shader_parameter/albedo_tex = ExtResource("2_7cm24")
+shader_parameter/normal_tex = ExtResource("3_c6wgw")
+shader_parameter/roughness_tex = ExtResource("5_ao")
+shader_parameter/noise_strength = 0.03
+shader_parameter/darken = 0.0

@@ -6,7 +6,6 @@ extends RefCounted
 #@ai:tags=mesh,surface.builder,vertex,triangle
 # @AI:INVARIANT winding normalized so geo normal opposes requested normal; prevents backface artifacts
 # @AI:INVARIANT uv = world-XZ / uv_scale (top) or edge-length/height (walls); stable under rebuild
-# @AI:INVARIANT tangent buffer is 4 floats per vertex: xyz plus binormal sign
 # @AI:HAZARD buffers are append-only: to change geometry, discard instance and rebuild layer
 
 # @AI:VAR per-layer texel density: asphalt coarse, sidewalk medium, markings fine
@@ -20,7 +19,6 @@ var uv_scale := ASPHALT_UV_SCALE
 var _verts := PackedVector3Array()
 var _normals := PackedVector3Array()
 var _uvs := PackedVector2Array()
-var _tangents := PackedFloat32Array()
 var _indices := PackedInt32Array()
 
 
@@ -88,38 +86,10 @@ func _append_tri(a: Vector3, b: Vector3, c: Vector3, normal: Vector3, ua: Vector
 	_uvs[base] = ua
 	_uvs[base + 1] = ub
 	_uvs[base + 2] = uc
-	# @AI:WHY tangents required by asphalt normal map; w = binormal sign for Godot
-	var tangent := _tangent_from(a, b, c, ua, ub, uc, normal)
-	_tangents.resize(next * 4)
-	for offset in 3:
-		var slot := (base + offset) * 4
-		_tangents[slot] = tangent.x
-		_tangents[slot + 1] = tangent.y
-		_tangents[slot + 2] = tangent.z
-		_tangents[slot + 3] = tangent.w
 	_indices.resize(next)
 	_indices[base] = base
 	_indices[base + 1] = base + 1
 	_indices[base + 2] = base + 2
-
-
-# @AI:FN <=_append_tri ; flat uv frame per triangle, degenerate uv falls back to +X
-static func _tangent_from(a: Vector3, b: Vector3, c: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, normal: Vector3) -> Vector4:
-	var edge1 := b - a
-	var edge2 := c - a
-	var du1 := ub.x - ua.x
-	var dv1 := ub.y - ua.y
-	var du2 := uc.x - ua.x
-	var dv2 := uc.y - ua.y
-	var det := du1 * dv2 - du2 * dv1
-	if absf(det) < 1e-8:
-		return Vector4(1.0, 0.0, 0.0, 1.0)
-	var tangent := (edge1 * dv2 - edge2 * dv1).normalized()
-	var binormal := (edge2 * du1 - edge1 * du2).normalized()
-	var sign := 1.0
-	if tangent.cross(binormal).dot(normal) < 0.0:
-		sign = -1.0
-	return Vector4(tangent.x, tangent.y, tangent.z, sign)
 
 
 # @AI:FN <=road_mesh_builder._compose_layer ; concatenate another append-only surface
@@ -130,7 +100,6 @@ func append_from(other: SurfaceBuilder) -> void:
 	_verts.append_array(other._verts)
 	_normals.append_array(other._normals)
 	_uvs.append_array(other._uvs)
-	_tangents.append_array(other._tangents)
 	var base := _indices.size()
 	var next := base + other._verts.size()
 	for index in range(base, next):
@@ -147,7 +116,6 @@ func build(material: Material) -> ArrayMesh:
 	arrays[Mesh.ARRAY_VERTEX] = _verts
 	arrays[Mesh.ARRAY_NORMAL] = _normals
 	arrays[Mesh.ARRAY_TEX_UV] = _uvs
-	arrays[Mesh.ARRAY_TANGENT] = _tangents
 	arrays[Mesh.ARRAY_INDEX] = _indices
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	if material != null:

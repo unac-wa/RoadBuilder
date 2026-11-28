@@ -7,7 +7,7 @@ extends RefCounted
 # @AI:INVARIANT explicit static caches: second call returns the same instance
 # @AI:INVARIANT albedo is grayscale-ish; markings/tints rely on unshaded override
 # @AI:INVARIANT cull disabled on all materials; SurfaceBuilder winding is already correct
-# @AI:INVARIANT asphalt albedo/normal/roughness derive from one wrapped lattice field: seamless
+# @AI:INVARIANT asphalt blends world-space procedural noise with UV-tiled Asphalt002 PBR maps
 
 const SIZE := 256
 
@@ -37,30 +37,12 @@ const GROUND_BLUE_TINT := 0.72
 const GROUND_CELL_COLOR := Color(0.4, 0.47, 0.37)
 const GROUND_CELL_BLEND := 0.35
 
-# @AI:VAR asphalt albedo: wrapped-lattice octaves; indices wrap so tiles match exactly
-const ASPHALT_SEED := 11
-const ASPHALT_RNG_SEED := 4242
-const ASPHALT_CELL_MACRO := 8
-const ASPHALT_CELL_MID := 24
-const ASPHALT_CELL_FINE := 64
-const ASPHALT_WEIGHT_MACRO := 0.35
-const ASPHALT_WEIGHT_MID := 0.35
-const ASPHALT_WEIGHT_FINE := 0.3
-const ASPHALT_BASE := 0.215
-const ASPHALT_MOTTLE := 0.075
-const ASPHALT_GRAIN_JITTER := 0.015
-const ASPHALT_STONE_LEVEL := 0.7
-const ASPHALT_STONE_CHANCE := 0.3
-const ASPHALT_STONE_GAIN := 0.055
-const ASPHALT_BLUE_TINT := 1.03
-
-# @AI:VAR asphalt surface: height-derived normal map + low-freq roughness variation
-const ASPHALT_NORMAL_STRENGTH := 2.4
-const ASPHALT_ROUGH_BASE := 0.945
-const ASPHALT_ROUGH_GAIN := 0.03
-
-# @AI:VAR asphalt shader: world-space two-layer sampling; repetition is authored there
+# @AI:VAR asphalt is procedural in the shader, blended with Asphalt002 8K PBR textures
 const ASPHALT_SHADER := preload("res://scripts/mesh/asphalt.gdshader")
+const ASPHALT_ALBEDO := preload("res://materials/asphalt/1/Asphalt002_8K_Color_seamless.jpg")
+const ASPHALT_NORMAL := preload("res://materials/asphalt/1/Asphalt002_8K_NormalGL_seamless.jpg")
+const ASPHALT_ROUGH := preload("res://materials/asphalt/1/Asphalt002_8K_Roughness_seamless.jpg")
+const ASPHALT_AO := preload("res://materials/asphalt/1/Asphalt002_8K_AO_seamless.png")
 
 # @AI:VAR material tuning
 const SIDEWALK_ROUGHNESS := 0.9
@@ -77,10 +59,6 @@ const MEDIAN_RAIL_ROUGHNESS := 0.45
 const MEDIAN_RAIL_METALLIC := 0.55
 
 # @AI:VAR explicit caches: one slot per texture/material family, no string keys
-static var _asphalt_texture: Texture2D
-static var _asphalt_normal: Texture2D
-static var _asphalt_roughness: Texture2D
-static var _asphalt_height: PackedFloat32Array
 static var _sidewalk_texture: Texture2D
 static var _ground_texture: Texture2D
 static var _asphalt_material: ShaderMaterial
@@ -90,108 +68,6 @@ static var _median_green_material: StandardMaterial3D
 static var _median_rail_material: StandardMaterial3D
 static var _median_block_material: StandardMaterial3D
 static var _marking_materials: Dictionary[Color, StandardMaterial3D] = {}
-
-
-# @AI:BLOCK tags=texture.gen,noise
-# @AI:WHY wrapped lattice noise: non-periodic noise leaves a visible 4m tile seam
-static func _build_lattice(cells: int, seed_value: int) -> PackedFloat32Array:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value
-	var data := PackedFloat32Array()
-	data.resize(cells * cells)
-	for index in data.size():
-		data[index] = rng.randf()
-	return data
-
-
-# @AI:FN <=asphalt_texture ; index wrap is what makes the tile seam-free
-# @AI:INVARIANT px in [0,SIZE) is the only input range; lattice coords wrap via cell modulo
-static func _sample_lattice(data: PackedFloat32Array, cells: int, px: int, py: int) -> float:
-	var fx := float(px) * float(cells) / float(SIZE)
-	var fy := float(py) * float(cells) / float(SIZE)
-	var x0 := int(floor(fx))
-	var y0 := int(floor(fy))
-	var tx := fx - float(x0)
-	var ty := fy - float(y0)
-	var sx := tx * tx * (3.0 - 2.0 * tx)
-	var sy := ty * ty * (3.0 - 2.0 * ty)
-	var xa := x0 % cells
-	var xb := (x0 + 1) % cells
-	var row_a := (y0 % cells) * cells
-	var row_b := ((y0 + 1) % cells) * cells
-	var top := lerpf(data[row_a + xa], data[row_a + xb], sx)
-	var bottom := lerpf(data[row_b + xa], data[row_b + xb], sx)
-	return lerpf(top, bottom, sy)
-
-
-# @AI:FN <=asphalt_normal_texture ; wrapped neighbour lookup keeps the normal map seamless
-static func _height_at(px: int, py: int) -> float:
-	return _asphalt_height[posmod(py, SIZE) * SIZE + posmod(px, SIZE)]
-
-
-# @AI:FN =>road_mesh_builder.setup via asphalt_material ; seeded noise, stable across runs
-static func asphalt_texture() -> Texture2D:
-	if _asphalt_texture != null:
-		return _asphalt_texture
-	var macro := _build_lattice(ASPHALT_CELL_MACRO, ASPHALT_SEED)
-	var mid := _build_lattice(ASPHALT_CELL_MID, ASPHALT_SEED + 1)
-	var fine := _build_lattice(ASPHALT_CELL_FINE, ASPHALT_SEED + 2)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = ASPHALT_RNG_SEED
-	var img := Image.create(SIZE, SIZE, false, Image.FORMAT_RGB8)
-	_asphalt_height.resize(SIZE * SIZE)
-	# @AI:WHY three octaves + height reuse: albedo and normal share one field
-	for y in SIZE:
-		for x in SIZE:
-			var m := _sample_lattice(macro, ASPHALT_CELL_MACRO, x, y)
-			var f := _sample_lattice(fine, ASPHALT_CELL_FINE, x, y)
-			var h := m * ASPHALT_WEIGHT_MACRO
-			h += _sample_lattice(mid, ASPHALT_CELL_MID, x, y) * ASPHALT_WEIGHT_MID
-			h += f * ASPHALT_WEIGHT_FINE
-			_asphalt_height[y * SIZE + x] = h
-			var value := ASPHALT_BASE + (h - 0.5) * ASPHALT_MOTTLE
-			value += rng.randf_range(-ASPHALT_GRAIN_JITTER, ASPHALT_GRAIN_JITTER)
-			# @AI:WHY clustered stone: bright only where aggregate already peaks, no isolated dots
-			if f > ASPHALT_STONE_LEVEL and rng.randf() < ASPHALT_STONE_CHANCE:
-				value += ASPHALT_STONE_GAIN
-			img.set_pixel(x, y, Color(value, value, value * ASPHALT_BLUE_TINT))
-	# @AI:WHY mipmaps required: road quads are viewed at grazing angles
-	img.generate_mipmaps()
-	_asphalt_texture = ImageTexture.create_from_image(img)
-	return _asphalt_texture
-
-
-# @AI:FN <=asphalt_material ; height field -> tangent-space normal, tangent w from SurfaceBuilder
-static func asphalt_normal_texture() -> Texture2D:
-	if _asphalt_normal != null:
-		return _asphalt_normal
-	asphalt_texture()
-	var img := Image.create(SIZE, SIZE, false, Image.FORMAT_RGB8)
-	for y in SIZE:
-		for x in SIZE:
-			var dx := _height_at(x + 1, y) - _height_at(x - 1, y)
-			var dy := _height_at(x, y + 1) - _height_at(x, y - 1)
-			var normal := Vector3(-dx * ASPHALT_NORMAL_STRENGTH, -dy * ASPHALT_NORMAL_STRENGTH, 1.0).normalized()
-			img.set_pixel(x, y, Color(normal.x * 0.5 + 0.5, normal.y * 0.5 + 0.5, normal.z * 0.5 + 0.5))
-	img.generate_mipmaps()
-	_asphalt_normal = ImageTexture.create_from_image(img)
-	return _asphalt_normal
-
-
-# @AI:FN <=asphalt_material ; green channel drives roughness; low-freq only, no grain shimmer
-static func asphalt_roughness_texture() -> Texture2D:
-	if _asphalt_roughness != null:
-		return _asphalt_roughness
-	var rough_lattice := _build_lattice(ASPHALT_CELL_MACRO, ASPHALT_SEED + 3)
-	var img := Image.create(SIZE, SIZE, false, Image.FORMAT_RGB8)
-	for y in SIZE:
-		for x in SIZE:
-			var rough := ASPHALT_ROUGH_BASE
-			rough += (_sample_lattice(rough_lattice, ASPHALT_CELL_MACRO, x, y) - 0.5) * ASPHALT_ROUGH_GAIN
-			img.set_pixel(x, y, Color(rough, rough, rough))
-	img.generate_mipmaps()
-	_asphalt_roughness = ImageTexture.create_from_image(img)
-	return _asphalt_roughness
 
 
 # @AI:FN =>road_mesh_builder.setup via sidewalk_material ; tile grid + seam darkening
@@ -248,15 +124,16 @@ static func ground_texture() -> Texture2D:
 
 
 # @AI:BLOCK tags=material.cache,filter
-# @AI:FN =>road_mesh_builder.setup ; uv-independent: shader samples by world XZ
+# @AI:FN =>road_mesh_builder.setup ; all noise lives in the shader, no texture upload
 static func asphalt_material() -> ShaderMaterial:
 	if _asphalt_material != null:
 		return _asphalt_material
 	var mat := ShaderMaterial.new()
 	mat.shader = ASPHALT_SHADER
-	mat.set_shader_parameter("albedo_tex", asphalt_texture())
-	mat.set_shader_parameter("normal_tex", asphalt_normal_texture())
-	mat.set_shader_parameter("roughness_tex", asphalt_roughness_texture())
+	mat.set_shader_parameter("albedo_tex", ASPHALT_ALBEDO)
+	mat.set_shader_parameter("normal_tex", ASPHALT_NORMAL)
+	mat.set_shader_parameter("roughness_tex", ASPHALT_ROUGH)
+	mat.set_shader_parameter("ao_tex", ASPHALT_AO)
 	_asphalt_material = mat
 	return _asphalt_material
 

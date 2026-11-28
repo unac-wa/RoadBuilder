@@ -345,7 +345,14 @@ func _build_stop_lines(curve: CurveSample, ctx: EdgePaintContext) -> void:
 	if lane_total <= RoadGeometry.EPS:
 		return
 	var curb := curve.half_width - EDGE_LINE_INSET
-	var last := lane_group.lanes.size() - 1
+	# @AI:VAR outer medians must not steal the curb extension from the road lane beside them
+	var first_road := -1
+	var last_road := -1
+	for i in lane_group.lanes.size():
+		if not Lane.is_median(lane_group.lanes[i].kind):
+			if first_road == -1:
+				first_road = i
+			last_road = i
 	var cursor := -lane_total * 0.5 + lane_group.offset
 	for lane_index in lane_group.lanes.size():
 		var lane := lane_group.lanes[lane_index]
@@ -355,10 +362,10 @@ func _build_stop_lines(curve: CurveSample, ctx: EdgePaintContext) -> void:
 		# @AI:WHY a median never carries a stop line: it is not an approach lane
 		if Lane.is_median(lane.kind):
 			continue
-		# @AI:WHY only a group edge lane reaches the curb: inner lanes stop at the partition
-		if lane_index == 0 and curb > MIN_EDGE_OFFSET:
+		# @AI:WHY outermost road lanes reach the curb even behind a median: the side bike lane keeps its stop line
+		if lane_index == first_road and curb > MIN_EDGE_OFFSET:
 			neg = -curb
-		if lane_index == last and curb > MIN_EDGE_OFFSET:
+		if lane_index == last_road and curb > MIN_EDGE_OFFSET:
 			pos = curb
 		# @AI:WHY lane_offset can push a lane past the curb: keep paint on the asphalt
 		neg = clampf(neg, -curb, curb)
