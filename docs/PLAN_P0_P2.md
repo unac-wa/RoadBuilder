@@ -372,7 +372,7 @@ T-P0-3 -> T-P0-4 -> T-P0-6 -> T-P0-5 -> T-P0-1 -> T-P0-2
 | `sim/vehicle_store.gd` | 车辆列存储 | `alloc() -> int` `release(id:int)` `count() -> int` `columns() -> Dictionary` | 空列 + 空槽复用 |
 | `sim/pedestrian_store.gd` | 行人列存储 | 同上 | 空列 + 空槽复用 |
 | `sim/entity_bus.gd` | 跨类事件队列 | `push(kind:int, payload:Dictionary)` `drain() -> Array[Dictionary]` | 立即消费即清空 |
-| `sim/systems/follow_system.gd` | 跟驰 | `static func tick(store, lane_graph, dt:float)` | 空函数 |
+| `sim/systems/follow_system.gd` | 跟驰 | `static func tick(store, lane_graph, dt:float, noise_std:float = 0.202)` `static func sample_driver(store, id:int, seed:int)` | IDM 全量 + MA-IDM 残差(OU),见 `docs/IDM贝叶斯标定与随机项.md` |
 | `sim/systems/crossing_system.gd` | 过街申请与放行 | `static func tick(stores, bus, dt:float)` | 空函数 |
 | `sim/pedestrian_graph.gd` | 人行道图编译 | `static func build(graph:RoadGraph) -> Resource` | 返回空对象 |
 | `mesh/tree_batch_layer.gd` | 树木分块批绘制 | `rebuild_chunk(cell:Vector2i, transforms:PackedFloat32Array)` `clear()` | 只存 buffer,不建节点 |
