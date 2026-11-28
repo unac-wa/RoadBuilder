@@ -3,7 +3,7 @@ extends RoadBuilderUI
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part3_fsm|extends=main_ui.gd|deps=main_ui.gd,paint_mark.gd|callers=none_root_node3d|risk=4
 #@ai:split=part3/3|parts=main_base.gd,main_ui.gd
-#@ai:tags=input,tool.fsm,build,split,cross,line,select,delete,preview
+#@ai:tags=input,tool.fsm,build,split,cross,line,select,delete,preview,undo,redo,history
 # @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 1)
 
 
@@ -39,6 +39,7 @@ func _ready() -> void:
 	_push_default_params()
 	_update_markers()
 	_update_info()
+	_sync_history_buttons()
 	Log.info("app ready nodes=%d edges=%d" % [graph.nodes.size(), graph.edges.size()], "main", "_ready")
 
 
@@ -96,11 +97,16 @@ func _connect_hud() -> void:
 	hud.save_requested.connect(_on_save_requested)
 	hud.load_requested.connect(_on_load_requested)
 	hud.slot_delete_requested.connect(_on_slot_delete_requested)
+	hud.undo_requested.connect(_history_undo)
+	hud.redo_requested.connect(_history_redo)
 
 
 # @AI:FN <=hud_base.gd:tool_changed ; clears chain/drag/handle state on any tool switch
 func _on_tool_changed(tool: int) -> void:
 	Log.info("tool switch -> %s" % _tool_name(tool), "main", "_on_tool_changed")
+	# @AI:WHY close the open transaction: a lost mouse release must not merge into the next tool
+	_history.commit(graph, "mouse")
+	_sync_history_buttons()
 	_tool = tool
 	_chain_anchor = -1
 	_chain_pending_edge = -1
@@ -136,6 +142,36 @@ func _on_tool_changed(tool: int) -> void:
 func _set_tool(tool: int) -> void:
 	hud.set_tool(tool)
 	_on_tool_changed(tool)
+
+
+
+# @AI:BLOCK tags=history,undo,redo
+# @AI:FN <=_unhandled_input edit_undo, hud.undo_requested ; rolls the graph back one step
+func _history_undo() -> void:
+	if not _history.undo(graph):
+		hud.set_info("没有可撤销的操作")
+		_sync_history_buttons()
+		return
+	_after_history_jump("已撤销")
+
+
+# @AI:FN <=_unhandled_input edit_redo, hud.redo_requested ; rolls the graph forward one step
+func _history_redo() -> void:
+	if not _history.redo(graph):
+		hud.set_info("没有可重做的操作")
+		_sync_history_buttons()
+		return
+	_after_history_jump("已重做")
+
+
+# @AI:FN <=_history_undo, _history_redo ; a restored graph invalidates every cached id
+func _after_history_jump(message: String) -> void:
+	_cancel_chain()
+	_clear_selection()
+	_update_markers()
+	_update_info()
+	hud.set_info(message)
+	_sync_history_buttons()
 
 
 
@@ -211,6 +247,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				if not hit.is_hit():
 					return
 				_press_px = mb.position
+				# @AI:WHY begin here and commit on release: press..drag..release is one history step
+				_history.begin(graph)
 				_handle_left_click(hit.point)
 			else:
 				_dragging = false
@@ -218,6 +256,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_dragging_arm.clear()
 				_drag_grab = Vector3.ZERO
 				_drag_started = false
+				_history.commit(graph, "mouse")
+				_sync_history_buttons()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
 			# @AI:WHY right-click first ends chain, second clears selection (two-stage cancel)
 			if _chain_anchor != -1 or _chain_pending_edge != -1:
@@ -262,6 +302,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventKey:
 		var key := event as InputEventKey
 		if not key.pressed or key.echo:
+			return
+		# @AI:WHY first: undo/redo must win over tool shortcuts sharing the same keys
+		if event.is_action_pressed("edit_undo"):
+			_history_undo()
+			return
+		if event.is_action_pressed("edit_redo"):
+			_history_redo()
 			return
 		if event.is_action_pressed("cancel"):
 			# @AI:WHY Esc first closes the paint popup, a second press clears the selection
@@ -693,6 +740,7 @@ func _delete_click(point: Vector3) -> void:
 
 # @AI:FN <=delete_selected action ; node branch wins over edge branch
 func _delete_selection() -> void:
+	_history.begin(graph)
 	if _selected_node != -1 and graph.nodes.has(_selected_node):
 		Log.info("delete selection node=%d" % _selected_node, "main", "_delete_selection")
 		graph.remove_node(_selected_node)
@@ -706,13 +754,18 @@ func _delete_selection() -> void:
 		_selected_lane = -1
 		_update_markers()
 		_update_info()
+	_history.commit(graph, "delete")
+	_sync_history_buttons()
 
 
 # @AI:FN <=hud.curve_reset_requested ; drops manual offsets, auto tangents take over
 func _on_curve_reset_requested() -> void:
+	_history.begin(graph)
 	if _selected_edge != -1 and graph.edges.has(_selected_edge):
 		graph.reset_edge_curve(_selected_edge)
 		_update_markers()
+	_history.commit(graph, "curve.reset")
+	_sync_history_buttons()
 
 
 # @AI:BLOCK tags=pick,eyedropper,template

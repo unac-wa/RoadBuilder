@@ -4,7 +4,7 @@ extends RoadHUDEditor
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_part3_shell|extends=hud_editor.gd|callers=main.gd|risk=2
 #@ai:split=part3/3|parts=hud_base.gd,hud_editor.gd
-#@ai:tags=hud,panel,toolbar,selection,junction.arm,info,lane.preset,hide,status.bar,help
+#@ai:tags=hud,panel,toolbar,selection,junction.arm,info,lane.preset,hide,status.bar,help,undo,redo,history
 
 # @AI:INVARIANT full HUD invariant list + palette live in hud_base.gd (part 1)
 
@@ -95,6 +95,28 @@ func _ready() -> void:
 	_cross_button.pressed.connect(func(): _emit_tool(Tool.CROSS))
 	_line_button.pressed.connect(func(): _emit_tool(Tool.LINE))
 	_merge_button.pressed.connect(func(): _emit_tool(Tool.MERGE))
+
+	# @AI:VAR history row: sits right under the tool grid, disabled until a step exists
+	# @AI:WHY plain buttons, not toggles: undo/redo fire once per click and keep no state
+	var history_row := HBoxContainer.new()
+	history_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	vbox.add_child(history_row)
+	_undo_button = Button.new()
+	_undo_button.text = "撤销 (Ctrl+Z)"
+	_undo_button.tooltip_text = "撤销上一步操作"
+	_undo_button.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
+	_undo_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_undo_button.disabled = true
+	history_row.add_child(_undo_button)
+	_undo_button.pressed.connect(func(): undo_requested.emit())
+	_redo_button = Button.new()
+	_redo_button.text = "重做 (Ctrl+Shift+Z)"
+	_redo_button.tooltip_text = "重做已撤销的操作 · Ctrl+Y"
+	_redo_button.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
+	_redo_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_redo_button.disabled = true
+	history_row.add_child(_redo_button)
+	_redo_button.pressed.connect(func(): redo_requested.emit())
 
 	# @AI:VAR help foldout: collapsed by default so the main card stays short
 	_help_box = VBoxContainer.new()
@@ -908,3 +930,9 @@ func set_lights(on: bool) -> void:
 	_is_syncing = true
 	_lights_check.button_pressed = on
 	_is_syncing = false
+
+
+# @AI:FN <=main_base.gd:_sync_history_buttons ; the history stacks own the button state
+func set_history_state(can_undo: bool, can_redo: bool) -> void:
+	_undo_button.disabled = not can_undo
+	_redo_button.disabled = not can_redo

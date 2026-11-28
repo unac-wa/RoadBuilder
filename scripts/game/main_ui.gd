@@ -498,10 +498,13 @@ func _open_marking_popup(paint: PaintMark, point: Vector3 = Vector3.INF) -> void
 
 # @AI:FN <=hud.marking_popup_form_changed ; transition writes both source slots
 func _on_popup_form_changed(form: int) -> void:
+	_history.begin(graph)
 	if _popup_mark == null:
+		_history.commit(graph, "popup.form")
 		return
 	if _popup_mark.kind == PaintMark.Kind.CUSTOM:
 		graph.set_custom_marking_form(_popup_mark.id, form)
+		_history.commit(graph, "popup.form")
 		return
 	if _popup_mark.kind == PaintMark.Kind.TRANSITION:
 		# @AI:WHY node override: editing one seam must leave both road markings untouched
@@ -509,46 +512,58 @@ func _on_popup_form_changed(form: int) -> void:
 			_popup_mark.node,
 			_popup_mark.edge_a, _popup_mark.slot_a,
 			_popup_mark.edge_b, _popup_mark.slot_b, form)
+		_history.commit(graph, "popup.form")
 		return
 	graph.set_marking_form(_popup_mark.edge, _popup_mark.slot, form)
+	_history.commit(graph, "popup.form")
 	_update_info(false)
 	hud.highlight_marking_row(_marking_slot_for_row(_popup_mark))
 
 
 # @AI:FN <=hud.marking_popup_pattern_changed ; custom link, seam override, or road slot
 func _on_popup_pattern_changed(pattern: int) -> void:
+	_history.begin(graph)
 	if _popup_mark == null:
+		_history.commit(graph, "popup.pattern")
 		return
 	var kind := _popup_mark.kind
 	if kind == PaintMark.Kind.CUSTOM:
 		graph.set_custom_marking_pattern(_popup_mark.id, pattern)
+		_history.commit(graph, "popup.pattern")
 		return
 	if kind == PaintMark.Kind.TRANSITION:
 		graph.set_transition_pattern(
 			_popup_mark.node,
 			_popup_mark.edge_a, _popup_mark.slot_a,
 			_popup_mark.edge_b, _popup_mark.slot_b, pattern)
+		_history.commit(graph, "popup.pattern")
 		return
 	graph.set_marking_pattern(_popup_mark.edge, _popup_mark.slot, pattern)
+	_history.commit(graph, "popup.pattern")
 	_update_info(false)
 	hud.highlight_marking_row(_marking_slot_for_row(_popup_mark))
 
 
 # @AI:FN <=hud.marking_popup_color_changed ; custom link, seam override, or road slot
 func _on_popup_color_changed(color: int) -> void:
+	_history.begin(graph)
 	if _popup_mark == null:
+		_history.commit(graph, "popup.color")
 		return
 	var kind := _popup_mark.kind
 	if kind == PaintMark.Kind.CUSTOM:
 		graph.set_custom_marking_color(_popup_mark.id, color)
+		_history.commit(graph, "popup.color")
 		return
 	if kind == PaintMark.Kind.TRANSITION:
 		graph.set_transition_color(
 			_popup_mark.node,
 			_popup_mark.edge_a, _popup_mark.slot_a,
 			_popup_mark.edge_b, _popup_mark.slot_b, color)
+		_history.commit(graph, "popup.color")
 		return
 	graph.set_marking_color(_popup_mark.edge, _popup_mark.slot, color)
+	_history.commit(graph, "popup.color")
 	_update_info(false)
 	if kind == PaintMark.Kind.CROSSWALK:
 		hud.highlight_junction_marking_row(_junction_crosswalk_key(_popup_mark.edge, _popup_mark.slot))
@@ -558,30 +573,40 @@ func _on_popup_color_changed(color: int) -> void:
 
 # @AI:FN <=hud.marking_popup_length_changed ; zebra band length of this arm end
 func _on_popup_length_changed(value: float) -> void:
+	_history.begin(graph)
 	if _popup_mark == null or _popup_mark.kind != PaintMark.Kind.CROSSWALK:
+		_history.commit(graph, "popup.length")
 		return
 	if not graph.edges.has(_popup_mark.edge):
+		_history.commit(graph, "popup.length")
 		return
 	graph.set_crosswalk_length(_popup_mark.edge, _popup_mark.slot == RoadEdge.SLOT_CROSSWALK_B, value)
+	_history.commit(graph, "popup.length")
 	_update_info(false)
 	hud.highlight_junction_marking_row(_junction_crosswalk_key(_popup_mark.edge, _popup_mark.slot))
 
 
 # @AI:FN <=hud.marking_popup_curve_changed ; custom link keeps its own curve, others drive the tool default
 func _on_popup_curve_changed(percent: float) -> void:
+	_history.begin(graph)
 	if _popup_mark != null and _popup_mark.kind == PaintMark.Kind.CUSTOM:
 		graph.set_custom_marking_curve(_popup_mark.id, percent)
+		_history.commit(graph, "popup.curve")
 		return
 	_on_line_curve_changed(percent)
+	_history.commit(graph, "popup.curve")
 
 
 # @AI:FN <=hud.marking_popup_delete_requested ; removes junction/transition paint only
 func _on_popup_delete_requested() -> void:
+	_history.begin(graph)
 	if _popup_mark == null:
+		_history.commit(graph, "popup.delete")
 		return
 	var kind := _popup_mark.kind
 	# @AI:WHY road slot paint is not removable: ignore a stale click on a hidden button
 	if kind != PaintMark.Kind.CUSTOM and kind != PaintMark.Kind.TRANSITION and kind != PaintMark.Kind.CROSSWALK:
+		_history.commit(graph, "popup.delete")
 		return
 	if kind == PaintMark.Kind.CUSTOM:
 		graph.remove_custom_marking(_popup_mark.id)
@@ -593,6 +618,7 @@ func _on_popup_delete_requested() -> void:
 			_popup_mark.edge_b, _popup_mark.slot_b, RoadEdge.MarkingForm.NONE)
 	else:
 		graph.set_marking_form(_popup_mark.edge, _popup_mark.slot, RoadEdge.MarkingForm.NONE)
+	_history.commit(graph, "popup.delete")
 	_popup_mark = null
 	hud.close_marking_popup()
 	hud.highlight_marking_row(0)
@@ -603,6 +629,7 @@ func _on_popup_delete_requested() -> void:
 
 # @AI:FN <=hud.junction_marking_form_changed ; "c:" custom link, "x:" crosswalk, "t:" transition seam
 func _on_junction_marking_form_changed(key: String, form: int) -> void:
+	_history.begin(graph)
 	if key.begins_with("c:"):
 		graph.set_custom_marking_form(int(key.substr(2)), form)
 	elif key.begins_with("x:"):
@@ -613,11 +640,13 @@ func _on_junction_marking_form_changed(key: String, form: int) -> void:
 		var ids := _parse_transition_key(key)
 		if ids.size() == 5:
 			graph.set_transition_form(ids[0], ids[1], ids[2], ids[3], ids[4], form)
+	_history.commit(graph, "junction.marking.form")
 	_update_info(false)
 
 
 # @AI:FN <=hud.junction_marking_pattern_changed ; same key scheme as the form rows
 func _on_junction_marking_pattern_changed(key: String, pattern: int) -> void:
+	_history.begin(graph)
 	if key.begins_with("c:"):
 		graph.set_custom_marking_pattern(int(key.substr(2)), pattern)
 	elif key.begins_with("x:"):
@@ -628,11 +657,13 @@ func _on_junction_marking_pattern_changed(key: String, pattern: int) -> void:
 		var ids := _parse_transition_key(key)
 		if ids.size() == 5:
 			graph.set_transition_pattern(ids[0], ids[1], ids[2], ids[3], ids[4], pattern)
+	_history.commit(graph, "junction.marking.pattern")
 	_update_info(false)
 
 
 # @AI:FN <=hud.junction_marking_color_changed ; same key scheme as the form rows
 func _on_junction_marking_color_changed(key: String, color: int) -> void:
+	_history.begin(graph)
 	if key.begins_with("c:"):
 		graph.set_custom_marking_color(int(key.substr(2)), color)
 	elif key.begins_with("x:"):
@@ -643,11 +674,13 @@ func _on_junction_marking_color_changed(key: String, color: int) -> void:
 		var ids := _parse_transition_key(key)
 		if ids.size() == 5:
 			graph.set_transition_color(ids[0], ids[1], ids[2], ids[3], ids[4], color)
+	_history.commit(graph, "junction.marking.color")
 	_update_info(false)
 
 
 # @AI:FN <=hud.junction_marking_remove_requested ; custom link dropped, other rows reset to NONE
 func _on_junction_marking_remove_requested(key: String) -> void:
+	_history.begin(graph)
 	if key.begins_with("c:"):
 		graph.remove_custom_marking(int(key.substr(2)))
 	elif key.begins_with("x:"):
@@ -658,24 +691,31 @@ func _on_junction_marking_remove_requested(key: String) -> void:
 		var ids := _parse_transition_key(key)
 		if ids.size() == 5:
 			graph.set_transition_form(ids[0], ids[1], ids[2], ids[3], ids[4], RoadEdge.MarkingForm.NONE)
+	_history.commit(graph, "junction.marking.remove")
 	_update_info(false)
 
 
 # @AI:FN <=hud.crosswalk_length_changed ; "x:<edge>:<slot>" -> per-end band length
 func _on_crosswalk_length_changed(key: String, value: float) -> void:
+	_history.begin(graph)
 	var parts := _parse_crosswalk_key(key)
 	if parts.size() != 2:
+		_history.commit(graph, "crosswalk.length")
 		return
 	graph.set_crosswalk_length(parts[0], parts[1] == RoadEdge.SLOT_CROSSWALK_B, value)
+	_history.commit(graph, "crosswalk.length")
 	_update_info(false)
 
 
 # @AI:FN <=hud.crosswalk_color_changed ; crosswalk colour stays on the edge slot
 func _on_crosswalk_color_changed(key: String, color: int) -> void:
+	_history.begin(graph)
 	var parts := _parse_crosswalk_key(key)
 	if parts.size() != 2:
+		_history.commit(graph, "crosswalk.color")
 		return
 	graph.set_marking_color(parts[0], parts[1], color)
+	_history.commit(graph, "crosswalk.color")
 	_update_info(false)
 
 
@@ -751,6 +791,9 @@ func _on_clear_requested() -> void:
 	if _eyedropper != null:
 		_eyedropper.clear()
 	graph.clear()
+	# @AI:WHY drop history with the network: undoing into a cleared document would be a surprise
+	_history.reset()
+	_sync_history_buttons()
 	_update_markers()
 	_update_info()
 
@@ -790,55 +833,68 @@ func _on_graph_changed() -> void:
 
 # @AI:FN <=hud.lane_add_requested ; selection follows the inserted lane returned by graph
 func _on_lane_add_requested() -> void:
+	_history.begin(graph)
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
+		_history.commit(graph, "lane.add")
 		return
 	var edge := graph.edges[_selected_edge]
 	var before := _lane_total_width(edge)
 	_selected_lane = graph.add_lane(_selected_edge, hud.lane_insert_index())
 	hud.set_lanes(edge.lane_group, _selected_lane)
 	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
+	_history.commit(graph, "lane.add")
 	_update_info(false)
 
 
 # @AI:FN <=hud.median_add_requested ; inserts a median at the chosen position
 func _on_median_add_requested() -> void:
+	_history.begin(graph)
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
+		_history.commit(graph, "median.add")
 		return
 	var edge := graph.edges[_selected_edge]
 	var before := _lane_total_width(edge)
 	_selected_lane = graph.add_median(_selected_edge, hud.lane_insert_index())
 	hud.set_lanes(edge.lane_group, _selected_lane)
 	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
+	_history.commit(graph, "median.add")
 	_update_info(false)
 
 
 # @AI:FN <=hud.lane_remove_requested ; graph clamps selection when last lane removed
 func _on_lane_remove_requested() -> void:
+	_history.begin(graph)
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
+		_history.commit(graph, "lane.remove")
 		return
 	var edge := graph.edges[_selected_edge]
 	var before := _lane_total_width(edge)
 	_selected_lane = graph.remove_lane(_selected_edge, _selected_lane)
 	hud.set_lanes(edge.lane_group, _selected_lane)
 	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
+	_history.commit(graph, "lane.remove")
 	_update_info(false)
 
 
 # @AI:FN <=hud.lane_preset_apply_requested ; bulk replace lanes + marking overrides
 func _on_lane_preset_apply_requested(preset: LanePreset) -> void:
+	_history.begin(graph)
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge) or preset == null:
+		_history.commit(graph, "lane.preset")
 		return
 	var edge := graph.edges[_selected_edge]
 	var before := _lane_total_width(edge)
 	graph.apply_lane_preset(_selected_edge, preset)
 	_selected_lane = 0 if not edge.lane_group.lanes.is_empty() else -1
 	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
+	_history.commit(graph, "lane.preset")
 	_update_info()
 
 
 # @AI:FN <=hud.gd width/sidewalk/stop_solid signals (bind RoadEdge.Param) ; edge-scoped
 # @AI:WHY falls back to _road_defaults: width slider doubles as "next new road" parameter
 func _on_setting_changed(value: float, param: int) -> void:
+	_history.begin(graph)
 	if _selected_edge != -1 and graph.edges.has(_selected_edge):
 		graph.set_edge_param(_selected_edge, param, value)
 	elif _road_template != null:
@@ -847,6 +903,8 @@ func _on_setting_changed(value: float, param: int) -> void:
 		_road_defaults.set_param(param, value)
 	if param == RoadEdge.Param.WIDTH:
 		hud.set_road_width(value)
+	# @AI:WHY per-param tag: two different sliders must never collapse into one undo step
+	_history.commit(graph, "setting.%d" % param)
 	_update_info(false)
 
 
@@ -897,6 +955,9 @@ func _on_load_requested(slot_index: int) -> void:
 		return
 	_reset_before_load()
 	snapshot.apply_to(graph, _road_defaults, camera_rig, builder)
+	# @AI:WHY drop history on load: undoing across two different documents makes no sense
+	_history.reset()
+	_sync_history_buttons()
 	_auto_junction = snapshot.flags.auto_junction
 	hud.set_auto_junction(_auto_junction)
 	hud.set_crosswalks(snapshot.flags.crosswalks)

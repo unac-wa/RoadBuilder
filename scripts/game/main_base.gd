@@ -2,9 +2,9 @@ class_name RoadBuilderBase
 extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=scene_part1_foundation|deps=road_graph.gd,road_defaults.gd,road_edge.gd,lane.gd,road_mesh_builder.gd,road_topology.gd,hud.gd,camera_rig.gd,procedural_textures.gd,point_hit.gd,arm_handle_data.gd,junction_arm.gd,paint_mark.gd|next=main_ui.gd|risk=4
+#@ai:role=scene_part1_foundation|deps=road_graph.gd,road_defaults.gd,road_edge.gd,lane.gd,road_mesh_builder.gd,road_topology.gd,hud.gd,camera_rig.gd,procedural_textures.gd,point_hit.gd,arm_handle_data.gd,junction_arm.gd,paint_mark.gd,undo_history.gd|next=main_ui.gd|risk=4
 #@ai:split=part1/3|next=main_ui.gd
-#@ai:tags=scene,world,markers,demo,hud.wiring,input.snap,state
+#@ai:tags=scene,world,markers,demo,hud.wiring,input.snap,state,undo,redo,history
 # @AI:INVARIANT actions come from ProjectSettings input map
 # @AI:INVARIANT first handle drag seeds both manual offsets from current auto controls
 # @AI:HAZARD selection ids validated on every graph.changed: deleted ids must not linger
@@ -150,6 +150,9 @@ var graph: RoadGraph
 var builder: RoadMeshBuilder
 var camera_rig: CameraRig
 var hud: RoadHUD
+
+# @AI:VAR undo/redo history: one transaction per click, one merged step per slider drag
+var _history := UndoHistory.new()
 
 # @AI:VAR defaults applied to new edges and shown when nothing is selected
 var _road_defaults := RoadDefaults.new()
@@ -579,6 +582,15 @@ func _clear_selection() -> void:
 
 
 
+# @AI:BLOCK tags=history,undo,redo,hud.sync
+# @AI:FN <=main.gd every history write, main_ui.gd clear/load ; buttons mirror the stacks
+# @AI:WHY lives in part1: part2 and part3 both need it, a base class cannot call subclass helpers
+func _sync_history_buttons() -> void:
+	if hud != null:
+		hud.set_history_state(_history.can_undo(), _history.can_redo())
+
+
+
 # @AI:BLOCK tags=handlers,lane,marking
 # @AI:FN <=hud.lane_hovered ; -1 clears the cyan band
 func _on_lane_hovered(index: int) -> void:
@@ -599,65 +611,90 @@ func _on_lane_selected(index: int) -> void:
 
 # @AI:FN <=hud.lane_forward_changed -> RoadGraph.set_lane_forward
 func _on_lane_forward_changed(index: int, forward: bool) -> void:
+	_history.begin(graph)
 	if _selected_edge == -1:
+		_history.commit(graph, "lane.forward")
 		return
 	graph.set_lane_forward(_selected_edge, index, forward)
+	_history.commit(graph, "lane.forward")
 
 
 # @AI:FN <=hud.lane_width_changed -> RoadGraph.set_lane_width ; locked width follows delta
 func _on_lane_width_changed(index: int, width: float) -> void:
+	_history.begin(graph)
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		Log.warn("lane width ignored: no selected edge", "main_base", "_on_lane_width_changed")
+		_history.commit(graph, "lane.width")
 		return
 	var edge := graph.edges[_selected_edge]
 	if index < 0 or index >= edge.lane_group.lanes.size():
 		Log.warn("lane width ignored: edge=%d index=%d out of range" % [_selected_edge, index], "main_base", "_on_lane_width_changed")
+		_history.commit(graph, "lane.width")
 		return
 	var previous := edge.lane_group.lanes[index].width
 	graph.set_lane_width(_selected_edge, index, width)
 	_apply_lane_width_delta(edge, width - previous)
+	_history.commit(graph, "lane.width")
 
 
 # @AI:FN <=hud.lane_kind_changed -> RoadGraph.set_lane_kind ; drives tint layers
 func _on_lane_kind_changed(index: int, kind: int) -> void:
+	_history.begin(graph)
 	if _selected_edge == -1:
+		_history.commit(graph, "lane.kind")
 		return
 	graph.set_lane_kind(_selected_edge, index, kind)
+	_history.commit(graph, "lane.kind")
 
 
 # @AI:FN <=hud.lane_setback_changed -> RoadGraph.set_lane_setback ; manual stop-line retreat
 func _on_lane_setback_changed(index: int, value: float) -> void:
+	_history.begin(graph)
 	if _selected_edge == -1:
+		_history.commit(graph, "lane.setback")
 		return
 	graph.set_lane_setback(_selected_edge, index, value)
+	_history.commit(graph, "lane.setback")
 
 
 # @AI:FN <=hud.bike_setback_changed -> RoadGraph.set_bike_setback ; side strip retreat
 func _on_bike_setback_changed(left: bool, value: float) -> void:
+	_history.begin(graph)
 	if _selected_edge == -1:
+		_history.commit(graph, "bike.setback")
 		return
 	graph.set_bike_setback(_selected_edge, left, value)
+	_history.commit(graph, "bike.setback")
 
 
 # @AI:FN <=hud.lane_speed_changed -> RoadGraph.set_lane_speed ; 0 = no limit
 func _on_lane_speed_changed(index: int, speed: int) -> void:
+	_history.begin(graph)
 	if _selected_edge == -1:
+		_history.commit(graph, "lane.speed")
 		return
 	graph.set_lane_speed(_selected_edge, index, speed)
+	_history.commit(graph, "lane.speed")
 
 
 # @AI:FN <=hud.lane_speeds_changed -> RoadGraph.set_lane_speeds ; whole group mode
 func _on_lane_speeds_changed(speeds: PackedInt32Array) -> void:
+	_history.begin(graph)
 	if _selected_edge == -1:
+		_history.commit(graph, "lane.speeds")
 		return
 	graph.set_lane_speeds(_selected_edge, speeds)
+	_history.commit(graph, "lane.speeds")
 
 
 # @AI:FN <=hud.lane_offset_changed -> RoadGraph.set_lane_offset
 func _on_lane_offset_changed(value: float) -> void:
+	_history.begin(graph)
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
+		_history.commit(graph, "lane.offset")
 		return
 	graph.set_lane_offset(_selected_edge, value)
+	_history.commit(graph, "lane.offset")
 
 
 # @AI:FN <=lane add/remove/width/preset ; sum of lane widths, feeds the locked delta
@@ -680,23 +717,32 @@ func _apply_lane_width_delta(edge: RoadEdge, delta: float) -> void:
 
 # @AI:FN <=hud.marking_form_changed -> RoadGraph.set_marking_form
 func _on_marking_form_changed(slot: int, form: int) -> void:
+	_history.begin(graph)
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
+		_history.commit(graph, "marking.form")
 		return
 	graph.set_marking_form(_selected_edge, slot, form)
+	_history.commit(graph, "marking.form")
 
 
 # @AI:FN <=hud.marking_pattern_changed -> RoadGraph.set_marking_pattern
 func _on_marking_pattern_changed(slot: int, pattern: int) -> void:
+	_history.begin(graph)
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
+		_history.commit(graph, "marking.pattern")
 		return
 	graph.set_marking_pattern(_selected_edge, slot, pattern)
+	_history.commit(graph, "marking.pattern")
 
 
 # @AI:FN <=hud.marking_color_changed -> RoadGraph.set_marking_color
 func _on_marking_color_changed(slot: int, color: int) -> void:
+	_history.begin(graph)
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
+		_history.commit(graph, "marking.color")
 		return
 	graph.set_marking_color(_selected_edge, slot, color)
+	_history.commit(graph, "marking.color")
 
 
 # @AI:FN <=hud.line_form_changed ; the next picked pair uses this form
@@ -724,9 +770,12 @@ func _on_line_curve_changed(percent: float) -> void:
 
 # @AI:FN <=hud.junction_arm_offset_changed ; writes one edge end at the selected node
 func _on_junction_arm_offset_changed(edge_id: int, at_b: bool, lateral: float, slide: float) -> void:
+	_history.begin(graph)
 	if not graph.edges.has(edge_id):
+		_history.commit(graph, "arm.offset")
 		return
 	graph.set_edge_end_offset(edge_id, at_b, lateral, slide)
+	_history.commit(graph, "arm.offset")
 
 
 
