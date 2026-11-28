@@ -3,7 +3,7 @@ extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=camera_rig|deps=project.input_map|callers=main.gd|risk=2
-#@ai:tags=camera,orbit,input,zoom
+#@ai:tags=camera,orbit,input,zoom,focus,tween,jump,home
 # @AI:INVARIANT orbit space is XZ only; pitch clamped so eye never dips below target
 # @AI:INVARIANT zoom clamps 5..260 ; pan clamps +-240 world units
 
@@ -25,6 +25,10 @@ const FOV := 50.0
 const NEAR := 0.5
 const FAR := 2000.0
 
+# @AI:VAR focus tween: exponential approach, arrival epsilon stops the per-frame writes
+const FOCUS_LERP_SPEED := 6.0
+const FOCUS_ARRIVE_EPS := 0.05
+
 # @AI:VAR pose state is public: main seeds target/distance before first frame
 var target := Vector3.ZERO
 var distance := DEFAULT_DISTANCE
@@ -34,6 +38,11 @@ var pitch := deg_to_rad(PITCH_DEFAULT)
 # @AI:VAR camera node + orbit hold flag
 var _camera: Camera3D
 var _orbiting := false
+
+# @AI:VAR focus tween state: active while the orbit centre travels to the requested point
+var _focus_active := false
+var _focus_point := Vector3.ZERO
+var _focus_distance := DEFAULT_DISTANCE
 
 
 # @AI:FN =>main_base.gd:_setup_world via add_child ; builds child camera
@@ -55,6 +64,8 @@ func get_camera() -> Camera3D:
 
 # @AI:FN keyboard pan; movement scaled by distance so screen speed stays constant
 func _process(delta: float) -> void:
+	# @AI:WHY before the panic early-return: an active focus tween must advance every frame
+	_advance_focus(delta)
 	var axis := Vector3.ZERO
 	if Input.is_action_pressed("pan_forward"):
 		axis.z -= 1.0
@@ -66,6 +77,8 @@ func _process(delta: float) -> void:
 		axis.x += 1.0
 	if axis == Vector3.ZERO:
 		return
+	# @AI:WHY manual pan wins: the user is steering, an unfinished tween would fight the input
+	_cancel_focus()
 	# @AI:WHY rotate input basis by yaw so WASD stays screen-relative after orbit
 	var flat := Basis(Vector3.UP, yaw)
 	target += flat * axis.normalized() * distance * PAN_SPEED * delta
@@ -79,10 +92,13 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("camera_zoom_in"):
 		distance = clampf(distance * ZOOM_IN_FACTOR, ZOOM_MIN, ZOOM_MAX)
+		# @AI:WHY cancel: a manual zoom is a deliberate override of the focus framing
+		_cancel_focus()
 		_apply()
 		return
 	if event.is_action_pressed("camera_zoom_out"):
 		distance = clampf(distance * ZOOM_OUT_FACTOR, ZOOM_MIN, ZOOM_MAX)
+		_cancel_focus()
 		_apply()
 		return
 	if event.is_action_pressed("camera_orbit"):
@@ -109,6 +125,35 @@ func set_pose(new_target: Vector3, new_distance: float, new_yaw: float, new_pitc
 	yaw = new_yaw
 	pitch = clampf(new_pitch, deg_to_rad(PITCH_MIN), deg_to_rad(PITCH_MAX))
 	_apply()
+
+
+# @AI:BLOCK tags=focus,tween,jump
+# @AI:FN <=main.gd:_focus_selected, _focus_network ; smooth orbit centre + optional zoom
+# @AI:WHY tween not snap: a teleporting camera loses the spatial context of the edit
+func focus_on(point: Vector3, new_distance: float = -1.0) -> void:
+	_focus_point = Vector3(clampf(point.x, -PAN_LIMIT, PAN_LIMIT), 0.0, clampf(point.z, -PAN_LIMIT, PAN_LIMIT))
+	_focus_distance = clampf(new_distance if new_distance > 0.0 else distance, ZOOM_MIN, ZOOM_MAX)
+	_focus_active = true
+
+
+# @AI:FN <=_process ; exponential approach, both centre and distance settle together
+func _advance_focus(delta: float) -> void:
+	if not _focus_active:
+		return
+	var t := clampf(delta * FOCUS_LERP_SPEED, 0.0, 1.0)
+	target = target.lerp(_focus_point, t)
+	distance = lerpf(distance, _focus_distance, t)
+	# @AI:WHY epsilon snap: an asymptote would keep _apply running forever
+	if target.distance_to(_focus_point) < FOCUS_ARRIVE_EPS and absf(distance - _focus_distance) < FOCUS_ARRIVE_EPS:
+		target = _focus_point
+		distance = _focus_distance
+		_focus_active = false
+	_apply()
+
+
+# @AI:FN <=_process pan branch ; manual pan wins over an unfinished focus tween
+func _cancel_focus() -> void:
+	_focus_active = false
 
 
 # @AI:FN derive eye from spherical pose; look_at uses UP so roll stays zero

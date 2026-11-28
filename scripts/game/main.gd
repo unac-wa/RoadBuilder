@@ -3,7 +3,7 @@ extends RoadBuilderUI
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part3_fsm|extends=main_ui.gd|deps=main_ui.gd,paint_mark.gd|callers=none_root_node3d|risk=4
 #@ai:split=part3/3|parts=main_base.gd,main_ui.gd
-#@ai:tags=input,tool.fsm,build,split,cross,line,select,delete,preview,undo,redo,history,measure,autosave
+#@ai:tags=input,tool.fsm,build,split,cross,line,select,delete,preview,undo,redo,history,measure,autosave,camera,focus,jump
 # @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 1)
 
 
@@ -175,6 +175,43 @@ func _after_history_jump(message: String) -> void:
 
 
 
+# @AI:BLOCK tags=camera,focus,jump
+# @AI:FN <=_unhandled_input focus_selected ; centre the orbit on the selection or the network
+func _focus_selected() -> void:
+	if camera_rig == null:
+		return
+	if _selected_node != -1 and graph.nodes.has(_selected_node):
+		camera_rig.focus_on(graph.nodes[_selected_node], minf(camera_rig.distance, 120.0))
+		hud.set_info("视角已聚焦节点 #%d" % _selected_node)
+		return
+	if _selected_edge != -1 and graph.edges.has(_selected_edge):
+		var edge := graph.edges[_selected_edge]
+		var mid := (graph.nodes[edge.a] + graph.nodes[edge.b]) * 0.5
+		camera_rig.focus_on(mid, minf(camera_rig.distance, 140.0))
+		hud.set_info("视角已聚焦路段 #%d" % _selected_edge)
+		return
+	_focus_network()
+
+
+# @AI:FN <=_unhandled_input focus_network ; frame the whole road network
+func _focus_network() -> void:
+	if camera_rig == null:
+		return
+	if graph.nodes.is_empty():
+		hud.set_info("路网为空,无内容可聚焦")
+		return
+	var bounds := Rect2(Vector2(graph.nodes.values()[0].x, graph.nodes.values()[0].z), Vector2.ZERO)
+	for nid in graph.nodes:
+		var point: Vector3 = graph.nodes[nid]
+		bounds = bounds.expand(Vector2(point.x, point.z))
+	var centre := Vector3(bounds.get_center().x, 0.0, bounds.get_center().y)
+	var radius := maxf(bounds.size.x, bounds.size.y) * 0.5
+	var fit := clampf(radius * 2.4, 60.0, CameraRig.ZOOM_MAX)
+	camera_rig.focus_on(centre, fit)
+	hud.set_info("已全览路网 %.0f x %.0f m" % [bounds.size.x, bounds.size.y])
+
+
+
 # @AI:BLOCK tags=process,preview,hover,measure
 # @AI:FN per-frame hover + build preview (no graph writes)
 # @AI:WHY gui_get_hovered_control gates the ray: mouse over HUD must not move 3D preview
@@ -326,6 +363,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventKey:
 		var key := event as InputEventKey
 		if not key.pressed or key.echo:
+			return
+		# @AI:WHY before tool keys: focus must work in every tool without a mode switch
+		if event.is_action_pressed("focus_selected"):
+			_focus_selected()
+			return
+		if event.is_action_pressed("focus_network"):
+			_focus_network()
 			return
 		# @AI:WHY first: undo/redo must win over tool shortcuts sharing the same keys
 		if event.is_action_pressed("edit_undo"):
