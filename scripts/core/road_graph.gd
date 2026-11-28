@@ -368,6 +368,33 @@ func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: LaneGr
 	return id
 
 
+# @AI:FN <=main_base.gd:_add_edge ; every field of the template deep-copied to the new edge
+# @AI:HAZARD template.copy keeps lanes and marking maps isolated: never store the template itself
+func add_edge_from_template(a: int, b: int, template: RoadEdge) -> int:
+	if template == null:
+		return add_edge(a, b)
+	if a == b:
+		Log.warn("edge add rejected: self loop node=%d" % a, "road_graph", "add_edge_from_template")
+		return -1
+	if not nodes.has(a) or not nodes.has(b):
+		Log.warn("edge add rejected: missing node %d-%d" % [a, b], "road_graph", "add_edge_from_template")
+		return -1
+	if edge_between(a, b) != -1:
+		Log.debug("edge add skipped: %d-%d already linked" % [a, b], "road_graph", "add_edge_from_template")
+		return -1
+	var id := _next_edge
+	_next_edge += 1
+	var edge := template.copy()
+	edge.a = a
+	edge.b = b
+	edges[id] = edge
+	_invalidate_incident()
+	Log.info("edge add from template id=%d %d-%d width=%.2f lanes=%d" % [id, a, b, edge.width, edge.lane_group.lane_count()], "road_graph", "add_edge_from_template")
+	mark_all()
+	changed.emit()
+	return id
+
+
 # @AI:FN <=main.gd delete handlers
 func remove_edge(id: int) -> void:
 	if not edges.has(id):

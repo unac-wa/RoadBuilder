@@ -23,6 +23,10 @@ func _ready() -> void:
 	builder.setup(graph)
 	# @AI:WHY topology reads the builder curve cache: one split path for auto junction and tools
 	_topology = RoadTopology.new(graph, Callable(builder, "get_edge_curve"), Callable(builder, "query_edges_near_segment"))
+	# @AI:VAR eyedropper: road only registry today, other object types just register_target
+	_eyedropper = EyedropperTool.new()
+	_eyedropper.registry = PickRegistry.road_defaults()
+	_eyedropper.setup(graph, builder)
 	hud = RoadHUD.new()
 	hud.name = "HUD"
 	add_child(hud)
@@ -109,6 +113,11 @@ func _on_tool_changed(tool: int) -> void:
 	_drag_grab = Vector3.ZERO
 	_drag_started = false
 	_preview.visible = false
+	# @AI:WHY drop the selection: absorb mode needs a clean pick, not a stale inspector
+	if tool == RoadHUD.Tool.EYEDROPPER:
+		_selected_node = -1
+		_selected_edge = -1
+		_selected_lane = -1
 	hud.close_marking_popup()
 	# @AI:WHY clear on every switch: a stale cyan band or vertex would outlive its tool
 	if builder != null:
@@ -170,6 +179,9 @@ func _process(_delta: float) -> void:
 		_hover_marker.position = _snap_point(hit.point) + Vector3(0.0, HOVER_LIFT, 0.0)
 	else:
 		_hover_marker.visible = false
+	# @AI:VAR eyedropper hover: ribbon highlight only, the graph stays untouched
+	if _tool == RoadHUD.Tool.EYEDROPPER and builder != null:
+		builder.set_selected_edge(_eyedropper.probe_edge(hit.point) if hit.is_hit() and _eyedropper != null else -1)
 
 
 # @AI:FN <=_process ; ghost box between chain anchor and cursor/nearest node
@@ -182,7 +194,7 @@ func _update_preview(from: Vector3, to: Vector3) -> void:
 	_preview.visible = true
 	_preview.position = (from + to) * 0.5 + Vector3(0.0, PREVIEW_LIFT, 0.0)
 	_preview.rotation.y = atan2(delta.x, delta.z)
-	_preview.scale = Vector3(_road_defaults.width * PREVIEW_WIDTH_RATIO, 1.0, length)
+	_preview.scale = Vector3(_build_width() * PREVIEW_WIDTH_RATIO, 1.0, length)
 
 
 
@@ -300,6 +312,8 @@ func _handle_left_click(point: Vector3) -> void:
 			_line_click(point)
 		RoadHUD.Tool.MERGE:
 			_merge_click(point)
+		RoadHUD.Tool.EYEDROPPER:
+			_eyedropper_click(point)
 
 
 
@@ -381,7 +395,7 @@ func _build_target(point: Vector3) -> int:
 					var arm := graph.nodes[_chain_anchor] - graph.nodes[split_node]
 					if arm.length() > RoadGeometry.EPS:
 						planned.append(arm.normalized())
-				_topology.absorb_short_arms(split_node, keep, planned, _road_defaults.width * 0.5)
+				_topology.absorb_short_arms(split_node, keep, planned, _build_width() * 0.5)
 				if not graph.nodes.has(split_node):
 					return _chain_anchor
 				return split_node
@@ -426,7 +440,7 @@ func _attach_fresh_node(node_id: int) -> int:
 		var arm := graph.nodes[_chain_anchor] - graph.nodes[node_id]
 		if arm.length() > RoadGeometry.EPS:
 			planned.append(arm.normalized())
-	_topology.absorb_short_arms(node_id, keep, planned, _road_defaults.width * 0.5)
+	_topology.absorb_short_arms(node_id, keep, planned, _build_width() * 0.5)
 	if not graph.nodes.has(node_id):
 		return _chain_anchor
 	return node_id
@@ -703,6 +717,24 @@ func _on_curve_reset_requested() -> void:
 		_update_markers()
 
 
+# @AI:BLOCK tags=pick,eyedropper,template
+# @AI:FN <=_handle_left_click ; absorb one object, then build with its deep copy
+# @AI:WHY auto switch to build: the absorbed template is only useful while placing roads
+func _eyedropper_click(point: Vector3) -> void:
+	if _eyedropper == null:
+		return
+	if not _eyedropper.pick_at(point):
+		hud.set_info("吸管: 此处没有可吸取的物体\n点击一条道路吸收它的全部参数")
+		return
+	_road_template = _eyedropper.road_template()
+	Log.info("eyedropper picked: %s" % _eyedropper.snapshot_label(), "main", "_eyedropper_click")
+	_selected_node = -1
+	_selected_edge = -1
+	_selected_lane = -1
+	_set_tool(RoadHUD.Tool.BUILD)
+	hud.set_info("%s\n已载入建造参数,左键放置同参数道路" % _eyedropper.snapshot_label())
+
+
 # @AI:FN <=_on_tool_changed, _handle_left_click ; stable tool label for log rows
 func _tool_name(tool: int) -> String:
 	match tool:
@@ -720,4 +752,6 @@ func _tool_name(tool: int) -> String:
 			return "line"
 		RoadHUD.Tool.MERGE:
 			return "merge"
+		RoadHUD.Tool.EYEDROPPER:
+			return "eyedropper"
 	return "unknown(%d)" % tool

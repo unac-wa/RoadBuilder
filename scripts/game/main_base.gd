@@ -134,6 +134,12 @@ var hud: RoadHUD
 # @AI:VAR defaults applied to new edges and shown when nothing is selected
 var _road_defaults := RoadDefaults.new()
 
+# @AI:VAR eyedropper framework: target registry + last absorbed snapshot
+var _eyedropper: EyedropperTool
+
+# @AI:VAR absorbed road template: build mode copies it for every new edge
+var _road_template: RoadEdge = null
+
 # @AI:VAR graph surgery shared by auto junction, split tool and cross tool
 var _topology: RoadTopology
 
@@ -379,7 +385,12 @@ func _create_demo_network() -> void:
 
 
 # @AI:FN <=_update_info node/none branches, _ready ; push shared default params
+# @AI:WHY template wins: the HUD must show what the next road will actually use
 func _push_default_params() -> void:
+	if _road_template != null:
+		hud.set_values(_road_template.width, _road_template.sidewalk_left, _road_template.sidewalk_right)
+		hud.set_stop_solid_length(_road_template.stop_solid)
+		return
 	hud.set_values(_road_defaults.width, _road_defaults.sidewalk_left, _road_defaults.sidewalk_right)
 	hud.set_stop_solid_length(_road_defaults.stop_solid)
 
@@ -746,7 +757,7 @@ func _create_chain(from_node: int, to_node: int) -> int:
 		planned.append(-leg_dir)
 	# @AI:WHY existing nodes beside the junction get welded before the new legs land
 	for entry in entries:
-		_topology.absorb_short_arms(int(entry["node"]), skip, planned, _road_defaults.width * 0.5)
+		_topology.absorb_short_arms(int(entry["node"]), skip, planned, _build_width() * 0.5)
 	entries.sort_custom(_chain_entry_less)
 	var chain: PackedInt32Array = [from_node]
 	for entry in entries:
@@ -773,6 +784,19 @@ func _chain_entry_less(a: Dictionary, b: Dictionary) -> bool:
 	return float(a["ta"]) < float(b["ta"])
 
 
+# @AI:FN <=_add_subdivided_edge, _create_chain ; single writer of new edge creation
+# @AI:WHY template branch: an absorbed road must reproduce every parameter, not the defaults
+func _add_edge(a: int, b: int) -> int:
+	if _road_template != null:
+		return graph.add_edge_from_template(a, b, _road_template)
+	return graph.add_edge(a, b, _road_defaults)
+
+
+# @AI:FN <=_create_chain, _build_target, _attach_fresh_node, _update_preview ; width in use
+func _build_width() -> float:
+	return _road_template.width if _road_template != null else _road_defaults.width
+
+
 # @AI:FN <=_create_chain ; cut a long leg into n equal collinear edges
 # @AI:WHY interior nodes sit on the straight lerp: deg-2 seams skip their band, paint stays continuous
 func _add_subdivided_edge(a: int, b: int) -> void:
@@ -788,11 +812,11 @@ func _add_subdivided_edge(a: int, b: int) -> void:
 	var previous := a
 	for i in range(1, count):
 		var node_id := graph.add_node(from_pos.lerp(to_pos, float(i) / float(count)))
-		if graph.add_edge(previous, node_id, _road_defaults) == -1:
-			Log.error("subdivide failed: add_edge %d-%d" % [previous, node_id], "", "main_base", "_add_subdivided_edge")
+		if _add_edge(previous, node_id) == -1:
+			Log.error("subdivide failed: add edge %d-%d" % [previous, node_id], "", "main_base", "_add_subdivided_edge")
 			return
 		previous = node_id
-	graph.add_edge(previous, b, _road_defaults)
+	_add_edge(previous, b)
 
 
 # @AI:FN <=_add_subdivided_edge ; true when the leg already carries an interior node

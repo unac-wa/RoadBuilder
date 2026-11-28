@@ -72,6 +72,8 @@ enum Tool {
 	CROSS,
 	LINE,
 	MERGE,
+	# @AI:VAR appended last so stored tool ids stay valid
+	EYEDROPPER,
 }
 
 # @AI:VAR card visibility modes; main.gd passes RoadHUD.SelectionMode
@@ -204,6 +206,9 @@ const HIDE_BUTTON_SIZE := Vector2(76.0, 30.0)
 const HIDE_STRIP_SIZE := Vector2(30.0, 108.0)
 const HIDE_STRIP_POSITION := Vector2(0.0, 220.0)
 const PRESET_BUTTON_WIDTH := 64.0
+# @AI:VAR eyedropper entry: round floating button, bottom left inside margin
+const EYEDROPPER_SIZE := 48.0
+const EYEDROPPER_MARGIN := 24.0
 
 # @AI:VAR status pill: fixed width, bottom centred, reserved height kept clear of cards
 const STATUS_TEXT_WIDTH := 596.0
@@ -307,6 +312,9 @@ var _split_button: Button
 var _cross_button: Button
 var _line_button: Button
 var _merge_button: Button
+
+# @AI:VAR eyedropper entry: anchored bottom left, stays visible while the HUD hides
+var _eyedropper_button: EyedropperButton
 
 # @AI:VAR last hovered lane/marking slot: -1 / 0 mean "nothing hovered"
 var _hover_lane := -1
@@ -880,6 +888,37 @@ func _layout_status() -> void:
 		view.y - _status_panel.size.y - STACK_OFFSET.y)
 
 
+# @AI:BLOCK tags=hud.pick,float.button
+# @AI:FN <=hud.gd:_ready ; round eyedropper entry, bottom left, mouse opaque
+# @AI:WHY parent is root not stack: the entry must survive the Tab hide
+# @AI:WHY position not anchors: the layer is scaled, only design space positions stay correct
+func _make_eyedropper_button(root: Control) -> void:
+	var button := EyedropperButton.new()
+	button.name = "EyedropperButton"
+	button.tooltip_text = "吸管 · 吸取道路参数\n吸取后自动进入建造模式"
+	button.custom_minimum_size = Vector2(EYEDROPPER_SIZE, EYEDROPPER_SIZE)
+	button.size = Vector2(EYEDROPPER_SIZE, EYEDROPPER_SIZE)
+	root.add_child(button)
+	button.toggled.connect(_on_eyedropper_toggled)
+	_eyedropper_button = button
+	_layout_eyedropper()
+
+
+# @AI:FN <=_make_eyedropper_button, _update_hud_scale ; anchor the button to the design bottom left
+func _layout_eyedropper() -> void:
+	if _eyedropper_button == null:
+		return
+	var view := _hud_view_size()
+	_eyedropper_button.position = Vector2(
+		EYEDROPPER_MARGIN,
+		view.y - EYEDROPPER_MARGIN - EYEDROPPER_SIZE)
+
+
+# @AI:FN <=eyedropper_button.toggled ; on = absorb mode, off = back to select
+func _on_eyedropper_toggled(on: bool) -> void:
+	_emit_tool(Tool.EYEDROPPER if on else Tool.SELECT)
+
+
 # @AI:FN <=hud.gd:set_info ; brief accent flash so status changes are noticed
 func _pulse_status() -> void:
 	if _status_panel == null:
@@ -905,6 +944,7 @@ func _update_hud_scale() -> void:
 	for card in _cards:
 		_clamp_panel(card.panel)
 	_layout_status()
+	_layout_eyedropper()
 
 
 # @AI:FN engine loop ; re-fit cards only when their content minimum actually changed
@@ -1084,6 +1124,8 @@ func _sync_tool_visuals(tool: int) -> void:
 	_cross_button.button_pressed = tool == Tool.CROSS
 	_line_button.button_pressed = tool == Tool.LINE
 	_merge_button.button_pressed = tool == Tool.MERGE
+	if _eyedropper_button != null:
+		_eyedropper_button.set_pressed_no_signal(tool == Tool.EYEDROPPER)
 	_auto_junction_check.visible = tool == Tool.BUILD
 	_line_options_box.visible = tool == Tool.LINE
 

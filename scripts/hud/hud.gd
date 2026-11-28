@@ -538,6 +538,9 @@ func _ready() -> void:
 	# @AI:VAR bottom status pill: replaces the old info block inside the main card
 	_make_status_bar(stack)
 
+	# @AI:VAR eyedropper entry: round floating button bottom left, outside the hideable stack
+	_make_eyedropper_button(root)
+
 	# @AI:VAR paint quick editor: smaller floating panel, drag it by its blank area
 	_popup = PanelContainer.new()
 	_popup.name = "MarkingPopup"

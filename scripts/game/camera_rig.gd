@@ -5,15 +5,15 @@ extends Node3D
 #@ai:role=camera_rig|deps=project.input_map|callers=main.gd|risk=2
 #@ai:tags=camera,orbit,input,zoom
 # @AI:INVARIANT orbit space is XZ only; pitch clamped so eye never dips below target
-# @AI:INVARIANT zoom clamps 10..260 ; pan clamps +-240 world units
+# @AI:INVARIANT zoom clamps 5..260 ; pan clamps +-240 world units
 
 # @AI:VAR pose defaults and clamps
 const DEFAULT_DISTANCE := 65.0
 const YAW_DEFAULT := 35.0
 const PITCH_DEFAULT := -55.0
 const PITCH_MIN := -85.0
-const PITCH_MAX := -22.0
-const ZOOM_MIN := 10.0
+const PITCH_MAX := -6.0
+const ZOOM_MIN := 5.0
 const ZOOM_MAX := 260.0
 const PAN_LIMIT := 240.0
 const ZOOM_IN_FACTOR := 0.88

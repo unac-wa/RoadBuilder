@@ -190,6 +190,11 @@ func _update_info(reload_lanes: bool = true) -> void:
 				hud.set_info("已选起点顶点,再点击另一个顶点完成连线\n右键或 Esc 取消")
 		elif _tool == RoadHUD.Tool.MERGE:
 			hud.set_info("删节点: 点击两段道路之间的节点,合为一段并删除该节点")
+		elif _tool == RoadHUD.Tool.EYEDROPPER:
+			if _eyedropper != null and _eyedropper.has_snapshot():
+				hud.set_info("%s\n点击任意道路重新吸取" % _eyedropper.snapshot_label())
+			else:
+				hud.set_info("吸管: 点击一条道路吸取其全部参数\n吸取后自动进入建造模式,新道路与原道路完全一致")
 		else:
 			hud.set_info("点击节点或路段将其删除")
 
@@ -671,6 +676,10 @@ func _on_clear_requested() -> void:
 	_dragging_handle = HandleId.NONE
 	_clear_selection()
 	_preview.visible = false
+	# @AI:WHY clear the template too: a wiped network must not keep an absorbed road alive
+	_road_template = null
+	if _eyedropper != null:
+		_eyedropper.clear()
 	graph.clear()
 	_update_markers()
 	_update_info()
@@ -762,6 +771,8 @@ func _on_lane_preset_apply_requested(preset: LanePreset) -> void:
 func _on_setting_changed(value: float, param: int) -> void:
 	if _selected_edge != -1 and graph.edges.has(_selected_edge):
 		graph.set_edge_param(_selected_edge, param, value)
+	elif _road_template != null:
+		_road_template.set_param(param, value)
 	else:
 		_road_defaults.set_param(param, value)
 	if param == RoadEdge.Param.WIDTH:
@@ -851,6 +862,9 @@ func _reset_before_load() -> void:
 	_popup_mark = null
 	_preview.visible = false
 	_clear_selection()
+	_road_template = null
+	if _eyedropper != null:
+		_eyedropper.clear()
 	hud.close_marking_popup()
 	if builder != null:
 		builder.set_hover_lane(-1)
