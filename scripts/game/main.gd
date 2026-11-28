@@ -3,7 +3,7 @@ extends RoadBuilderUI
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part3_fsm|extends=main_ui.gd|deps=main_ui.gd,paint_mark.gd|callers=none_root_node3d|risk=4
 #@ai:split=part3/3|parts=main_base.gd,main_ui.gd
-#@ai:tags=input,tool.fsm,build,split,cross,line,select,delete,preview,undo,redo,history,measure
+#@ai:tags=input,tool.fsm,build,split,cross,line,select,delete,preview,undo,redo,history,measure,autosave
 # @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 1)
 
 
@@ -181,6 +181,8 @@ func _after_history_jump(message: String) -> void:
 func _process(_delta: float) -> void:
 	if hud == null or camera_rig == null:
 		return
+	# @AI:WHY first: autosave keeps ticking even while the cursor is over the HUD
+	_tick_autosave()
 	var blocked := get_viewport().gui_get_hovered_control() != null
 	var hit := PointHit.miss() if blocked else _mouse_ground_point()
 	# @AI:VAR preview start: a committed anchor node or the pending split point on asphalt

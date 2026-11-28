@@ -4,7 +4,7 @@ extends RoadBuilderBase
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part2_ui_sync|extends=main_base.gd|deps=main_base.gd,junction_marking_entry.gd,marking_row.gd,junction_arm_row.gd,paint_mark.gd,save_slot.gd,session_snapshot.gd|next=main.gd|risk=4
 #@ai:split=part2/3|next=main.gd
-#@ai:tags=ui.sync,info,markup,arm.gizmo,popup,graph.changed,save.slot,session,stats,network,mileage
+#@ai:tags=ui.sync,info,markup,arm.gizmo,popup,graph.changed,save.slot,session,stats,network,mileage,autosave,timer,dirty
 
 
 
@@ -299,7 +299,41 @@ func _refresh_network_stats() -> void:
 		else:
 			selected = graph.edge_length(_selected_edge)
 		text += "  |  选中 %.1f m" % selected
+	if _has_unsaved:
+		text += "  ·  未保存"
+	if not _autosave_stamp.is_empty():
+		text += "  ·  自动保存 %s" % _autosave_stamp
 	hud.set_network_stats(text)
+
+
+# @AI:BLOCK tags=autosave,timer,dirty
+# @AI:FN <=main.gd:_process ; idle autosave into a reserved slot, never steals a user slot
+# @AI:WHY idle delay: serialising the graph mid-drag would stutter and save half a stroke
+func _tick_autosave() -> void:
+	if not _has_unsaved or graph == null or graph.nodes.is_empty():
+		return
+	if _dragging or _dragging_handle != HandleId.NONE or _dragging_arm.is_active():
+		return
+	if Time.get_ticks_msec() - _dirty_at_msec < AUTOSAVE_IDLE_MSEC:
+		return
+	_write_autosave()
+
+
+# @AI:FN <=_tick_autosave, _try_load_default_slot ; writes slot AUTOSAVE_SLOT with a timestamped name
+func _write_autosave() -> void:
+	var saved_name := "%s%s%s" % [AUTOSAVE_BASE, SaveSlot.NAME_SEPARATOR, SaveSlot.date_stamp()]
+	var snapshot := SessionSnapshot.capture(graph, _road_defaults, camera_rig, builder, _auto_junction)
+	if not SaveSlot.write(AUTOSAVE_SLOT, saved_name, snapshot):
+		Log.warn("autosave failed slot=%d" % AUTOSAVE_SLOT, "main_ui", "_write_autosave")
+		# @AI:WHY push the deadline out: a broken disk must not retry every frame
+		_dirty_at_msec = Time.get_ticks_msec()
+		return
+	_has_unsaved = false
+	var now := Time.get_datetime_dict_from_system()
+	_autosave_stamp = "%02d:%02d" % [int(now["hour"]), int(now["minute"])]
+	Log.info("autosave ok slot=%d nodes=%d edges=%d" % [AUTOSAVE_SLOT, graph.nodes.size(), graph.edges.size()], "main_ui", "_write_autosave")
+	hud.reload_saves()
+	_refresh_network_stats()
 
 
 # @AI:FN <=_update_info, _apply_arm_drag ; arm rows shown in the junction card
@@ -827,6 +861,8 @@ func _on_clear_requested() -> void:
 	# @AI:WHY drop history with the network: undoing into a cleared document would be a surprise
 	_history.reset()
 	_sync_history_buttons()
+	_has_unsaved = false
+	_autosave_stamp = ""
 	_update_markers()
 	_update_info()
 
@@ -861,6 +897,9 @@ func _on_graph_changed() -> void:
 	if _selected_node == -1:
 		_selected_arms.clear()
 		_dragging_arm.clear()
+	# @AI:WHY every topology edit restarts the autosave idle timer
+	_has_unsaved = true
+	_dirty_at_msec = Time.get_ticks_msec()
 	_update_markers()
 	_refresh_network_stats()
 
@@ -964,13 +1003,20 @@ func _on_save_requested(slot_index: int, slot_name: String) -> void:
 		return
 	Log.info("save ok slot=%d name=%s nodes=%d edges=%d" % [index, saved_name, graph.nodes.size(), graph.edges.size()], "main_ui", "_on_save_requested")
 	hud.reload_saves(index)
+	_has_unsaved = false
 	hud.set_info("已保存到档位 %d · %s" % [index, saved_name])
+	_refresh_network_stats()
 
 
 # @AI:FN <=main.gd:_ready ; boot into the default slot, false means the caller builds a new scene
+# @AI:WHY autosave fallback: a crash without a manual save must not cost the whole session
 func _try_load_default_slot() -> bool:
 	var slot := SaveSlot.find_by_base_name(SaveSlot.DEFAULT_NAME)
 	if slot == null:
+		if SaveSlot.read(AUTOSAVE_SLOT) != null:
+			Log.info("boot: recovered autosave slot=%d" % AUTOSAVE_SLOT, "main_ui", "_try_load_default_slot")
+			_on_load_requested(AUTOSAVE_SLOT)
+			return not graph.nodes.is_empty()
 		Log.info("boot: no %s slot, start a new scene" % SaveSlot.DEFAULT_NAME, "main_ui", "_try_load_default_slot")
 		return false
 	Log.info("boot: loading %s slot=%d" % [SaveSlot.DEFAULT_NAME, slot.index], "main_ui", "_try_load_default_slot")
@@ -992,6 +1038,8 @@ func _on_load_requested(slot_index: int) -> void:
 	# @AI:WHY drop history on load: undoing across two different documents makes no sense
 	_history.reset()
 	_sync_history_buttons()
+	_has_unsaved = false
+	_autosave_stamp = ""
 	_auto_junction = snapshot.flags.auto_junction
 	hud.set_auto_junction(_auto_junction)
 	hud.set_crosswalks(snapshot.flags.crosswalks)

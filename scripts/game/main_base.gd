@@ -4,7 +4,7 @@ extends Node3D
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part1_foundation|deps=road_graph.gd,road_defaults.gd,road_edge.gd,lane.gd,road_mesh_builder.gd,road_topology.gd,hud.gd,camera_rig.gd,procedural_textures.gd,point_hit.gd,arm_handle_data.gd,junction_arm.gd,paint_mark.gd,undo_history.gd|next=main_ui.gd|risk=4
 #@ai:split=part1/3|next=main_ui.gd
-#@ai:tags=scene,world,markers,demo,hud.wiring,input.snap,snap.angle,state,undo,redo,history
+#@ai:tags=scene,world,markers,demo,hud.wiring,input.snap,snap.angle,state,undo,redo,history,autosave,dirty,unsaved
 # @AI:INVARIANT actions come from ProjectSettings input map
 # @AI:INVARIANT first handle drag seeds both manual offsets from current auto controls
 # @AI:HAZARD selection ids validated on every graph.changed: deleted ids must not linger
@@ -123,6 +123,11 @@ enum HandleId {
 	B,
 }
 
+# @AI:VAR autosave: idle delay after the last edit, reserved slot id far from user slots
+const AUTOSAVE_IDLE_MSEC := 45000
+const AUTOSAVE_SLOT := 9999
+const AUTOSAVE_BASE := "自动保存"
+
 
 # @AI:FN drag session state; empty edge_id == not dragging
 # @AI:INVARIANT anchor is captured at press time: slide never drifts while lateral changes
@@ -157,6 +162,12 @@ var hud: RoadHUD
 
 # @AI:VAR undo/redo history: one transaction per click, one merged step per slider drag
 var _history := UndoHistory.new()
+
+# @AI:VAR unsaved flag: set by graph changes, cleared by a manual or automatic save
+var _has_unsaved := false
+var _dirty_at_msec := 0
+# @AI:VAR last autosave clock text, empty until the first autosave lands
+var _autosave_stamp := ""
 
 # @AI:VAR defaults applied to new edges and shown when nothing is selected
 var _road_defaults := RoadDefaults.new()
