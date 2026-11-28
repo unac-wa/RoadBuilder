@@ -279,6 +279,27 @@ func _ready() -> void:
 	_bike_right_label = _label("", FONT_SMALL, COLOR_ROW_LABEL)
 	_bike_right_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bike_row.add_child(_bike_right_label)
+	# @AI:VAR bike stop-line retreat: one value per side, only editable when that strip exists
+	var bike_setback_row := HBoxContainer.new()
+	bike_setback_row.add_theme_constant_override("separation", LANE_FIELD_SEPARATION)
+	lane_body.add_child(bike_setback_row)
+	var bike_setback_title := _label("非机动车道退缩", FONT_SMALL, COLOR_MUTED)
+	bike_setback_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	bike_setback_row.add_child(bike_setback_title)
+	_bike_setback_left = _make_number_field(0.0, Lane.SETBACK_MAX, 0.5, 0.0, 2)
+	_bike_setback_left.custom_minimum_size = Vector2(LANE_SPEED_WIDTH, 0.0)
+	_bike_setback_left.tooltip_text = "左侧非机动车道停止线后退距离(0 = 不退缩)"
+	bike_setback_row.add_child(_label("左", FONT_SMALL, COLOR_MUTED))
+	bike_setback_row.add_child(_bike_setback_left)
+	_bike_setback_left.value_changed.connect(_on_bike_setback_changed.bind(true))
+	bike_setback_row.add_child(_label("m", FONT_SMALL, COLOR_MUTED))
+	_bike_setback_right = _make_number_field(0.0, Lane.SETBACK_MAX, 0.5, 0.0, 2)
+	_bike_setback_right.custom_minimum_size = Vector2(LANE_SPEED_WIDTH, 0.0)
+	_bike_setback_right.tooltip_text = "右侧非机动车道停止线后退距离(0 = 不退缩)"
+	bike_setback_row.add_child(_label("右", FONT_SMALL, COLOR_MUTED))
+	bike_setback_row.add_child(_bike_setback_right)
+	_bike_setback_right.value_changed.connect(_on_bike_setback_changed.bind(false))
+	bike_setback_row.add_child(_label("m", FONT_SMALL, COLOR_MUTED))
 	_refresh_bike_row()
 
 	_lane_hint = _label("选择一条路段以编辑车道", FONT_SECTION, COLOR_MUTED)
@@ -344,6 +365,20 @@ func _ready() -> void:
 	_lane_speed_single_button.set_pressed_no_signal(true)
 	_lane_speed_single_button.toggled.connect(_on_lane_speed_single_toggled)
 	_lane_speed.value_changed.connect(_on_lane_speed_changed)
+	# @AI:VAR manual junction setback: only this lane's stop line retreats from the crosswalk
+	var lane_setback_row := HBoxContainer.new()
+	lane_setback_row.add_theme_constant_override("separation", LANE_FIELD_SEPARATION)
+	lane_props.add_child(lane_setback_row)
+	var setback_title := _label("路口退缩", FONT_ROW, COLOR_ROW_LABEL)
+	setback_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	setback_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lane_setback_row.add_child(setback_title)
+	_lane_setback = _make_number_field(0.0, Lane.SETBACK_MAX, 0.5, 0.0, 2)
+	_lane_setback.custom_minimum_size = Vector2(LANE_WIDTH_FIELD_WIDTH, 0.0)
+	_lane_setback.tooltip_text = "该车道停止线在路口前额外后退(仅移动停止线, 0 = 不退缩)"
+	lane_setback_row.add_child(_lane_setback)
+	_lane_setback.value_changed.connect(_on_lane_setback_changed)
+	lane_setback_row.add_child(_label("m", FONT_SMALL, COLOR_MUTED))
 	# @AI:VAR separator above the add buttons: visual break from the per-lane fields
 	lane_props.add_child(HSeparator.new())
 	var lane_buttons_row := HBoxContainer.new()
@@ -678,6 +713,42 @@ func _on_lane_kind_selected(index: int) -> void:
 	_refresh_lane_buttons()
 	_refresh_marking_auto_labels()
 	lane_kind_changed.emit(_selected_lane, kind)
+
+
+# @AI:FN -> main_base.gd:_on_lane_setback_changed ; manual stop-line retreat of this lane
+func _on_lane_setback_changed(value: float) -> void:
+	if _is_syncing or _selected_lane < 0 or _selected_lane >= _lanes.size():
+		return
+	var setback := clampf(snappedf(value, 0.5), 0.0, Lane.SETBACK_MAX)
+	_is_syncing = true
+	_lane_setback.set_value(setback)
+	_is_syncing = false
+	_lanes[_selected_lane].setback = setback
+	_refresh_lane_buttons()
+	lane_setback_changed.emit(_selected_lane, setback)
+
+
+# @AI:FN -> main_base.gd:_on_bike_setback_changed ; side strip retreat, edge owns the value
+func _on_bike_setback_changed(value: float, left: bool) -> void:
+	if _is_syncing:
+		return
+	var field := _bike_setback_left if left else _bike_setback_right
+	# @AI:WHY no strip on that side: reset the widget instead of writing a dead value
+	if not field.editable:
+		_refresh_bike_row()
+		return
+	var clamped := clampf(snappedf(value, 0.5), 0.0, Lane.SETBACK_MAX)
+	_is_syncing = true
+	if left:
+		_bike_setback_left.set_value(clamped)
+	else:
+		_bike_setback_right.set_value(clamped)
+	_is_syncing = false
+	if left:
+		_bike_setback_l = clamped
+	else:
+		_bike_setback_r = clamped
+	bike_setback_changed.emit(left, clamped)
 
 
 # @AI:FN <=speed mode lock ; pressed = whole group, released = single lane

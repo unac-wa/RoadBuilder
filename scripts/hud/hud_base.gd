@@ -36,6 +36,8 @@ signal lane_add_requested
 signal median_add_requested
 signal lane_remove_requested
 signal lane_offset_changed(value: float)
+signal lane_setback_changed(index: int, value: float)
+signal bike_setback_changed(left: bool, value: float)
 signal lane_preset_apply_requested(preset: LanePreset)
 signal marking_form_changed(slot: int, form: int)
 signal marking_pattern_changed(slot: int, pattern: int)
@@ -386,10 +388,16 @@ var _lane_total: Label
 # @AI:VAR fixed top row: derived bike-lane width + travel direction per side
 var _bike_left_label: Label
 var _bike_right_label: Label
+# @AI:VAR bike strip stop-line retreat per side: derived lanes, so the value lives on the edge
+var _bike_setback_left: DragNumber
+var _bike_setback_right: DragNumber
+var _bike_setback_l := 0.0
+var _bike_setback_r := 0.0
 var _lane_dir: OptionButton
 var _lane_width: DragNumber
 var _lane_kind: OptionButton
 var _lane_speed: DragNumber
+var _lane_setback: DragNumber
 var _lane_speed_single_button: LockButton
 var _lane_speed_single := false
 var _lane_add: Button

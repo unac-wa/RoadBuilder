@@ -448,6 +448,20 @@ func _on_lane_kind_changed(index: int, kind: int) -> void:
 	graph.set_lane_kind(_selected_edge, index, kind)
 
 
+# @AI:FN <=hud.lane_setback_changed -> RoadGraph.set_lane_setback ; manual stop-line retreat
+func _on_lane_setback_changed(index: int, value: float) -> void:
+	if _selected_edge == -1:
+		return
+	graph.set_lane_setback(_selected_edge, index, value)
+
+
+# @AI:FN <=hud.bike_setback_changed -> RoadGraph.set_bike_setback ; side strip retreat
+func _on_bike_setback_changed(left: bool, value: float) -> void:
+	if _selected_edge == -1:
+		return
+	graph.set_bike_setback(_selected_edge, left, value)
+
+
 # @AI:FN <=hud.lane_speed_changed -> RoadGraph.set_lane_speed ; 0 = no limit
 func _on_lane_speed_changed(index: int, speed: int) -> void:
 	if _selected_edge == -1:

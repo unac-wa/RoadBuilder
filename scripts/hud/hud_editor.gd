@@ -72,7 +72,10 @@ func _lane_text(index: int, lane: Lane) -> String:
 	var direction := "正向" if lane.forward else "反向"
 	var speed := _lane_speeds[index] if index < _lane_speeds.size() else 0
 	var speed_text := ("%d km/h" % speed) if speed > 0 else "不限"
-	return "%02d   %s   %.2f m   %s   %s" % [index + 1, direction, lane.width, Lane.kind_label(lane.kind), speed_text]
+	var text := "%02d   %s   %.2f m   %s   %s" % [index + 1, direction, lane.width, Lane.kind_label(lane.kind), speed_text]
+	if lane.setback > 0.0:
+		text += "   退 %.2f m" % lane.setback
+	return text
 
 
 # @AI:FN in-place text/selection refresh when count unchanged (avoids focus loss)
@@ -105,6 +108,8 @@ func _refresh_lane_total() -> void:
 func _refresh_bike_row() -> void:
 	if _bike_left_label == null or _lane_offset_field == null:
 		return
+	if _bike_setback_left == null or _bike_setback_right == null:
+		return
 	var total := 0.0
 	for lane in _lanes:
 		total += lane.width
@@ -113,6 +118,19 @@ func _refresh_bike_row() -> void:
 	var right_forward: bool = _lanes[0].forward if not _lanes.is_empty() else true
 	_set_bike_side(_bike_left_label, "左", widths.x, left_forward)
 	_set_bike_side(_bike_right_label, "右", widths.y, right_forward)
+	# @AI:WHY editable only when that strip exists: no bike lane means no strip to retreat
+	_bike_setback_left.editable = widths.x >= BikeLaneCalculator.MIN_BIKE_WIDTH
+	_bike_setback_right.editable = widths.y >= BikeLaneCalculator.MIN_BIKE_WIDTH
+	# @AI:WHY set_value is silent: no _is_syncing needed, callers keep their own guard
+	_bike_setback_left.set_value(0.0 if not _bike_setback_left.editable else _bike_setback_l)
+	_bike_setback_right.set_value(0.0 if not _bike_setback_right.editable else _bike_setback_r)
+
+
+# @AI:FN <=main_ui.gd:_update_info road branch ; edge owns the bike strip retreat values
+func set_bike_setbacks(left: float, right: float) -> void:
+	_bike_setback_l = clampf(left, 0.0, Lane.SETBACK_MAX)
+	_bike_setback_r = clampf(right, 0.0, Lane.SETBACK_MAX)
+	_refresh_bike_row()
 
 
 # @AI:FN <=_refresh_bike_row ; below MIN_BIKE_WIDTH the side has no bike lane and greys out
@@ -137,6 +155,7 @@ func _refresh_lane_controls() -> void:
 	_lane_width.editable = has_lane
 	_lane_kind.disabled = not has_lane
 	_lane_speed.editable = has_lane and not is_median
+	_lane_setback.editable = has_lane and not is_median
 	_lane_add.disabled = _lanes.is_empty()
 	_lane_add_median.disabled = _lanes.is_empty()
 	for insert_button in _lane_insert_buttons:
@@ -150,6 +169,7 @@ func _refresh_lane_controls() -> void:
 		_lane_kind.selected = Lane.clamp_kind(lane.kind)
 		var speed := 0 if is_median else (_lane_speeds[_selected_lane] if _selected_lane < _lane_speeds.size() else 0)
 		_lane_speed.set_value(float(speed))
+		_lane_setback.set_value(0.0 if is_median else lane.setback)
 	_is_syncing = false
 	_refresh_lane_total()
 	_refresh_preset_buttons()

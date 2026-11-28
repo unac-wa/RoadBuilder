@@ -141,6 +141,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		if reload_lanes:
 			_selected_lane = edge.lane_group.clamp_index(_selected_lane) if not edge.lane_group.lanes.is_empty() else -1
 			hud.set_lanes(edge.lane_group, _selected_lane)
+			hud.set_bike_setbacks(edge.bike_setback_left, edge.bike_setback_right)
 		hud.set_info("已选中路段 #%d\n起终点距离约 %.1f m,共 %d 条车道" % [
 			_selected_edge, graph.edge_length(_selected_edge), edge.lane_group.lane_count(),
 		])
