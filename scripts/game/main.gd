@@ -214,9 +214,15 @@ func _process(_delta: float) -> void:
 		builder.set_hover_anchor(anchor)
 		builder.set_hover_paint(paint)
 		_sync_marking_hover_visual(paint)
-	if hit.is_hit() and _tool != RoadHUD.Tool.DELETE and _tool != RoadHUD.Tool.LINE:
+	if hit.is_hit() and _tool != RoadHUD.Tool.LINE:
+		# @AI:WHY delete snaps the ring onto the node it would erase: the dozer has no ribbon
+		var hover_point := _snap_point(hit.point)
+		if _tool == RoadHUD.Tool.DELETE:
+			var dozer_node := graph.nearest_node(hit.point, NODE_PICK)
+			if dozer_node != -1:
+				hover_point = graph.nodes[dozer_node]
 		_hover_marker.visible = true
-		_hover_marker.position = _snap_point(hit.point) + Vector3(0.0, HOVER_LIFT, 0.0)
+		_hover_marker.position = hover_point + Vector3(0.0, HOVER_LIFT, 0.0)
 	else:
 		_hover_marker.visible = false
 	_update_gizmo_hover(hit, blocked)
