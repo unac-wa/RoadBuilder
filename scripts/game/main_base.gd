@@ -4,7 +4,7 @@ extends Node3D
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part1_foundation|deps=road_graph.gd,road_defaults.gd,road_edge.gd,lane.gd,road_mesh_builder.gd,road_topology.gd,hud.gd,camera_rig.gd,procedural_textures.gd,point_hit.gd,arm_handle_data.gd,junction_arm.gd,paint_mark.gd,undo_history.gd|next=main_ui.gd|risk=4
 #@ai:split=part1/3|next=main_ui.gd
-#@ai:tags=scene,world,markers,demo,hud.wiring,input.snap,state,undo,redo,history
+#@ai:tags=scene,world,markers,demo,hud.wiring,input.snap,snap.angle,state,undo,redo,history
 # @AI:INVARIANT actions come from ProjectSettings input map
 # @AI:INVARIANT first handle drag seeds both manual offsets from current auto controls
 # @AI:HAZARD selection ids validated on every graph.changed: deleted ids must not linger
@@ -41,6 +41,10 @@ const CONTROL_HANDLE_LIFT := 0.85
 const ARM_HANDLE_LIFT := 1.15
 const PREVIEW_MIN_LENGTH := 0.5
 const PREVIEW_WIDTH_RATIO := 0.96
+
+# @AI:VAR shift constraint: free placements snap to this bearing step around the anchor
+const ANGLE_SNAP_STEP_DEG := 15.0
+const ANGLE_SNAP_MIN_LENGTH := 2.0
 
 # @AI:VAR gizmo rings: outer-inner drives tube size, every ring lies flat on the asphalt
 const RING_RINGS := 48
@@ -922,6 +926,19 @@ func _ground_point_at(screen_pos: Vector2) -> PointHit:
 	return PointHit.hit(origin + direction * t)
 
 
+# @AI:FN <=main.gd:_process preview, _angle_snapped_build_point ; keeps distance, snaps bearing
+func _angle_snap(origin: Vector3, point: Vector3) -> Vector3:
+	var delta := point - origin
+	delta.y = 0.0
+	var distance := delta.length()
+	if distance < ANGLE_SNAP_MIN_LENGTH:
+		return point
+	var bearing := atan2(delta.x, delta.z)
+	var step := deg_to_rad(ANGLE_SNAP_STEP_DEG)
+	var snapped := roundf(bearing / step) * step
+	return origin + Vector3(sin(snapped), 0.0, cos(snapped)) * distance
+
+
 # @AI:FN free placement; y forced 0 so all nodes stay planar
 func _snap_point(point: Vector3) -> Vector3:
 	return Vector3(point.x, 0.0, point.z)
@@ -932,6 +949,23 @@ func _snap_target(point: Vector3) -> int:
 	if not _auto_junction:
 		return -1
 	return graph.nearest_node(point, NODE_PICK)
+
+
+# @AI:FN <=main.gd:_process preview, _handle_left_click build branch ; shift-held bearing lock
+# @AI:WHY node snap wins: welding onto an existing node is an explicit intent
+func _angle_snapped_build_point(point: Vector3) -> Vector3:
+	if not Input.is_key_pressed(KEY_SHIFT):
+		return point
+	if _snap_target(point) != -1:
+		return point
+	var origin := Vector3.INF
+	if _chain_anchor != -1 and graph.nodes.has(_chain_anchor):
+		origin = graph.nodes[_chain_anchor]
+	elif _chain_pending_edge != -1:
+		origin = _chain_pending_point
+	if not origin.is_finite():
+		return point
+	return _angle_snap(origin, point)
 
 
 # @AI:FN <=_build_click ; one edge, or a chain that stops at every auto junction

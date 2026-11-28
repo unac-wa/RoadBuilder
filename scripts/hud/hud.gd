@@ -4,7 +4,7 @@ extends RoadHUDEditor
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_part3_shell|extends=hud_editor.gd|callers=main.gd|risk=2
 #@ai:split=part3/3|parts=hud_base.gd,hud_editor.gd
-#@ai:tags=hud,panel,toolbar,selection,junction.arm,info,lane.preset,hide,status.bar,help,undo,redo,history
+#@ai:tags=hud,panel,toolbar,selection,junction.arm,info,lane.preset,hide,status.bar,help,undo,redo,history,measure
 
 # @AI:INVARIANT full HUD invariant list + palette live in hud_base.gd (part 1)
 
@@ -118,6 +118,12 @@ func _ready() -> void:
 	history_row.add_child(_redo_button)
 	_redo_button.pressed.connect(func(): redo_requested.emit())
 
+	# @AI:VAR measure row: one monospaced-ish small label, hidden until the build preview runs
+	_measure_label = _label("", FONT_SMALL, COLOR_HINT)
+	_measure_label.visible = false
+	_measure_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(_measure_label)
+
 	# @AI:VAR help foldout: collapsed by default so the main card stays short
 	_help_box = VBoxContainer.new()
 	_help_box.visible = false
@@ -125,7 +131,7 @@ func _ready() -> void:
 	vbox.add_child(_help_box)
 	_help_box.add_child(HSeparator.new())
 	_help_box.add_child(_label(
-		"左键 按当前工具操作 · 右键或 Esc 结束连续建造\n选择模式拖动节点形成曲线\n拖动蓝/红球调整贝塞尔控制点\n选中路口勾选道路，拖动黄/青球偏移端面\n属性检查器按 路面/标线/预设 分页，选路口切到交口页\n中键旋转  滚轮缩放  WASD 平移  Tab 隐藏界面",
+		"左键 按当前工具操作 · 右键或 Esc 结束连续建造\n选择模式拖动节点形成曲线\n拖动蓝/红球调整贝塞尔控制点\n选中路口勾选道路，拖动黄/青球偏移端面\n属性检查器按 路面/标线/预设 分页，选路口切到交口页\n按住 Shift 建造时按 15° 吸附方向\n中键旋转  滚轮缩放  WASD 平移  Tab 隐藏界面",
 		FONT_SMALL, COLOR_HINT))
 
 	# @AI:WHY default on: crossing an existing road should become a junction without extra steps
@@ -936,3 +942,12 @@ func set_lights(on: bool) -> void:
 func set_history_state(can_undo: bool, can_redo: bool) -> void:
 	_undo_button.disabled = not can_undo
 	_redo_button.disabled = not can_redo
+
+
+# @AI:FN <=main.gd:_update_measure ; empty text hides the readout, same text is skipped
+func set_measure(text: String) -> void:
+	if _measure_label == null:
+		return
+	_measure_label.visible = not text.is_empty()
+	if _measure_label.text != text:
+		_measure_label.text = text

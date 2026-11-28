@@ -3,7 +3,7 @@ extends RoadBuilderUI
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part3_fsm|extends=main_ui.gd|deps=main_ui.gd,paint_mark.gd|callers=none_root_node3d|risk=4
 #@ai:split=part3/3|parts=main_base.gd,main_ui.gd
-#@ai:tags=input,tool.fsm,build,split,cross,line,select,delete,preview,undo,redo,history
+#@ai:tags=input,tool.fsm,build,split,cross,line,select,delete,preview,undo,redo,history,measure
 # @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 1)
 
 
@@ -175,7 +175,7 @@ func _after_history_jump(message: String) -> void:
 
 
 
-# @AI:BLOCK tags=process,preview,hover
+# @AI:BLOCK tags=process,preview,hover,measure
 # @AI:FN per-frame hover + build preview (no graph writes)
 # @AI:WHY gui_get_hovered_control gates the ray: mouse over HUD must not move 3D preview
 func _process(_delta: float) -> void:
@@ -193,9 +193,13 @@ func _process(_delta: float) -> void:
 	if hit.is_hit() and preview_from.is_finite():
 		var target := _snap_target(hit.point)
 		var destination := graph.nodes[target] if target != -1 else _snap_point(hit.point)
+		# @AI:WHY shift lock travels through the same helper the click uses: preview == landing
+		if target == -1:
+			destination = _angle_snapped_build_point(destination)
 		_update_preview(preview_from, destination)
 	else:
 		_preview.visible = false
+		hud.set_measure("")
 	if _tool == RoadHUD.Tool.LINE and builder != null and not blocked:
 		# @AI:WHY every frame: the vertex under the cursor must follow the mouse like a handle
 		var anchor: Dictionary = {}
@@ -227,11 +231,22 @@ func _update_preview(from: Vector3, to: Vector3) -> void:
 	var length := delta.length()
 	if length < PREVIEW_MIN_LENGTH:
 		_preview.visible = false
+		hud.set_measure("")
 		return
 	_preview.visible = true
 	_preview.position = (from + to) * 0.5 + Vector3(0.0, PREVIEW_LIFT, 0.0)
 	_preview.rotation.y = atan2(delta.x, delta.z)
 	_preview.scale = Vector3(_build_width() * PREVIEW_WIDTH_RATIO, 1.0, length)
+	_update_measure(from, to)
+
+
+# @AI:FN <=_update_preview ; live length + bearing readout while a leg is previewed
+func _update_measure(from: Vector3, to: Vector3) -> void:
+	var delta := to - from
+	var length := Vector2(delta.x, delta.z).length()
+	var bearing := fposmod(rad_to_deg(atan2(delta.x, delta.z)), 360.0)
+	var suffix := ("  ·  Shift 吸附 %d°" % int(ANGLE_SNAP_STEP_DEG)) if Input.is_key_pressed(KEY_SHIFT) else ""
+	hud.set_measure("长度 %.1f m  ·  方位 %.1f°%s" % [length, bearing, suffix])
 
 
 
@@ -347,7 +362,8 @@ func _handle_left_click(point: Vector3) -> void:
 	Log.info("left click tool=%s point=(%.1f, %.1f)" % [_tool_name(_tool), point.x, point.z], "main", "_handle_left_click")
 	match _tool:
 		RoadHUD.Tool.BUILD:
-			_build_click(point)
+			# @AI:WHY same snap as the preview: what the ghost box shows is what gets built
+			_build_click(_angle_snapped_build_point(point))
 		RoadHUD.Tool.SELECT:
 			_select_click(point)
 		RoadHUD.Tool.DELETE:

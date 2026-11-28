@@ -4,7 +4,7 @@ extends CanvasLayer
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_part1_style|deps=lane.gd,road_edge.gd,junction_arm.gd,junction_arm_row.gd,hud_card.gd,save_slot.gd,save_confirm_button.gd|next=hud_editor.gd|risk=2
 #@ai:split=part1/3|next=hud_editor.gd
-#@ai:tags=hud,theme,layout,widget,slider,arm.row,drag.panel,responsive,hide,lane.preset,save.slot,card.header,collapse,status.bar,undo,redo,history
+#@ai:tags=hud,theme,layout,widget,slider,arm.row,drag.panel,responsive,hide,lane.preset,save.slot,card.header,collapse,status.bar,undo,redo,history,measure
 # @AI:INVARIANT lane editor hidden unless an edge is selected (has_lane)
 # @AI:INVARIANT _is_syncing guards echo loops: programmatic set_* never re-emits user signals
 # @AI:INVARIANT cards float freely: drag a card background to move it, position persists
@@ -318,6 +318,8 @@ var _merge_button: Button
 # @AI:VAR history buttons: disabled while the matching stack is empty
 var _undo_button: Button
 var _redo_button: Button
+# @AI:VAR live build readout: length + bearing, hidden while no leg is previewed
+var _measure_label: Label
 
 # @AI:VAR eyedropper entry: anchored bottom left, stays visible while the HUD hides
 var _eyedropper_button: EyedropperButton
