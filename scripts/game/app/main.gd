@@ -121,6 +121,7 @@ func _on_tool_changed(tool: int) -> void:
 	_history.commit(graph, "mouse")
 	_sync_history_buttons()
 	_tool = tool
+	_hover_dirty = true
 	_chain_anchor = -1
 	_chain_pending_edge = -1
 	_transition_first = {}
@@ -242,6 +243,9 @@ func _process(_delta: float) -> void:
 		return
 	# @AI:WHY first: autosave keeps ticking even while the cursor is over the HUD
 	_tick_autosave()
+	# @AI:WHY idle gate: a still cursor over a still camera must not sweep every polyline each frame
+	if not _hover_stale():
+		return
 	var blocked := get_viewport().gui_get_hovered_control() != null
 	var hit := PointHit.miss() if blocked else _mouse_ground_point()
 	# @AI:VAR preview start: a committed anchor node or the pending split point on asphalt
@@ -307,6 +311,24 @@ func _process(_delta: float) -> void:
 		builder.set_selected_edge(_eyedropper.probe_edge(hit.point) if hit.is_hit() and _eyedropper != null else -1)
 
 
+# @AI:FN <=_process ; repick gate: cursor, camera pose, view size, shift and graph edits invalidate
+# @AI:WHY a full pick sweep per idle frame costs more than the whole hover readout is worth
+func _hover_stale() -> bool:
+	var camera := camera_rig.get_camera()
+	var cam_xf := camera.global_transform if camera != null else Transform3D()
+	var view := get_viewport().get_visible_rect().size
+	var px := get_viewport().get_mouse_position()
+	var shift := Input.is_key_pressed(KEY_SHIFT)
+	if not _hover_dirty and px == _hover_px and shift == _hover_shift and view == _hover_view and cam_xf == _hover_cam:
+		return false
+	_hover_dirty = false
+	_hover_px = px
+	_hover_shift = shift
+	_hover_view = view
+	_hover_cam = cam_xf
+	return true
+
+
 # @AI:FN <=_process ; ghost box between chain anchor and cursor/nearest node
 func _update_preview(from: Vector3, to: Vector3) -> void:
 	var delta := to - from
@@ -336,6 +358,7 @@ func _update_measure(from: Vector3, to: Vector3) -> void:
 # @AI:FN input hub: mouse buttons -> clicks/drag; keys -> tool/selection commands
 # @AI:WHY handle drag takes priority over node drag: handles sit on top of the edge
 func _unhandled_input(event: InputEvent) -> void:
+	_hover_dirty = true
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
@@ -1065,6 +1088,7 @@ func _apply_replace(edge_ids: PackedInt32Array) -> void:
 # @AI:FN <=hud.build_mode_changed ; switching mode drops the pending transition pick
 func _on_build_mode_changed(mode: int) -> void:
 	_build_mode = clampi(mode, 0, BuildMode.COUNT - 1)
+	_hover_dirty = true
 	_transition_first = {}
 	_cancel_chain()
 	_update_info()
@@ -1073,6 +1097,7 @@ func _on_build_mode_changed(mode: int) -> void:
 
 # @AI:FN <=hud.build_constraint_toggled ; live toggle, the next preview already honours it
 func _on_build_constraint_toggled(kind: int, on: bool) -> void:
+	_hover_dirty = true
 	_build_constraints.set_on(kind, on)
 	var hint := _build_constraints.hint()
 	hud.set_info(hint if not hint.is_empty() else "约束已全部关闭,落点自由")
@@ -1080,6 +1105,7 @@ func _on_build_constraint_toggled(kind: int, on: bool) -> void:
 
 # @AI:FN <=hud.build_constraint_value_changed ; angle and spacing live values
 func _on_build_constraint_value_changed(kind: int, value: float) -> void:
+	_hover_dirty = true
 	if kind == BuildConstraint.Kind.FIXED_ANGLE:
 		_build_constraints.set_angle(value)
 	else:
@@ -1101,6 +1127,7 @@ func _on_road_preset_selected(preset_id: String) -> void:
 	if preset == null:
 		return
 	_set_build_preset(preset)
+	_hover_dirty = true
 	hud.set_values(preset.width, preset.sidewalk_left, preset.sidewalk_right)
 	_update_info()
 	hud.set_info("已选用 %s · %s\n左键放置同参数道路" % [preset.name, preset.summary()])

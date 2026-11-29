@@ -7,6 +7,7 @@ extends RoadMeshJunction
 #@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb
 # @AI:INVARIANT full mesh invariant list + layer heights live in road_mesh_base.gd (part 1)
 # @AI:INVARIANT every upload composes cached clean parts + this job parts; no part is dropped
+# @AI:INVARIANT a layer uploads only when a part of that layer changed; its flag clears on upload
 # @AI:INVARIANT part cache and anchor tables are cleared only on an all=true job
 # @AI:SYNC road_graph.gd:take_dirty
 
@@ -122,6 +123,12 @@ const LAYER_BIKE := "bike"
 const LAYER_MEDIAN_GREEN := "median_green"
 const LAYER_MEDIAN_RAIL := "median_rail"
 
+# @AI:VAR upload gating: only layers whose cached parts changed are recomposed and uploaded
+const UPLOAD_BASE_LAYERS: Array[String] = [LAYER_ASPHALT, LAYER_SIDEWALK]
+const UPLOAD_MARKING_LAYERS: Array[String] = [LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_BUS, LAYER_BIKE, LAYER_MEDIAN_GREEN, LAYER_MEDIAN_RAIL]
+const NODE_UPLOAD_LAYERS: Array[String] = [LAYER_ASPHALT, LAYER_SIDEWALK, LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_MEDIAN_GREEN, LAYER_MEDIAN_RAIL]
+const CROSSWALK_UPLOAD_LAYERS: Array[String] = [LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE]
+
 var _phase := RebuildPhase.IDLE
 var _pending_delay := -1.0
 var _restart_pending := false
@@ -137,6 +144,11 @@ var _job_edges: PackedInt32Array = []
 var _job_nodes: PackedInt32Array = []
 var _job_cursor := 0
 var _job_info: Dictionary[int, NodeInfo] = {}
+
+# @AI:VAR upload gating: layers touched by this job, erased one by one as they upload
+var _dirty_layers: Dictionary[String, bool] = {}
+var _upload_layers: Array[String] = []
+var _upload_usec := 0
 
 # @AI:VAR drag state: input frames schedule the next job at a fixed throttle
 var _dragging := false
@@ -210,6 +222,8 @@ func set_dragging(value: bool) -> void:
 func _begin_rebuild() -> void:
 	_restart_pending = false
 	_job_cursor = 0
+	_upload_layers.clear()
+	_upload_usec = 0
 	_job_start_ms = Time.get_ticks_msec()
 	var dirty := graph.take_dirty()
 	_job_all = bool(dirty["all"]) or not _cache_ready
@@ -226,6 +240,8 @@ func _begin_rebuild() -> void:
 		_transition_paints.clear()
 		_crosswalk_paints.clear()
 		_collect_all_scope()
+		_mark_dirty(UPLOAD_BASE_LAYERS)
+		_mark_dirty(UPLOAD_MARKING_LAYERS)
 	else:
 		_merge_dirty_scope(dirty)
 	_job_custom = _job_all or _custom_links_touched()
@@ -307,8 +323,8 @@ func _step_rebuild() -> void:
 				_job_cursor = 0
 				_phase = RebuildPhase.UPLOAD_BASE
 			RebuildPhase.UPLOAD_BASE:
-				_asphalt.upload(_compose_layer(LAYER_ASPHALT))
-				_sidewalk.upload(_compose_layer(LAYER_SIDEWALK))
+				for layer in UPLOAD_BASE_LAYERS:
+					_upload_layer(layer)
 				_job_cursor = 0
 				_phase = RebuildPhase.EDGE_MARKINGS
 			RebuildPhase.EDGE_MARKINGS:
@@ -326,15 +342,20 @@ func _step_rebuild() -> void:
 					_rebuild_custom_layer()
 				for nid in _job_nodes:
 					_build_crosswalk_part(nid)
+				_upload_layers.clear()
+				for layer in UPLOAD_MARKING_LAYERS:
+					if _dirty_layers.has(layer):
+						_upload_layers.append(layer)
+				_job_cursor = 0
 				_phase = RebuildPhase.UPLOAD_MARKINGS
 			RebuildPhase.UPLOAD_MARKINGS:
-				_markings_white.upload(_compose_layer(LAYER_WHITE))
-				_markings_yellow.upload(_compose_layer(LAYER_YELLOW))
-				_markings_orange.upload(_compose_layer(LAYER_ORANGE))
-				_tint_bus.upload(_compose_layer(LAYER_BUS))
-				_tint_bike.upload(_compose_layer(LAYER_BIKE))
-				_median_green.upload(_compose_layer(LAYER_MEDIAN_GREEN))
-				_median_rail.upload(_compose_layer(LAYER_MEDIAN_RAIL))
+				# @AI:WHY resumable: seven full-layer composes must not eat one frame's budget
+				while _job_cursor < _upload_layers.size():
+					_upload_layer(_upload_layers[_job_cursor])
+					_job_cursor += 1
+					if Time.get_ticks_usec() >= deadline:
+						return
+				_upload_layers.clear()
 				_phase = RebuildPhase.DETAIL
 			RebuildPhase.DETAIL:
 				_build_traffic(_job_info)
@@ -356,7 +377,8 @@ func _finish_rebuild() -> void:
 		_cache_ready = true
 	_last_done_ms = Time.get_ticks_msec()
 	var elapsed := _last_done_ms - _job_start_ms
-	var summary := "rebuilt edges=%d nodes=%d all=%s cost_ms=%d" % [_job_edges.size(), _job_nodes.size(), str(_job_all), elapsed]
+	var upload_ms := roundi(_upload_usec / 1000.0)
+	var summary := "rebuilt edges=%d nodes=%d all=%s cost_ms=%d upload_ms=%d" % [_job_edges.size(), _job_nodes.size(), str(_job_all), elapsed, upload_ms]
 	if elapsed >= REBUILD_SLOW_MS:
 		Log.warn(summary, "road_mesh_builder", "_finish_rebuild")
 	else:
@@ -392,6 +414,7 @@ func _prune_dead_parts() -> void:
 # @AI:FN <=BASE_EDGES ; resample one edge, cache its ribbons, keep the curve for later phases
 func _build_edge_base(eid: int) -> void:
 	_edge_parts.erase(eid)
+	_mark_dirty(UPLOAD_BASE_LAYERS)
 	if not graph.edges.has(eid):
 		_edge_curves.erase(eid)
 		return
@@ -411,6 +434,7 @@ func _build_edge_base(eid: int) -> void:
 
 # @AI:FN <=EDGE_MARKINGS ; one edge's paint rows appended to its cached parts
 func _build_edge_paint(eid: int) -> void:
+	_mark_dirty(UPLOAD_MARKING_LAYERS)
 	var curve: CurveSample = _edge_curves.get(eid)
 	if curve == null or not graph.edges.has(eid):
 		return
@@ -439,6 +463,7 @@ func _build_edge_paint(eid: int) -> void:
 func _build_node_part(nid: int) -> void:
 	_node_parts.erase(nid)
 	_drop_node_paint(nid)
+	_mark_dirty(NODE_UPLOAD_LAYERS)
 	if not graph.nodes.has(nid):
 		return
 	var node: NodeInfo = _job_info.get(nid)
@@ -481,6 +506,7 @@ func _drop_node_paint(nid: int) -> void:
 func _build_crosswalk_part(nid: int) -> void:
 	_crosswalk_parts.erase(nid)
 	_drop_crosswalk_paint(nid)
+	_mark_dirty(CROSSWALK_UPLOAD_LAYERS)
 	var node: NodeInfo = _job_info.get(nid)
 	if node == null or not node.is_junction() or not graph.nodes.has(nid):
 		return
@@ -513,6 +539,40 @@ func _drop_crosswalk_paint(nid: int) -> void:
 func _store_part(parts: Dictionary, layer: String, builder: SurfaceBuilder) -> void:
 	if builder != null and not builder.is_empty():
 		parts[layer] = builder
+
+
+# @AI:FN <=_begin_rebuild, _build_edge_base, _build_edge_paint, _build_node_part, _build_crosswalk_part
+func _mark_dirty(layers: Array[String]) -> void:
+	for layer in layers:
+		_dirty_layers[layer] = true
+
+
+# @AI:FN <=UPLOAD_BASE, UPLOAD_MARKINGS ; untouched layers keep their previous mesh
+func _upload_layer(layer: String) -> void:
+	if not _dirty_layers.has(layer):
+		return
+	_dirty_layers.erase(layer)
+	var started := Time.get_ticks_usec()
+	match layer:
+		LAYER_ASPHALT:
+			_asphalt.upload(_compose_layer(LAYER_ASPHALT))
+		LAYER_SIDEWALK:
+			_sidewalk.upload(_compose_layer(LAYER_SIDEWALK))
+		LAYER_WHITE:
+			_markings_white.upload(_compose_layer(LAYER_WHITE))
+		LAYER_YELLOW:
+			_markings_yellow.upload(_compose_layer(LAYER_YELLOW))
+		LAYER_ORANGE:
+			_markings_orange.upload(_compose_layer(LAYER_ORANGE))
+		LAYER_BUS:
+			_tint_bus.upload(_compose_layer(LAYER_BUS))
+		LAYER_BIKE:
+			_tint_bike.upload(_compose_layer(LAYER_BIKE))
+		LAYER_MEDIAN_GREEN:
+			_median_green.upload(_compose_layer(LAYER_MEDIAN_GREEN))
+		LAYER_MEDIAN_RAIL:
+			_median_rail.upload(_compose_layer(LAYER_MEDIAN_RAIL))
+	_upload_usec += Time.get_ticks_usec() - started
 
 
 # @AI:FN <=UPLOAD_BASE, UPLOAD_MARKINGS ; cached parts into one layer

@@ -5,6 +5,7 @@ extends RefCounted
 #@ai:role=mesh_accumulator|deps=none|callers=road_mesh_builder.gd|risk=3
 #@ai:tags=mesh,surface.builder,vertex,triangle
 # @AI:INVARIANT winding normalized so geo normal opposes requested normal; prevents backface artifacts
+# @AI:INVARIANT unindexed triangles: no ARRAY_INDEX, vertex order IS the triangle order
 # @AI:INVARIANT uv = world-XZ / uv_scale (top) or edge-length/height (walls); stable under rebuild
 # @AI:INVARIANT paint quads carry band-local uv instead: x = 0..1 across the band, y = metres along
 # @AI:HAZARD buffers are append-only: to change geometry, discard instance and rebuild layer
@@ -20,7 +21,6 @@ var uv_scale := ASPHALT_UV_SCALE
 var _verts := PackedVector3Array()
 var _normals := PackedVector3Array()
 var _uvs := PackedVector2Array()
-var _indices := PackedInt32Array()
 
 
 # @AI:BLOCK tags=mesh.accumulate,winding,uv
@@ -72,7 +72,7 @@ func add_wall(p0: Vector3, p1: Vector3, top: float, normal: Vector3) -> void:
 
 
 # @AI:HAZARD single choke point for all triangles; do not append elsewhere
-# @AI:WHY resize + index writes: three appends per buffer re-check capacity every call
+# @AI:WHY resize then index write: three appends per buffer re-check capacity every call
 func _append_tri(a: Vector3, b: Vector3, c: Vector3, normal: Vector3, ua: Vector2, ub: Vector2, uc: Vector2) -> void:
 	# @AI:WHY double-sided material flips backface normals
 	var geo := (b - a).cross(c - a)
@@ -97,24 +97,16 @@ func _append_tri(a: Vector3, b: Vector3, c: Vector3, normal: Vector3, ua: Vector
 	_uvs[base] = ua
 	_uvs[base + 1] = ub
 	_uvs[base + 2] = uc
-	_indices.resize(next)
-	_indices[base] = base
-	_indices[base + 1] = base + 1
-	_indices[base + 2] = base + 2
 
 
 # @AI:FN <=road_mesh_builder._compose_layer ; concatenate another append-only surface
-# @AI:INVARIANT indices stay sequential: every appended vertex indexes itself
+# @AI:WHY no index buffer: every vertex already indexes itself, so an index array only cost a full copy
 func append_from(other: SurfaceBuilder) -> void:
 	if other == null or other._verts.is_empty():
 		return
 	_verts.append_array(other._verts)
 	_normals.append_array(other._normals)
 	_uvs.append_array(other._uvs)
-	var base := _indices.size()
-	var next := base + other._verts.size()
-	for index in range(base, next):
-		_indices.append(index)
 
 
 # @AI:FN <=MeshLayer.upload ; empty buffers still return a mesh so callers can clear layers
@@ -127,7 +119,6 @@ func build(material: Material) -> ArrayMesh:
 	arrays[Mesh.ARRAY_VERTEX] = _verts
 	arrays[Mesh.ARRAY_NORMAL] = _normals
 	arrays[Mesh.ARRAY_TEX_UV] = _uvs
-	arrays[Mesh.ARRAY_INDEX] = _indices
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	if material != null:
 		mesh.surface_set_material(0, material)

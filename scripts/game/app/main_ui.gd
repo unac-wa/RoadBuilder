@@ -971,6 +971,7 @@ func _on_clear_requested() -> void:
 # @AI:FN <=road_graph.gd:changed ; GC stale selection ids, then refresh markers
 # @AI:WHY selection may outlive its entity when remove_node cascades edges or clear runs
 func _on_graph_changed() -> void:
+	_hover_dirty = true
 	Log.debug("graph changed nodes=%d edges=%d" % [graph.nodes.size(), graph.edges.size()], "main_ui", "_on_graph_changed")
 	if _selected_node != -1 and not graph.nodes.has(_selected_node):
 		_selected_node = -1

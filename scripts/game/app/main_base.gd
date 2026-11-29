@@ -279,6 +279,13 @@ var _drag_started: bool = false:
 		_drag_started = value
 		_sync_builder_dragging()
 
+# @AI:VAR hover throttle: the pick pass runs only after input, camera motion or a graph edit
+var _hover_dirty := true
+var _hover_px := Vector2.INF
+var _hover_cam := Transform3D()
+var _hover_view := Vector2.ZERO
+var _hover_shift := false
+
 # @AI:VAR radial wheel state: press anchor, pending right click, wheel already shown
 var _radial_anchor := Vector2.ZERO
 var _radial_pending := false
