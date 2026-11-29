@@ -4,7 +4,7 @@ extends CanvasLayer
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_part1_style|deps=lane.gd,road_edge.gd,junction_arm.gd,junction_arm_row.gd,hud_card.gd,save_slot.gd,save_confirm_button.gd,median_pair_entry.gd|next=hud_editor.gd|risk=2
 #@ai:split=part1/3|next=hud_editor.gd
-#@ai:tags=hud,theme,layout,widget,slider,arm.row,drag.panel,responsive,hide,lane.preset,save.slot,card.header,collapse,status.bar,undo,redo,history,measure,stats,network,mileage,signal
+#@ai:tags=hud,theme,layout,widget,slider,arm.row,drag.panel,responsive,ui.scale,content.scale,resolution,hide,lane.preset,save.slot,card.header,collapse,status.bar,undo,redo,history,measure,stats,network,mileage,signal
 # @AI:INVARIANT lane editor hidden unless an edge is selected (has_lane)
 # @AI:INVARIANT _is_syncing guards echo loops: programmatic set_* never re-emits user signals
 # @AI:INVARIANT cards float freely: drag a card background to move it, position persists
@@ -217,11 +217,17 @@ const POPUP_SEPARATION := 6
 const TOTAL_WARN_MARGIN := 0.01
 
 # @AI:VAR responsive layout: HUD lives in a fixed 1920x1080 design space
-# @AI:WHY canvas_items stretch keeps the logical viewport fixed, so the layer scale is
-# the logical viewport / design size and every physical resolution scales uniformly
+# @AI:WHY canvas-level content scale instead of node scale: scaling the CanvasLayer transform
+# magnifies already rasterized glyphs and blurs text, content_scale_factor re-rasterizes fonts
 const HUD_REF_SIZE := Vector2(1920.0, 1080.0)
-const HUD_SCALE_MIN := 0.75
+# @AI:VAR 2560x1440 is the reference look: wider screens keep this size instead of growing
+const HUD_BASE_RESOLUTION := Vector2(2560.0, 1440.0)
+const HUD_SCALE_MIN := 0.5
 const HUD_SCALE_MAX := 3.0
+# @AI:VAR user zoom on top of the auto fit: 100% == the 2560x1440 look
+const UI_SCALE_OPTIONS: Array[float] = [50.0, 75.0, 90.0, 100.0, 110.0, 125.0, 150.0, 200.0]
+const UI_SCALE_PERCENT_DEFAULT := 100.0
+const LAYOUT_DISPLAY_SECTION := "display"
 # @AI:VAR top inset keeps the always-visible hide toggle above the first card
 const HUD_TOP_INSET := 42.0
 const HIDE_BUTTON_SIZE := Vector2(76.0, 30.0)
@@ -301,8 +307,12 @@ var _header_card: HudCard
 var _header_press := Vector2.ZERO
 var _header_moved := false
 
-# @AI:VAR responsive shell: uniform scale, scrollable cards, collapsed strip
-var _hud_scale := 1.0
+# @AI:VAR responsive shell: canvas content scale, scrollable cards, collapsed strip
+var _ui_scale_percent := UI_SCALE_PERCENT_DEFAULT
+var _ui_scale_option: OptionButton
+# @AI:VAR effective canvas scale: window pixels per design unit, kept here so layout never
+# has to wait for the viewport to report the new visible rect after a content scale change
+var _hud_canvas_scale := 1.0
 var _hud_hidden := false
 var _hide_button: Button
 var _stack: Control
@@ -828,15 +838,18 @@ func _load_layout() -> void:
 			float(config.get_value(card.id, "y", card.panel.position.y)))
 		_set_card_collapsed(card, bool(config.get_value(card.id, "collapsed", false)))
 		_clamp_panel(card.panel)
+	# @AI:WHY no rescale here: _ready calls _update_hud_scale right after, avoiding a double layout
+	_set_ui_scale_percent(float(config.get_value(LAYOUT_DISPLAY_SECTION, "ui_scale", UI_SCALE_PERCENT_DEFAULT)))
 
 
-# @AI:FN <=drag release, collapse toggle ; write positions + folded flags
+# @AI:FN <=drag release, collapse toggle, ui scale drag end ; write positions + folded flags
 func _save_layout() -> void:
 	var config := ConfigFile.new()
 	for card in _cards:
 		config.set_value(card.id, "x", card.panel.position.x)
 		config.set_value(card.id, "y", card.panel.position.y)
 		config.set_value(card.id, "collapsed", card.collapsed)
+	config.set_value(LAYOUT_DISPLAY_SECTION, "ui_scale", _ui_scale_percent)
 	config.save(LAYOUT_PATH)
 
 
@@ -910,8 +923,9 @@ func _clamp_panel(panel: Control) -> void:
 
 
 # @AI:FN <=_clamp_panel, _update_hud_scale ; visible canvas area in HUD design units
+# @AI:WHY computed from window pixels: content scale changes report the new visible rect late
 func _hud_view_size() -> Vector2:
-	return get_viewport().get_visible_rect().size / maxf(_hud_scale, 0.01)
+	return Vector2(get_window().size) / maxf(_hud_canvas_scale, 0.01)
 
 
 # @AI:BLOCK tags=status.bar,hud.footer
@@ -1089,21 +1103,47 @@ func _pulse_status() -> void:
 
 
 # @AI:BLOCK tags=responsive,scale,hide
-# @AI:FN <=window size_changed, _ready ; scale design space to the logical viewport
-# @AI:WHY stretch keeps the viewport at the project base size, so the layer must
-# compensate once; using window pixels here double-scaled and shrank the text
+# @AI:FN <=window size_changed, _ready, _on_ui_scale_changed ; canvas scale = fit x user percent
+# @AI:WHY content scale: node scale blurs fonts and icons, the window content transform keeps
+# every glyph rasterized at its final pixel size; the 2560x1440 fit is the ceiling
 func _update_hud_scale() -> void:
-	var view := get_viewport().get_visible_rect().size
-	_hud_scale = clampf(
-		minf(view.x / HUD_REF_SIZE.x, view.y / HUD_REF_SIZE.y),
-		HUD_SCALE_MIN, HUD_SCALE_MAX)
-	scale = Vector2(_hud_scale, _hud_scale)
+	var window := get_window()
+	var pixels := Vector2(window.size)
+	var fit := minf(pixels.x / HUD_REF_SIZE.x, pixels.y / HUD_REF_SIZE.y)
+	var ceiling := minf(HUD_BASE_RESOLUTION.x / HUD_REF_SIZE.x, HUD_BASE_RESOLUTION.y / HUD_REF_SIZE.y)
+	var target := clampf(minf(fit, ceiling) * (_ui_scale_percent / 100.0), HUD_SCALE_MIN, HUD_SCALE_MAX)
+	var factor := clampf(target / maxf(fit, 0.001), 0.05, 8.0)
+	_hud_canvas_scale = fit * factor
+	# @AI:WHY guard: writing an equal value still re-emits size_changed and would loop
+	if window.content_scale_size != Vector2i(HUD_REF_SIZE):
+		window.content_scale_size = Vector2i(HUD_REF_SIZE)
+	if not is_equal_approx(window.content_scale_factor, factor):
+		window.content_scale_factor = factor
 	_update_card_scrolls()
 	for card in _cards:
 		_clamp_panel(card.panel)
 	_layout_status()
 	_layout_eyedropper()
 	_layout_build_bar()
+
+
+# @AI:FN <=_load_layout, ui scale dropdown ; clamp + mirror the percent into the dropdown
+func _set_ui_scale_percent(percent: float) -> void:
+	_ui_scale_percent = clampf(percent, UI_SCALE_OPTIONS[0], UI_SCALE_OPTIONS[UI_SCALE_OPTIONS.size() - 1])
+	var best := 0
+	for i in UI_SCALE_OPTIONS.size():
+		if absf(UI_SCALE_OPTIONS[i] - _ui_scale_percent) < absf(UI_SCALE_OPTIONS[best] - _ui_scale_percent):
+			best = i
+	_ui_scale_percent = UI_SCALE_OPTIONS[best]
+	if _ui_scale_option != null:
+		_ui_scale_option.select(best)
+
+
+# @AI:FN <=ui scale dropdown ; keep every card on its physical spot while the canvas grows
+# @AI:WHY ratio: card offsets are design units, a zoom step shrinks the design space by the same ratio
+func _scale_card_positions(ratio: float) -> void:
+	for card in _cards:
+		card.panel.position *= ratio
 
 
 # @AI:FN engine loop ; re-fit cards only when their content minimum actually changed

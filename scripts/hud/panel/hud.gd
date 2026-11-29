@@ -9,6 +9,7 @@ extends RoadHUDEditor
 # @AI:INVARIANT full HUD invariant list + palette live in hud_base.gd (part 1)
 
 # @AI:VAR display presets: canvas_items stretch rescales every preset uniformly
+# @AI:VAR ui scale row: percent slider x auto fit, 100% == the 2560x1440 look
 const WINDOW_PRESETS: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
 const WINDOW_FULLSCREEN_INDEX := 3
 const WINDOW_MATCH_TOLERANCE := 8
@@ -254,6 +255,21 @@ func _ready() -> void:
 	_resolution_option.item_selected.connect(_on_resolution_selected)
 	display_body.add_child(_resolution_option)
 	_sync_resolution_option()
+	# @AI:VAR ui zoom: 100% reproduces the 2560x1440 look, canvas scaled so text stays sharp
+	var scale_row := HBoxContainer.new()
+	scale_row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	display_body.add_child(scale_row)
+	var scale_title := _label("UI 缩放", FONT_ROW, COLOR_ROW_LABEL)
+	scale_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	scale_row.add_child(scale_title)
+	_ui_scale_option = OptionButton.new()
+	_ui_scale_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ui_scale_option.tooltip_text = "界面整体缩放,默认 100% 即 2560 × 1440 下的大小\n更高分辨率保持该大小,更低分辨率按比例缩小"
+	for percent in UI_SCALE_OPTIONS:
+		_ui_scale_option.add_item("%d %%" % int(percent))
+	_ui_scale_option.select(UI_SCALE_OPTIONS.find(UI_SCALE_PERCENT_DEFAULT))
+	_ui_scale_option.item_selected.connect(_on_ui_scale_selected)
+	scale_row.add_child(_ui_scale_option)
 
 	# @AI:VAR inspector card: tabs split the old stacked sections into one page each
 	var inspector := _card_panel(stack, style, CARD_ROAD, "属性检查器")
@@ -725,6 +741,19 @@ func _ready() -> void:
 func _on_help_toggled() -> void:
 	_help_box.visible = _help_toggle.button_pressed
 	_update_card_scrolls()
+
+
+# @AI:FN <=ui scale dropdown ; canvas rescale plus a card offset fix so nothing drifts
+# @AI:WHY offsets divided by the zoom ratio: the design space shrinks by that ratio, keeping
+# every card on the same physical pixels while its content grows
+func _on_ui_scale_selected(index: int) -> void:
+	if index < 0 or index >= UI_SCALE_OPTIONS.size():
+		return
+	var percent := UI_SCALE_OPTIONS[index]
+	_scale_card_positions(_ui_scale_percent / maxf(percent, 1.0))
+	_set_ui_scale_percent(percent)
+	_update_hud_scale()
+	_save_layout()
 
 
 # @AI:FN <=window size_changed ; stretch rescales the pixels, HUD units stay on 1080p
