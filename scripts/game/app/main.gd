@@ -3,7 +3,7 @@ extends RoadBuilderUI
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part3_fsm|extends=main_ui.gd|deps=main_ui.gd,paint_mark.gd|callers=none_root_node3d|risk=4
 #@ai:split=part3/3|parts=main_base.gd,main_ui.gd
-#@ai:tags=input,tool.fsm,build,split,cross,line,select,delete,preview,undo,redo,history,measure,autosave,camera,focus,jump,radial.wheel
+#@ai:tags=input,tool.fsm,build,split,cross,line,select,delete,preview,undo,redo,history,measure,autosave,camera,focus,jump,radial.wheel,curve.build,curve.cross
 # @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 1)
 
 
@@ -21,6 +21,11 @@ func _ready() -> void:
 	builder.name = "RoadMeshBuilder"
 	add_child(builder)
 	builder.setup(graph)
+	# @AI:WHY after builder.setup: the first mesh_rebuilt fills the curve cache the footprint samples
+	_area_builder = RoadAreaBuilder.new()
+	_area_builder.name = "RoadAreaBuilder"
+	add_child(_area_builder)
+	_area_builder.setup(graph, builder)
 	# @AI:WHY topology reads the builder curve cache: one split path for auto junction and tools
 	_topology = RoadTopology.new(graph, Callable(builder, "get_edge_curve"), Callable(builder, "query_edges_near_segment"))
 	# @AI:VAR eyedropper: road only registry today, other object types just register_target
@@ -1024,10 +1029,11 @@ func _eyedropper_click(point: Vector3) -> void:
 	hud.set_info("%s\n已载入建造参数,左键放置同参数道路" % _eyedropper.snapshot_label())
 
 
-# @AI:BLOCK tags=build.bar,handlers,replace
+# @AI:BLOCK tags=build.bar,handlers,replace,curve.build,curve.cross
 # @AI:FN <=_build_click curve branch ; staged clicks of the arc and complex curve modes
 # @AI:SCHEMA curve stages: ARC start + quadratic ctrl + end ; COMPLEX start + 2 ctrl + end
 # @AI:INVARIANT no graph write until the last click: cancel leaves the network untouched
+# @AI:SYNC road_topology.gd:curve_crossings
 func _curve_click(point: Vector3) -> void:
 	var need: int = BuildMode.CLICKS[_build_mode]
 	_curve_points.append(point)
@@ -1056,16 +1062,57 @@ func _curve_click(point: Vector3) -> void:
 		hud.set_info("%s: 端点被路口吸收,请换一个位置" % BuildMode.LABELS[_build_mode])
 		_update_info()
 		return
+	# @AI:WHY sample from the welded ends: a cleanup weld may move a face, and only the drawn curve counts
+	# @AI:WHY gated by _auto_junction: with the toggle off the build must never split the roads it flies over
+	var skip: PackedInt32Array = [int(ends[0]), int(ends[1])]
+	# @AI:VAR split targets along the new curve: crossed-road splits plus reused junction nodes
+	var targets: Array[Dictionary] = []
+	if _auto_junction:
+		var from_pos := graph.nodes[int(ends[0])]
+		var to_pos := graph.nodes[int(ends[1])]
+		var samples := BuildMode.sample_curve(from_pos, from_pos + offsets[0], to_pos + offsets[1], to_pos, BuildMode.TRANSITION_SAMPLE)
+		var crossings := _topology.curve_crossings(samples, skip)
+		# @AI:WHY apply_crossings writes node into every surviving record: both sources merge into one list
+		_topology.apply_crossings(crossings, skip)
+		for record in crossings:
+			if record.has("node") and graph.nodes.has(int(record["node"])):
+				targets.append({"ta": float(record["ta"]), "node": int(record["node"])})
+		targets.append_array(_topology.node_hits_on_curve(samples, skip))
+		_topology.sort_targets_by_ta(targets)
 	var edge_id := _add_edge(int(ends[0]), int(ends[1]))
 	if edge_id == -1:
 		return
 	graph.set_edge_curve(edge_id, offsets[0], offsets[1])
-	_selected_edge = edge_id
+	# @AI:WHY pieces stay ordered along the curve: each split only re-cuts the piece holding its node,
+	# @AI:WHY and de Casteljau keeps the shape, so the curve is never re-derived
+	var pieces: Array[int] = [edge_id]
+	for target in targets:
+		var node_id := int(target["node"])
+		if not graph.nodes.has(node_id):
+			continue
+		var pos: Vector3 = graph.nodes[node_id]
+		for i in pieces.size():
+			var split := _topology.split_for_junction(pieces[i], pos, node_id)
+			if split.is_empty():
+				continue
+			pieces[i] = int(split["lower"])
+			pieces.insert(i + 1, int(split["upper"]))
+			break
+	for target in targets:
+		var nid := int(target["node"])
+		if graph.nodes.has(nid):
+			_topology.absorb_inside_trim(nid, skip)
+	var current := edge_id
+	if not pieces.is_empty():
+		current = pieces[pieces.size() - 1]
+	_selected_edge = current if graph.edges.has(current) else -1
 	_selected_node = -1
 	_selected_lane = 0
 	_update_markers()
 	_update_info()
-	hud.set_info("%s #%d 已生成" % [BuildMode.LABELS[_build_mode], edge_id])
+	# @AI:WHY report the surviving upper half: crossing splits drop the original edge id
+	var shown := _selected_edge if _selected_edge != -1 else edge_id
+	hud.set_info("%s #%d 已生成" % [BuildMode.LABELS[_build_mode], shown])
 
 
 # @AI:FN <=_build_click transition branch ; two end picks become one connector
@@ -1099,6 +1146,8 @@ func _transition_click(point: Vector3) -> void:
 
 # @AI:FN <=_transition_click ; tangent aligned cubic between both chosen ends
 # @AI:INVARIANT existing roads keep their control points: only a new edge is added
+# @AI:WHY no automatic junction here by design: a transition only joins its two picked ends, so it
+# @AI:WHY never splits roads it happens to fly over (unlike the arc/complex build in _curve_click)
 func _connect_transition(first: Dictionary, second: Dictionary) -> void:
 	var from_node := int(first["node"])
 	var to_node := int(second["node"])

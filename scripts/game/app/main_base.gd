@@ -189,6 +189,9 @@ var builder: RoadMeshBuilder
 var camera_rig: CameraRig
 var hud: RoadHUD
 
+# @AI:VAR road footprint: one curved Area3D + static prism per edge, follows curve and edge width
+var _area_builder: RoadAreaBuilder
+
 # @AI:VAR undo/redo history: one transaction per click, one merged step per slider drag
 var _history := UndoHistory.new()
 

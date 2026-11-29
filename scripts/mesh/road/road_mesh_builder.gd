@@ -17,6 +17,10 @@ extends RoadMeshJunction
 # @AI:SYNC road_graph.gd:take_dirty
 # @AI:SYNC sector_lod.gd:LAYER_FULL ; layer names must match LAYER_ORDER below
 
+# @AI:FN <=_finish_rebuild ; one emit per completed staged job, after caches and selection settle
+# @AI:SIG emit=_finish_rebuild ; connect=road_area_builder.gd:setup
+signal mesh_rebuilt
+
 # @AI:VAR node info reuse: pick/gizmo paths must not recompute the whole graph per call
 var _info_cache: Dictionary[int, NodeInfo] = {}
 var _info_dirty := true
@@ -477,6 +481,8 @@ func _finish_rebuild() -> void:
 		Log.debug(summary, "road_mesh_builder", "_finish_rebuild")
 	_flush_selection()
 	_rebuild_highlight()
+	# @AI:WHY after the flush: listeners read the settled curve cache, never a half merged job
+	mesh_rebuilt.emit()
 	# @AI:WHY restart also while dragging: the mesh must keep following the cursor
 	if _restart_pending:
 		_restart_pending = false
