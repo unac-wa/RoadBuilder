@@ -483,7 +483,7 @@ func _ready() -> void:
 	_lane_arrow_size.custom_minimum_size = Vector2(LANE_ARROW_SIZE_WIDTH, 0.0)
 	_lane_arrow_size.fit_to_longest_item = false
 	_lane_arrow_size.clip_text = true
-	_lane_arrow_size.tooltip_text = "箭头尺寸档\n自动 = 按限速选择 3m / 6m / 9m"
+	_lane_arrow_size.tooltip_text = "箭头尺寸档\n自动 = 按限速选择 3m / 6m / 9m，未设限速时默认 6m"
 	lane_arrow_row.add_child(_lane_arrow_size)
 	_lane_arrow_size.item_selected.connect(_on_lane_arrow_size_selected)
 	# @AI:VAR full-row mirror button: lane 0 is the leftmost, so the order flips with it

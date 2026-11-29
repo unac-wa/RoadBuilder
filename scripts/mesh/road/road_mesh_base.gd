@@ -73,6 +73,27 @@ const SOLID_STUB := 1.2
 const LANE_TINT_CLAMP := 0.12
 const MIN_TINT_WIDTH := 0.1
 
+# @AI:VAR arrow stickers: decal lift over the paint layer, curve conform segment length
+const ARROW_STICKER_LIFT := 0.004
+const ARROW_STICKER_SEGMENT := 1.5
+# @AI:VAR sticker base names indexed by Lane.Arrow - STRAIGHT, one set of 1..4 files each
+const ARROW_STICKER_NAMES := [
+	"直行", "左转", "右转", "左右转", "掉头",
+	"左转直行", "右转直行", "左转掉头", "右转掉头",
+	"直行掉头", "左前方", "右前方",
+]
+# @AI:VAR size class -> file suffix: 3m=1, 6m=2, 9m=3, 4.5m=4; xx2 is the default fallback
+const ARROW_STICKER_S3 := 1
+const ARROW_STICKER_S6 := 2
+const ARROW_STICKER_S9 := 3
+const ARROW_STICKER_S4_5 := 4
+const ARROW_STICKER_DEFAULT := ARROW_STICKER_S6
+const ARROW_STICKER_STRIDE := 10
+# @AI:VAR size class split points: midpoints between 3 / 4.5 / 6 / 9 metres
+const ARROW_STICKER_SPLIT_S9 := 7.5
+const ARROW_STICKER_SPLIT_S6 := 5.25
+const ARROW_STICKER_SPLIT_S4_5 := 3.75
+
 # @AI:VAR median strips: heights per kind, rail band span, minimum visible width
 const MEDIAN_GREEN_HEIGHT := 0.35
 const MEDIAN_RAIL_HEIGHT := 0.75
@@ -190,6 +211,9 @@ var _spatial_dirty := true
 var _hover_lane := -1
 # @AI:VAR persistent band for the lane selected in the HUD, -1 clears it
 var _selected_lane_highlight := -1
+# @AI:VAR arrow sticker table: key = arrow * ARROW_STICKER_STRIDE + suffix, one layer per file
+var _arrow_stickers: Dictionary[int, Texture2D] = {}
+var _arrow_sticker_layers: Dictionary[int, MeshLayer] = {}
 var _hover_marking := 0
 
 # @AI:VAR line tool state: exposed face vertices, hovered/pending vertex, painted links
@@ -228,6 +252,27 @@ func _snap_edge(eid: int) -> RoadEdge:
 	if snap != null:
 		return snap.edge(eid)
 	return graph.edges.get(eid)
+
+
+# @AI:FN <=_build_direction_arrows, _build_edge_arrow_stickers ; arrow length -> sticker suffix
+func _arrow_sticker_suffix(length: float) -> int:
+	if length >= ARROW_STICKER_SPLIT_S9:
+		return ARROW_STICKER_S9
+	if length >= ARROW_STICKER_SPLIT_S6:
+		return ARROW_STICKER_S6
+	if length >= ARROW_STICKER_SPLIT_S4_5:
+		return ARROW_STICKER_S4_5
+	return ARROW_STICKER_S3
+
+
+# @AI:FN <=_build_direction_arrows, _build_edge_arrow_stickers ; resolved key, xx2 default
+# @AI:INVARIANT -1 means no file for this shape: the vector arrow keeps drawing it
+func _arrow_sticker_key(arrow: int, length: float) -> int:
+	var key := arrow * ARROW_STICKER_STRIDE + _arrow_sticker_suffix(length)
+	if _arrow_sticker_layers.has(key):
+		return key
+	key = arrow * ARROW_STICKER_STRIDE + ARROW_STICKER_DEFAULT
+	return key if _arrow_sticker_layers.has(key) else -1
 
 
 # @AI:FN <=_sample_edge, _raw_outward, _handle_length

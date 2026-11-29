@@ -178,10 +178,11 @@ const LANE_DIRECTION_WIDTH := 74.0
 const LANE_WIDTH_FIELD_WIDTH := 80.0
 const LANE_SPEED_WIDTH := 56.0
 const LANE_SPEED_MODE_WIDTH := 22.0
-const LANE_ARROW_WIDTH := 92.0
+# @AI:VAR arrow dropdown widths: four-char combo labels (左转直行) must not clip
+const LANE_ARROW_WIDTH := 108.0
 const LANE_ARROW_SIZE_WIDTH := 72.0
 # @AI:VAR per-row arrow dropdown: lane rows carry their own arrow selector
-const LANE_ROW_ARROW_WIDTH := 84.0
+const LANE_ROW_ARROW_WIDTH := 100.0
 const LANE_KIND_WIDTH := 102.0
 const LANE_DELETE_WIDTH := 26.0
 const ARM_CHECK_WIDTH := 26.0

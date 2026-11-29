@@ -69,6 +69,11 @@ const MEDIAN_GREEN_ROUGHNESS := 0.9
 const MEDIAN_RAIL_ROUGHNESS := 0.45
 const MEDIAN_RAIL_METALLIC := 0.55
 
+# @AI:VAR arrow sticker decal: tinted like white paint, alpha cut keeps it depth-stable
+const ARROW_STICKER_TINT := Color(0.78, 0.79, 0.76)
+const ARROW_STICKER_ROUGHNESS := 0.9
+const ARROW_STICKER_ALPHA_CUT := 0.35
+
 # @AI:VAR explicit caches: one slot per texture/material family, no string keys
 static var _sidewalk_texture: Texture2D
 static var _ground_texture: Texture2D
@@ -193,6 +198,19 @@ static func marking_material(color: Color) -> ShaderMaterial:
 	mat.shader = MARKING_SHADER
 	mat.set_shader_parameter("albedo_color", color)
 	_marking_materials[color] = mat
+	return mat
+
+
+# @AI:FN =>road_mesh_builder._setup_arrow_stickers ; textured decal, alpha scissor avoids sorting
+static func arrow_sticker_material(texture: Texture2D) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = texture
+	mat.albedo_color = ARROW_STICKER_TINT
+	mat.roughness = ARROW_STICKER_ROUGHNESS
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	mat.alpha_scissor_threshold = ARROW_STICKER_ALPHA_CUT
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	return mat
 
 

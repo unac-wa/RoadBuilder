@@ -802,12 +802,15 @@ func _build_direction_arrows(curve: CurveSample, ctx: EdgePaintContext, lane_gro
 			continue
 		var limit := lane_group.speed_limits[lane_index] if lane_index < lane_group.speed_limits.size() else 0
 		var length := Lane.arrow_length(lane.arrow_size, limit)
+		# @AI:WHY skip: a matching sticker file paints this size on the main thread
+		if _arrow_sticker_key(arrow, length) >= 0:
+			continue
 		var scale := length / Lane.ARROW_BASE_LENGTH
 		# @AI:WHY bbox span: a turn arrow is wider than its head base, so the curb test needs the real reach
 		if absf(center) + _arrow_cm(_arrow_half_span_cm(arrow), scale) > half_width - EDGE_LINE_INSET:
 			continue
 		var at_a := lane.forward
-		var tip := _arrow_tip_station(curve, ctx, lane, at_a)
+		var tip := _arrow_tip_station(curve, ctx.edge, ctx.a_deg, ctx.b_deg, lane, at_a)
 		# @AI:WHY extent not length: the U-turn shape stops at its loop, it must not leave a gap
 		var extent := _arrow_cm(_arrow_extent_cm(arrow), scale)
 		var tail := tip + extent if at_a else tip - extent
@@ -823,11 +826,11 @@ func _build_direction_arrows(curve: CurveSample, ctx: EdgePaintContext, lane_gro
 		_paint_arrow(painter, curve, center + sign * shift, tail, scale, at_a, arrow)
 
 
-# @AI:FN <=_build_direction_arrows ; tip station: upstream of the stop line, or the bare end pad
+# @AI:FN <=_build_direction_arrows, _build_edge_arrow_stickers ; upstream of the stop line
 # @AI:INVARIANT reuses the stop-line reach so the arrow never lands under the zebra band
-func _arrow_tip_station(curve: CurveSample, ctx: EdgePaintContext, lane: Lane, at_a: bool) -> float:
-	var deg := ctx.a_deg if at_a else ctx.b_deg
-	var band := ctx.edge.get_crosswalk_length(not at_a)
+func _arrow_tip_station(curve: CurveSample, edge: RoadEdge, a_deg: int, b_deg: int, lane: Lane, at_a: bool) -> float:
+	var deg := a_deg if at_a else b_deg
+	var band := edge.get_crosswalk_length(not at_a)
 	if deg >= 3:
 		var reach := ZEBRA_START_PAD + band + STOP_LINE_GAP + lane.setback + STOP_LINE_WIDTH + ARROW_GAP
 		return curve.trim_a + reach if at_a else curve.total - curve.trim_b - reach
@@ -953,6 +956,93 @@ func _arrow_segment(painter: SurfaceBuilder, curve: CurveSample, center: float, 
 	var b1 := RoadGeometry.at_height(b + lat * width_to, MARK_Y)
 	painter.add_band_quad(a0, b0, b1, a1, UP,
 		Vector2(0.0, 0.0), Vector2(0.0, run), Vector2(1.0, run), Vector2(1.0, 0.0))
+
+
+# @AI:BLOCK tags=direction.arrow,sticker,texture,decal
+# @AI:FN <=_step_rebuild CUSTOM phase ; rebuild every sticker decal on the main thread
+# @AI:INVARIANT decals read live edge lane data, so arrow type / width edits need no worker pass
+func _rebuild_arrow_stickers() -> void:
+	if _arrow_sticker_layers.is_empty():
+		return
+	var builders: Dictionary[int, SurfaceBuilder] = {}
+	for key in _arrow_sticker_layers:
+		builders[key] = SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	for key in graph.edges.keys():
+		var eid := int(key)
+		var curve: CurveSample = _edge_curves.get(eid)
+		if curve == null:
+			continue
+		var edge := _snap_edge(eid)
+		if edge == null:
+			continue
+		_build_edge_arrow_stickers(curve, edge, builders)
+	for key in _arrow_sticker_layers:
+		_arrow_sticker_layers[key].upload(builders[key])
+
+
+# @AI:FN <=_rebuild_arrow_stickers ; one decal group per sticker-backed lane
+func _build_edge_arrow_stickers(curve: CurveSample, edge: RoadEdge, builders: Dictionary[int, SurfaceBuilder]) -> void:
+	var a_deg := _snap_degree(curve.a)
+	var b_deg := _snap_degree(curve.b)
+	var span := _marking_span(curve, edge)
+	var s0 := span.x
+	var s1 := span.y
+	if s1 - s0 < MIN_MARKING_SPAN:
+		return
+	var lane_group := edge.lane_group
+	var lane_total := lane_group.total_width()
+	if lane_total <= RoadGeometry.EPS:
+		return
+	var half_width := curve.half_width
+	var cursor := -lane_total * 0.5 + lane_group.offset
+	for lane_index in lane_group.lanes.size():
+		var lane := lane_group.lanes[lane_index]
+		var center := cursor + lane.width * 0.5
+		cursor += lane.width
+		if Lane.is_median(lane.kind):
+			continue
+		var arrow := Lane.resolve_arrow(lane)
+		var limit := lane_group.speed_limits[lane_index] if lane_index < lane_group.speed_limits.size() else 0
+		var length := Lane.arrow_length(lane.arrow_size, limit)
+		var key := _arrow_sticker_key(arrow, length)
+		if key < 0:
+			continue
+		var texture: Texture2D = _arrow_stickers[key]
+		var texture_height := float(texture.get_height())
+		if texture_height <= 0.0:
+			continue
+		var half_span := length * float(texture.get_width()) / texture_height * 0.5
+		if absf(center) + half_span > half_width - EDGE_LINE_INSET:
+			continue
+		var at_a := lane.forward
+		var tip := _arrow_tip_station(curve, edge, a_deg, b_deg, lane, at_a)
+		var tail := tip + length if at_a else tip - length
+		if at_a:
+			if tip < s0 or tail > s1:
+				continue
+		else:
+			if tail < s0 or tip > s1:
+				continue
+		_paint_arrow_sticker(builders[key], curve, center, tail, length, half_span, at_a)
+
+
+# @AI:FN <=_build_edge_arrow_stickers ; curve-conforming decal strips, texture v=0 at the tip
+func _paint_arrow_sticker(builder: SurfaceBuilder, curve: CurveSample, center: float, tail_s: float, length: float, half_span: float, at_a: bool) -> void:
+	var segments := maxi(1, int(ceil(length / ARROW_STICKER_SEGMENT)))
+	var lift := MARK_Y + ARROW_STICKER_LIFT
+	for segment in segments:
+		var y0 := length * float(segment) / float(segments)
+		var y1 := length * float(segment + 1) / float(segments)
+		var v0 := 1.0 - y0 / length
+		var v1 := 1.0 - y1 / length
+		var a0 := _arrow_world_point(curve, center, tail_s, at_a, Vector2(-half_span, y0))
+		var a1 := _arrow_world_point(curve, center, tail_s, at_a, Vector2(half_span, y0))
+		var b0 := _arrow_world_point(curve, center, tail_s, at_a, Vector2(-half_span, y1))
+		var b1 := _arrow_world_point(curve, center, tail_s, at_a, Vector2(half_span, y1))
+		builder.add_band_quad(
+			RoadGeometry.at_height(a0, lift), RoadGeometry.at_height(b0, lift),
+			RoadGeometry.at_height(b1, lift), RoadGeometry.at_height(a1, lift), UP,
+			Vector2(0.0, v0), Vector2(0.0, v1), Vector2(1.0, v1), Vector2(1.0, v0))
 
 
 # @AI:BLOCK tags=transition.marking,anchor,spec

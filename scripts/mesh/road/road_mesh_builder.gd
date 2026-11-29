@@ -77,11 +77,43 @@ func setup(g: RoadGraph) -> void:
 	_custom_white = MeshLayer.new(self, "CustomLinesWhite", ProceduralTextures.marking_material(Color(0.72, 0.73, 0.7)))
 	_custom_yellow = MeshLayer.new(self, "CustomLinesYellow", ProceduralTextures.marking_material(Color(0.95, 0.78, 0.18)))
 	_custom_orange = MeshLayer.new(self, "CustomLinesOrange", ProceduralTextures.marking_material(Color(0.95, 0.34, 0.12)))
+	_setup_arrow_stickers()
 	_traffic = TrafficLightSystem.new()
 	_traffic.name = "TrafficLights"
 	add_child(_traffic)
 	graph.changed.connect(_on_graph_changed)
 	rebuild()
+
+
+# @AI:FN <=_setup_arrow_stickers ; "res://stickers/<name><suffix>.png", "" for an unknown shape
+func _arrow_sticker_path(arrow: int, suffix: int) -> String:
+	var index := arrow - Lane.Arrow.STRAIGHT
+	if index < 0 or index >= ARROW_STICKER_NAMES.size():
+		return ""
+	return "res://stickers/%s%d.png" % [ARROW_STICKER_NAMES[index], suffix]
+
+
+# @AI:FN <=setup ; one decal layer per existing file, missing sizes fall back to xx2
+# @AI:INVARIANT sticker textures load on the main thread: workers only read the table
+func _setup_arrow_stickers() -> void:
+	for layer in _arrow_sticker_layers.values():
+		if is_instance_valid(layer.instance):
+			layer.instance.queue_free()
+	_arrow_sticker_layers.clear()
+	_arrow_stickers.clear()
+	for arrow_index in ARROW_STICKER_NAMES.size():
+		var arrow := Lane.Arrow.STRAIGHT + arrow_index
+		for suffix_id in [ARROW_STICKER_S3, ARROW_STICKER_S6, ARROW_STICKER_S9, ARROW_STICKER_S4_5]:
+			var suffix: int = suffix_id
+			var path := _arrow_sticker_path(arrow, suffix)
+			if not ResourceLoader.exists(path):
+				continue
+			var texture := load(path) as Texture2D
+			if texture == null:
+				continue
+			var key := arrow * ARROW_STICKER_STRIDE + suffix
+			_arrow_stickers[key] = texture
+			_arrow_sticker_layers[key] = MeshLayer.new(self, "ArrowSticker%d_%d" % [arrow, suffix], ProceduralTextures.arrow_sticker_material(texture))
 
 
 # @AI:FN <=main_ui.gd:_on_crosswalks_toggled ; rebuild is cheap enough to run eagerly
@@ -421,6 +453,8 @@ func _step_rebuild() -> void:
 				# @AI:WHY after the merge: custom links resolve the anchors the workers just cached
 				if _job_custom:
 					_rebuild_custom_layer()
+				# @AI:WHY every job: lane arrow / width edits move the decals without a custom pass
+				_rebuild_arrow_stickers()
 				_upload_layers.clear()
 				for layer in UPLOAD_MARKING_LAYERS:
 					if _dirty_layers.has(layer):

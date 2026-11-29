@@ -7,7 +7,7 @@ extends RefCounted
 # @AI:INVARIANT kind order is the HUD OptionButton order: MOTOR, BUS, BIKE then every median kind
 # @AI:INVARIANT median kinds append after the road kinds: stored kind ints stay valid
 # @AI:INVARIANT width is per-lane only; lane group layout and road width are independent
-# @AI:INVARIANT arrow order is the HUD arrow OptionButton order: AUTO, NONE then the five GB shapes
+# @AI:INVARIANT arrow order is the HUD arrow OptionButton order: AUTO, NONE, single shapes, then combos
 
 enum Kind {
 	MOTOR,
@@ -26,6 +26,13 @@ enum Arrow {
 	RIGHT,
 	LEFT_RIGHT,
 	U_TURN,
+	LEFT_STRAIGHT,
+	RIGHT_STRAIGHT,
+	LEFT_U_TURN,
+	RIGHT_U_TURN,
+	STRAIGHT_U_TURN,
+	SLIGHT_LEFT,
+	SLIGHT_RIGHT,
 }
 
 # @AI:VAR arrow size class: AUTO derives 3 m / 6 m / 9 m from the lane speed limit
@@ -38,7 +45,7 @@ enum ArrowSize {
 }
 
 const KIND_COUNT := 5
-const ARROW_COUNT := 7
+const ARROW_COUNT := 14
 const ARROW_SIZE_COUNT := 5
 const ARROW_BASE_LENGTH := 3.0
 const ARROW_LENGTH_SMALL := 3.0
@@ -144,6 +151,20 @@ static func arrow_label(arrow_id: int) -> String:
 			return "左右转"
 		Arrow.U_TURN:
 			return "掉头"
+		Arrow.LEFT_STRAIGHT:
+			return "左转直行"
+		Arrow.RIGHT_STRAIGHT:
+			return "右转直行"
+		Arrow.LEFT_U_TURN:
+			return "左转掉头"
+		Arrow.RIGHT_U_TURN:
+			return "右转掉头"
+		Arrow.STRAIGHT_U_TURN:
+			return "直行掉头"
+		Arrow.SLIGHT_LEFT:
+			return "左前方"
+		Arrow.SLIGHT_RIGHT:
+			return "右前方"
 	return "自动"
 
 
@@ -181,7 +202,7 @@ static func resolve_arrow(lane: Lane) -> int:
 
 
 # @AI:FN <=mesh direction arrows ; GB 5768.3-2025 figure 42~44 by design speed, manual class wins
-# @AI:WHY speed 0 = unset: fall back to the 3 m class used by low-speed urban roads
+# @AI:WHY speed 0 = unset: default to the 6 m class (sticker xx2) per project convention
 static func arrow_length(size_id: int, speed_limit: int) -> float:
 	match size_id:
 		ArrowSize.S3:
@@ -192,6 +213,8 @@ static func arrow_length(size_id: int, speed_limit: int) -> float:
 			return ARROW_LENGTH_WIDE
 		ArrowSize.S9:
 			return ARROW_LENGTH_HIGH
+	if speed_limit <= 0:
+		return ARROW_LENGTH_WIDE
 	if speed_limit >= ARROW_SPEED_HIGH:
 		return ARROW_LENGTH_HIGH
 	if speed_limit > ARROW_SPEED_URBAN:
