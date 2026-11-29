@@ -74,6 +74,13 @@ func _ready() -> void:
 	subtitle_row.add_child(_help_toggle)
 	_help_toggle.pressed.connect(_on_help_toggled)
 
+	# @AI:VAR status toggle: the hint pill is top centred, this hides it entirely
+	_status_check = CheckBox.new()
+	_status_check.text = "显示提示信息"
+	_status_check.tooltip_text = "关闭后顶部提示框不再显示"
+	_status_check.toggled.connect(_on_status_check_toggled)
+	vbox.add_child(_status_check)
+
 	# @AI:VAR tool grid: row1 select/build/dozer, row2 marking, row3 topology tools
 	# @AI:WHY ButtonGroup makes tools mutually exclusive; ids are Tool.*
 	var group := ButtonGroup.new()
@@ -741,6 +748,12 @@ func _ready() -> void:
 
 	get_window().size_changed.connect(_on_window_resized)
 	_update_hud_scale()
+
+
+# @AI:FN <=status check ; hide the top hint pill and persist the choice
+func _on_status_check_toggled(on: bool) -> void:
+	set_status_visible(on)
+	_save_layout()
 
 
 # @AI:FN <=help toggle button ; fold the shortcut cheatsheet in and out

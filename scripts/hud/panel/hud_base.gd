@@ -238,9 +238,10 @@ const PRESET_BUTTON_WIDTH := 64.0
 const EYEDROPPER_SIZE := 48.0
 const EYEDROPPER_MARGIN := 24.0
 
-# @AI:VAR status pill: fixed width, bottom centred, reserved height kept clear of cards
-const STATUS_TEXT_WIDTH := 596.0
-const STATUS_RESERVE := 92.0
+# @AI:VAR status pill: compact width, top centred in the free strip above the cards
+# @AI:WHY top: the bottom is owned by the build bar and the status text was hidden behind it
+const STATUS_TEXT_WIDTH := 360.0
+const STATUS_RESERVE := 24.0
 const STATUS_FLASH_TIME := 0.4
 
 # @AI:VAR build bar: bottom docked above the status pill, never over the eyedropper
@@ -322,10 +323,12 @@ var _last_content_size := Vector2.ZERO
 # @AI:VAR radial wheel: screen overlay above every card, driven by main.gd right drag
 var radial_menu: RoadRadialMenu
 
-# @AI:VAR bottom status pill: tool hints + selection summary, never blocks the 3D view
+# @AI:VAR status pill: top centred hint, optionally hidden from the main card
 var _status_panel: PanelContainer
 var _status_tween: Tween
 var _status_last := ""
+var _status_visible := true
+var _status_check: CheckBox
 
 # @AI:VAR lane preset editor: storage lives in LanePreset, the HUD keeps the list, item 0 = new preset
 var _presets: Array[LanePreset] = []
@@ -843,6 +846,7 @@ func _load_layout() -> void:
 		_clamp_panel(card.panel)
 	# @AI:WHY no rescale here: _ready calls _update_hud_scale right after, avoiding a double layout
 	_set_ui_scale_percent(float(config.get_value(LAYOUT_DISPLAY_SECTION, "ui_scale", UI_SCALE_PERCENT_DEFAULT)))
+	set_status_visible(bool(config.get_value(LAYOUT_DISPLAY_SECTION, "status_visible", true)))
 
 
 # @AI:FN <=drag release, collapse toggle, ui scale drag end ; write positions + folded flags
@@ -853,6 +857,7 @@ func _save_layout() -> void:
 		config.set_value(card.id, "y", card.panel.position.y)
 		config.set_value(card.id, "collapsed", card.collapsed)
 	config.set_value(LAYOUT_DISPLAY_SECTION, "ui_scale", _ui_scale_percent)
+	config.set_value(LAYOUT_DISPLAY_SECTION, "status_visible", _status_visible)
 	config.save(LAYOUT_PATH)
 
 
@@ -932,14 +937,14 @@ func _hud_view_size() -> Vector2:
 
 
 # @AI:BLOCK tags=status.bar,hud.footer
-# @AI:FN <=hud.gd:_ready ; bottom centred pill, mouse transparent so 3D stays clickable
+# @AI:FN <=hud.gd:_ready ; compact top centred pill, mouse transparent so 3D stays clickable
 func _make_status_bar(stack: Control) -> void:
 	var panel := PanelContainer.new()
 	panel.name = "StatusBar"
 	panel.theme_type_variation = &"StatusPanel"
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(panel)
-	var label := _label("", FONT_SECTION, COLOR_BODY)
+	var label := _label("", FONT_SMALL, COLOR_BODY)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.custom_minimum_size = Vector2(STATUS_TEXT_WIDTH, 0.0)
 	panel.add_child(label)
@@ -947,15 +952,26 @@ func _make_status_bar(stack: Control) -> void:
 	_status_panel = panel
 
 
-# @AI:FN <=set_info, _update_hud_scale, _update_card_scrolls ; keep the pill bottom centred
+# @AI:FN <=set_info, _update_hud_scale, _update_card_scrolls ; top centred, never under the build bar
 func _layout_status() -> void:
-	if _status_panel == null:
+	if _status_panel == null or not _status_panel.visible:
 		return
 	_status_panel.size = _status_panel.get_combined_minimum_size()
 	var view := _hud_view_size()
 	_status_panel.position = Vector2(
 		(view.x - _status_panel.size.x) * 0.5,
-		view.y - _status_panel.size.y - STACK_OFFSET.y)
+		STACK_OFFSET.y)
+
+
+# @AI:FN <=status check ; hide or show the hint pill, text updates keep flowing
+func set_status_visible(on: bool) -> void:
+	_status_visible = on
+	if _status_panel != null:
+		_status_panel.visible = on
+	if _status_check != null:
+		_status_check.set_pressed_no_signal(on)
+	if on:
+		_layout_status()
 
 
 # @AI:BLOCK tags=radial.wheel,api
@@ -1123,7 +1139,7 @@ func set_replace_mode(on: bool) -> void:
 
 # @AI:FN <=hud.gd:set_info ; brief accent flash so status changes are noticed
 func _pulse_status() -> void:
-	if _status_panel == null:
+	if _status_panel == null or not _status_panel.visible:
 		return
 	if _status_tween != null and _status_tween.is_valid():
 		_status_tween.kill()
