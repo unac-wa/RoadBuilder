@@ -577,8 +577,9 @@ func _build_click(point: Vector3) -> void:
 			keep.append(_chain_anchor)
 		graph.weld_nearby(RoadTopology.AUTO_WELD_RADIUS, keep)
 	# @AI:WHY deferred split: the confirming click performs the surgery the preview announced
+	# @AI:WHY the confirming click already shows the leg: it feeds the junction arm reach test
 	if _chain_pending_edge != -1:
-		var start := _build_target(_chain_pending_point)
+		var start := _build_target(_chain_pending_point, point)
 		_chain_pending_edge = -1
 		if start == -1:
 			return
@@ -627,7 +628,8 @@ func _cancel_chain() -> void:
 
 # @AI:FN <=_build_click ; existing node > split road under cursor > fresh node
 # @AI:WHY clicking asphalt turns into a T junction: the split node becomes the chain end
-func _build_target(point: Vector3) -> int:
+# @AI:VAR leg_hint: the confirming click of a chain, the only direction known before the leg exists
+func _build_target(point: Vector3, leg_hint: Vector3 = Vector3.ZERO) -> int:
 	var node_id := _snap_target(point)
 	if node_id != -1:
 		return node_id
@@ -638,19 +640,23 @@ func _build_target(point: Vector3) -> int:
 			if not split.is_empty():
 				var split_node := int(split["node"])
 				# @AI:WHY a split next to a dead end leaves a spur: lets the junction take that end
-				# @AI:WHY skipped while preserving: pruning or welding would deform the crossed road
-				if not _preserve_curves:
-					_topology.prune_short_stubs(split_node)
-					var keep: PackedInt32Array = []
-					if _chain_anchor != -1:
-						keep.append(_chain_anchor)
-					# @AI:WHY split_node sits on the crossed road: only the opposed chain arm trims it
-					var planned: Array[Vector3] = []
-					if _chain_anchor != -1 and graph.nodes.has(_chain_anchor) and graph.nodes.has(split_node):
-						var arm := graph.nodes[_chain_anchor] - graph.nodes[split_node]
-						if arm.length() > RoadGeometry.EPS:
-							planned.append(arm.normalized())
-					_topology.absorb_short_arms(split_node, keep, planned, _build_width() * 0.5)
+				# @AI:WHY not gated by _preserve_curves: the split node owns no curve of its own, it
+				# @AI:WHY only sheds a sliver the new junction created, so nothing can be bent here
+				_topology.prune_short_stubs(split_node)
+				var keep: PackedInt32Array = []
+				if _chain_anchor != -1:
+					keep.append(_chain_anchor)
+				# @AI:WHY split_node sits on the crossed road: only the opposed chain arm trims it
+				var planned: Array[Vector3] = []
+				if _chain_anchor != -1 and graph.nodes.has(_chain_anchor) and graph.nodes.has(split_node):
+					var arm := graph.nodes[_chain_anchor] - graph.nodes[split_node]
+					if arm.length() > RoadGeometry.EPS:
+						planned.append(arm.normalized())
+				elif _chain_anchor == -1 and graph.nodes.has(split_node):
+					var hint := leg_hint - graph.nodes[split_node]
+					if hint.length() > RoadGeometry.EPS:
+						planned.append(hint.normalized())
+				_topology.absorb_short_arms(split_node, keep, planned, _build_width() * 0.5)
 				if not graph.nodes.has(split_node):
 					return _chain_anchor
 				return split_node
@@ -687,19 +693,19 @@ func _attach_fresh_node(node_id: int) -> int:
 	if split.is_empty():
 		graph.move_node(node_id, placed)
 		return node_id
-	# @AI:WHY skipped while preserving: the split node already sits exactly on the drawn curve
-	if not _preserve_curves:
-		_topology.prune_short_stubs(node_id)
-		# @AI:WHY keep the chain anchor: welding it into this junction would kill the next leg
-		var keep: PackedInt32Array = []
-		if _chain_anchor != -1:
-			keep.append(_chain_anchor)
-		var planned: Array[Vector3] = []
-		if _chain_anchor != -1 and graph.nodes.has(_chain_anchor):
-			var arm := graph.nodes[_chain_anchor] - graph.nodes[node_id]
-			if arm.length() > RoadGeometry.EPS:
-				planned.append(arm.normalized())
-		_topology.absorb_short_arms(node_id, keep, planned, _build_width() * 0.5)
+	# @AI:WHY not gated by _preserve_curves: only arms shorter than the junction body fold in,
+	# @AI:WHY that degenerate sliver carries no curve worth protecting, it would just leave a spur
+	_topology.prune_short_stubs(node_id)
+	# @AI:WHY keep the chain anchor: welding it into this junction would kill the next leg
+	var keep: PackedInt32Array = []
+	if _chain_anchor != -1:
+		keep.append(_chain_anchor)
+	var planned: Array[Vector3] = []
+	if _chain_anchor != -1 and graph.nodes.has(_chain_anchor):
+		var arm := graph.nodes[_chain_anchor] - graph.nodes[node_id]
+		if arm.length() > RoadGeometry.EPS:
+			planned.append(arm.normalized())
+	_topology.absorb_short_arms(node_id, keep, planned, _build_width() * 0.5)
 	if not graph.nodes.has(node_id):
 		return _chain_anchor
 	return node_id
@@ -1049,6 +1055,13 @@ func _connect_transition(first: Dictionary, second: Dictionary) -> void:
 	if graph.edge_between(from_node, to_node) != -1:
 		hud.set_info("这两个端点之间已有道路,无需过渡段")
 		return
+	# @AI:WHY before the connector lands: both split ends are junctions now and short stubs must fold
+	var ends := _cleanup_junction_ends(from_node, to_node)
+	if ends.is_empty():
+		hud.set_info("过渡曲线: 端点已被路口吸收,请重新选择")
+		return
+	from_node = int(ends[0])
+	to_node = int(ends[1])
 	var edge_id := _add_edge(from_node, to_node)
 	if edge_id == -1:
 		return
@@ -1112,13 +1125,14 @@ func _on_build_constraint_value_changed(kind: int, value: float) -> void:
 		_build_constraints.set_distance(value)
 
 
-# @AI:FN <=hud.preserve_curves_toggled ; off restores the legacy weld/absorb cleanup
+# @AI:FN <=hud.preserve_curves_toggled ; off restores the legacy nearby-node weld only
+# @AI:WHY short arm absorb is no longer gated: this switch only protects a road from being bent
 func _on_preserve_curves_toggled(on: bool) -> void:
 	_preserve_curves = on
 	if on:
 		hud.set_info("已开启曲线保护: 新建道路只做精确切分,不改动现有道路走向")
 	else:
-		hud.set_info("已关闭曲线保护: 路口会焊接与吸收短段")
+		hud.set_info("已关闭曲线保护: 路口会把相近节点焊接在一起")
 
 
 # @AI:FN <=hud.road_preset_selected ; the chosen card becomes the next road template

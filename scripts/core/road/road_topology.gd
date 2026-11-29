@@ -237,12 +237,16 @@ func prune_short_stubs(node_id: int) -> void:
 
 # @AI:VAR planned arm: the build chain's own direction and half width, counted before its edges exist
 # @AI:WHY without it a T junction only measured the crossed road: the new road width was ignored
+# @AI:INVARIANT a weld never leaves a bare node: a lone leaf arm is refused
 func absorb_short_arms(node_id: int, keep: PackedInt32Array = [], planned: Array[Vector3] = [], planned_half := 0.0) -> void:
 	for _pass in ABSORB_PASSES:
-		if not graph.nodes.has(node_id) or graph.degree(node_id) != 2:
+		# @AI:WHY not degree 2 only: prune_short_stubs drops a leaf arm first and every weld lowers
+		# @AI:WHY the degree, so a second short arm used to survive next to the junction
+		if not graph.nodes.has(node_id) or graph.degree(node_id) == 0:
 			return
 		var strips := graph.incident_edges(node_id)
 		var target := -1
+		var target_far := -1
 		for eid in strips:
 			if not graph.edges.has(eid):
 				continue
@@ -255,15 +259,19 @@ func absorb_short_arms(node_id: int, keep: PackedInt32Array = [], planned: Array
 				graph.weld_node(node_id, far)
 				return
 			target = eid
+			target_far = far
 			break
 		if target == -1:
 			return
-		graph.weld_node(graph.edges[target].other_node(node_id), node_id)
+		# @AI:WHY lone short leaf arm is the whole road: folding it would leave an orphan node
+		if strips.size() == 1 and graph.degree(target_far) == 1:
+			return
+		graph.weld_node(target_far, node_id)
 
 
 # @AI:FN <=_create_chain, join_edges ; weld every arm fully hidden by the real junction trim
 # @AI:WHY mesh trim is the only true threshold: it already folds road width, skew and fillets
-# @AI:HAZARD needs the junction to exist: a deg-2 node reports trim 0 and absorbs nothing
+# @AI:HAZARD needs a junction: below degree 3 there is no body, so the arm reach test is used instead
 func absorb_inside_trim(node_id: int, keep: PackedInt32Array = []) -> void:
 	for _pass in ABSORB_PASSES:
 		if not graph.nodes.has(node_id) or graph.degree(node_id) < 3:
@@ -272,6 +280,7 @@ func absorb_inside_trim(node_id: int, keep: PackedInt32Array = []) -> void:
 		if strips.size() <= 1:
 			return
 		var target := -1
+		var target_far := -1
 		for eid in strips:
 			if not graph.edges.has(eid):
 				continue
@@ -279,18 +288,25 @@ func absorb_inside_trim(node_id: int, keep: PackedInt32Array = []) -> void:
 			if curve == null:
 				continue
 			var trim := curve.trim_a if curve.a == node_id else curve.trim_b
-			# @AI:WHY clamp test: mesh caps trim at this ratio, a capped arm lies fully inside
-			if trim < curve.total * JUNCTION_TRIM_CLAMP - 0.001:
-				continue
 			var far := graph.edges[eid].other_node(node_id)
+			# @AI:WHY the builder cache is one frame stale: a junction made this click still reports
+			# @AI:WHY trim 0, so the body reach stands in for it until the rebuild lands
+			if trim <= 0.001:
+				# @AI:WHY a guessed reach never folds the junction away: only the real trim may
+				if keep.has(far) or curve.total > _arm_reach(node_id, eid):
+					continue
+			# @AI:WHY clamp test: mesh caps trim at this ratio, a capped arm lies fully inside
+			elif trim < curve.total * JUNCTION_TRIM_CLAMP - 0.001:
+				continue
 			if keep.has(far):
 				graph.weld_node(node_id, far)
 				return
 			target = eid
+			target_far = far
 			break
 		if target == -1:
 			return
-		graph.weld_node(graph.edges[target].other_node(node_id), node_id)
+		graph.weld_node(target_far, node_id)
 
 
 # @AI:FN <=absorb_short_arms ; arm length the junction body needs, mirrors _junction_trim

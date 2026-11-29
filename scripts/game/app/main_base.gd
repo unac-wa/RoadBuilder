@@ -212,8 +212,9 @@ var _build_mode: int = BuildMode.Kind.STRAIGHT
 var _build_constraints := BuildConstraint.new()
 var _arc_bulge := BuildMode.ARC_BULGE_DEFAULT
 
-# @AI:VAR preserve curves: build never welds, prunes or absorbs existing geometry
+# @AI:VAR preserve curves: build never welds nearby nodes, so no existing road is bent
 # @AI:WHY default on: a new road must not bend the roads it meets
+# @AI:WHY it does not gate the short arm absorb: folding a degenerate sliver bends nothing
 var _preserve_curves := true
 
 # @AI:VAR transition first arm: empty = waiting for the first end pick
@@ -1128,6 +1129,11 @@ func _settle_build_point(point: Vector3) -> Vector3:
 # @AI:FN <=main.gd:_build_click arc branch ; one continuous curve, no collinear subdivision
 # @AI:WHY a single edge: subdividing an arc into straight legs cannot bend it
 func _build_arc_edge(from_node: int, to_node: int) -> int:
+	var ends := _cleanup_junction_ends(from_node, to_node)
+	if ends.size() < 2:
+		return to_node if graph.nodes.has(to_node) else from_node
+	from_node = int(ends[0])
+	to_node = int(ends[1])
 	var edge_id := _add_edge(from_node, to_node)
 	if edge_id == -1:
 		return to_node
@@ -1136,6 +1142,34 @@ func _build_arc_edge(from_node: int, to_node: int) -> int:
 	var offsets := BuildMode.arc_offsets(p0, p3, _arc_bulge)
 	graph.set_edge_curve(edge_id, offsets[0], offsets[1])
 	return to_node
+
+
+# @AI:FN <=_build_arc_edge, main.gd:_connect_transition ; fold short arms into both split ends
+# @AI:WHY before the new edge lands: a stub must weld into the junction, never into the new road
+# @AI:SCHEMA ends: from:int ; to:int ; empty when a weld swallowed one end
+func _cleanup_junction_ends(from_node: int, to_node: int) -> PackedInt32Array:
+	var ends: PackedInt32Array = [from_node, to_node]
+	# @AI:WHY not gated by _preserve_curves: only arms shorter than the junction body fold here,
+	# @AI:WHY that sliver has no curve to protect and would otherwise break the trim
+	if _topology == null:
+		return ends
+	if not graph.nodes.has(from_node) or not graph.nodes.has(to_node):
+		return PackedInt32Array()
+	var keep: PackedInt32Array = ends.duplicate()
+	var planned: Array[Vector3] = []
+	var span := graph.nodes[to_node] - graph.nodes[from_node]
+	if span.length() > RoadGeometry.EPS:
+		planned.append(span.normalized())
+		planned.append(-span.normalized())
+	var half_width := _build_width() * 0.5
+	for nid in ends:
+		if not graph.nodes.has(nid):
+			continue
+		_topology.prune_short_stubs(nid)
+		_topology.absorb_short_arms(nid, keep, planned, half_width)
+	if not graph.nodes.has(from_node) or not graph.nodes.has(to_node):
+		return PackedInt32Array()
+	return ends
 
 
 # @AI:SCHEMA build_arm: node:int ; edge:int ; point:Vector3 ; dir:Vector3
@@ -1305,11 +1339,11 @@ func _create_chain(from_node: int, to_node: int) -> int:
 		planned.append(leg_dir)
 		planned.append(-leg_dir)
 	# @AI:WHY existing nodes beside the junction get welded before the new legs land
-	# @AI:WHY skipped while preserving: welding an existing arm bends the road it belongs to
+	# @AI:WHY not gated by _preserve_curves: an arm below the junction reach is degenerate, and
+	# @AI:WHY the planned leg already announced where the junction body will sit
 	var half_width := _build_width() * 0.5
-	if not _preserve_curves:
-		for entry in entries:
-			_topology.absorb_short_arms(int(entry["node"]), skip, planned, half_width)
+	for entry in entries:
+		_topology.absorb_short_arms(int(entry["node"]), skip, planned, half_width)
 	entries.sort_custom(_chain_entry_less)
 	var chain: PackedInt32Array = [from_node]
 	for entry in entries:
@@ -1324,9 +1358,10 @@ func _create_chain(from_node: int, to_node: int) -> int:
 		if graph.edge_between(chain[i], chain[i + 1]) == -1:
 			_add_subdivided_edge(chain[i], chain[i + 1])
 	# @AI:WHY only now the junctions exist: the real trim is known and drives the final weld
-	if not _preserve_curves:
-		for nid in chain:
-			_topology.absorb_inside_trim(nid, skip)
+	# @AI:WHY not gated by _preserve_curves: an arm fully hidden by the junction body is invisible
+	# @AI:WHY geometry, dropping it cannot bend any road the user can see
+	for nid in chain:
+		_topology.absorb_inside_trim(nid, skip)
 	if not graph.nodes.has(to_node):
 		return from_node if graph.nodes.has(from_node) else -1
 	return to_node
