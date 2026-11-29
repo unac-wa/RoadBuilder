@@ -21,6 +21,7 @@ func _rebuild_lane_buttons() -> void:
 	_free_children(_lane_buttons_box)
 	_lane_buttons.clear()
 	_lane_row_remove_buttons.clear()
+	_lane_row_arrow_buttons.clear()
 	# @AI:WHY before the early return: a stale hover must not relight on the next selection
 	if _hover_lane != -1:
 		_hover_lane = -1
@@ -59,6 +60,34 @@ func _rebuild_lane_buttons() -> void:
 		button.mouse_exited.connect(_on_lane_unhover.bind(i))
 		row.add_child(button)
 		_lane_buttons.append(button)
+		# @AI:VAR per-row arrow selector: edits exactly this lane, no selection step needed
+		var arrow := OptionButton.new()
+		for arrow_id in Lane.ARROW_COUNT:
+			arrow.add_item(Lane.arrow_label(arrow_id))
+		arrow.custom_minimum_size = Vector2(LANE_ROW_ARROW_WIDTH, LANE_BUTTON_HEIGHT)
+		arrow.fit_to_longest_item = false
+		arrow.clip_text = true
+		arrow.tooltip_text = "该车道的导向箭头"
+		arrow.disabled = Lane.is_median(lane.kind)
+		arrow.selected = Lane.clamp_arrow(lane.arrow)
+		arrow.item_selected.connect(_on_lane_row_arrow_selected.bind(i))
+		row.add_child(arrow)
+		_lane_row_arrow_buttons.append(arrow)
+
+
+# @AI:FN <=per-row arrow dropdown ; edits exactly that lane, property row mirrors it
+func _on_lane_row_arrow_selected(arrow: int, index: int) -> void:
+	if _is_syncing or index < 0 or index >= _lanes.size():
+		return
+	if Lane.is_median(_lanes[index].kind):
+		return
+	var clamped := Lane.clamp_arrow(arrow)
+	_lanes[index].arrow = clamped
+	_is_syncing = true
+	if index == _selected_lane:
+		_lane_arrow.selected = clamped
+	_is_syncing = false
+	lane_arrow_changed.emit(index, clamped)
 
 
 # @AI:FN <=per-row x button ; select first so main removes exactly this index
@@ -90,6 +119,9 @@ func _refresh_lane_buttons() -> void:
 			_lane_buttons[i].button_pressed = i == _selected_lane
 			if i < _lane_row_remove_buttons.size():
 				_lane_row_remove_buttons[i].disabled = _lanes.size() <= 1
+			if i < _lane_row_arrow_buttons.size():
+				_lane_row_arrow_buttons[i].disabled = Lane.is_median(_lanes[i].kind)
+				_lane_row_arrow_buttons[i].selected = Lane.clamp_arrow(_lanes[i].arrow)
 
 
 # @AI:FN <=_refresh_lane_total, _refresh_bike_row ; sum of the mirrored lane widths
@@ -166,6 +198,8 @@ func _refresh_lane_controls() -> void:
 	_lane_kind.disabled = not has_lane
 	_lane_speed.editable = has_lane and not is_median
 	_lane_setback.editable = has_lane and not is_median
+	_lane_arrow.disabled = not has_lane or is_median
+	_lane_arrow_size.disabled = not has_lane or is_median
 	_lane_add.disabled = _lanes.is_empty()
 	_lane_add_median.disabled = _lanes.is_empty()
 	for insert_button in _lane_insert_buttons:
@@ -185,6 +219,8 @@ func _refresh_lane_controls() -> void:
 		var speed := 0 if is_median else (_lane_speeds[_selected_lane] if _selected_lane < _lane_speeds.size() else 0)
 		_lane_speed.set_value(float(speed))
 		_lane_setback.set_value(0.0 if is_median else lane.setback)
+		_lane_arrow.selected = Lane.clamp_arrow(lane.arrow)
+		_lane_arrow_size.selected = Lane.clamp_arrow_size(lane.arrow_size)
 	_is_syncing = false
 	_refresh_lane_total()
 	_refresh_preset_buttons()

@@ -458,6 +458,34 @@ func _ready() -> void:
 	lane_setback_row.add_child(_lane_setback)
 	_lane_setback.value_changed.connect(_on_lane_setback_changed)
 	lane_setback_row.add_child(_label("m", FONT_SMALL, COLOR_MUTED))
+	# @AI:VAR guidance arrow: shape dropdown plus size override, AUTO follows the speed rule
+	var lane_arrow_row := HBoxContainer.new()
+	lane_arrow_row.add_theme_constant_override("separation", LANE_FIELD_SEPARATION)
+	lane_props.add_child(lane_arrow_row)
+	var arrow_title := _label("导向箭头", FONT_ROW, COLOR_ROW_LABEL)
+	arrow_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	arrow_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lane_arrow_row.add_child(arrow_title)
+	_lane_arrow = OptionButton.new()
+	# @AI:INVARIANT item index == Lane.Arrow id: the stored arrow is the selection
+	for arrow_id in Lane.ARROW_COUNT:
+		_lane_arrow.add_item(Lane.arrow_label(arrow_id))
+	_lane_arrow.custom_minimum_size = Vector2(LANE_ARROW_WIDTH, 0.0)
+	_lane_arrow.fit_to_longest_item = false
+	_lane_arrow.clip_text = true
+	_lane_arrow.tooltip_text = "车道导向箭头形状\n自动 = 行驶车道取直行, 隔离带不绘制"
+	lane_arrow_row.add_child(_lane_arrow)
+	_lane_arrow.item_selected.connect(_on_lane_arrow_selected)
+	_lane_arrow_size = OptionButton.new()
+	# @AI:INVARIANT item index == Lane.ArrowSize id
+	for size_id in Lane.ARROW_SIZE_COUNT:
+		_lane_arrow_size.add_item(Lane.arrow_size_label(size_id))
+	_lane_arrow_size.custom_minimum_size = Vector2(LANE_ARROW_SIZE_WIDTH, 0.0)
+	_lane_arrow_size.fit_to_longest_item = false
+	_lane_arrow_size.clip_text = true
+	_lane_arrow_size.tooltip_text = "箭头尺寸档\n自动 = 按限速选择 3m / 6m / 9m"
+	lane_arrow_row.add_child(_lane_arrow_size)
+	_lane_arrow_size.item_selected.connect(_on_lane_arrow_size_selected)
 	# @AI:VAR full-row mirror button: lane 0 is the leftmost, so the order flips with it
 	_lane_reverse = Button.new()
 	_lane_reverse.text = "反转车道组"
@@ -901,6 +929,25 @@ func _on_lane_setback_changed(value: float) -> void:
 	_lanes[_selected_lane].setback = setback
 	_refresh_lane_buttons()
 	lane_setback_changed.emit(_selected_lane, setback)
+
+
+# @AI:FN -> main_base.gd:_on_lane_arrow_changed ; guidance arrow shape of this lane
+func _on_lane_arrow_selected(arrow: int) -> void:
+	if _is_syncing or not _can_edit_lane():
+		return
+	var clamped := Lane.clamp_arrow(arrow)
+	_lanes[_selected_lane].arrow = clamped
+	_refresh_lane_buttons()
+	lane_arrow_changed.emit(_selected_lane, clamped)
+
+
+# @AI:FN -> main_base.gd:_on_lane_arrow_size_changed ; manual size class override
+func _on_lane_arrow_size_selected(size: int) -> void:
+	if _is_syncing or not _can_edit_lane():
+		return
+	var clamped := Lane.clamp_arrow_size(size)
+	_lanes[_selected_lane].arrow_size = clamped
+	lane_arrow_size_changed.emit(_selected_lane, clamped)
 
 
 # @AI:FN -> main_base.gd:_on_bike_setback_changed ; side strip retreat, edge owns the value

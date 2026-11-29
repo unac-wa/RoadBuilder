@@ -1601,6 +1601,14 @@ func set_hover_lane(index: int) -> void:
 	_rebuild_highlight()
 
 
+# @AI:FN <=main_base.gd:_sync_lane_highlight ; persistent band under the HUD-selected lane
+func set_selected_lane(index: int) -> void:
+	if _selected_lane_highlight == index:
+		return
+	_selected_lane_highlight = index
+	_rebuild_highlight()
+
+
 # @AI:FN <=main.gd marking hover ; highlight one painted slot of the selected edge
 func set_hover_marking(slot: int) -> void:
 	if _hover_marking == slot:
@@ -1892,7 +1900,10 @@ func _rebuild_highlight() -> void:
 	var edge := graph.edges.get(selected_edge) as RoadEdge
 	var curve := _edge_curves.get(selected_edge) as CurveSample
 	if edge != null and curve != null:
-		if _hover_lane >= 0 and _hover_lane < edge.lane_group.lanes.size():
+		if _selected_lane_highlight >= 0 and _selected_lane_highlight < edge.lane_group.lanes.size():
+			_build_lane_highlight(edge, curve, _selected_lane_highlight, surface)
+		# @AI:WHY dedupe: hover and selection paint the same band and would z-fight
+		if _hover_lane >= 0 and _hover_lane != _selected_lane_highlight and _hover_lane < edge.lane_group.lanes.size():
 			_build_lane_highlight(edge, curve, _hover_lane, surface)
 		if _hover_marking != 0:
 			if _hover_marking == RoadEdge.SLOT_CROSSWALK_A or _hover_marking == RoadEdge.SLOT_CROSSWALK_B:

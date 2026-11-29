@@ -7,6 +7,7 @@ extends RefCounted
 # @AI:INVARIANT kind order is the HUD OptionButton order: MOTOR, BUS, BIKE then every median kind
 # @AI:INVARIANT median kinds append after the road kinds: stored kind ints stay valid
 # @AI:INVARIANT width is per-lane only; lane group layout and road width are independent
+# @AI:INVARIANT arrow order is the HUD arrow OptionButton order: AUTO, NONE then the five GB shapes
 
 enum Kind {
 	MOTOR,
@@ -16,7 +17,36 @@ enum Kind {
 	MEDIAN_RAIL,
 }
 
+# @AI:VAR lane guidance arrows per GB 5768.3-2025 line 30: left/right branch share one stem
+enum Arrow {
+	AUTO,
+	NONE,
+	STRAIGHT,
+	LEFT,
+	RIGHT,
+	LEFT_RIGHT,
+	U_TURN,
+}
+
+# @AI:VAR arrow size class: AUTO derives 3 m / 6 m / 9 m from the lane speed limit
+enum ArrowSize {
+	AUTO,
+	S3,
+	S4_5,
+	S6,
+	S9,
+}
+
 const KIND_COUNT := 5
+const ARROW_COUNT := 7
+const ARROW_SIZE_COUNT := 5
+const ARROW_BASE_LENGTH := 3.0
+const ARROW_LENGTH_SMALL := 3.0
+const ARROW_LENGTH_URBAN := 4.5
+const ARROW_LENGTH_WIDE := 6.0
+const ARROW_LENGTH_HIGH := 9.0
+const ARROW_SPEED_URBAN := 40
+const ARROW_SPEED_HIGH := 100
 const DEFAULT_WIDTH := 3.5
 const DEFAULT_MEDIAN_WIDTH := 1.5
 const SETBACK_MAX := 15.0
@@ -32,6 +62,9 @@ var kind: int = Kind.MOTOR
 var forward := true
 # @AI:VAR junction setback: manual stop-line retreat in metres, 0 = flush with the crosswalk
 var setback := 0.0
+# @AI:VAR guidance arrow + size override: AUTO resolves in resolve_arrow / arrow_length
+var arrow: int = Arrow.AUTO
+var arrow_size: int = ArrowSize.AUTO
 
 
 # @AI:FN <=Lane.new call sites
@@ -45,6 +78,8 @@ func _init(p_width: float = DEFAULT_WIDTH, p_kind: int = Kind.MOTOR, p_forward: 
 func copy() -> Lane:
 	var result := Lane.new(width, kind, forward)
 	result.setback = setback
+	result.arrow = arrow
+	result.arrow_size = arrow_size
 	return result
 
 
@@ -94,6 +129,76 @@ static func width_hint(kind_id: int) -> String:
 	return "绿化带宽度范围 %.2f ~ %.2f m" % [MEDIAN_WIDTH_MIN, MEDIAN_WIDTH_MAX]
 
 
+# @AI:FN <=HUD arrow dropdown ; display label per Arrow enum id
+static func arrow_label(arrow_id: int) -> String:
+	match arrow_id:
+		Arrow.NONE:
+			return "无"
+		Arrow.STRAIGHT:
+			return "直行"
+		Arrow.LEFT:
+			return "左转"
+		Arrow.RIGHT:
+			return "右转"
+		Arrow.LEFT_RIGHT:
+			return "左右转"
+		Arrow.U_TURN:
+			return "掉头"
+	return "自动"
+
+
+# @AI:FN <=HUD arrow size dropdown ; display label per ArrowSize enum id
+static func arrow_size_label(size_id: int) -> String:
+	match size_id:
+		ArrowSize.S3:
+			return "3m"
+		ArrowSize.S4_5:
+			return "4.5m"
+		ArrowSize.S6:
+			return "6m"
+		ArrowSize.S9:
+			return "9m"
+	return "自动"
+
+
+# @AI:FN <=HUD arrow dropdown, Lane.from_row ; clamp a raw index to a legal arrow
+static func clamp_arrow(arrow_id: int) -> int:
+	return clampi(arrow_id, 0, ARROW_COUNT - 1)
+
+
+# @AI:FN <=HUD size dropdown, Lane.from_row ; clamp a raw index to a legal size class
+static func clamp_arrow_size(size_id: int) -> int:
+	return clampi(size_id, 0, ARROW_SIZE_COUNT - 1)
+
+
+# @AI:FN <=mesh direction arrows ; AUTO = straight for travel lanes, NONE for medians
+static func resolve_arrow(lane: Lane) -> int:
+	if is_median(lane.kind):
+		return Arrow.NONE
+	if lane.arrow == Arrow.AUTO:
+		return Arrow.STRAIGHT
+	return clamp_arrow(lane.arrow)
+
+
+# @AI:FN <=mesh direction arrows ; GB 5768.3-2025 figure 42~44 by design speed, manual class wins
+# @AI:WHY speed 0 = unset: fall back to the 3 m class used by low-speed urban roads
+static func arrow_length(size_id: int, speed_limit: int) -> float:
+	match size_id:
+		ArrowSize.S3:
+			return ARROW_LENGTH_SMALL
+		ArrowSize.S4_5:
+			return ARROW_LENGTH_URBAN
+		ArrowSize.S6:
+			return ARROW_LENGTH_WIDE
+		ArrowSize.S9:
+			return ARROW_LENGTH_HIGH
+	if speed_limit >= ARROW_SPEED_HIGH:
+		return ARROW_LENGTH_HIGH
+	if speed_limit > ARROW_SPEED_URBAN:
+		return ARROW_LENGTH_WIDE
+	return ARROW_LENGTH_SMALL
+
+
 # @AI:FN <=LaneGroup.from_dict, LanePreset.from_dict ; one stored row -> clamped Lane
 # @AI:WHY single decode site: group and preset must clamp identically or a saved file drifts
 static func from_row(row: Dictionary) -> Lane:
@@ -105,4 +210,6 @@ static func from_row(row: Dictionary) -> Lane:
 	var width := fit_width(kind, raw_width) if is_median(kind) else clampf(raw_width, 0.2, 20.0)
 	var lane := Lane.new(width, kind, bool(row.get("forward", true)))
 	lane.setback = clampf(float(row.get("setback", 0.0)), 0.0, SETBACK_MAX)
+	lane.arrow = clamp_arrow(int(row.get("arrow", Arrow.AUTO)))
+	lane.arrow_size = clamp_arrow_size(int(row.get("arrow_size", ArrowSize.AUTO)))
 	return lane

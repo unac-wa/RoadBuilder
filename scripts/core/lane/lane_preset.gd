@@ -55,6 +55,8 @@ func to_dict() -> Dictionary:
 			"width": lane.width,
 			"kind": lane.kind,
 			"forward": lane.forward,
+			"arrow": lane.arrow,
+			"arrow_size": lane.arrow_size,
 		})
 	return {
 		"name": name,

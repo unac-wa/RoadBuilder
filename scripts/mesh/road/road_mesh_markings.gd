@@ -4,9 +4,27 @@ extends RoadMeshBase
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_part2_paint|extends=road_mesh_base.gd|deps=road_mesh_base.gd,marking_row.gd,slot_geometry.gd,seam_spec.gd,edge_paint_context.gd,curve_sample.gd,node_info.gd,surface_builder.gd|next=road_mesh_junction.gd|risk=5
 #@ai:split=part2/4|next=road_mesh_junction.gd
-#@ai:tags=mesh,edge.sweep,sidewalk,selection,marking,stop.line,transition.marking,seam,anchor,crosswalk,traffic,custom.line,paint.cache
+#@ai:tags=mesh,edge.sweep,sidewalk,selection,marking,stop.line,transition.marking,seam,anchor,crosswalk,traffic,custom.line,paint.cache,direction.arrow
 # @AI:INVARIANT layer heights + mesh layer vars live in road_mesh_base.gd (part 1)
 # @AI:INVARIANT paint order: MARK_Y > TINT_Y > ROAD_Y, set once in part 1
+
+# @AI:VAR direction arrow base units in centimetres: docs/arrows.md figure 42, scaled by length / 3 m
+const ARROW_BASE_WIDTH := 0.15
+const ARROW_HEAD_RATIO := 3.0
+# @AI:VAR arrow tip gap behind the stop-line band: the first group sits clear of the zebra
+const ARROW_GAP := 2.0
+const ARROW_END_PAD := 1.0
+const ARROW_TOTAL_LENGTH := 300.0
+const ARROW_STEM_HEIGHT := 180.0
+const ARROW_BEND_OFFSET := 30.0
+const ARROW_BEND_HEIGHT := 210.0
+const ARROW_APEX_OFFSET := 120.0
+const ARROW_LOOP_RADIUS := 37.5
+const ARROW_LOOP_STEPS := 12
+const ARROW_UTURN_STEM := 120.0
+const ARROW_UTURN_DROP := 100.0
+const ARROW_UTURN_HEAD := 100.0
+const ARROW_CENTIMETRE := 0.01
 
 
 
@@ -218,6 +236,7 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 				_build_lane_tint(lane_start, lane_end, tint_s0, tint_s1, curve, target)
 		cursor += lane.width
 	_build_stop_lines(curve, ctx)
+	_build_direction_arrows(curve, ctx, lane_group, s0, s1)
 
 
 # @AI:BLOCK tags=median,strip,rail
@@ -759,6 +778,181 @@ func _add_stop_band(painter: SurfaceBuilder, curve: CurveSample, clipped: Packed
 			Vector2(0.0, run), Vector2(0.0, next_run), Vector2(1.0, next_run), Vector2(1.0, run))
 		run = next_run
 
+
+
+# @AI:BLOCK tags=direction.arrow,lane.arrow,gb5768.3,arrow.shape
+# @AI:FN <=_build_edge_markings ; one guidance arrow group per travel lane, before its stop line
+# @AI:INVARIANT arrow faces the arrival end: forward lanes arrive at a, reverse lanes at b
+# @AI:WHY white only: GB 5768.3-2025 line 30 paints every direction arrow white
+func _build_direction_arrows(curve: CurveSample, ctx: EdgePaintContext, lane_group: LaneGroup, s0: float, s1: float) -> void:
+	var lane_total := lane_group.total_width()
+	if lane_total <= RoadGeometry.EPS:
+		return
+	var painter := ctx.white
+	var half_width := curve.half_width
+	var cursor := -lane_total * 0.5 + lane_group.offset
+	for lane_index in lane_group.lanes.size():
+		var lane := lane_group.lanes[lane_index]
+		var center := cursor + lane.width * 0.5
+		cursor += lane.width
+		if Lane.is_median(lane.kind):
+			continue
+		var arrow := Lane.resolve_arrow(lane)
+		if arrow == Lane.Arrow.NONE:
+			continue
+		var limit := lane_group.speed_limits[lane_index] if lane_index < lane_group.speed_limits.size() else 0
+		var length := Lane.arrow_length(lane.arrow_size, limit)
+		var scale := length / Lane.ARROW_BASE_LENGTH
+		# @AI:WHY bbox span: a turn arrow is wider than its head base, so the curb test needs the real reach
+		if absf(center) + _arrow_cm(_arrow_half_span_cm(arrow), scale) > half_width - EDGE_LINE_INSET:
+			continue
+		var at_a := lane.forward
+		var tip := _arrow_tip_station(curve, ctx, lane, at_a)
+		# @AI:WHY extent not length: the U-turn shape stops at its loop, it must not leave a gap
+		var extent := _arrow_cm(_arrow_extent_cm(arrow), scale)
+		var tail := tip + extent if at_a else tip - extent
+		if at_a:
+			if tip < s0 or tail > s1:
+				continue
+		else:
+			if tail < s0 or tip > s1:
+				continue
+		# @AI:WHY recentre: a one-sided turn shape would otherwise hang over the neighbouring lane
+		var sign := -1.0 if at_a else 1.0
+		var shift := -_arrow_cm(_arrow_centre_cm(arrow), scale)
+		_paint_arrow(painter, curve, center + sign * shift, tail, scale, at_a, arrow)
+
+
+# @AI:FN <=_build_direction_arrows ; tip station: upstream of the stop line, or the bare end pad
+# @AI:INVARIANT reuses the stop-line reach so the arrow never lands under the zebra band
+func _arrow_tip_station(curve: CurveSample, ctx: EdgePaintContext, lane: Lane, at_a: bool) -> float:
+	var deg := ctx.a_deg if at_a else ctx.b_deg
+	var band := ctx.edge.get_crosswalk_length(not at_a)
+	if deg >= 3:
+		var reach := ZEBRA_START_PAD + band + STOP_LINE_GAP + lane.setback + STOP_LINE_WIDTH + ARROW_GAP
+		return curve.trim_a + reach if at_a else curve.total - curve.trim_b - reach
+	return curve.trim_a + ARROW_END_PAD if at_a else curve.total - curve.trim_b - ARROW_END_PAD
+
+
+# @AI:FN <=_build_direction_arrows ; shape length along travel in base centimetres
+func _arrow_extent_cm(arrow: int) -> float:
+	if arrow == Lane.Arrow.U_TURN:
+		return ARROW_UTURN_STEM + ARROW_LOOP_RADIUS
+	return ARROW_TOTAL_LENGTH
+
+
+# @AI:FN <=_build_direction_arrows ; shape bbox centre in base centimetres, -x = left of travel
+func _arrow_centre_cm(arrow: int) -> float:
+	var half_width := ARROW_BASE_WIDTH * 0.5 / ARROW_CENTIMETRE
+	match arrow:
+		Lane.Arrow.LEFT:
+			return (half_width - ARROW_APEX_OFFSET) * 0.5
+		Lane.Arrow.RIGHT:
+			return (ARROW_APEX_OFFSET - half_width) * 0.5
+		Lane.Arrow.U_TURN:
+			return (half_width - ARROW_LOOP_RADIUS * 2.0 - ARROW_HEAD_RATIO * half_width) * 0.5
+	return 0.0
+
+
+# @AI:FN <=_build_direction_arrows ; half of the shape bbox width in base centimetres
+func _arrow_half_span_cm(arrow: int) -> float:
+	var half_width := ARROW_BASE_WIDTH * 0.5 / ARROW_CENTIMETRE
+	match arrow:
+		Lane.Arrow.LEFT, Lane.Arrow.RIGHT:
+			return (ARROW_APEX_OFFSET + half_width) * 0.5
+		Lane.Arrow.LEFT_RIGHT:
+			return ARROW_APEX_OFFSET
+		Lane.Arrow.U_TURN:
+			return (ARROW_LOOP_RADIUS * 2.0 + ARROW_HEAD_RATIO * half_width + half_width) * 0.5
+	return ARROW_HEAD_RATIO * half_width
+
+
+# @AI:FN <=_build_direction_arrows ; dispatch one arrow shape, local y runs from tail to tip
+func _paint_arrow(painter: SurfaceBuilder, curve: CurveSample, center: float, tail_s: float, scale: float, at_a: bool, arrow: int) -> void:
+	match arrow:
+		Lane.Arrow.STRAIGHT:
+			_paint_arrow_straight(painter, curve, center, tail_s, scale, at_a)
+		Lane.Arrow.LEFT:
+			_paint_arrow_turn(painter, curve, center, tail_s, scale, at_a, -1.0, true)
+		Lane.Arrow.RIGHT:
+			_paint_arrow_turn(painter, curve, center, tail_s, scale, at_a, 1.0, true)
+		Lane.Arrow.LEFT_RIGHT:
+			_paint_arrow_turn(painter, curve, center, tail_s, scale, at_a, -1.0, true)
+			_paint_arrow_turn(painter, curve, center, tail_s, scale, at_a, 1.0, false)
+		Lane.Arrow.U_TURN:
+			_paint_arrow_uturn(painter, curve, center, tail_s, scale, at_a)
+
+
+# @AI:FN <=_paint_arrow ; straight stem plus a 3W triangular head
+func _paint_arrow_straight(painter: SurfaceBuilder, curve: CurveSample, center: float, tail_s: float, scale: float, at_a: bool) -> void:
+	var width := ARROW_BASE_WIDTH * scale
+	var stem := _arrow_cm(ARROW_STEM_HEIGHT, scale)
+	var total := _arrow_cm(ARROW_TOTAL_LENGTH, scale)
+	_arrow_segment(painter, curve, center, tail_s, at_a, Vector2.ZERO, Vector2(0.0, stem), width, width)
+	_arrow_segment(painter, curve, center, tail_s, at_a, Vector2(0.0, stem), Vector2(0.0, total), width * ARROW_HEAD_RATIO, 0.0)
+
+
+# @AI:FN <=_paint_arrow ; 45 deg turn branch: stem, bend, then a 3W head toward branch side
+# @AI:WHY with_stem=false: the left/right pair shares one stem, overlapping paint would z-fight
+func _paint_arrow_turn(painter: SurfaceBuilder, curve: CurveSample, center: float, tail_s: float, scale: float, at_a: bool, branch: float, with_stem: bool) -> void:
+	var width := ARROW_BASE_WIDTH * scale
+	var stem := _arrow_cm(ARROW_STEM_HEIGHT, scale)
+	var bend := Vector2(branch * _arrow_cm(ARROW_BEND_OFFSET, scale), _arrow_cm(ARROW_BEND_HEIGHT, scale))
+	var apex := Vector2(branch * _arrow_cm(ARROW_APEX_OFFSET, scale), _arrow_cm(ARROW_TOTAL_LENGTH, scale))
+	if with_stem:
+		_arrow_segment(painter, curve, center, tail_s, at_a, Vector2.ZERO, Vector2(0.0, stem), width, width)
+	_arrow_segment(painter, curve, center, tail_s, at_a, Vector2(0.0, stem), bend, width, width)
+	_arrow_segment(painter, curve, center, tail_s, at_a, bend, apex, width * ARROW_HEAD_RATIO, 0.0)
+
+
+# @AI:FN <=_paint_arrow ; U-turn: stem, back loop, drop and a downward 3W head
+func _paint_arrow_uturn(painter: SurfaceBuilder, curve: CurveSample, center: float, tail_s: float, scale: float, at_a: bool) -> void:
+	var width := ARROW_BASE_WIDTH * scale
+	var stem := _arrow_cm(ARROW_UTURN_STEM, scale)
+	var radius := _arrow_cm(ARROW_LOOP_RADIUS, scale)
+	var drop := _arrow_cm(ARROW_UTURN_DROP, scale)
+	var head := _arrow_cm(ARROW_UTURN_HEAD, scale)
+	_arrow_segment(painter, curve, center, tail_s, at_a, Vector2.ZERO, Vector2(0.0, stem), width, width)
+	var previous := Vector2(0.0, stem)
+	for loop_index in range(1, ARROW_LOOP_STEPS + 1):
+		var angle := PI * float(loop_index) / float(ARROW_LOOP_STEPS)
+		var point := Vector2(-radius + radius * cos(angle), stem + radius * sin(angle))
+		_arrow_segment(painter, curve, center, tail_s, at_a, previous, point, width, width)
+		previous = point
+	_arrow_segment(painter, curve, center, tail_s, at_a, Vector2(-radius * 2.0, stem), Vector2(-radius * 2.0, drop), width, width)
+	_arrow_segment(painter, curve, center, tail_s, at_a, Vector2(-radius * 2.0, drop), Vector2(-radius * 2.0, drop - head), width * ARROW_HEAD_RATIO, 0.0)
+
+
+# @AI:FN <=_paint_arrow_* ; base centimetre -> scaled metre
+func _arrow_cm(value: float, scale: float) -> float:
+	return value * ARROW_CENTIMETRE * scale
+
+
+# @AI:FN <=_paint_arrow_* ; project one local arrow edge onto the lane frame
+# @AI:INVARIANT local x < 0 = left of travel ; lateral() is right of the a->b direction
+func _arrow_world_point(curve: CurveSample, center: float, tail_s: float, at_a: bool, local: Vector2) -> Vector3:
+	var sign := -1.0 if at_a else 1.0
+	var station := clampf(tail_s + sign * local.y, 0.0, curve.total)
+	var point := RoadGeometry.point_at_station(curve, station)
+	var lat := RoadGeometry.lateral(_segment_dir_at(curve, station))
+	var offset := center + sign * local.x
+	return point + lat * offset
+
+
+# @AI:FN <=_paint_arrow_* ; one tapered band segment with band-local uv for the paint bevel
+func _arrow_segment(painter: SurfaceBuilder, curve: CurveSample, center: float, tail_s: float, at_a: bool, from: Vector2, to: Vector2, width_from: float, width_to: float) -> void:
+	var a := _arrow_world_point(curve, center, tail_s, at_a, from)
+	var b := _arrow_world_point(curve, center, tail_s, at_a, to)
+	var run := a.distance_to(b)
+	if run < RoadGeometry.EPS:
+		return
+	var lat := RoadGeometry.lateral((b - a).normalized()) * 0.5
+	var a0 := RoadGeometry.at_height(a - lat * width_from, MARK_Y)
+	var a1 := RoadGeometry.at_height(a + lat * width_from, MARK_Y)
+	var b0 := RoadGeometry.at_height(b - lat * width_to, MARK_Y)
+	var b1 := RoadGeometry.at_height(b + lat * width_to, MARK_Y)
+	painter.add_band_quad(a0, b0, b1, a1, UP,
+		Vector2(0.0, 0.0), Vector2(0.0, run), Vector2(1.0, run), Vector2(1.0, 0.0))
 
 
 # @AI:BLOCK tags=transition.marking,anchor,spec

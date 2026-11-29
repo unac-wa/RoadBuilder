@@ -690,6 +690,26 @@ func set_lane_setback(edge_id: int, lane_index: int, value: float) -> void:
 	changed.emit()
 
 
+# @AI:FN <=main_base.gd:_on_lane_arrow_changed ; per lane guidance arrow shape
+func set_lane_arrow(edge_id: int, lane_index: int, arrow: int) -> void:
+	var lane := _lane_at(edge_id, lane_index)
+	if lane == null:
+		return
+	lane.arrow = Lane.clamp_arrow(arrow)
+	mark_edge(edge_id)
+	changed.emit()
+
+
+# @AI:FN <=main_base.gd:_on_lane_arrow_size_changed ; manual size class overrides the speed rule
+func set_lane_arrow_size(edge_id: int, lane_index: int, size: int) -> void:
+	var lane := _lane_at(edge_id, lane_index)
+	if lane == null:
+		return
+	lane.arrow_size = Lane.clamp_arrow_size(size)
+	mark_edge(edge_id)
+	changed.emit()
+
+
 # @AI:FN <=main_base.gd:_on_bike_setback_changed ; side strips recede independently
 func set_bike_setback(edge_id: int, left: bool, value: float) -> void:
 	var edge := _edge_or_null(edge_id)

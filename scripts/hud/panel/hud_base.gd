@@ -40,6 +40,8 @@ signal median_add_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_con
 signal lane_remove_requested  # @AI:SIG emit=hud_editor.gd:_on_lane_row_remove_pressed ; connect=main.gd:_connect_hud
 signal lane_offset_changed(value: float)  # @AI:SIG emit=_on_lane_offset_slider ; connect=main.gd:_connect_hud
 signal lane_setback_changed(index: int, value: float)  # @AI:SIG emit=hud.gd:_on_lane_setback_changed ; connect=main.gd:_connect_hud
+signal lane_arrow_changed(index: int, arrow: int)  # @AI:SIG emit=hud.gd:_on_lane_arrow_selected ; connect=main.gd:_connect_hud
+signal lane_arrow_size_changed(index: int, size: int)  # @AI:SIG emit=hud.gd:_on_lane_arrow_size_selected ; connect=main.gd:_connect_hud
 signal bike_setback_changed(left: bool, value: float)  # @AI:SIG emit=hud.gd:_on_bike_setback_changed ; connect=main.gd:_connect_hud
 signal lane_group_reverse_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_connect_hud
 signal lane_preset_apply_requested(preset: LanePreset)  # @AI:SIG emit=hud_editor.gd:_on_preset_apply_pressed ; connect=main.gd:_connect_hud
@@ -176,6 +178,10 @@ const LANE_DIRECTION_WIDTH := 74.0
 const LANE_WIDTH_FIELD_WIDTH := 80.0
 const LANE_SPEED_WIDTH := 56.0
 const LANE_SPEED_MODE_WIDTH := 22.0
+const LANE_ARROW_WIDTH := 92.0
+const LANE_ARROW_SIZE_WIDTH := 72.0
+# @AI:VAR per-row arrow dropdown: lane rows carry their own arrow selector
+const LANE_ROW_ARROW_WIDTH := 84.0
 const LANE_KIND_WIDTH := 102.0
 const LANE_DELETE_WIDTH := 26.0
 const ARM_CHECK_WIDTH := 26.0
@@ -451,6 +457,8 @@ var _selected_lane := -1
 var _road_width := RoadEdge.DEFAULT_WIDTH
 var _lane_buttons_box: VBoxContainer
 var _lane_buttons: Array[Button] = []
+# @AI:VAR per-row arrow dropdown: parallel to _lane_buttons, one entry per lane
+var _lane_row_arrow_buttons: Array[OptionButton] = []
 # @AI:VAR per-row delete x buttons, parallel to _lane_buttons
 var _lane_row_remove_buttons: Array[Button] = []
 var _lane_scroll: ScrollContainer
@@ -470,6 +478,9 @@ var _lane_width: DragNumber
 var _lane_kind: OptionButton
 var _lane_speed: DragNumber
 var _lane_setback: DragNumber
+# @AI:VAR guidance arrow shape + size override per lane, AUTO resolves by speed
+var _lane_arrow: OptionButton
+var _lane_arrow_size: OptionButton
 var _lane_speed_single_button: LockButton
 var _lane_speed_single := false
 var _lane_add: Button

@@ -731,6 +731,13 @@ func _on_marking_hovered(slot: int) -> void:
 # @AI:FN <=hud.lane_selected ; HUD already shows the lane; only cache index here
 func _on_lane_selected(index: int) -> void:
 	_selected_lane = index
+	_sync_lane_highlight()
+
+
+# @AI:FN <=lane select/add/remove/reverse/clear ; persistent 3D band follows the HUD lane
+func _sync_lane_highlight() -> void:
+	if builder != null:
+		builder.set_selected_lane(_selected_lane)
 
 
 # @AI:FN <=hud.lane_forward_changed -> RoadGraph.set_lane_forward
@@ -781,6 +788,26 @@ func _on_lane_setback_changed(index: int, value: float) -> void:
 	_history.commit(graph, "lane.setback")
 
 
+# @AI:FN <=hud.lane_arrow_changed -> RoadGraph.set_lane_arrow ; guidance arrow shape
+func _on_lane_arrow_changed(index: int, arrow: int) -> void:
+	_history.begin(graph)
+	if _selected_edge == -1:
+		_history.commit(graph, "lane.arrow")
+		return
+	graph.set_lane_arrow(_selected_edge, index, arrow)
+	_history.commit(graph, "lane.arrow")
+
+
+# @AI:FN <=hud.lane_arrow_size_changed -> RoadGraph.set_lane_arrow_size ; manual size class
+func _on_lane_arrow_size_changed(index: int, size: int) -> void:
+	_history.begin(graph)
+	if _selected_edge == -1:
+		_history.commit(graph, "lane.arrow.size")
+		return
+	graph.set_lane_arrow_size(_selected_edge, index, size)
+	_history.commit(graph, "lane.arrow.size")
+
+
 # @AI:FN <=hud.lane_group_reverse_requested -> RoadGraph.reverse_lane_group ; mirror the stack
 # @AI:WHY resync the lane mirror here: the HUD owns a copy, a graph-only flip leaves it stale
 func _on_lane_group_reverse_requested() -> void:
@@ -799,6 +826,7 @@ func _on_lane_group_reverse_requested() -> void:
 			# @AI:WHY mirrored index: the selected lane moved to the opposite end of the stack
 			_selected_lane = count - 1 - mini(_selected_lane, count - 1)
 		hud.set_lanes(group, _selected_lane)
+		_sync_lane_highlight()
 		hud.set_bike_setbacks(edge.bike_setback_left, edge.bike_setback_right)
 		# @AI:WHY re-mirrored maps: the slot rows must show the paint that moved with its lane
 		hud.set_markings(edge.marking_forms, edge.marking_patterns, edge.marking_colors, count, graph.degree(edge.a) >= 3, graph.degree(edge.b) >= 3)

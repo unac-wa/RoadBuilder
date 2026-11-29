@@ -157,6 +157,8 @@ func to_dict() -> Dictionary:
 			"kind": lane.kind,
 			"forward": lane.forward,
 			"setback": lane.setback,
+			"arrow": lane.arrow,
+			"arrow_size": lane.arrow_size,
 		})
 	return {
 		"offset": offset,

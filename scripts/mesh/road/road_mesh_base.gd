@@ -188,6 +188,8 @@ var _spatial_dirty := true
 
 # @AI:VAR HUD hover state: lane index of the selected edge, marking slot (0 = none)
 var _hover_lane := -1
+# @AI:VAR persistent band for the lane selected in the HUD, -1 clears it
+var _selected_lane_highlight := -1
 var _hover_marking := 0
 
 # @AI:VAR line tool state: exposed face vertices, hovered/pending vertex, painted links

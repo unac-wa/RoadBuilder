@@ -71,6 +71,8 @@ func _connect_hud() -> void:
 	hud.lane_width_changed.connect(_on_lane_width_changed)
 	hud.lane_kind_changed.connect(_on_lane_kind_changed)
 	hud.lane_setback_changed.connect(_on_lane_setback_changed)
+	hud.lane_arrow_changed.connect(_on_lane_arrow_changed)
+	hud.lane_arrow_size_changed.connect(_on_lane_arrow_size_changed)
 	hud.bike_setback_changed.connect(_on_bike_setback_changed)
 	hud.lane_group_reverse_requested.connect(_on_lane_group_reverse_requested)
 	hud.lane_speed_changed.connect(_on_lane_speed_changed)
@@ -155,6 +157,7 @@ func _on_tool_changed(tool: int) -> void:
 	# @AI:WHY clear on every switch: a stale cyan band or vertex would outlive its tool
 	if builder != null:
 		builder.set_hover_lane(-1)
+		builder.set_selected_lane(-1)
 		builder.set_hover_marking(0)
 		builder.set_hover_anchor({})
 		builder.set_hover_paint(null)

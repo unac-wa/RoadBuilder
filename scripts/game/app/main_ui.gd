@@ -229,6 +229,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		if reload_lanes:
 			_selected_lane = edge.lane_group.clamp_index(_selected_lane) if not edge.lane_group.lanes.is_empty() else -1
 			hud.set_lanes(edge.lane_group, _selected_lane)
+			_sync_lane_highlight()
 			hud.set_bike_setbacks(edge.bike_setback_left, edge.bike_setback_right)
 		hud.set_info("已选中路段 #%d\n起终点距离约 %.1f m,共 %d 条车道" % [
 			_selected_edge, graph.edge_length(_selected_edge), edge.lane_group.lane_count(),
@@ -240,6 +241,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		if reload_lanes:
 			_selected_lane = -1
 			hud.clear_lanes()
+			_sync_lane_highlight()
 		hud.set_junction_arms(_build_junction_arms(_selected_node))
 		hud.set_junction_markings(_build_junction_markings(_selected_node))
 		hud.set_crosswalk_rows(_build_crosswalk_rows(_selected_node))
@@ -260,6 +262,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		if reload_lanes:
 			_selected_lane = -1
 			hud.clear_lanes()
+			_sync_lane_highlight()
 		if _tool == RoadHUD.Tool.BUILD:
 			var build_hint := "%s · %s" % [BuildMode.LABELS[_build_mode], BuildMode.TIPS[_build_mode]]
 			if _is_curve_mode():
@@ -1035,6 +1038,7 @@ func _on_lane_add_requested() -> void:
 	var before := _lane_total_width(edge)
 	_selected_lane = graph.add_lane(_selected_edge, hud.lane_insert_index())
 	hud.set_lanes(edge.lane_group, _selected_lane)
+	_sync_lane_highlight()
 	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
 	_history.commit(graph, "lane.add")
 	_update_info(false)
@@ -1050,6 +1054,7 @@ func _on_median_add_requested() -> void:
 	var before := _lane_total_width(edge)
 	_selected_lane = graph.add_median(_selected_edge, hud.lane_insert_index())
 	hud.set_lanes(edge.lane_group, _selected_lane)
+	_sync_lane_highlight()
 	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
 	_history.commit(graph, "median.add")
 	_update_info(false)
@@ -1065,6 +1070,7 @@ func _on_lane_remove_requested() -> void:
 	var before := _lane_total_width(edge)
 	_selected_lane = graph.remove_lane(_selected_edge, _selected_lane)
 	hud.set_lanes(edge.lane_group, _selected_lane)
+	_sync_lane_highlight()
 	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
 	_history.commit(graph, "lane.remove")
 	_update_info(false)
