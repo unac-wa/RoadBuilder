@@ -4,7 +4,7 @@ extends RoadHUDEditor
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_part3_shell|extends=hud_editor.gd|callers=main.gd|risk=2
 #@ai:split=part3/3|parts=hud_base.gd,hud_editor.gd
-#@ai:tags=hud,panel,toolbar,selection,junction.arm,info,lane.preset,hide,status.bar,help,undo,redo,history,measure,stats,network,mileage
+#@ai:tags=hud,panel,toolbar,selection,junction.arm,info,lane.preset,hide,status.bar,help,undo,redo,history,measure,stats,network,mileage,radial.wheel
 
 # @AI:INVARIANT full HUD invariant list + palette live in hud_base.gd (part 1)
 
@@ -137,7 +137,7 @@ func _ready() -> void:
 	vbox.add_child(_help_box)
 	_help_box.add_child(HSeparator.new())
 	_help_box.add_child(_label(
-		"左键 按当前工具操作 · 右键或 Esc 结束连续建造\n选择模式拖动节点形成曲线\n拖动蓝/红球调整贝塞尔控制点\n选中路口勾选道路，拖动黄/青球偏移端面\n属性检查器按 路面/标线/预设 分页，选路口切到交口页\n按住 Shift 建造时按 15° 吸附方向\n中键旋转  滚轮缩放  WASD 平移  Tab 隐藏界面",
+		"左键 按当前工具操作 · 右键点击或 Esc 结束连续建造\n右键拖动 弹出工具轮盘, 松开执行: 上 设置标线 / 右 节点(再滑出 增节点·删节点)\n选择模式拖动节点形成曲线\n拖动蓝/红球调整贝塞尔控制点\n选中路口勾选道路，拖动黄/青球偏移端面\n属性检查器按 路面/标线/预设 分页，选路口切到交口页\n按住 Shift 建造时按 15° 吸附方向\n中键旋转  滚轮缩放  WASD 平移  Tab 隐藏界面",
 		FONT_SMALL, COLOR_HINT))
 
 	# @AI:WHY default on: crossing an existing road should become a junction without extra steps
@@ -727,6 +727,12 @@ func _ready() -> void:
 	_hide_button.position = STACK_OFFSET
 	_hide_button.pressed.connect(_toggle_hud_hidden)
 	root.add_child(_hide_button)
+
+	# @AI:VAR radial wheel: last child of root so it paints above every card
+	radial_menu = RoadRadialMenu.new()
+	radial_menu.name = "RadialMenu"
+	radial_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(radial_menu)
 
 	# @AI:WHY free cards have no container: seed each rect from its own content minimum
 	_update_card_scrolls()

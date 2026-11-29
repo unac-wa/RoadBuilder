@@ -3,7 +3,7 @@ extends RoadBuilderUI
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part3_fsm|extends=main_ui.gd|deps=main_ui.gd,paint_mark.gd|callers=none_root_node3d|risk=4
 #@ai:split=part3/3|parts=main_base.gd,main_ui.gd
-#@ai:tags=input,tool.fsm,build,split,cross,line,select,delete,preview,undo,redo,history,measure,autosave,camera,focus,jump
+#@ai:tags=input,tool.fsm,build,split,cross,line,select,delete,preview,undo,redo,history,measure,autosave,camera,focus,jump,radial.wheel
 # @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 1)
 
 
@@ -369,16 +369,26 @@ func _unhandled_input(event: InputEvent) -> void:
 				_history.commit(graph, "mouse")
 				_sync_history_buttons()
 				_refresh_network_stats()
-		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
-			# @AI:WHY right-click first ends chain, second clears selection (two-stage cancel)
-			if _chain_anchor != -1 or _chain_pending_edge != -1:
-				_cancel_chain()
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				# @AI:WHY pending: a right click that never travels keeps its old cancel behaviour
+				_radial_anchor = mb.position
+				_radial_pending = true
+				_radial_shown = false
 			else:
-				_clear_selection()
-				_update_markers()
-				_update_info()
+				# @AI:WHY gate on press: a right release whose press belonged to the HUD is ignored
+				if _radial_pending:
+					_release_right_click(mb.position)
 	elif event is InputEventMouseMotion:
 		var motion := event as InputEventMouseMotion
+		# @AI:WHY radial gate first: a right drag owns the motion until the button is released
+		if _radial_pending:
+			if not _radial_shown and motion.position.distance_to(_radial_anchor) > RADIAL_OPEN_THRESHOLD_PX:
+				_radial_shown = true
+				hud.radial_open(_radial_anchor)
+			if _radial_shown:
+				hud.radial_move(motion.position)
+			return
 		# @AI:VAR arm gizmo drag first: it outranks node drag while a junction is selected
 		if _dragging_arm.is_active():
 			var arm_hit := _ground_point_at(motion.position)
@@ -429,6 +439,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			_history_redo()
 			return
 		if event.is_action_pressed("cancel"):
+			# @AI:WHY wheel first: Esc aborts the pick without touching chain or selection
+			if _radial_shown:
+				_radial_shown = false
+				_radial_pending = false
+				hud.radial_close()
+				return
 			# @AI:WHY Esc first closes the paint popup, a second press clears the selection
 			if _popup_mark != null:
 				_popup_mark = null
@@ -481,6 +497,43 @@ func _handle_left_click(point: Vector3) -> void:
 			_merge_click(point)
 		RoadHUD.Tool.EYEDROPPER:
 			_eyedropper_click(point)
+
+
+
+# @AI:BLOCK tags=input,radial.wheel
+# @AI:FN <=_unhandled_input right release ; a shown wheel runs its slot, else the old cancel
+func _release_right_click(point: Vector2) -> void:
+	var shown := _radial_shown
+	_radial_pending = false
+	_radial_shown = false
+	if shown:
+		# @AI:WHY replay the release point: the wheel FSM only answers to the last cursor sample
+		hud.radial_move(point)
+		var action := hud.radial_action()
+		hud.radial_close()
+		_apply_radial_action(action)
+		return
+	# @AI:WHY right-click first ends chain, second clears selection (two-stage cancel)
+	if _chain_anchor != -1 or _chain_pending_edge != -1:
+		_cancel_chain()
+	else:
+		_clear_selection()
+		_update_markers()
+		_update_info()
+
+
+# @AI:FN <=_release_right_click ; LINE from level 0, SPLIT/MERGE from the node group ring
+func _apply_radial_action(action: int) -> void:
+	match action:
+		RoadRadialMenu.Action.LINE:
+			_set_tool(RoadHUD.Tool.LINE)
+		RoadRadialMenu.Action.SPLIT:
+			_set_tool(RoadHUD.Tool.SPLIT)
+		RoadRadialMenu.Action.MERGE:
+			_set_tool(RoadHUD.Tool.MERGE)
+		_:
+			return
+	Log.info("radial action %d -> %s" % [action, _tool_name(_tool)], "main", "_apply_radial_action")
 
 
 

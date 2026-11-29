@@ -12,6 +12,8 @@ extends Node3D
 
 # @AI:VAR pick radii; tuned against marker radii in _setup_markers
 const DRAG_THRESHOLD_PX := 4.0
+# @AI:VAR radial wheel: a right drag past this many pixels opens the tool wheel
+const RADIAL_OPEN_THRESHOLD_PX := 26.0
 const NODE_PICK := 2.2
 const EDGE_PICK := 1.2
 const HANDLE_PICK := 2.6
@@ -249,6 +251,11 @@ var _drag_started: bool = false:
 	set(value):
 		_drag_started = value
 		_sync_builder_dragging()
+
+# @AI:VAR radial wheel state: press anchor, pending right click, wheel already shown
+var _radial_anchor := Vector2.ZERO
+var _radial_pending := false
+var _radial_shown := false
 
 # @AI:VAR hover/preview/selection markers (created in _setup_markers, never freed)
 var _hover_marker: Node3D

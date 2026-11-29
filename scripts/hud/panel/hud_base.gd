@@ -4,7 +4,7 @@ extends CanvasLayer
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_part1_style|deps=lane.gd,road_edge.gd,junction_arm.gd,junction_arm_row.gd,hud_card.gd,save_slot.gd,save_confirm_button.gd,median_pair_entry.gd|next=hud_editor.gd|risk=2
 #@ai:split=part1/3|next=hud_editor.gd
-#@ai:tags=hud,theme,layout,widget,slider,arm.row,drag.panel,responsive,ui.scale,content.scale,resolution,hide,lane.preset,save.slot,card.header,collapse,status.bar,undo,redo,history,measure,stats,network,mileage,signal
+#@ai:tags=hud,theme,layout,widget,slider,arm.row,drag.panel,responsive,ui.scale,content.scale,resolution,hide,lane.preset,save.slot,card.header,collapse,status.bar,undo,redo,history,measure,stats,network,mileage,signal,radial.wheel
 # @AI:INVARIANT lane editor hidden unless an edge is selected (has_lane)
 # @AI:INVARIANT _is_syncing guards echo loops: programmatic set_* never re-emits user signals
 # @AI:INVARIANT cards float freely: drag a card background to move it, position persists
@@ -318,6 +318,9 @@ var _hide_button: Button
 var _stack: Control
 var _cards: Array[HudCard] = []
 var _last_content_size := Vector2.ZERO
+
+# @AI:VAR radial wheel: screen overlay above every card, driven by main.gd right drag
+var radial_menu: RoadRadialMenu
 
 # @AI:VAR bottom status pill: tool hints + selection summary, never blocks the 3D view
 var _status_panel: PanelContainer
@@ -953,6 +956,33 @@ func _layout_status() -> void:
 	_status_panel.position = Vector2(
 		(view.x - _status_panel.size.x) * 0.5,
 		view.y - _status_panel.size.y - STACK_OFFSET.y)
+
+
+# @AI:BLOCK tags=radial.wheel,api
+# @AI:FN <=main.gd right press ; centre the wheel on the press point
+func radial_open(view_pos: Vector2) -> void:
+	if radial_menu != null:
+		radial_menu.open(view_pos)
+
+
+# @AI:FN <=main.gd right motion ; highlight the slot under the cursor
+func radial_move(view_pos: Vector2) -> void:
+	if radial_menu != null:
+		radial_menu.set_cursor(view_pos)
+
+
+# @AI:FN <=main.gd right release ; hide the wheel
+func radial_close() -> void:
+	if radial_menu != null:
+		radial_menu.close()
+
+
+# @AI:FN <=main.gd right release ; action id of the current ring state, NONE when nothing armed
+func radial_action() -> int:
+	if radial_menu == null:
+		return RoadRadialMenu.Action.NONE
+	return radial_menu.current_action()
+
 
 
 # @AI:BLOCK tags=hud.pick,float.button
