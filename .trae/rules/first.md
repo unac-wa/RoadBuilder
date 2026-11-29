@@ -1,4 +1,4 @@
-1.读取文件时优先读取注释，定位到具体所需逻辑块，再细读代码，避免不必要的上下文占用
-2.每次搜索时可以将当次搜索所用关键词补充道文件开头的和BLOCK的TAG中
-3.每次修改signal时，需要在注释中添加signal的emit和connect
-4. 适时自动派遣子智能体
+1. When reading a file, prioritize reading the comments to locate the specific logic block needed, then read the code in detail to avoid unnecessary context usage.
+2. For each search, you can add the keywords used in that search to the tags at the beginning of the file and to the BLOCK tags.
+3. Whenever a signal is modified, add the signal's emit and connect statements to the comments.
+4. Automatically dispatch sub-agents as appropriate.
