@@ -191,6 +191,19 @@ func _add_arm_head(handle: Node3D, z: float, material: Material) -> void:
 
 
 
+# @AI:FN <=_update_info ; one line naming what the next staged click places
+func _curve_step_label(step: int, need: int) -> String:
+	if step <= 1:
+		return "点击曲线起点"
+	if step >= need:
+		return "移动鼠标调整形状,再点击确定终点"
+	if need == 3:
+		return "点击二阶控制点"
+	if step == 2:
+		return "点击第一个三阶控制点"
+	return "点击第二个三阶控制点"
+
+
 # @AI:BLOCK tags=info,inspector
 # @AI:FN <= nearly every handler ; single writer of HUD values/lanes/info
 # @AI:WHY reload_lanes=false keeps lane-button focus during width/height edits
@@ -249,7 +262,11 @@ func _update_info(reload_lanes: bool = true) -> void:
 			hud.clear_lanes()
 		if _tool == RoadHUD.Tool.BUILD:
 			var build_hint := "%s · %s" % [BuildMode.LABELS[_build_mode], BuildMode.TIPS[_build_mode]]
-			if _build_mode == BuildMode.Kind.TRANSITION and not _transition_first.is_empty():
+			if _is_curve_mode():
+				var need: int = BuildMode.CLICKS[_build_mode]
+				var step := mini(_curve_points.size() + 1, need)
+				build_hint += "\n第 %d/%d 步: %s" % [step, need, _curve_step_label(step, need)]
+			elif _build_mode == BuildMode.Kind.TRANSITION and not _transition_first.is_empty():
 				build_hint += "\n已选第一条道路端点,再点击另一条道路的端点"
 			var constraint_hint := _build_constraints.hint()
 			if not constraint_hint.is_empty():
@@ -1175,6 +1192,7 @@ func _reset_before_load() -> void:
 	_popup_mark = null
 	_preview.visible = false
 	_transition_first = {}
+	_curve_points.clear()
 	_replace_rect_from = Vector3.INF
 	_hide_curve_preview()
 	_clear_selection()

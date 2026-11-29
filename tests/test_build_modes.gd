@@ -13,7 +13,8 @@ var _failures := 0
 # @AI:FN engine entry ; runs every case, then quits with the verdict
 func _ready() -> void:
 	_test_constraints()
-	_test_arc_offsets()
+	_test_arc_quadratic()
+	_test_transition_g2()
 	_test_preset_round_trip()
 	_test_preset_seeds()
 	_test_replace_keeps_curve()
@@ -61,19 +62,40 @@ func _test_constraints() -> void:
 	_check(constraint.hint().is_empty(), "no constraint means no hint")
 
 
-# @AI:FN case: arc control points stay lateral and symmetric
-func _test_arc_offsets() -> void:
+# @AI:FN case: the quadratic converts to a cubic with the same midpoint
+func _test_arc_quadratic() -> void:
 	var p0 := Vector3.ZERO
+	var ctrl := Vector3(50.0, 0.0, 40.0)
 	var p3 := Vector3(100.0, 0.0, 0.0)
-	var offsets := BuildMode.arc_offsets(p0, p3, 0.2)
-	_check(offsets.size() == 2, "arc returns two control offsets")
-	var ctrl_a := p0 + offsets[0]
-	var ctrl_b := p3 + offsets[1]
-	_check(absf(ctrl_a.z) > 1.0, "arc control A leaves the chord")
-	_check(is_equal_approx(ctrl_a.z, ctrl_b.z), "arc is symmetric around the chord")
-	var middle := RoadGeometry.bezier_point(p0, ctrl_a, ctrl_b, p3, 0.5)
-	_check(absf(middle.z) > 1.0, "arc midpoint bulges away from the chord")
-	_check(BuildMode.sample_curve(p0, ctrl_a, ctrl_b, p3, 8).size() == 9, "sample count follows the step count")
+	var offsets := BuildMode.quadratic_to_cubic(p0, ctrl, p3)
+	_check(offsets.size() == 2, "quadratic conversion returns two offsets")
+	var quadratic_mid := (p0 + ctrl * 2.0 + p3) * 0.25
+	var cubic_mid := RoadGeometry.bezier_point(p0, p0 + offsets[0], p3 + offsets[1], p3, 0.5)
+	_check(cubic_mid.distance_to(quadratic_mid) < 0.01, "cubic matches the quadratic at t=0.5")
+	var ends := BuildMode.quadratic_to_cubic(p0, ctrl, p3)
+	_check(ends[0].length() > 0.0 and ends[1].length() > 0.0, "both control arms are positive")
+
+
+# @AI:FN case: the G2 solve keeps the arms sane and never folds the curve
+func _test_transition_g2() -> void:
+	var p0 := Vector3.ZERO
+	var p3 := Vector3(60.0, 0.0, 0.0)
+	var straight := BuildMode.transition_g2(p0, p3, Vector3(1.0, 0.0, 0.0), Vector3(-1.0, 0.0, 0.0), 0.0, 0.0)
+	var straight_offsets: PackedVector3Array = straight["offsets"]
+	_check(int(straight["shape"]) == BuildMode.Shape.S, "zero curvatures read as an S transition")
+	_check(straight_offsets[0].length() > 0.0, "straight ends still get a tangent length")
+	var tail := -straight_offsets[1]
+	_check(tail.normalized().dot(Vector3(1.0, 0.0, 0.0)) > 0.9, "tail tangent follows the chord")
+	var curved := BuildMode.transition_g2(p0, p3, Vector3(1.0, 0.0, 0.0), Vector3(-1.0, 0.0, 0.0), 0.02, 0.015)
+	var curved_offsets: PackedVector3Array = curved["offsets"]
+	_check(int(curved["shape"]) == BuildMode.Shape.C, "same sign curvatures read as a C transition")
+	_check(float(curved["lambda_a"]) > 0.0 and float(curved["lambda_b"]) > 0.0, "lambda stays positive")
+	var folded := BuildMode.transition_g2(p0, p3, Vector3(-1.0, 0.0, 0.0), Vector3(1.0, 0.0, 0.0), 5.0, 5.0)
+	var folded_offsets: PackedVector3Array = folded["offsets"]
+	_check(folded_offsets[0].length() <= 60.0 and folded_offsets[1].length() <= 60.0, "fold guard shortens the arms")
+	var degenerate := BuildMode.transition_g2(p0, p0, Vector3.ZERO, Vector3.ZERO, 0.0, 0.0)
+	var degenerate_offsets: PackedVector3Array = degenerate["offsets"]
+	_check(degenerate_offsets[0].length() > 0.0, "zero chord still yields an arm")
 
 
 # @AI:BLOCK tags=test,preset,replace

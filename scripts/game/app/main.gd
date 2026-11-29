@@ -125,6 +125,7 @@ func _on_tool_changed(tool: int) -> void:
 	_chain_anchor = -1
 	_chain_pending_edge = -1
 	_transition_first = {}
+	_curve_points.clear()
 	_replace_rect_from = Vector3.INF
 	_dragging = false
 	_dragging_handle = HandleId.NONE
@@ -251,7 +252,9 @@ func _process(_delta: float) -> void:
 	# @AI:VAR preview start: a committed anchor node or the pending split point on asphalt
 	var preview_from := Vector3.INF
 	if _tool == RoadHUD.Tool.BUILD:
-		if _chain_anchor != -1 and graph.nodes.has(_chain_anchor):
+		if _is_curve_mode() and not _curve_points.is_empty():
+			preview_from = _curve_points[0]
+		elif _chain_anchor != -1 and graph.nodes.has(_chain_anchor):
 			preview_from = graph.nodes[_chain_anchor]
 		elif _chain_pending_edge != -1:
 			preview_from = _chain_pending_point
@@ -275,6 +278,7 @@ func _process(_delta: float) -> void:
 			# @AI:WHY curved ghost: an arc must not be previewed as a straight box
 			_preview.visible = false
 			_update_curve_preview(ghost, _build_width())
+			# @AI:WHY curve modes measure the chord: the cursor is the running end point
 			_update_measure(preview_from, destination)
 	else:
 		_preview.visible = false
@@ -569,6 +573,10 @@ func _build_click(point: Vector3) -> void:
 	if _build_mode == BuildMode.Kind.TRANSITION:
 		_transition_click(point)
 		return
+	# @AI:WHY curve modes own every click: points are staged, nothing is built before the last
+	if _is_curve_mode():
+		_curve_click(point)
+		return
 	# @AI:WHY weld first: a junction beside an existing node leaves an untrimmable sliver
 	# @AI:WHY skipped while preserving: collapsing nearby nodes bends the roads they anchor
 	if _auto_junction and not _preserve_curves:
@@ -594,10 +602,7 @@ func _build_click(point: Vector3) -> void:
 		Log.warn("build target rejected at (%.1f, %.1f)" % [point.x, point.z], "main", "_build_click")
 		return
 	if target != _chain_anchor:
-		if _build_mode == BuildMode.Kind.ARC:
-			_chain_anchor = _build_arc_edge(_chain_anchor, target)
-		else:
-			_chain_anchor = _create_chain(_chain_anchor, target)
+		_chain_anchor = _create_chain(_chain_anchor, target)
 		Log.info("chain built -> anchor=%d" % _chain_anchor, "main", "_build_click")
 	_update_info()
 
@@ -622,6 +627,7 @@ func _cancel_chain() -> void:
 	_chain_anchor = -1
 	_chain_pending_edge = -1
 	_transition_first = {}
+	_curve_points.clear()
 	_preview.visible = false
 	_hide_curve_preview()
 
@@ -1017,6 +1023,49 @@ func _eyedropper_click(point: Vector3) -> void:
 
 
 # @AI:BLOCK tags=build.bar,handlers,replace
+# @AI:FN <=_build_click curve branch ; staged clicks of the arc and complex curve modes
+# @AI:SCHEMA curve stages: ARC start + quadratic ctrl + end ; COMPLEX start + 2 ctrl + end
+# @AI:INVARIANT no graph write until the last click: cancel leaves the network untouched
+func _curve_click(point: Vector3) -> void:
+	var need: int = BuildMode.CLICKS[_build_mode]
+	_curve_points.append(point)
+	if _curve_points.size() < need:
+		_update_info()
+		return
+	var start := _curve_points[0]
+	var end := _curve_points[need - 1]
+	var offsets: PackedVector3Array
+	if _build_mode == BuildMode.Kind.ARC:
+		offsets = BuildMode.quadratic_to_cubic(start, _curve_points[1], end)
+	else:
+		offsets = BuildMode.cubic_offsets(start, _curve_points[1], _curve_points[2], end)
+	_curve_points.clear()
+	_hide_curve_preview()
+	# @AI:WHY _build_target on both ends: it splits exactly, _begin_anchor would defer a split
+	_chain_pending_edge = -1
+	var from_node := _build_target(start)
+	var to_node := _build_target(end)
+	if from_node == -1 or to_node == -1 or from_node == to_node:
+		hud.set_info("%s: 起点与终点无效,请重新点击" % BuildMode.LABELS[_build_mode])
+		_update_info()
+		return
+	var ends := _cleanup_junction_ends(from_node, to_node)
+	if ends.size() < 2:
+		hud.set_info("%s: 端点被路口吸收,请换一个位置" % BuildMode.LABELS[_build_mode])
+		_update_info()
+		return
+	var edge_id := _add_edge(int(ends[0]), int(ends[1]))
+	if edge_id == -1:
+		return
+	graph.set_edge_curve(edge_id, offsets[0], offsets[1])
+	_selected_edge = edge_id
+	_selected_node = -1
+	_selected_lane = 0
+	_update_markers()
+	_update_info()
+	hud.set_info("%s #%d 已生成" % [BuildMode.LABELS[_build_mode], edge_id])
+
+
 # @AI:FN <=_build_click transition branch ; two end picks become one connector
 # @AI:WHY confirm only on the second pick: the first click never mutates the graph
 func _transition_click(point: Vector3) -> void:
@@ -1041,7 +1090,9 @@ func _transition_click(point: Vector3) -> void:
 		hud.set_info("过渡曲线: 第一个端点无法落点,请重新选择")
 		_update_info()
 		return
-	_connect_transition({"node": from_node, "dir": first.get("dir", Vector3.ZERO)}, second)
+	var resolved := first.duplicate()
+	resolved["node"] = from_node
+	_connect_transition(resolved, second)
 
 
 # @AI:FN <=_transition_click ; tangent aligned cubic between both chosen ends
@@ -1068,21 +1119,28 @@ func _connect_transition(first: Dictionary, second: Dictionary) -> void:
 	var p0 := graph.nodes[from_node]
 	var p3 := graph.nodes[to_node]
 	var chord := p3 - p0
-	var lead := BuildMode.transition_lead(chord.length())
 	var leave_a: Vector3 = first.get("dir", Vector3.ZERO)
 	var leave_b: Vector3 = second.get("dir", Vector3.ZERO)
-	if leave_a.length() < RoadGeometry.EPS:
-		leave_a = chord.normalized()
-	if leave_b.length() < RoadGeometry.EPS:
-		leave_b = -chord.normalized()
-	graph.set_edge_curve(edge_id, leave_a * lead, leave_b * lead)
-	graph.set_edge_tangents(edge_id, leave_a, leave_b)
+	# @AI:WHY mirror a free arm: either travel side works, the one facing the peer avoids a loop
+	if first.get("free", false) and leave_a.dot(chord) < 0.0:
+		leave_a = -leave_a
+	if second.get("free", false) and leave_b.dot(-chord) < 0.0:
+		leave_b = -leave_b
+	# @AI:WHY G2 solve: doc section 2-3 shapes C or S from the endpoint curvatures
+	var plan := BuildMode.transition_g2(p0, p3, leave_a, leave_b, float(first.get("kappa", 0.0)), float(second.get("kappa", 0.0)))
+	var offsets: PackedVector3Array = plan["offsets"]
+	graph.set_edge_curve(edge_id, offsets[0], offsets[1])
+	# @AI:WHY tangents from the same offsets: a split of this connector must keep its shape
+	var tangent_a := offsets[0].normalized() if offsets[0].length() > RoadGeometry.EPS else chord.normalized()
+	var tangent_b := offsets[1].normalized() if offsets[1].length() > RoadGeometry.EPS else -chord.normalized()
+	graph.set_edge_tangents(edge_id, tangent_a, tangent_b)
 	_selected_edge = edge_id
 	_selected_node = -1
 	_selected_lane = 0
 	_update_markers()
 	_update_info()
-	hud.set_info("过渡段 #%d 已生成 · 原道路曲线未改动" % edge_id)
+	var shape_name := "C 型" if int(plan["shape"]) == BuildMode.Shape.C else "S 型"
+	hud.set_info("过渡段 #%d 已生成 · %s · 原道路曲线未改动" % [edge_id, shape_name])
 
 
 # @AI:FN <=_replace_click, box release ; belongs to the caller mouse transaction

@@ -2,8 +2,8 @@
 .godot/
 
 # Godot export output
-build/
-export/
+/build/
+/export/
 
 # Auto-captured screenshots
 .screenshots/

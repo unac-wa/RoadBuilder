@@ -210,7 +210,10 @@ var _road_template: RoadEdge = null
 # @AI:VAR build mode + constraints: every click path reads these two
 var _build_mode: int = BuildMode.Kind.STRAIGHT
 var _build_constraints := BuildConstraint.new()
-var _arc_bulge := BuildMode.ARC_BULGE_DEFAULT
+
+# @AI:VAR curve picks: staged clicks; ARC uses 3, COMPLEX uses 4, nothing is built before the last
+# @AI:INVARIANT empty means no staged curve: a cancel or a commit must clear it
+var _curve_points := PackedVector3Array()
 
 # @AI:VAR preserve curves: build never welds nearby nodes, so no existing road is bent
 # @AI:WHY default on: a new road must not bend the roads it meets
@@ -1117,7 +1120,9 @@ func _settle_build_point(point: Vector3) -> Vector3:
 	if _build_constraints.hint().is_empty() or _snap_target(snapped) != -1:
 		return snapped
 	var origin := Vector3.INF
-	if _chain_anchor != -1 and graph.nodes.has(_chain_anchor):
+	if _is_curve_mode() and not _curve_points.is_empty():
+		origin = _curve_points[_curve_points.size() - 1]
+	elif _chain_anchor != -1 and graph.nodes.has(_chain_anchor):
 		origin = graph.nodes[_chain_anchor]
 	elif _chain_pending_edge != -1:
 		origin = _chain_pending_point
@@ -1126,25 +1131,7 @@ func _settle_build_point(point: Vector3) -> Vector3:
 	return _build_constraints.settle(origin, snapped)
 
 
-# @AI:FN <=main.gd:_build_click arc branch ; one continuous curve, no collinear subdivision
-# @AI:WHY a single edge: subdividing an arc into straight legs cannot bend it
-func _build_arc_edge(from_node: int, to_node: int) -> int:
-	var ends := _cleanup_junction_ends(from_node, to_node)
-	if ends.size() < 2:
-		return to_node if graph.nodes.has(to_node) else from_node
-	from_node = int(ends[0])
-	to_node = int(ends[1])
-	var edge_id := _add_edge(from_node, to_node)
-	if edge_id == -1:
-		return to_node
-	var p0 := graph.nodes[from_node]
-	var p3 := graph.nodes[to_node]
-	var offsets := BuildMode.arc_offsets(p0, p3, _arc_bulge)
-	graph.set_edge_curve(edge_id, offsets[0], offsets[1])
-	return to_node
-
-
-# @AI:FN <=_build_arc_edge, main.gd:_connect_transition ; fold short arms into both split ends
+# @AI:FN <=main.gd:_arc_click, main.gd:_connect_transition ; fold short arms into both split ends
 # @AI:WHY before the new edge lands: a stub must weld into the junction, never into the new road
 # @AI:SCHEMA ends: from:int ; to:int ; empty when a weld swallowed one end
 func _cleanup_junction_ends(from_node: int, to_node: int) -> PackedInt32Array:
@@ -1172,28 +1159,40 @@ func _cleanup_junction_ends(from_node: int, to_node: int) -> PackedInt32Array:
 	return ends
 
 
-# @AI:SCHEMA build_arm: node:int ; edge:int ; point:Vector3 ; dir:Vector3
+# @AI:SCHEMA build_arm: node:int ; edge:int ; point:Vector3 ; dir:Vector3 ; free:bool
 # @AI:FN <=main.gd:_transition_click ; node under cursor, else the road waiting for a split
 # @AI:WHY commit=false on the first pick: a cancelled transition must not touch the graph
+# @AI:WHY free=true on a mid road pick: either travel side is valid, so it may be mirrored
 func _pick_road_arm(point: Vector3, commit: bool) -> Dictionary:
 	if builder == null:
 		return {}
 	var node_id := graph.nearest_node(point, NODE_PICK)
 	if node_id != -1 and graph.degree(node_id) > 0:
-		return {"node": node_id, "edge": -1, "point": graph.nodes[node_id], "dir": _node_leave_dir(node_id)}
+		var leave := _node_leave_arm(node_id, point)
+		var leave_edge := int(leave.get("edge", -1))
+		return {
+			"node": node_id,
+			"edge": leave_edge,
+			"point": graph.nodes[node_id],
+			"dir": leave.get("dir", Vector3.ZERO),
+			"free": false,
+			"kappa": _arm_curvature(node_id, leave_edge, true),
+		}
 	var edge_id := builder.pick_edge_at(point, EDGE_PICK)
 	if edge_id == -1:
 		return {}
 	var curve: CurveSample = builder.get_edge_curve(edge_id)
 	if curve == null:
 		return {}
-	var travel := _curve_dir_at(curve, point)
+	var near := _curve_nearest(curve, point)
+	var travel: Vector3 = near["dir"]
+	var on_curve: Vector3 = near["point"]
 	if not commit:
-		return {"node": -1, "edge": edge_id, "point": point, "dir": travel}
-	var split := _topology.split_for_junction(edge_id, point)
+		return {"node": -1, "edge": edge_id, "point": on_curve, "dir": travel, "free": true, "kappa": 0.0}
+	var split := _topology.split_for_junction(edge_id, on_curve)
 	if split.is_empty():
 		return {}
-	return {"node": int(split["node"]), "edge": int(split["lower"]), "point": point, "dir": travel}
+	return {"node": int(split["node"]), "edge": int(split["lower"]), "point": on_curve, "dir": travel, "free": true, "kappa": 0.0}
 
 
 # @AI:FN <=main.gd:_transition_click ; split a pending arm at confirm time, -1 on failure
@@ -1210,34 +1209,80 @@ func _resolve_arm_node(arm: Dictionary) -> int:
 	return int(split["node"])
 
 
-# @AI:FN <=_pick_road_arm ; direction leaving the road at this node, ZERO when unknown
-func _node_leave_dir(node_id: int) -> Vector3:
+# @AI:FN <=_pick_road_arm ; leaving direction + source edge at this node
+# @AI:WHY nearest incident road: a junction has several arms, the click aims at one of them
+func _node_leave_arm(node_id: int, near: Vector3) -> Dictionary:
+	var best := {"dir": Vector3.ZERO, "edge": -1}
+	var best_distance := INF
 	for eid in graph.incident_edges(node_id):
 		var curve: CurveSample = builder.get_edge_curve(eid)
 		if curve == null:
 			continue
+		var hit := _curve_nearest(curve, near)
+		var distance := float(hit["distance"])
+		if distance >= best_distance:
+			continue
+		best_distance = distance
+		best["edge"] = eid
 		if curve.a == node_id:
-			return -curve.start_dir
-		if curve.b == node_id:
-			return curve.end_dir
-	return Vector3.ZERO
+			best["dir"] = -curve.start_dir
+		elif curve.b == node_id:
+			best["dir"] = curve.end_dir
+	return best
 
 
-# @AI:FN <=_pick_road_arm ; travel direction of the sampled segment nearest to the point
-func _curve_dir_at(curve: CurveSample, point: Vector3) -> Vector3:
-	var best := Vector3.ZERO
-	var best_d := INF
+# @AI:FN <=main.gd:_connect_transition ; signed curvature of one road end
+# @AI:WHY arriving flips the stored traversal: the road may run a->b while we travel b->a
+func _arm_curvature(node_id: int, edge_id: int, arriving: bool) -> float:
+	if builder == null or edge_id == -1:
+		return 0.0
+	var curve: CurveSample = builder.get_edge_curve(edge_id)
+	if curve == null or curve.points.size() < 3:
+		return 0.0
+	var points := curve.points
+	var last := points.size() - 1
+	if arriving:
+		if curve.a == node_id:
+			return _curvature_of(points[2], points[1], points[0])
+		return _curvature_of(points[last - 2], points[last - 1], points[last])
+	if curve.a == node_id:
+		return _curvature_of(points[0], points[1], points[2])
+	return _curvature_of(points[last], points[last - 1], points[last - 2])
+
+
+# @AI:FN <=_arm_curvature ; signed curvature of three points, positive when turning left
+func _curvature_of(prev: Vector3, mid: Vector3, next: Vector3) -> float:
+	var d1 := mid - prev
+	var d2 := next - mid
+	d1.y = 0.0
+	d2.y = 0.0
+	var l1 := d1.length()
+	var l2 := d2.length()
+	var span := (d1 + d2).length()
+	if l1 < RoadGeometry.EPS or l2 < RoadGeometry.EPS or span < RoadGeometry.EPS:
+		return 0.0
+	return 2.0 * (d1.x * d2.z - d1.z * d2.x) / (l1 * l2 * span)
+
+
+# @AI:SCHEMA curve_near: point:Vector3 ; dir:Vector3 ; distance:float
+# @AI:FN <=_pick_road_arm, _node_leave_arm ; closest centreline point and its travel direction
+func _curve_nearest(curve: CurveSample, point: Vector3) -> Dictionary:
+	var best_point := curve.points[0]
+	var best_dir := Vector3.ZERO
+	var best_distance := INF
 	for i in range(curve.points.size() - 1):
 		var a := curve.points[i]
 		var b := curve.points[i + 1]
 		var ab := b - a
 		var length_squared := maxf(ab.length_squared(), 0.000001)
 		var frac := clampf((point - a).dot(ab) / length_squared, 0.0, 1.0)
-		var distance := point.distance_to(a + ab * frac)
-		if distance < best_d:
-			best_d = distance
-			best = ab.normalized()
-	return best
+		var candidate := a + ab * frac
+		var distance := point.distance_to(candidate)
+		if distance < best_distance:
+			best_distance = distance
+			best_point = candidate
+			best_dir = ab.normalized()
+	return {"point": best_point, "dir": best_dir, "distance": best_distance}
 
 
 # @AI:FN <=hud.road_preset_selected ; cache one template edge copied by every new road
@@ -1252,19 +1297,44 @@ func _set_build_preset(preset: RoadPreset) -> void:
 
 
 # @AI:FN <=main.gd:_process ; sampled ghost points of the active mode, empty = straight
+# @AI:WHY the same solvers as the commit: the ghost tail must match the landed curve
 func _build_preview_points(from: Vector3, to: Vector3) -> PackedVector3Array:
-	if _build_mode == BuildMode.Kind.ARC:
-		var offsets := BuildMode.arc_offsets(from, to, _arc_bulge)
-		return BuildMode.sample_curve(from, from + offsets[0], to + offsets[1], to)
+	if _is_curve_mode():
+		if _curve_points.size() < 2:
+			return PackedVector3Array()
+		var p0 := _curve_points[0]
+		if _build_mode == BuildMode.Kind.ARC:
+			var quadratic := BuildMode.quadratic_to_cubic(p0, _curve_points[1], to)
+			return BuildMode.sample_curve(p0, p0 + quadratic[0], to + quadratic[1], to)
+		var ctrl_a := _curve_points[1]
+		var ctrl_b := _curve_points[2] if _curve_points.size() >= 3 else to
+		return BuildMode.sample_curve(p0, ctrl_a, ctrl_b, to)
 	if _build_mode == BuildMode.Kind.TRANSITION and not _transition_first.is_empty():
-		var leave: Vector3 = _transition_first.get("dir", Vector3.ZERO)
+		var head_dir: Vector3 = _transition_first.get("dir", Vector3.ZERO)
 		var chord := to - from
-		if leave.length() < RoadGeometry.EPS:
-			leave = chord.normalized()
-		var lead := BuildMode.transition_lead(chord.length())
-		var back := (from - to).normalized()
-		return BuildMode.sample_curve(from, from + leave * lead, to + back * lead, to)
+		# @AI:WHY flip a free arm: a mid road arm may point away from the cursor and loop
+		if _transition_first.get("free", false) and head_dir.dot(chord) < 0.0:
+			head_dir = -head_dir
+		# @AI:WHY read the hovered end: the ghost tail must already use the coming road tangent
+		var tail_dir := -chord
+		var tail_kappa := 0.0
+		if builder != null:
+			var tail := _pick_road_arm(to, false)
+			if not tail.is_empty():
+				tail_dir = tail.get("dir", -chord)
+				tail_kappa = float(tail.get("kappa", 0.0))
+				# @AI:WHY into the connector: a free tail arm may run either way along its road
+				if tail.get("free", false) and tail_dir.dot(chord) > 0.0:
+					tail_dir = -tail_dir
+		var plan := BuildMode.transition_g2(from, to, head_dir, tail_dir, float(_transition_first.get("kappa", 0.0)), tail_kappa)
+		var offsets: PackedVector3Array = plan["offsets"]
+		return BuildMode.sample_curve(from, from + offsets[0], to + offsets[1], to)
 	return PackedVector3Array()
+
+
+# @AI:FN <=_settle_build_point, _build_preview_points ; true for the two staged curve modes
+func _is_curve_mode() -> bool:
+	return _build_mode == BuildMode.Kind.ARC or _build_mode == BuildMode.Kind.COMPLEX
 
 
 # @AI:FN <=main.gd:_process ; lay pooled planes along the sampled curve
