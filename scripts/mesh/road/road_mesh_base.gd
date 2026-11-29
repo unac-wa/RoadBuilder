@@ -2,9 +2,9 @@ class_name RoadMeshBase
 extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_part1_primitives|deps=road_graph.gd,road_edge.gd,lane.gd,curve_sample.gd,node_info.gd,mesh_layer.gd,surface_builder.gd,road_spatial_index.gd,marking_row.gd,slot_geometry.gd,paint_mark.gd|callers=road_mesh_markings.gd|risk=5
+#@ai:role=mesh_part1_primitives|deps=road_graph.gd,road_edge.gd,lane.gd,curve_sample.gd,node_info.gd,mesh_layer.gd,sector_layer.gd,surface_builder.gd,road_spatial_index.gd,marking_row.gd,slot_geometry.gd,paint_mark.gd|callers=road_mesh_markings.gd|risk=5
 #@ai:split=part1/4|next=road_mesh_markings.gd
-#@ai:tags=mesh,paint,marking.style,slot.geometry,dash,solid,lane.tint,sidewalk.curve,spatial.hash,curve.trim
+#@ai:tags=mesh,paint,marking.style,slot.geometry,dash,solid,lane.tint,sidewalk.curve,spatial.hash,curve.trim,sector
 # @AI:INVARIANT arm asphalt overlaps the junction by 1.2m; hull lift 0.004 covers the seam
 # @AI:INVARIANT degree-2 marking pads=0; dashed lines get 1.2m stubs only without a seam band
 # @AI:INVARIANT left/right sidewalk widths are independent per edge
@@ -14,7 +14,7 @@ extends Node3D
 # @AI:INVARIANT transition paint pairs by face fraction: both roads' markings flow through
 # @AI:INVARIANT stop lines are segment paint: one quad per approach lane, curb to partition
 # @AI:INVARIANT hull/trim and sweep share one resolved outward dir per node end
-# @AI:INVARIANT rebuild is the only writer of layer meshes; graph.changed defers it
+# @AI:INVARIANT layer meshes are written by rebuild, the selection/highlight setters and the compose drain; graph.changed defers rebuild
 # @AI:HAZARD per-edge y jitter must stay below HULL_LIFT, else junction seams reappear
 
 # @AI:VAR layer heights stack top->bottom; keep MARK_Y > TINT_Y > ROAD_Y > ground
@@ -156,16 +156,16 @@ var show_crosswalks := true
 var show_traffic_lights := true
 var selected_edge := -1
 
-# @AI:VAR mesh layers: one instance + shared material each
-var _asphalt: MeshLayer
-var _sidewalk: MeshLayer
-var _markings_white: MeshLayer
-var _markings_yellow: MeshLayer
-var _markings_orange: MeshLayer
-var _tint_bus: MeshLayer
-var _tint_bike: MeshLayer
-var _median_green: MeshLayer
-var _median_rail: MeshLayer
+# @AI:VAR mesh layers: nine base layers are sector pooled, overlays stay one mesh each
+var _asphalt: SectorLayer
+var _sidewalk: SectorLayer
+var _markings_white: SectorLayer
+var _markings_yellow: SectorLayer
+var _markings_orange: SectorLayer
+var _tint_bus: SectorLayer
+var _tint_bike: SectorLayer
+var _median_green: SectorLayer
+var _median_rail: SectorLayer
 var _selection: MeshLayer
 var _highlight: MeshLayer
 var _custom_white: MeshLayer

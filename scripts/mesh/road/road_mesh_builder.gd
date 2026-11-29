@@ -2,14 +2,17 @@ class_name RoadMeshBuilder
 extends RoadMeshJunction
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_part4_orchestrator|extends=road_mesh_junction.gd|deps=road_mesh_junction.gd,road_mesh_markings.gd,road_mesh_base.gd,marking_row.gd,paint_mark.gd|callers=main.gd,main_base.gd|risk=5
+#@ai:role=mesh_part4_orchestrator|extends=road_mesh_junction.gd|deps=road_mesh_junction.gd,road_mesh_markings.gd,road_mesh_base.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,marking_row.gd,paint_mark.gd|callers=main.gd,main_base.gd|risk=5
 #@ai:split=part4/4|parts=road_mesh_base.gd,road_mesh_markings.gd,road_mesh_junction.gd
-#@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb
+#@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb,sector,lod,chunk
 # @AI:INVARIANT full mesh invariant list + layer heights live in road_mesh_base.gd (part 1)
 # @AI:INVARIANT every upload composes cached clean parts + this job parts; no part is dropped
 # @AI:INVARIANT a layer uploads only when a part of that layer changed; its flag clears on upload
 # @AI:INVARIANT part cache and anchor tables are cleared only on an all=true job
+# @AI:INVARIANT one chunk area is drawn by one tier: a coarse chunk needs a uniform cell tier
+# @AI:INVARIANT every composed chunk rebases planar uv on its own origin, paint stays band-local
 # @AI:SYNC road_graph.gd:take_dirty
+# @AI:SYNC sector_lod.gd:LAYER_FULL ; layer names must match LAYER_ORDER below
 
 # @AI:VAR node info reuse: pick/gizmo paths must not recompute the whole graph per call
 var _info_cache: Dictionary[int, NodeInfo] = {}
@@ -26,12 +29,13 @@ func setup(g: RoadGraph) -> void:
 	_edge_parts.clear()
 	_node_parts.clear()
 	_crosswalk_parts.clear()
+	_clear_sector_index()
 	_cache_ready = false
-	_asphalt = MeshLayer.new(self, "Asphalt", ProceduralTextures.asphalt_material(), true)
-	_sidewalk = MeshLayer.new(self, "Sidewalk", ProceduralTextures.sidewalk_material(), true)
-	_markings_white = MeshLayer.new(self, "MarkingsWhite", ProceduralTextures.marking_material(Color(0.72, 0.73, 0.7)))
-	_markings_yellow = MeshLayer.new(self, "MarkingsYellow", ProceduralTextures.marking_material(Color(0.95, 0.78, 0.18)))
-	_markings_orange = MeshLayer.new(self, "MarkingsOrange", ProceduralTextures.marking_material(Color(0.95, 0.34, 0.12)))
+	_asphalt = SectorLayer.new(self, "Asphalt", ProceduralTextures.asphalt_material(), true)
+	_sidewalk = SectorLayer.new(self, "Sidewalk", ProceduralTextures.sidewalk_material(), true)
+	_markings_white = SectorLayer.new(self, "MarkingsWhite", ProceduralTextures.marking_material(Color(0.72, 0.73, 0.7)))
+	_markings_yellow = SectorLayer.new(self, "MarkingsYellow", ProceduralTextures.marking_material(Color(0.95, 0.78, 0.18)))
+	_markings_orange = SectorLayer.new(self, "MarkingsOrange", ProceduralTextures.marking_material(Color(0.95, 0.34, 0.12)))
 	# @AI:WHY rubber feel: bus red is heavily desaturated and matte, bike green keeps the defaults
 	var bus_tint := ProceduralTextures.lane_tint_material(Color(0.24, 0.075, 0.06))
 	bus_tint.set_shader_parameter("tint_saturation", 0.45)
@@ -39,15 +43,26 @@ func setup(g: RoadGraph) -> void:
 	# @AI:WHY higher lum reference: the bus red must stay dark under Forward+ ambient fill
 	bus_tint.set_shader_parameter("tint_luma", 0.24)
 	# @AI:WHY paint/tint stay shadowless: they float above the asphalt and would cast an offset ghost line
-	_tint_bus = MeshLayer.new(self, "LaneTintBus", bus_tint)
-	_tint_bike = MeshLayer.new(self, "LaneTintBike", ProceduralTextures.lane_tint_material(Color(0.09, 0.21, 0.13)))
+	_tint_bus = SectorLayer.new(self, "LaneTintBus", bus_tint)
+	_tint_bike = SectorLayer.new(self, "LaneTintBike", ProceduralTextures.lane_tint_material(Color(0.09, 0.21, 0.13)))
 	# @AI:WHY bike green matched to bus red: darker, less saturated, higher lum reference
 	var bike_tint := _tint_bike.material as ShaderMaterial
 	bike_tint.set_shader_parameter("tint_saturation", 0.5)
 	bike_tint.set_shader_parameter("tint_roughness", 0.97)
 	bike_tint.set_shader_parameter("tint_luma", 0.22)
-	_median_green = MeshLayer.new(self, "MedianGreen", ProceduralTextures.median_green_material(), true)
-	_median_rail = MeshLayer.new(self, "MedianRail", ProceduralTextures.median_rail_material(), true)
+	_median_green = SectorLayer.new(self, "MedianGreen", ProceduralTextures.median_green_material(), true)
+	_median_rail = SectorLayer.new(self, "MedianRail", ProceduralTextures.median_rail_material(), true)
+	_sector_layers = {
+		LAYER_ASPHALT: _asphalt,
+		LAYER_SIDEWALK: _sidewalk,
+		LAYER_WHITE: _markings_white,
+		LAYER_YELLOW: _markings_yellow,
+		LAYER_ORANGE: _markings_orange,
+		LAYER_BUS: _tint_bus,
+		LAYER_BIKE: _tint_bike,
+		LAYER_MEDIAN_GREEN: _median_green,
+		LAYER_MEDIAN_RAIL: _median_rail,
+	}
 	_selection = MeshLayer.new(self, "EdgeSelection", ProceduralTextures.marker_material(Color(1.0, 0.78, 0.2, 0.22)))
 	_highlight = MeshLayer.new(self, "HoverHighlight", ProceduralTextures.marker_material(Color(0.25, 0.9, 1.0, 0.42)))
 	_custom_white = MeshLayer.new(self, "CustomLinesWhite", ProceduralTextures.marking_material(Color(0.72, 0.73, 0.7)))
@@ -129,6 +144,21 @@ const UPLOAD_MARKING_LAYERS: Array[String] = [LAYER_WHITE, LAYER_YELLOW, LAYER_O
 const NODE_UPLOAD_LAYERS: Array[String] = [LAYER_ASPHALT, LAYER_SIDEWALK, LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_MEDIAN_GREEN, LAYER_MEDIAN_RAIL]
 const CROSSWALK_UPLOAD_LAYERS: Array[String] = [LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE]
 
+# @AI:VAR sector plane: chunk sizes divide the world plane, mask index follows LAYER_ORDER
+const LAYER_ORDER: Array[String] = [LAYER_ASPHALT, LAYER_SIDEWALK, LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_BUS, LAYER_BIKE, LAYER_MEDIAN_GREEN, LAYER_MEDIAN_RAIL]
+const SECTOR_SIZES: Array[int] = [32, 64, 128, 256, 512]
+
+# @AI:VAR part handle: kind in the high bits so one index table serves edges, nodes and zebras
+const PART_EDGE := 0
+const PART_NODE := 1
+const PART_CROSSWALK := 2
+const PART_KIND_SHIFT := 24
+
+# @AI:VAR LOD refresh gate: camera step and timeout, visible radius caps drawn chunks
+const LOD_VIEW_RADIUS := 1500.0
+const LOD_MOVE_STEP := 8.0
+const LOD_REFRESH_MS := 100
+
 var _phase := RebuildPhase.IDLE
 var _pending_delay := -1.0
 var _restart_pending := false
@@ -163,6 +193,41 @@ var _edge_parts: Dictionary[int, Dictionary] = {}
 var _node_parts: Dictionary[int, Dictionary] = {}
 # @AI:SCHEMA _crosswalk_parts: nid:int -> (layer:String -> SurfaceBuilder)
 var _crosswalk_parts: Dictionary[int, Dictionary] = {}
+
+# @AI:VAR sector plan: content-driven grid, per-cell LOD tier table, pooled chunk layers
+# @AI:SCHEMA _sector_layers: layer:String -> SectorLayer ; nine base layers only, overlays stay MeshLayer
+var _grid := SectorGrid.new()
+var _lod := SectorLod.new()
+var _sector_layers: Dictionary[String, SectorLayer] = {}
+
+# @AI:VAR sector part index: one record per owner, values are the cached part dictionaries
+# @AI:SCHEMA _cell_index: base:Vector2i -> (handle:int -> (layer:String -> SurfaceBuilder))
+# @AI:SCHEMA _part_cells: handle:int -> Array[Vector2i] ; _part_aabb: handle:int -> AABB
+var _cell_index: Dictionary[Vector2i, Dictionary] = {}
+var _part_cells: Dictionary[int, Array] = {}
+var _part_aabb: Dictionary[int, AABB] = {}
+
+# @AI:VAR visible chunk plan, key = (cell_size:int, key.x, key.y) -> layer bit mask
+var _visible_chunks: Dictionary[Vector3i, int] = {}
+var _cell_tier: Dictionary[Vector2i, int] = {}
+
+# @AI:VAR chunk upload state: dirty chunks + the compose queue of chunks that lost their mesh
+var _dirty_chunks: Dictionary[Vector3i, bool] = {}
+var _dirty_all_cells := false
+var _compose_queue: Array[Vector3i] = []
+var _compose_cursor := 0
+
+# @AI:VAR resumable chunk upload: one layer may own hundreds of chunks across frames
+var _upload_layer_name := ""
+var _upload_chunk_keys: Array[Vector3i] = []
+var _upload_cursor := 0
+var _upload_base_cursor := 0
+var _budget_deadline := 0
+
+# @AI:VAR LOD refresh throttle: camera step or timeout only, never per frame
+var _lod_cam := Vector3(INF, INF, INF)
+var _lod_last_ms := -1000
+var _lod_force := true
 
 
 # @AI:FN <=setup/setters ; schedule the staged rebuild, work starts on a later frame
@@ -200,6 +265,8 @@ func _process(delta: float) -> void:
 	if _phase != RebuildPhase.IDLE:
 		_step_rebuild()
 		return
+	_tick_lod()
+	_drain_compose()
 	if _pending_delay < 0.0:
 		return
 	_pending_delay -= delta
@@ -224,6 +291,11 @@ func _begin_rebuild() -> void:
 	_job_cursor = 0
 	_upload_layers.clear()
 	_upload_usec = 0
+	_upload_layer_name = ""
+	_upload_chunk_keys.clear()
+	_upload_cursor = 0
+	_upload_base_cursor = 0
+	_dirty_all_cells = false
 	_job_start_ms = Time.get_ticks_msec()
 	var dirty := graph.take_dirty()
 	_job_all = bool(dirty["all"]) or not _cache_ready
@@ -239,10 +311,13 @@ func _begin_rebuild() -> void:
 		_paint_anchors.clear()
 		_transition_paints.clear()
 		_crosswalk_paints.clear()
+		_clear_sector_index()
 		_collect_all_scope()
 		_mark_dirty(UPLOAD_BASE_LAYERS)
 		_mark_dirty(UPLOAD_MARKING_LAYERS)
 	else:
+		# @AI:WHY before the scope merge: a deleted part dirties its chunks inside this job
+		_prune_dead_parts()
 		_merge_dirty_scope(dirty)
 	_job_custom = _job_all or _custom_links_touched()
 	Log.debug("mesh rebuild begin edges=%d nodes=%d all=%s" % [_job_edges.size(), _job_nodes.size(), str(_job_all)], "road_mesh_builder", "_begin_rebuild")
@@ -297,6 +372,7 @@ func _custom_links_touched() -> bool:
 # @AI:WHY one phase per frame added ~8 frames of drag latency: keep chaining until the budget is gone
 func _step_rebuild() -> void:
 	var deadline := Time.get_ticks_usec() + REBUILD_BUDGET_USEC
+	_budget_deadline = deadline
 	while _phase != RebuildPhase.IDLE:
 		match _phase:
 			RebuildPhase.COLLECT:
@@ -323,8 +399,9 @@ func _step_rebuild() -> void:
 				_job_cursor = 0
 				_phase = RebuildPhase.UPLOAD_BASE
 			RebuildPhase.UPLOAD_BASE:
-				for layer in UPLOAD_BASE_LAYERS:
-					_upload_layer(layer)
+				# @AI:WHY resumable: one layer composes many sector chunks, so a layer may span several slices
+				if not _upload_base_layers():
+					return
 				_job_cursor = 0
 				_phase = RebuildPhase.EDGE_MARKINGS
 			RebuildPhase.EDGE_MARKINGS:
@@ -349,15 +426,19 @@ func _step_rebuild() -> void:
 				_job_cursor = 0
 				_phase = RebuildPhase.UPLOAD_MARKINGS
 			RebuildPhase.UPLOAD_MARKINGS:
-				# @AI:WHY resumable: seven full-layer composes must not eat one frame's budget
+				# @AI:WHY resumable: seven layers times N dirty chunks must not eat one frame
 				while _job_cursor < _upload_layers.size():
-					_upload_layer(_upload_layers[_job_cursor])
+					if not _upload_layer(_upload_layers[_job_cursor]):
+						return
 					_job_cursor += 1
 					if Time.get_ticks_usec() >= deadline:
 						return
 				_upload_layers.clear()
 				_phase = RebuildPhase.DETAIL
 			RebuildPhase.DETAIL:
+				# @AI:WHY plan refresh before the uploads finish: new parts must become visible now
+				_lod_force = true
+				_tick_lod()
 				_build_traffic(_job_info)
 				_finish_rebuild()
 			_:
@@ -370,15 +451,24 @@ func _step_rebuild() -> void:
 # @AI:INVARIANT deleted nodes and edges leave no cached geometry or pick record behind
 func _finish_rebuild() -> void:
 	_prune_dead_parts()
+	# @AI:WHY grid ops run once per job: subdivision must not thrash between frames
+	if not _grid.plan(SectorGrid.MAX_OPS_PER_JOB).is_empty():
+		_lod_force = true
 	_job_info = {}
 	_spatial_dirty = true
 	_phase = RebuildPhase.IDLE
 	if _job_all:
 		_cache_ready = true
+		_lod_force = true
+	_dirty_chunks.clear()
+	_dirty_all_cells = false
+	_upload_layer_name = ""
+	_upload_chunk_keys.clear()
+	_upload_cursor = 0
 	_last_done_ms = Time.get_ticks_msec()
 	var elapsed := _last_done_ms - _job_start_ms
 	var upload_ms := roundi(_upload_usec / 1000.0)
-	var summary := "rebuilt edges=%d nodes=%d all=%s cost_ms=%d upload_ms=%d" % [_job_edges.size(), _job_nodes.size(), str(_job_all), elapsed, upload_ms]
+	var summary := "rebuilt edges=%d nodes=%d all=%s cost_ms=%d upload_ms=%d sectors=%d" % [_job_edges.size(), _job_nodes.size(), str(_job_all), elapsed, upload_ms, _visible_chunks.size()]
 	if elapsed >= REBUILD_SLOW_MS:
 		Log.warn(summary, "road_mesh_builder", "_finish_rebuild")
 	else:
@@ -391,29 +481,40 @@ func _finish_rebuild() -> void:
 		_schedule_rebuild(false)
 
 
-# @AI:FN <=_finish_rebuild ; part cache and anchor tables follow the graph
+# @AI:FN <=_finish_rebuild, _begin_rebuild incremental branch ; cache follows the graph
+# @AI:WHY layer flags on removal: a dropped part leaves stale vertices in the chunk mesh
 func _prune_dead_parts() -> void:
+	var removed := false
 	for eid in _edge_curves.keys():
 		if not graph.edges.has(eid):
 			_edge_curves.erase(eid)
 	for eid in _edge_parts.keys():
 		if not graph.edges.has(eid):
+			_unindex_part(_part_handle(PART_EDGE, eid))
 			_edge_parts.erase(eid)
+			removed = true
 	for nid in _node_parts.keys():
 		if not graph.nodes.has(nid):
+			_unindex_part(_part_handle(PART_NODE, nid))
 			_node_parts.erase(nid)
+			removed = true
 	for nid in _crosswalk_parts.keys():
 		if not graph.nodes.has(nid):
+			_unindex_part(_part_handle(PART_CROSSWALK, nid))
 			_crosswalk_parts.erase(nid)
+			removed = true
 	for nid in _paint_anchors.keys():
 		if not graph.nodes.has(nid):
 			_paint_anchors.erase(nid)
+	if removed:
+		_mark_dirty(LAYER_ORDER)
 
 
 # @AI:BLOCK tags=part.cache,compose,upload
 # @AI:FN <=BASE_EDGES ; resample one edge, cache its ribbons, keep the curve for later phases
 func _build_edge_base(eid: int) -> void:
 	_edge_parts.erase(eid)
+	_unindex_part(_part_handle(PART_EDGE, eid))
 	_mark_dirty(UPLOAD_BASE_LAYERS)
 	if not graph.edges.has(eid):
 		_edge_curves.erase(eid)
@@ -430,6 +531,7 @@ func _build_edge_base(eid: int) -> void:
 	_store_part(parts, LAYER_ASPHALT, asphalt)
 	_store_part(parts, LAYER_SIDEWALK, sidewalk)
 	_edge_parts[eid] = parts
+	_index_part(PART_EDGE, eid, parts)
 
 
 # @AI:FN <=EDGE_MARKINGS ; one edge's paint rows appended to its cached parts
@@ -456,12 +558,14 @@ func _build_edge_paint(eid: int) -> void:
 	_store_part(parts, LAYER_MEDIAN_GREEN, median_green)
 	_store_part(parts, LAYER_MEDIAN_RAIL, median_rail)
 	_edge_parts[eid] = parts
+	_index_part(PART_EDGE, eid, parts)
 
 
 # @AI:FN <=BASE_NODES ; one node's hull/transition surface into cached parts
 # @AI:WHY anchors and seam records are keyed by node: stale entries die with the old parts
 func _build_node_part(nid: int) -> void:
 	_node_parts.erase(nid)
+	_unindex_part(_part_handle(PART_NODE, nid))
 	_drop_node_paint(nid)
 	_mark_dirty(NODE_UPLOAD_LAYERS)
 	if not graph.nodes.has(nid):
@@ -487,6 +591,8 @@ func _build_node_part(nid: int) -> void:
 	_store_part(parts, LAYER_MEDIAN_GREEN, median_green)
 	_store_part(parts, LAYER_MEDIAN_RAIL, median_rail)
 	_node_parts[nid] = parts
+	_index_part(PART_NODE, nid, parts)
+
 
 
 # @AI:FN <=_build_node_part ; forget one node's seam paint and vertex anchors
@@ -505,6 +611,7 @@ func _drop_node_paint(nid: int) -> void:
 # @AI:WHY node scoped: the zebra reads the node trim and every arm width, nothing else
 func _build_crosswalk_part(nid: int) -> void:
 	_crosswalk_parts.erase(nid)
+	_unindex_part(_part_handle(PART_CROSSWALK, nid))
 	_drop_crosswalk_paint(nid)
 	_mark_dirty(CROSSWALK_UPLOAD_LAYERS)
 	var node: NodeInfo = _job_info.get(nid)
@@ -521,6 +628,8 @@ func _build_crosswalk_part(nid: int) -> void:
 	_store_part(parts, LAYER_YELLOW, yellow)
 	_store_part(parts, LAYER_ORANGE, orange)
 	_crosswalk_parts[nid] = parts
+	# @AI:WHY index after the store: _compose_cell reads _cell_index only, an unindexed zebra never renders
+	_index_part(PART_CROSSWALK, nid, parts)
 
 
 # @AI:FN <=_build_crosswalk_part ; forget one node's zebra pick records
@@ -547,57 +656,397 @@ func _mark_dirty(layers: Array[String]) -> void:
 		_dirty_layers[layer] = true
 
 
-# @AI:FN <=UPLOAD_BASE, UPLOAD_MARKINGS ; untouched layers keep their previous mesh
-func _upload_layer(layer: String) -> void:
-	if not _dirty_layers.has(layer):
+# @AI:BLOCK tags=sector,chunk,index,lod,upload
+# @AI:FN <=_build_edge_base, _build_edge_paint, _build_node_part, _build_crosswalk_part
+# @AI:INVARIANT the parts dictionary is shared with _edge_parts/_node_parts/_crosswalk_parts: no copy lives here
+# @AI:CONSTRAINT every *_parts write point must call _index_part right after the store: an unindexed
+# part never reaches _compose_cell, which is why the zebra layer drew nothing until it was indexed
+func _index_part(kind: int, owner: int, parts: Dictionary) -> void:
+	var handle := _part_handle(kind, owner)
+	_unindex_part(handle)
+	if parts.is_empty():
 		return
-	_dirty_layers.erase(layer)
+	var box := AABB()
+	var has_box := false
+	for layer in parts:
+		var part: SurfaceBuilder = parts[layer]
+		if part == null or part.is_empty():
+			continue
+		if has_box:
+			box = box.merge(part.bounds())
+		else:
+			box = part.bounds()
+			has_box = true
+	var cells: Array[Vector2i] = []
+	if has_box:
+		cells = _grid.covers(box)
+	if cells.is_empty():
+		return
+	for base_key in cells:
+		_grid.add_cell(base_key)
+		if kind == PART_EDGE:
+			_grid.count_edge(base_key, 1)
+		var bucket: Dictionary = _cell_index.get(base_key, {})
+		bucket[handle] = parts
+		_cell_index[base_key] = bucket
+	_part_cells[handle] = cells
+	_part_aabb[handle] = box
+	_mark_chunks_dirty(box)
+
+
+# @AI:FN <=_index_part, _prune_dead_parts ; delete must drop every cell entry of the owner
+func _unindex_part(handle: int) -> void:
+	if not _part_cells.has(handle):
+		return
+	var cells: Array = _part_cells[handle]
+	var kind := handle >> PART_KIND_SHIFT
+	for base_key in cells:
+		var bucket: Dictionary = _cell_index.get(base_key, {})
+		bucket.erase(handle)
+		if kind == PART_EDGE:
+			_grid.count_edge(base_key, -1)
+		if bucket.is_empty():
+			_cell_index.erase(base_key)
+			_grid.remove_cell(base_key)
+	if _part_aabb.has(handle):
+		_mark_chunks_dirty(_part_aabb[handle])
+	_part_cells.erase(handle)
+	_part_aabb.erase(handle)
+
+
+# @AI:FN <=_index_part, _unindex_part ; the part box touches every size, the plan keeps one
+func _mark_chunks_dirty(box: AABB) -> void:
+	if not box.position.is_finite() or not box.end.is_finite():
+		return
+	for size in SECTOR_SIZES:
+		var chunk_size := float(size)
+		for key in _chunk_keys_in_rect(box.position.x, box.position.z, box.end.x, box.end.z, chunk_size):
+			_dirty_chunks[Vector3i(size, key.x, key.y)] = true
+
+
+# @AI:FN <=setup, _begin_rebuild all branch ; full job drops the index, the build repopulates it
+func _clear_sector_index() -> void:
+	_cell_index.clear()
+	_part_cells.clear()
+	_part_aabb.clear()
+	_grid.clear()
+	_lod.clear()
+	_dirty_chunks.clear()
+	_compose_queue.clear()
+	_compose_cursor = 0
+	_visible_chunks.clear()
+	_cell_tier.clear()
+	_dirty_all_cells = true
+
+
+# @AI:FN <=_mark_chunks_dirty, _chunk_keys_of_cell ; chunk keys covering a world XZ rect
+func _chunk_keys_in_rect(min_x: float, min_z: float, max_x: float, max_z: float, chunk_size: float) -> Array[Vector2i]:
+	var keys: Array[Vector2i] = []
+	var x0 := floori(min_x / chunk_size)
+	var x1 := floori(max_x / chunk_size)
+	var z0 := floori(min_z / chunk_size)
+	var z1 := floori(max_z / chunk_size)
+	for x in range(x0, x1 + 1):
+		for z in range(z0, z1 + 1):
+			keys.append(Vector2i(x, z))
+	return keys
+
+
+# @AI:FN <=_rebuild_visible_plan ; chunk keys one base cell covers at chunk_size
+func _chunk_keys_of_cell(base_key: Vector2i, chunk_size: float) -> Array[Vector2i]:
+	var x0 := float(base_key.x) * SectorGrid.BASE_CELL
+	var z0 := float(base_key.y) * SectorGrid.BASE_CELL
+	var last := SectorGrid.BASE_CELL - 0.001
+	return _chunk_keys_in_rect(x0, z0, x0 + last, z0 + last, chunk_size)
+
+
+# @AI:FN <=_compose_cell, _chunk_conflict ; base cells under one chunk key
+func _base_cells_for(chunk_size: float, key: Vector2i) -> Array[Vector2i]:
+	var x0 := float(key.x) * chunk_size
+	var z0 := float(key.y) * chunk_size
+	var last := chunk_size - 0.001
+	return _grid.covers(AABB(Vector3(x0, 0.0, z0), Vector3(last, 0.0, last)))
+
+
+# @AI:FN <=_index_part, _build_edge_base, _build_edge_paint, _build_node_part, _build_crosswalk_part, _prune_dead_parts ; owner id packed with its kind, one int key
+func _part_handle(kind: int, owner: int) -> int:
+	return (kind << PART_KIND_SHIFT) | owner
+
+
+# @AI:FN <=_apply_visibility, _chunk_visible, _tier_mask ; bit of one layer in the chunk mask
+func _layer_bit(layer: String) -> int:
+	var index := LAYER_ORDER.find(layer)
+	if index < 0:
+		return 0
+	return 1 << index
+
+
+# @AI:FN <=_upload_base_layers, _step_rebuild UPLOAD_MARKINGS phase ; dirty chunks of one layer, resumable
+# @AI:WHY chunk cursor: one layer owns hundreds of chunks after a full rebuild
+# @AI:INVARIANT the dirty flag clears only when the last chunk of the layer is uploaded
+func _upload_layer(layer: String) -> bool:
+	if not _dirty_layers.has(layer):
+		return true
+	if _upload_layer_name != layer:
+		_upload_layer_name = layer
+		_upload_chunk_keys = _collect_dirty_chunks(layer)
+		_upload_cursor = 0
 	var started := Time.get_ticks_usec()
-	match layer:
-		LAYER_ASPHALT:
-			_asphalt.upload(_compose_layer(LAYER_ASPHALT))
-		LAYER_SIDEWALK:
-			_sidewalk.upload(_compose_layer(LAYER_SIDEWALK))
-		LAYER_WHITE:
-			_markings_white.upload(_compose_layer(LAYER_WHITE))
-		LAYER_YELLOW:
-			_markings_yellow.upload(_compose_layer(LAYER_YELLOW))
-		LAYER_ORANGE:
-			_markings_orange.upload(_compose_layer(LAYER_ORANGE))
-		LAYER_BUS:
-			_tint_bus.upload(_compose_layer(LAYER_BUS))
-		LAYER_BIKE:
-			_tint_bike.upload(_compose_layer(LAYER_BIKE))
-		LAYER_MEDIAN_GREEN:
-			_median_green.upload(_compose_layer(LAYER_MEDIAN_GREEN))
-		LAYER_MEDIAN_RAIL:
-			_median_rail.upload(_compose_layer(LAYER_MEDIAN_RAIL))
+	while _upload_cursor < _upload_chunk_keys.size():
+		var chunk: Vector3i = _upload_chunk_keys[_upload_cursor]
+		_upload_cursor += 1
+		if _chunk_visible(layer, chunk):
+			_upload_chunk_cell(layer, float(chunk.x), Vector2i(chunk.y, chunk.z))
+		if Time.get_ticks_usec() >= _budget_deadline:
+			_upload_usec += Time.get_ticks_usec() - started
+			return false
 	_upload_usec += Time.get_ticks_usec() - started
+	_upload_layer_name = ""
+	_upload_chunk_keys.clear()
+	_upload_cursor = 0
+	_dirty_layers.erase(layer)
+	return true
 
 
-# @AI:FN <=UPLOAD_BASE, UPLOAD_MARKINGS ; cached parts into one layer
-# @AI:WHY MeshLayer.upload replaces the whole mesh: untouched geometry must be carried over
+# @AI:FN <=UPLOAD_BASE ; resumable two-layer pass
+func _upload_base_layers() -> bool:
+	while _upload_base_cursor < UPLOAD_BASE_LAYERS.size():
+		if not _upload_layer(UPLOAD_BASE_LAYERS[_upload_base_cursor]):
+			return false
+		_upload_base_cursor += 1
+	return true
+
+
+# @AI:FN <=_upload_layer ; dirty chunks this layer must repaint, visible ones only
+# @AI:WHY hidden chunks are skipped: they recompose fresh the next time they become visible
+func _collect_dirty_chunks(layer: String) -> Array[Vector3i]:
+	var keys: Array[Vector3i] = []
+	var bit := _layer_bit(layer)
+	if _dirty_all_cells:
+		# @AI:WHY full job: _clear_sector_index emptied the plan, so this pass yields no key here;
+		# the repaint of a full job rides the compose queue that _apply_visibility fills in DETAIL
+		for chunk in _visible_chunks:
+			var cell: Vector3i = chunk
+			if (_visible_chunks[cell] & bit) != 0:
+				keys.append(cell)
+		return keys
+	for chunk in _dirty_chunks:
+		var cell: Vector3i = chunk
+		if _visible_chunks.has(cell) and (_visible_chunks[cell] & bit) != 0:
+			keys.append(cell)
+	return keys
+
+
+# @AI:FN <=_upload_layer ; layer bit test for one chunk
+func _chunk_visible(layer: String, chunk: Vector3i) -> bool:
+	var mask: int = _visible_chunks.get(chunk, 0)
+	return (mask & _layer_bit(layer)) != 0
+
+
+# @AI:FN <=_compose_chunk, _upload_layer ; compose one cached chunk and swap its mesh
+func _upload_chunk_cell(layer: String, chunk_size: float, key: Vector2i) -> void:
+	var sector: SectorLayer = _sector_layers.get(layer)
+	if sector == null:
+		return
+	var surface := _compose_cell(layer, chunk_size, key)
+	if surface.is_empty():
+		sector.clear_cell(chunk_size, key)
+	else:
+		sector.upload_cell(chunk_size, key, surface)
+
+
+# @AI:FN <=_upload_chunk_cell ; parts of one layer inside one chunk, dedup by owner handle
+# @AI:WHY dedup: a long edge part is indexed in every base cell it crosses
+# @AI:INVARIANT uv rebased on the chunk origin: two neighbouring chunks share one world grid
 # @AI:CONSTRAINT SurfaceBuilder.append_from copies buffers, no triangle is recomputed
-func _compose_layer(layer: String) -> SurfaceBuilder:
+func _compose_cell(layer: String, chunk_size: float, key: Vector2i) -> SurfaceBuilder:
 	var result := SurfaceBuilder.new(_layer_uv_scale(layer))
-	for eid in graph.edges:
-		var edge_parts: Dictionary = _edge_parts.get(eid, {})
-		result.append_from(edge_parts.get(layer))
-	for nid in graph.nodes:
-		var node_parts: Dictionary = _node_parts.get(nid, {})
-		result.append_from(node_parts.get(layer))
-		var zebra_parts: Dictionary = _crosswalk_parts.get(nid, {})
-		result.append_from(zebra_parts.get(layer))
+	var origin := Vector2(key.x, key.y) * chunk_size
+	result.uv_origin = origin
+	var shift := origin / result.uv_scale
+	var seen: Dictionary[int, bool] = {}
+	for base_key in _base_cells_for(chunk_size, key):
+		var bucket: Dictionary = _cell_index.get(base_key, {})
+		for handle in bucket:
+			var id: int = handle
+			if seen.has(id):
+				continue
+			seen[id] = true
+			var parts: Dictionary = bucket[id]
+			result.append_from(parts.get(layer), shift)
 	return result
 
 
-# @AI:FN <=_compose_layer ; uv density must match what the cached part was built with
+# @AI:FN <=_compose_cell ; uv density must match what the cached part was built with
 func _layer_uv_scale(layer: String) -> float:
 	if layer == LAYER_ASPHALT:
 		return SurfaceBuilder.ASPHALT_UV_SCALE
 	if layer == LAYER_SIDEWALK:
 		return SurfaceBuilder.SIDEWALK_UV_SCALE
 	return SurfaceBuilder.MARKING_UV_SCALE
+
+
+# @AI:BLOCK tags=lod,visibility,plan
+# @AI:FN <=_process, DETAIL ; throttled visible chunk plan, never a geometry pass
+# @AI:WHY camera step + 100ms gate: the plan walks every non-empty cell and must not run per frame
+func _tick_lod() -> void:
+	var now := Time.get_ticks_msec()
+	var cam := _camera_position()
+	if not _lod_force:
+		if now - _lod_last_ms < LOD_REFRESH_MS and cam.distance_to(_lod_cam) < LOD_MOVE_STEP:
+			return
+	_lod_force = false
+	_lod_last_ms = now
+	_lod_cam = cam
+	_rebuild_visible_plan(cam)
+
+
+# @AI:FN <=_tick_lod ; viewport camera only: the builder owns no camera reference
+func _camera_position() -> Vector3:
+	var cam := get_viewport().get_camera_3d()
+	if cam != null:
+		return cam.global_position
+	if _lod_cam.is_finite():
+		return _lod_cam
+	return Vector3.ZERO
+
+
+# @AI:FN <=_tick_lod ; tier per base cell, then one tier per drawn chunk area
+# @AI:INVARIANT a coarse chunk is planned only when every covered cell shares its tier
+# @AI:WHY merge neighbours: 9 layers times 128m chunks would triple the draw call count
+func _rebuild_visible_plan(cam: Vector3) -> void:
+	_cell_tier.clear()
+	for base_key in _grid.cells():
+		var distance := _horizontal_distance(cam, _grid.cell_aabb(base_key))
+		if distance > LOD_VIEW_RADIUS:
+			continue
+		_cell_tier[base_key] = _lod.tier_for_cell(base_key, distance)
+	var plan: Dictionary[Vector3i, int] = {}
+	for base_key in _cell_tier:
+		var tier: int = _cell_tier[base_key]
+		var chunk_size := _chunk_size_for(base_key, tier)
+		if tier == 0 or chunk_size <= int(SectorGrid.BASE_CELL):
+			for key in _chunk_keys_of_cell(base_key, float(chunk_size)):
+				_plan_add(plan, chunk_size, key, _tier_mask(tier))
+			continue
+		var key := _chunk_key_of(base_key, chunk_size)
+		if _chunk_conflict(chunk_size, key, tier):
+			for fallback in _chunk_keys_of_cell(base_key, SectorGrid.BASE_CELL):
+				_plan_add(plan, int(SectorGrid.BASE_CELL), fallback, _tier_mask(tier))
+			continue
+		_plan_add(plan, chunk_size, key, _tier_mask(tier))
+	# @AI:WHY invalidated plan: a full job cleared the chunk table and must re-apply it once
+	var changed := _dirty_all_cells or plan.size() != _visible_chunks.size()
+	if not changed:
+		for chunk in plan:
+			var cell: Vector3i = chunk
+			if _visible_chunks.get(cell, -1) != plan[cell]:
+				changed = true
+				break
+	if not changed:
+		return
+	_visible_chunks = plan
+	_apply_visibility()
+
+
+# @AI:FN <=_rebuild_visible_plan ; LOD0 follows the leaf size, coarser tiers merge cells
+func _chunk_size_for(base_key: Vector2i, tier: int) -> int:
+	if tier == 0:
+		return int(_grid.leaf_size(base_key))
+	return int(_lod.cell_size_for_tier(tier))
+
+
+# @AI:FN <=_rebuild_visible_plan ; chunk key holding one base cell at chunk_size
+func _chunk_key_of(base_key: Vector2i, chunk_size: int) -> Vector2i:
+	var edge := float(chunk_size)
+	var x := float(base_key.x) * SectorGrid.BASE_CELL
+	var z := float(base_key.y) * SectorGrid.BASE_CELL
+	return Vector2i(floori(x / edge), floori(z / edge))
+
+
+# @AI:FN <=_rebuild_visible_plan ; a merged chunk must not swallow a finer tier cell
+func _chunk_conflict(chunk_size: int, key: Vector2i, tier: int) -> bool:
+	for base_key in _base_cells_for(float(chunk_size), key):
+		if _cell_tier.has(base_key) and _cell_tier[base_key] != tier:
+			return true
+	return false
+
+
+# @AI:FN <=_rebuild_visible_plan ; one chunk entry, masks union over the shared area
+func _plan_add(plan: Dictionary[Vector3i, int], chunk_size: int, key: Vector2i, mask: int) -> void:
+	var chunk := Vector3i(chunk_size, key.x, key.y)
+	plan[chunk] = plan.get(chunk, 0) | mask
+
+
+# @AI:FN <=_apply_visibility ; layer bit mask of one tier
+func _tier_mask(tier: int) -> int:
+	var mask := 0
+	for layer in _lod.layers_for_tier(tier):
+		mask |= _layer_bit(layer)
+	return mask
+
+
+# @AI:FN <=_rebuild_visible_plan ; visibility toggles only, missing meshes go to the queue
+# @AI:WHY pooled instances: a tier switch reuses the node, only mesh and visible change
+func _apply_visibility() -> void:
+	for layer in LAYER_ORDER:
+		var sector: SectorLayer = _sector_layers.get(layer)
+		if sector == null:
+			continue
+		var bit := _layer_bit(layer)
+		var wanted: Dictionary[Vector3i, bool] = {}
+		for chunk in _visible_chunks:
+			var cell: Vector3i = chunk
+			if (_visible_chunks[cell] & bit) == 0:
+				continue
+			wanted[cell] = true
+			# @AI:WHY invalidated index: a full job rebuilt every part, so a kept chunk mesh is stale
+			if _dirty_all_cells or not sector.has_cell(float(cell.x), Vector2i(cell.y, cell.z)):
+				_enqueue_compose(cell)
+		sector.hide_others(wanted)
+
+
+# @AI:FN <=_apply_visibility ; a chunk joins the queue once, the drain clears it
+func _enqueue_compose(chunk: Vector3i) -> void:
+	if _compose_queue.has(chunk):
+		return
+	_compose_queue.append(chunk)
+
+
+# @AI:FN <=_process ; compose visible chunks that carry no mesh yet, one budget slice
+func _drain_compose() -> void:
+	if _compose_cursor >= _compose_queue.size():
+		_compose_queue.clear()
+		_compose_cursor = 0
+		return
+	var deadline := Time.get_ticks_usec() + REBUILD_BUDGET_USEC
+	while _compose_cursor < _compose_queue.size():
+		var chunk: Vector3i = _compose_queue[_compose_cursor]
+		_compose_cursor += 1
+		if _visible_chunks.has(chunk):
+			_compose_chunk(chunk)
+		if Time.get_ticks_usec() >= deadline:
+			return
+	_compose_queue.clear()
+	_compose_cursor = 0
+
+
+# @AI:FN <=_drain_compose ; one chunk, every layer its tier keeps
+func _compose_chunk(chunk: Vector3i) -> void:
+	var mask: int = _visible_chunks.get(chunk, 0)
+	if mask == 0:
+		return
+	for index in LAYER_ORDER.size():
+		if (mask & (1 << index)) == 0:
+			continue
+		_upload_chunk_cell(LAYER_ORDER[index], float(chunk.x), Vector2i(chunk.y, chunk.z))
+
+
+# @AI:FN <=_rebuild_visible_plan ; flat distance from the camera to a cell box, y ignored
+func _horizontal_distance(point: Vector3, box: AABB) -> float:
+	var dx := maxf(maxf(box.position.x - point.x, 0.0), point.x - box.end.x)
+	var dz := maxf(maxf(box.position.z - point.z, 0.0), point.z - box.end.z)
+	return sqrt(dx * dx + dz * dz)
 
 
 

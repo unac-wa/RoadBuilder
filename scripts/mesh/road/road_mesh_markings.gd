@@ -102,7 +102,7 @@ func _build_sidewalk_side(curve: CurveSample, sidewalk: SurfaceBuilder, sign: fl
 			CURB_HEIGHT, dir1)
 
 
-# @AI:FN <=rebuild when selected_edge valid ; translucent ribbon inset from trims
+# @AI:FN <=road_mesh_builder._flush_selection when selected_edge valid ; translucent ribbon inset from trims
 # @AI:WHY lift above MARK_Y: selection must read over paint and crosswalks
 func _build_selection_ribbon(curve: CurveSample, selection: SurfaceBuilder) -> void:
 	var from_s := curve.trim_a + SELECTION_INSET
