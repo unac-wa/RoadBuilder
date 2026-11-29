@@ -167,7 +167,7 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half_width - EDGE_LINE_INSET:
 				# @AI:WHY setback pockets: a receded lane drags its two boundaries back with it
 				var auto := _auto_boundary(edge, lane_index)
-				_paint_marking(ctx, lane_index, boundary, LINE_WIDTH, auto.x, auto.y, auto.z,
+				_paint_marking(ctx, lane_index, boundary + _median_line_shift(lane_group.lanes, lane_index), LINE_WIDTH, auto.x, auto.y, auto.z,
 					_boundary_approach(edge, lane_index, false),
 					_boundary_approach(edge, lane_index, true), true,
 					_boundary_trim(edge, lane_index, true), _boundary_trim(edge, lane_index, false))
@@ -480,16 +480,6 @@ func _bike_end_trim(edge: RoadEdge, left: bool, at_a: bool) -> float:
 	if forward != at_a:
 		return 0.0
 	return edge.bike_setback_left if left else edge.bike_setback_right
-
-
-# @AI:FN <=_boundary_trim ; travel direction of the nearest non-median lane, -1 = none
-func _flow_forward(lanes: Array[Lane], index: int, step: int) -> int:
-	var i := index
-	while i >= 0 and i < lanes.size():
-		if not Lane.is_median(lanes[i].kind):
-			return 1 if lanes[i].forward else 0
-		i += step
-	return -1
 
 
 # @AI:FN <=_build_edge_median ; one strip between two lane-frame offsets
@@ -907,7 +897,7 @@ func _arm_marking_specs(arm: ArmInfo, band_sign: float) -> Array[SeamSpec]:
 			var boundary := cursor + lane_offset
 			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half - EDGE_LINE_INSET:
 				var auto := _auto_boundary(edge, lane_index)
-				_add_slot_specs(specs, edge, arm, band_sign, lane_index, boundary, LINE_WIDTH, auto.x, auto.y, auto.z)
+				_add_slot_specs(specs, edge, arm, band_sign, lane_index, boundary + _median_line_shift(lane_group.lanes, lane_index), LINE_WIDTH, auto.x, auto.y, auto.z)
 		cursor += lane.width
 	var layout_left := lane_total * 0.5 + lane_offset
 	var layout_right := -lane_total * 0.5 + lane_offset
@@ -971,7 +961,7 @@ func _arm_anchor_specs(arm: ArmInfo, band_sign: float) -> Array[SeamSpec]:
 			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half - EDGE_LINE_INSET:
 				var auto := _auto_boundary(edge, lane_index)
 				var centre := _boundary_is_centre(edge, lane_index)
-				_append_anchor_spec(specs, arm, band_sign, lane_index, boundary, LINE_WIDTH, centre, auto.y == RoadEdge.MarkingColor.YELLOW)
+				_append_anchor_spec(specs, arm, band_sign, lane_index, boundary + _median_line_shift(lane_group.lanes, lane_index), LINE_WIDTH, centre, auto.y == RoadEdge.MarkingColor.YELLOW)
 		cursor += lane.width
 	var layout_left := lane_total * 0.5 + lane_offset
 	var layout_right := -lane_total * 0.5 + lane_offset

@@ -223,6 +223,42 @@ func set_marking_pattern(slot: int, pattern: int) -> void:
 	marking_patterns[slot] = clampi(pattern, 0, MARKING_PATTERN_COUNT - 1)
 
 
+# @AI:FN <=RoadGraph.reverse_lane_group ; mirrors every slot-keyed marking override
+# @AI:WHY lanes swap sides but slots keep their keys: paint set on the old side would stay there
+# @AI:INVARIANT interior slot i -> lane_count - i; left/right and curb left/right pairs swap
+func mirror_markings(lane_count: int) -> void:
+	marking_forms = _mirror_slots(marking_forms, lane_count)
+	marking_colors = _mirror_slots(marking_colors, lane_count)
+	marking_patterns = _mirror_slots(marking_patterns, lane_count)
+	var left := bike_setback_left
+	bike_setback_left = bike_setback_right
+	bike_setback_right = left
+
+
+# @AI:FN <=mirror_markings ; one sparse map mirrored, AUTO holes stay holes
+func _mirror_slots(source: Dictionary[int, int], lane_count: int) -> Dictionary[int, int]:
+	var result: Dictionary[int, int] = {}
+	for slot in source:
+		result[_mirror_slot(slot, lane_count)] = source[slot]
+	return result
+
+
+# @AI:FN <=_mirror_slots ; slot key of the mirrored boundary
+func _mirror_slot(slot: int, lane_count: int) -> int:
+	match slot:
+		SLOT_LANE_LEFT:
+			return SLOT_LANE_RIGHT
+		SLOT_LANE_RIGHT:
+			return SLOT_LANE_LEFT
+		SLOT_CURB_LEFT:
+			return SLOT_CURB_RIGHT
+		SLOT_CURB_RIGHT:
+			return SLOT_CURB_LEFT
+	if slot > 0 and slot < lane_count:
+		return lane_count - slot
+	return slot
+
+
 # @AI:FN <=RoadGraph.set_crosswalk_length ; value clamped to range and 0.25 grid
 func set_crosswalk_length(at_b: bool, value: float) -> void:
 	var clamped := clampf(snappedf(value, 0.25), CROSSWALK_LENGTH_MIN, CROSSWALK_LENGTH_MAX)

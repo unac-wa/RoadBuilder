@@ -715,11 +715,13 @@ func set_lane_forward(edge_id: int, lane_index: int, forward: bool) -> void:
 
 # @AI:FN <=main_base.gd:_on_lane_group_reverse_requested ; mirror the whole lane stack
 # @AI:INVARIANT lane count and total width survive: only the order and forward flip
+# @AI:WHY markings follow the lanes: their slot keys mirror with the stack
 func reverse_lane_group(edge_id: int) -> void:
 	var edge := _edge_or_null(edge_id)
 	if edge == null:
 		return
 	edge.lane_group.reverse_order()
+	edge.mirror_markings(edge.lane_group.lanes.size())
 	mark_edge(edge_id)
 	changed.emit()
 

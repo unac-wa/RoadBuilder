@@ -711,7 +711,8 @@ func _on_lane_group_reverse_requested() -> void:
 		return
 	graph.reverse_lane_group(_selected_edge)
 	if graph.edges.has(_selected_edge):
-		var group := graph.edges[_selected_edge].lane_group
+		var edge := graph.edges[_selected_edge]
+		var group := edge.lane_group
 		var count := group.lane_count()
 		if count == 0:
 			_selected_lane = -1
@@ -719,6 +720,9 @@ func _on_lane_group_reverse_requested() -> void:
 			# @AI:WHY mirrored index: the selected lane moved to the opposite end of the stack
 			_selected_lane = count - 1 - mini(_selected_lane, count - 1)
 		hud.set_lanes(group, _selected_lane)
+		hud.set_bike_setbacks(edge.bike_setback_left, edge.bike_setback_right)
+		# @AI:WHY re-mirrored maps: the slot rows must show the paint that moved with its lane
+		hud.set_markings(edge.marking_forms, edge.marking_patterns, edge.marking_colors, count, graph.degree(edge.a) >= 3, graph.degree(edge.b) >= 3)
 	_history.commit(graph, "lane.reverse")
 
 

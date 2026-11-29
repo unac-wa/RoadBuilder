@@ -515,9 +515,14 @@ func auto_marking_spec(lanes: Array[Lane], slot: int) -> Vector3i:
 	if slot >= 1 and slot < lanes.size():
 		var left := lanes[slot - 1]
 		var right := lanes[slot]
-		# @AI:WHY median edge lines are always solid white: direction pairing is meaningless there
+		# @AI:WHY median flanks: opposing road directions turn the pair yellow, always single strand
 		if Lane.is_median(left.kind) or Lane.is_median(right.kind):
-			return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+			var left_flow := _nearest_lane_forward(lanes, slot - 1, -1)
+			var right_flow := _nearest_lane_forward(lanes, slot, 1)
+			var median_color := RoadEdge.MarkingColor.WHITE
+			if left_flow >= 0 and right_flow >= 0 and left_flow != right_flow:
+				median_color = RoadEdge.MarkingColor.YELLOW
+			return Vector3i(RoadEdge.MarkingForm.SOLID, median_color, RoadEdge.MarkingPattern.SINGLE)
 		if left.forward != right.forward:
 			var forward := 0
 			for lane in lanes:
@@ -534,6 +539,16 @@ func auto_marking_spec(lanes: Array[Lane], slot: int) -> Vector3i:
 	if slot == RoadEdge.SLOT_CROSSWALK_A or slot == RoadEdge.SLOT_CROSSWALK_B:
 		return Vector3i(RoadEdge.MarkingForm.AUTO, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
 	return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+
+
+# @AI:FN <=auto_marking_spec ; travel direction of the nearest non-median lane, -1 = none
+func _nearest_lane_forward(lanes: Array[Lane], index: int, step: int) -> int:
+	var i := index
+	while i >= 0 and i < lanes.size():
+		if not Lane.is_median(lanes[i].kind):
+			return 1 if lanes[i].forward else 0
+		i += step
+	return -1
 
 
 # @AI:FN <=_rebuild_marking_rows ; Chinese label per slot

@@ -80,6 +80,8 @@ const MEDIAN_RAIL_LOWER := 0.42
 const MEDIAN_RAIL_UPPER := 0.72
 const MEDIAN_RAIL_POST_STEP := 3
 const MIN_MEDIAN_WIDTH := 0.05
+# @AI:VAR clear gap between a median strip edge and its flanking lane line
+const MEDIAN_LINE_CLEARANCE := 0.03
 
 # @AI:VAR corner fillet: trim margin + loop arc sampling + curb band thresholds
 const CORNER_RADIUS := 3.0
@@ -450,9 +452,14 @@ func _auto_boundary(edge: RoadEdge, lane_index: int) -> Vector3i:
 	var lanes := edge.lane_group.lanes
 	var left := lanes[lane_index - 1]
 	var right := lanes[lane_index]
-	# @AI:WHY median edge lines are solid white: both sides are edge lines, not a lane split
+	# @AI:WHY median flanks: opposing road directions turn the pair yellow, always single strand
 	if Lane.is_median(left.kind) or Lane.is_median(right.kind):
-		return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+		var left_flow := _flow_forward(lanes, lane_index - 1, -1)
+		var right_flow := _flow_forward(lanes, lane_index, 1)
+		var median_color := RoadEdge.MarkingColor.WHITE
+		if left_flow >= 0 and right_flow >= 0 and left_flow != right_flow:
+			median_color = RoadEdge.MarkingColor.YELLOW
+		return Vector3i(RoadEdge.MarkingForm.SOLID, median_color, RoadEdge.MarkingPattern.SINGLE)
 	if left.forward != right.forward:
 		var each_way := mini(edge.lane_group.forward_count(), edge.lane_group.backward_count())
 		if each_way >= 2:
@@ -463,6 +470,31 @@ func _auto_boundary(edge: RoadEdge, lane_index: int) -> Vector3i:
 	if left.kind == Lane.Kind.BIKE or right.kind == Lane.Kind.BIKE:
 		return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
 	return Vector3i(RoadEdge.MarkingForm.DASH_2_4, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+
+
+# @AI:FN <=_auto_boundary, _boundary_trim ; travel direction of the nearest non-median lane
+# @AI:WHY lives in the base part: _auto_boundary runs here and must not call a subclass helper
+func _flow_forward(lanes: Array[Lane], index: int, step: int) -> int:
+	var i := index
+	while i >= 0 and i < lanes.size():
+		if not Lane.is_median(lanes[i].kind):
+			return 1 if lanes[i].forward else 0
+		i += step
+	return -1
+
+
+# @AI:FN <=_build_edge_markings, _arm_marking_specs, _arm_anchor_specs, _slot_geometry
+# @AI:WHY 0.03 m gap: half the paint plus the clearance keeps the paint edge off the strip wall
+# @AI:INVARIANT zero when both or neither side is a median: interior strip seams stay put
+func _median_line_shift(lanes: Array[Lane], slot: int) -> float:
+	if slot <= 0 or slot >= lanes.size():
+		return 0.0
+	var left_median := Lane.is_median(lanes[slot - 1].kind)
+	var right_median := Lane.is_median(lanes[slot].kind)
+	if left_median == right_median:
+		return 0.0
+	var shift := LINE_WIDTH * 0.5 + MEDIAN_LINE_CLEARANCE
+	return shift if left_median else -shift
 
 
 # @AI:FN <=_arm_marking_specs, _arm_anchor_specs ; centre pairing needs opposing road lanes
@@ -737,6 +769,7 @@ func _slot_geometry(edge: RoadEdge, slot: int, half_width: float) -> SlotGeometr
 		offset = cursor + lane_group.offset
 		if absf(offset) + BOUNDARY_HALF_WIDTH > half_width - EDGE_LINE_INSET:
 			return result
+		offset += _median_line_shift(lane_group.lanes, slot)
 		var auto := _auto_boundary(edge, slot)
 		form = auto.x
 		color = auto.y
