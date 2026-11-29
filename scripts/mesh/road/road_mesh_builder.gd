@@ -28,7 +28,7 @@ func setup(g: RoadGraph) -> void:
 	_cache_ready = false
 	_asphalt = MeshLayer.new(self, "Asphalt", ProceduralTextures.asphalt_material(), true)
 	_sidewalk = MeshLayer.new(self, "Sidewalk", ProceduralTextures.sidewalk_material(), true)
-	_markings_white = MeshLayer.new(self, "MarkingsWhite", ProceduralTextures.marking_material(Color(0.78, 0.79, 0.76)))
+	_markings_white = MeshLayer.new(self, "MarkingsWhite", ProceduralTextures.marking_material(Color(0.72, 0.73, 0.7)))
 	_markings_yellow = MeshLayer.new(self, "MarkingsYellow", ProceduralTextures.marking_material(Color(0.95, 0.78, 0.18)))
 	_markings_orange = MeshLayer.new(self, "MarkingsOrange", ProceduralTextures.marking_material(Color(0.95, 0.34, 0.12)))
 	# @AI:WHY rubber feel: bus red is heavily desaturated and matte, bike green keeps the defaults
@@ -39,12 +39,17 @@ func setup(g: RoadGraph) -> void:
 	bus_tint.set_shader_parameter("tint_luma", 0.24)
 	# @AI:WHY paint/tint stay shadowless: they float above the asphalt and would cast an offset ghost line
 	_tint_bus = MeshLayer.new(self, "LaneTintBus", bus_tint)
-	_tint_bike = MeshLayer.new(self, "LaneTintBike", ProceduralTextures.lane_tint_material(Color(0.08, 0.27, 0.14)))
+	_tint_bike = MeshLayer.new(self, "LaneTintBike", ProceduralTextures.lane_tint_material(Color(0.09, 0.21, 0.13)))
+	# @AI:WHY bike green matched to bus red: darker, less saturated, higher lum reference
+	var bike_tint := _tint_bike.material as ShaderMaterial
+	bike_tint.set_shader_parameter("tint_saturation", 0.5)
+	bike_tint.set_shader_parameter("tint_roughness", 0.97)
+	bike_tint.set_shader_parameter("tint_luma", 0.22)
 	_median_green = MeshLayer.new(self, "MedianGreen", ProceduralTextures.median_green_material(), true)
 	_median_rail = MeshLayer.new(self, "MedianRail", ProceduralTextures.median_rail_material(), true)
 	_selection = MeshLayer.new(self, "EdgeSelection", ProceduralTextures.marker_material(Color(1.0, 0.78, 0.2, 0.22)))
 	_highlight = MeshLayer.new(self, "HoverHighlight", ProceduralTextures.marker_material(Color(0.25, 0.9, 1.0, 0.42)))
-	_custom_white = MeshLayer.new(self, "CustomLinesWhite", ProceduralTextures.marking_material(Color(0.78, 0.79, 0.76)))
+	_custom_white = MeshLayer.new(self, "CustomLinesWhite", ProceduralTextures.marking_material(Color(0.72, 0.73, 0.7)))
 	_custom_yellow = MeshLayer.new(self, "CustomLinesYellow", ProceduralTextures.marking_material(Color(0.95, 0.78, 0.18)))
 	_custom_orange = MeshLayer.new(self, "CustomLinesOrange", ProceduralTextures.marking_material(Color(0.95, 0.34, 0.12)))
 	_traffic = TrafficLightSystem.new()

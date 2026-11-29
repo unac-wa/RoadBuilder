@@ -101,27 +101,30 @@ const COLOR_HANDLE_B := Color(1.0, 0.35, 0.25, 1.0)
 const COLOR_ARM_SLIDE := Color(0.3, 0.85, 0.95, 1.0)
 
 # @AI:VAR environment: sky palette, sun pose, ground tiling
-const SKY_TOP := Color(0.16, 0.26, 0.38)
-const SKY_HORIZON := Color(0.56, 0.64, 0.7)
+const SKY_TOP := Color(0.14, 0.25, 0.4)
+const SKY_HORIZON := Color(0.52, 0.62, 0.72)
 const SKY_GROUND_HORIZON := Color(0.27, 0.3, 0.29)
 const SKY_GROUND_BOTTOM := Color(0.08, 0.1, 0.09)
-const AMBIENT_ENERGY := 0.55
-const SUN_ROTATION := Vector3(-58.0, -35.0, 0.0)
-const SUN_COLOR := Color(1.0, 0.96, 0.88)
-const SUN_ENERGY := 1.45
+const AMBIENT_ENERGY := 0.42
+const SUN_ROTATION := Vector3(-48.0, -38.0, 0.0)
+const SUN_COLOR := Color(1.0, 0.97, 0.92)
+const SUN_ENERGY := 1.55
 # @AI:VAR tonemap + ambient blend: exposure 1 keeps the paint levels the shaders were tuned for
 const AMBIENT_SKY_CONTRIBUTION := 0.9
 const TONEMAP_EXPOSURE := 1.0
 const TONEMAP_WHITE := 6.0
-# @AI:VAR sun shadows: 4 splits over the edit area, soft PCF via angular diameter + blur
+# @AI:VAR sun shadows: near splits stay tight so curb and median shadows keep their contact
 const SUN_ANGULAR_DIAMETER := 0.6
-const SUN_SHADOW_DISTANCE := 260.0
+const SUN_SHADOW_DISTANCE := 220.0
+const SUN_SHADOW_SPLIT_1 := 0.08
+const SUN_SHADOW_SPLIT_2 := 0.2
+const SUN_SHADOW_SPLIT_3 := 0.5
 const SUN_SHADOW_BIAS := 0.06
 const SUN_SHADOW_NORMAL_BIAS := 1.5
-const SUN_SHADOW_BLUR := 1.4
+const SUN_SHADOW_BLUR := 1.2
 # @AI:VAR SSAO: contact depth where curbs, medians and paint meet the asphalt
-const SSAO_RADIUS := 1.1
-const SSAO_INTENSITY := 1.8
+const SSAO_RADIUS := 1.6
+const SSAO_INTENSITY := 2.1
 const SSAO_POWER := 2.0
 const SSAO_LIGHT_AFFECT := 0.15
 # @AI:VAR SSIL: screen-space one-bounce fill so asphalt beside a median is not pitch black
@@ -373,6 +376,9 @@ func _setup_world() -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_max_distance = SUN_SHADOW_DISTANCE
+	sun.directional_shadow_split_1 = SUN_SHADOW_SPLIT_1
+	sun.directional_shadow_split_2 = SUN_SHADOW_SPLIT_2
+	sun.directional_shadow_split_3 = SUN_SHADOW_SPLIT_3
 	sun.directional_shadow_blend_splits = true
 	sun.shadow_bias = SUN_SHADOW_BIAS
 	sun.shadow_normal_bias = SUN_SHADOW_NORMAL_BIAS
