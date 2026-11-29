@@ -11,12 +11,12 @@ var instance: MeshInstance3D
 var material: Material
 
 
-# @AI:FN <=road_mesh_builder.setup ; creates a shadowless layer node
-func _init(parent: Node3D, layer_name: String, p_material: Material) -> void:
+# @AI:FN <=road_mesh_builder.setup ; solid layers cast, overlay ribbons stay shadowless
+func _init(parent: Node3D, layer_name: String, p_material: Material, p_cast_shadow := false) -> void:
 	material = p_material
 	instance = MeshInstance3D.new()
 	instance.name = layer_name
-	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if p_cast_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(instance)
 
 

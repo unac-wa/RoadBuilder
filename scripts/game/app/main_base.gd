@@ -105,10 +105,34 @@ const SKY_TOP := Color(0.16, 0.26, 0.38)
 const SKY_HORIZON := Color(0.56, 0.64, 0.7)
 const SKY_GROUND_HORIZON := Color(0.27, 0.3, 0.29)
 const SKY_GROUND_BOTTOM := Color(0.08, 0.1, 0.09)
-const AMBIENT_ENERGY := 0.5
+const AMBIENT_ENERGY := 0.55
 const SUN_ROTATION := Vector3(-58.0, -35.0, 0.0)
 const SUN_COLOR := Color(1.0, 0.96, 0.88)
 const SUN_ENERGY := 1.45
+# @AI:VAR tonemap + ambient blend: exposure 1 keeps the paint levels the shaders were tuned for
+const AMBIENT_SKY_CONTRIBUTION := 0.9
+const TONEMAP_EXPOSURE := 1.0
+const TONEMAP_WHITE := 6.0
+# @AI:VAR sun shadows: 4 splits over the edit area, soft PCF via angular diameter + blur
+const SUN_ANGULAR_DIAMETER := 0.6
+const SUN_SHADOW_DISTANCE := 260.0
+const SUN_SHADOW_BIAS := 0.06
+const SUN_SHADOW_NORMAL_BIAS := 1.5
+const SUN_SHADOW_BLUR := 1.4
+# @AI:VAR SSAO: contact depth where curbs, medians and paint meet the asphalt
+const SSAO_RADIUS := 1.1
+const SSAO_INTENSITY := 1.8
+const SSAO_POWER := 2.0
+const SSAO_LIGHT_AFFECT := 0.15
+# @AI:VAR SSIL: screen-space one-bounce fill so asphalt beside a median is not pitch black
+const SSIL_RADIUS := 4.0
+const SSIL_INTENSITY := 0.6
+# @AI:VAR glow picks up the emissive signal lamps only; threshold keeps paint out of the bloom
+const GLOW_INTENSITY := 0.35
+const GLOW_THRESHOLD := 1.1
+# @AI:VAR mild grade: a hint of contrast and saturation, no brightness shift
+const ADJUST_CONTRAST := 1.04
+const ADJUST_SATURATION := 1.02
 const GROUND_SIZE := 900.0
 const GROUND_TILE := 8.0
 const CAMERA_START_TARGET := Vector3(4.0, 0.0, 4.0)
@@ -315,7 +339,27 @@ func _setup_world() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_energy = AMBIENT_ENERGY
+	# @AI:WHY sky contribution < 1: a touch of flat ambient lifts the shadow side without blowing paint
+	env.ambient_light_sky_contribution = AMBIENT_SKY_CONTRIBUTION
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = TONEMAP_EXPOSURE
+	env.tonemap_white = TONEMAP_WHITE
+	# @AI:WHY SSAO: flat road tops need contact darkening only where curbs, medians and paint meet
+	env.ssao_enabled = true
+	env.ssao_radius = SSAO_RADIUS
+	env.ssao_intensity = SSAO_INTENSITY
+	env.ssao_power = SSAO_POWER
+	env.ssao_light_affect = SSAO_LIGHT_AFFECT
+	# @AI:WHY SSIL needs Forward+ and SSAO: it reuses the same depth/normal buffers
+	env.ssil_enabled = true
+	env.ssil_radius = SSIL_RADIUS
+	env.ssil_intensity = SSIL_INTENSITY
+	env.glow_enabled = true
+	env.glow_intensity = GLOW_INTENSITY
+	env.glow_hdr_threshold = GLOW_THRESHOLD
+	env.adjustment_enabled = true
+	env.adjustment_contrast = ADJUST_CONTRAST
+	env.adjustment_saturation = ADJUST_SATURATION
 	world.environment = env
 	add_child(world)
 
@@ -324,7 +368,15 @@ func _setup_world() -> void:
 	sun.rotation_degrees = SUN_ROTATION
 	sun.light_color = SUN_COLOR
 	sun.light_energy = SUN_ENERGY
-	sun.shadow_enabled = false
+	# @AI:WHY angular diameter: gives the penumbra a physical size instead of a hard stencil edge
+	sun.light_angular_distance = SUN_ANGULAR_DIAMETER
+	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = SUN_SHADOW_DISTANCE
+	sun.directional_shadow_blend_splits = true
+	sun.shadow_bias = SUN_SHADOW_BIAS
+	sun.shadow_normal_bias = SUN_SHADOW_NORMAL_BIAS
+	sun.shadow_blur = SUN_SHADOW_BLUR
 	add_child(sun)
 
 	# @AI:VAR ground plane; uv1_scale 8m per tile matches texture grid

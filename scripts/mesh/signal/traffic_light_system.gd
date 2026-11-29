@@ -172,7 +172,7 @@ func _make_box(root: Node3D, size: Vector3, local_pos: Vector3, material: Materi
 	box.mesh = mesh
 	box.material_override = material
 	box.position = local_pos
-	box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	root.add_child(box)
 	return box
 

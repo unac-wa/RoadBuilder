@@ -51,6 +51,7 @@ uniform float tint_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float tint_luma : hint_range(0.02, 0.4) = 0.16;
 uniform float tint_saturation : hint_range(0.0, 1.0) = 0.6;
 uniform float tint_roughness : hint_range(0.5, 1.0) = 0.8;
+uniform float asphalt_scale : hint_range(0.3, 1.2) = 0.30;
 
 varying vec3 world_pos;
 varying vec3 world_normal;
@@ -199,7 +200,8 @@ void fragment() {
 	vec3 paint = clamp(tint_color * (lum / tint_luma), vec3(0.0), vec3(1.0));
 	// @AI:WHY worn road paint is desaturated: pure pigment reads as a sticker on asphalt
 	paint = mix(vec3(dot(paint, vec3(0.2126, 0.7152, 0.0722))), paint, tint_saturation);
-	ALBEDO = mix(tinted, paint, tint_amount);
+	// @AI:WHY asphalt_scale only, paint keeps its own calibrated tint levels
+	ALBEDO = mix(tinted, paint, tint_amount) * mix(asphalt_scale, 1.0, tint_amount);
 
 	// @AI:WHY manual TBN: road mesh has no TANGENT, NORMAL_MAP would rebuild a mismatched basis
 	vec2 duvx = dFdx(tuv);
