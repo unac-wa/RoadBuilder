@@ -271,7 +271,11 @@ func _update_info(reload_lanes: bool = true) -> void:
 			var constraint_hint := _build_constraints.hint()
 			if not constraint_hint.is_empty():
 				build_hint += "\n" + constraint_hint
-			build_hint += "\n右键或 Esc 结束连续建造"
+			# @AI:WHY straight ends after one road: only the staged modes keep a live anchor
+			if _build_mode == BuildMode.Kind.STRAIGHT:
+				build_hint += "\n第 1 击起点,第 2 击终点;每次建成一条道路"
+			else:
+				build_hint += "\n右键或 Esc 取消当前起点"
 			hud.set_info(build_hint)
 		elif _tool == RoadHUD.Tool.SELECT:
 			hud.set_info("点击节点或路段进行选择,拖动节点形成曲线")

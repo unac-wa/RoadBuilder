@@ -602,8 +602,10 @@ func _build_click(point: Vector3) -> void:
 		Log.warn("build target rejected at (%.1f, %.1f)" % [point.x, point.z], "main", "_build_click")
 		return
 	if target != _chain_anchor:
-		_chain_anchor = _create_chain(_chain_anchor, target)
-		Log.info("chain built -> anchor=%d" % _chain_anchor, "main", "_build_click")
+		var reach := _create_chain(_chain_anchor, target)
+		Log.info("chain built -> node=%d" % reach, "main", "_build_click")
+		# @AI:WHY drop the anchor: straight mode builds one road per click pair, never chains
+		_chain_anchor = -1
 	_update_info()
 
 
