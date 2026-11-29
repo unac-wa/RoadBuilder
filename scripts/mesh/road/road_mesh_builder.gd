@@ -32,9 +32,11 @@ func setup(g: RoadGraph) -> void:
 	_markings_yellow = MeshLayer.new(self, "MarkingsYellow", ProceduralTextures.marking_material(Color(0.95, 0.78, 0.18)))
 	_markings_orange = MeshLayer.new(self, "MarkingsOrange", ProceduralTextures.marking_material(Color(0.95, 0.34, 0.12)))
 	# @AI:WHY rubber feel: bus red is heavily desaturated and matte, bike green keeps the defaults
-	var bus_tint := ProceduralTextures.lane_tint_material(Color(0.3, 0.12, 0.1))
-	bus_tint.set_shader_parameter("tint_saturation", 0.32)
+	var bus_tint := ProceduralTextures.lane_tint_material(Color(0.24, 0.075, 0.06))
+	bus_tint.set_shader_parameter("tint_saturation", 0.45)
 	bus_tint.set_shader_parameter("tint_roughness", 0.97)
+	# @AI:WHY higher lum reference: the bus red must stay dark under Forward+ ambient fill
+	bus_tint.set_shader_parameter("tint_luma", 0.24)
 	# @AI:WHY paint/tint stay shadowless: they float above the asphalt and would cast an offset ghost line
 	_tint_bus = MeshLayer.new(self, "LaneTintBus", bus_tint)
 	_tint_bike = MeshLayer.new(self, "LaneTintBike", ProceduralTextures.lane_tint_material(Color(0.08, 0.27, 0.14)))
