@@ -196,6 +196,29 @@ func _ready() -> void:
 	_bind_slider_reset(_line_curve_slider, LINE_CURVE_DEFAULT)
 	_line_curve_slider.value_changed.connect(_on_line_curve_slider)
 
+	# @AI:VAR replace sub-mode: configure the target once, then click or box select roads
+	# @AI:WHY inside the line block: the bottom build bar stays build-only, no extra panel
+	_line_options_box.add_child(HSeparator.new())
+	_replace_check = CheckBox.new()
+	_replace_check.text = "道路替换模式"
+	_replace_check.tooltip_text = "开启后点击道路直接替换,按住左键拖出选框批量替换\n只改类型与标线,位置和曲线保持不变"
+	_replace_check.toggled.connect(_on_replace_toggled)
+	_line_options_box.add_child(_replace_check)
+	var replace_row := HBoxContainer.new()
+	replace_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	_line_options_box.add_child(replace_row)
+	_replace_option = OptionButton.new()
+	_replace_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_replace_option.tooltip_text = "替换目标的道路类型"
+	replace_row.add_child(_replace_option)
+	_replace_option.item_selected.connect(_on_replace_preset_selected)
+	_replace_keep_check = CheckBox.new()
+	_replace_keep_check.text = "保留宽度"
+	_replace_keep_check.button_pressed = true
+	_replace_keep_check.tooltip_text = "保留原道路宽度,只替换车道与标线"
+	replace_row.add_child(_replace_keep_check)
+	_replace_keep_check.toggled.connect(_on_replace_keep_width_toggled)
+
 	vbox.add_child(HSeparator.new())
 	# @AI:VAR actions: safe reset first, destructive clear last so a misclick cannot wipe the net
 	var actions := HBoxContainer.new()
@@ -598,6 +621,10 @@ func _ready() -> void:
 
 	# @AI:VAR bottom status pill: replaces the old info block inside the main card
 	_make_status_bar(stack)
+
+	# @AI:VAR bottom build bar: modes, constraints and preset cards, build tool only
+	_make_build_bar(stack)
+	_fill_replace_presets()
 
 	# @AI:VAR eyedropper entry: round floating button bottom left, outside the hideable stack
 	_make_eyedropper_button(root)

@@ -103,6 +103,15 @@ func _connect_hud() -> void:
 	hud.slot_delete_requested.connect(_on_slot_delete_requested)
 	hud.undo_requested.connect(_history_undo)
 	hud.redo_requested.connect(_history_redo)
+	hud.build_mode_changed.connect(_on_build_mode_changed)
+	hud.build_constraint_toggled.connect(_on_build_constraint_toggled)
+	hud.build_constraint_value_changed.connect(_on_build_constraint_value_changed)
+	hud.road_preset_selected.connect(_on_road_preset_selected)
+	hud.road_preset_save_requested.connect(_on_road_preset_save_requested)
+	hud.preserve_curves_toggled.connect(_on_preserve_curves_toggled)
+	hud.replace_mode_toggled.connect(_on_replace_mode_toggled)
+	hud.replace_preset_selected.connect(_on_replace_preset_selected)
+	hud.replace_keep_width_toggled.connect(_on_replace_keep_width_toggled)
 
 
 # @AI:FN <=hud_base.gd:tool_changed ; clears chain/drag/handle state on any tool switch
@@ -114,6 +123,8 @@ func _on_tool_changed(tool: int) -> void:
 	_tool = tool
 	_chain_anchor = -1
 	_chain_pending_edge = -1
+	_transition_first = {}
+	_replace_rect_from = Vector3.INF
 	_dragging = false
 	_dragging_handle = HandleId.NONE
 	_dragging_arm.clear()
@@ -123,6 +134,11 @@ func _on_tool_changed(tool: int) -> void:
 	_drag_grab = Vector3.ZERO
 	_drag_started = false
 	_preview.visible = false
+	_hide_curve_preview()
+	# @AI:WHY replace lives inside the line tool: leaving it must disarm the sub-mode
+	if _replace_active and tool != RoadHUD.Tool.LINE:
+		_replace_active = false
+		hud.set_replace_mode(false)
 	# @AI:WHY drop the selection: absorb mode needs a clean pick, not a stale inspector
 	if tool == RoadHUD.Tool.EYEDROPPER:
 		_selected_node = -1
@@ -235,15 +251,30 @@ func _process(_delta: float) -> void:
 			preview_from = graph.nodes[_chain_anchor]
 		elif _chain_pending_edge != -1:
 			preview_from = _chain_pending_point
+		elif _build_mode == BuildMode.Kind.TRANSITION and not _transition_first.is_empty():
+			var arm_node := int(_transition_first.get("node", -1))
+			if arm_node != -1 and graph.nodes.has(arm_node):
+				preview_from = graph.nodes[arm_node]
+			else:
+				preview_from = _transition_first.get("point", Vector3.INF)
 	if hit.is_hit() and preview_from.is_finite():
 		var target := _snap_target(hit.point)
 		var destination := graph.nodes[target] if target != -1 else _snap_point(hit.point)
-		# @AI:WHY shift lock travels through the same helper the click uses: preview == landing
+		# @AI:WHY shift lock and constraints travel through one helper: preview == landing
 		if target == -1:
-			destination = _angle_snapped_build_point(destination)
-		_update_preview(preview_from, destination)
+			destination = _resolve_build_point(destination)
+		var ghost := _build_preview_points(preview_from, destination)
+		if ghost.is_empty():
+			_hide_curve_preview()
+			_update_preview(preview_from, destination)
+		else:
+			# @AI:WHY curved ghost: an arc must not be previewed as a straight box
+			_preview.visible = false
+			_update_curve_preview(ghost, _build_width())
+			_update_measure(preview_from, destination)
 	else:
 		_preview.visible = false
+		_hide_curve_preview()
 		hud.set_measure("")
 	if _tool == RoadHUD.Tool.LINE and builder != null and not blocked:
 		# @AI:WHY every frame: the vertex under the cursor must follow the mouse like a handle
@@ -313,6 +344,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				if not hit.is_hit():
 					return
 				_press_px = mb.position
+				# @AI:WHY remember the press corner: replace mode turns a drag into a box pick
+				if _tool == RoadHUD.Tool.LINE and _replace_active:
+					_replace_rect_from = _snap_point(hit.point)
 				# @AI:WHY begin here and commit on release: press..drag..release is one history step
 				_history.begin(graph)
 				_handle_left_click(hit.point)
@@ -322,6 +356,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				_dragging_arm.clear()
 				_drag_grab = Vector3.ZERO
 				_drag_started = false
+				# @AI:WHY box pick runs before the commit: the whole drag lands in one undo step
+				if _replace_rect_from.is_finite():
+					var box_from := _replace_rect_from
+					_replace_rect_from = Vector3.INF
+					var release_hit := _ground_point_at(mb.position)
+					if release_hit.is_hit() and builder != null:
+						var box_to := _snap_point(release_hit.point)
+						if box_from.distance_to(box_to) > RoadReplace.MIN_RECT_SIZE:
+							var rect := RoadReplace.ground_rect(box_from, box_to)
+							_apply_replace(RoadReplace.edges_in_rect(graph, Callable(builder, "get_edge_curve"), rect))
 				_history.commit(graph, "mouse")
 				_sync_history_buttons()
 				_refresh_network_stats()
@@ -421,8 +465,8 @@ func _handle_left_click(point: Vector3) -> void:
 	Log.info("left click tool=%s point=(%.1f, %.1f)" % [_tool_name(_tool), point.x, point.z], "main", "_handle_left_click")
 	match _tool:
 		RoadHUD.Tool.BUILD:
-			# @AI:WHY same snap as the preview: what the ghost box shows is what gets built
-			_build_click(_angle_snapped_build_point(point))
+			# @AI:WHY same snap as the preview: what the ghost shows is what gets built
+			_build_click(_resolve_build_point(point))
 		RoadHUD.Tool.SELECT:
 			_select_click(point)
 		RoadHUD.Tool.DELETE:
@@ -443,10 +487,15 @@ func _handle_left_click(point: Vector3) -> void:
 # @AI:BLOCK tags=build,extend.chain
 # @AI:FN build tool: snap target then chain edge through every auto junction
 # @AI:WHY chain never closes on _chain_anchor itself: duplicate edges are rejected silently
+# @AI:WHY transition mode owns both clicks: no anchor and no chain while it is active
 func _build_click(point: Vector3) -> void:
-	Log.debug("build click point=(%.1f, %.1f) anchor=%d pending_edge=%d" % [point.x, point.z, _chain_anchor, _chain_pending_edge], "main", "_build_click")
+	Log.debug("build click point=(%.1f, %.1f) anchor=%d pending_edge=%d mode=%d" % [point.x, point.z, _chain_anchor, _chain_pending_edge, _build_mode], "main", "_build_click")
+	if _build_mode == BuildMode.Kind.TRANSITION:
+		_transition_click(point)
+		return
 	# @AI:WHY weld first: a junction beside an existing node leaves an untrimmable sliver
-	if _auto_junction:
+	# @AI:WHY skipped while preserving: collapsing nearby nodes bends the roads they anchor
+	if _auto_junction and not _preserve_curves:
 		var keep: PackedInt32Array = []
 		if _chain_anchor != -1:
 			keep.append(_chain_anchor)
@@ -468,7 +517,10 @@ func _build_click(point: Vector3) -> void:
 		Log.warn("build target rejected at (%.1f, %.1f)" % [point.x, point.z], "main", "_build_click")
 		return
 	if target != _chain_anchor:
-		_chain_anchor = _create_chain(_chain_anchor, target)
+		if _build_mode == BuildMode.Kind.ARC:
+			_chain_anchor = _build_arc_edge(_chain_anchor, target)
+		else:
+			_chain_anchor = _create_chain(_chain_anchor, target)
 		Log.info("chain built -> anchor=%d" % _chain_anchor, "main", "_build_click")
 	_update_info()
 
@@ -492,7 +544,9 @@ func _begin_anchor(point: Vector3) -> int:
 func _cancel_chain() -> void:
 	_chain_anchor = -1
 	_chain_pending_edge = -1
+	_transition_first = {}
 	_preview.visible = false
+	_hide_curve_preview()
 
 
 # @AI:FN <=_build_click ; existing node > split road under cursor > fresh node
@@ -508,17 +562,19 @@ func _build_target(point: Vector3) -> int:
 			if not split.is_empty():
 				var split_node := int(split["node"])
 				# @AI:WHY a split next to a dead end leaves a spur: lets the junction take that end
-				_topology.prune_short_stubs(split_node)
-				var keep: PackedInt32Array = []
-				if _chain_anchor != -1:
-					keep.append(_chain_anchor)
-				# @AI:WHY split_node sits on the crossed road: only the opposed chain arm trims it
-				var planned: Array[Vector3] = []
-				if _chain_anchor != -1 and graph.nodes.has(_chain_anchor) and graph.nodes.has(split_node):
-					var arm := graph.nodes[_chain_anchor] - graph.nodes[split_node]
-					if arm.length() > RoadGeometry.EPS:
-						planned.append(arm.normalized())
-				_topology.absorb_short_arms(split_node, keep, planned, _build_width() * 0.5)
+				# @AI:WHY skipped while preserving: pruning or welding would deform the crossed road
+				if not _preserve_curves:
+					_topology.prune_short_stubs(split_node)
+					var keep: PackedInt32Array = []
+					if _chain_anchor != -1:
+						keep.append(_chain_anchor)
+					# @AI:WHY split_node sits on the crossed road: only the opposed chain arm trims it
+					var planned: Array[Vector3] = []
+					if _chain_anchor != -1 and graph.nodes.has(_chain_anchor) and graph.nodes.has(split_node):
+						var arm := graph.nodes[_chain_anchor] - graph.nodes[split_node]
+						if arm.length() > RoadGeometry.EPS:
+							planned.append(arm.normalized())
+					_topology.absorb_short_arms(split_node, keep, planned, _build_width() * 0.5)
 				if not graph.nodes.has(split_node):
 					return _chain_anchor
 				return split_node
@@ -534,10 +590,12 @@ func _attach_fresh_node(node_id: int) -> int:
 	if graph.degree(node_id) > 0:
 		return node_id
 	var placed := graph.nodes[node_id]
-	var neighbour := _nearest_other_node(node_id, placed, RoadTopology.AUTO_WELD_RADIUS)
-	if neighbour != -1:
-		graph.weld_node(node_id, neighbour)
-		return neighbour
+	# @AI:WHY skipped while preserving: the fresh node is kept, only the cursor position snaps
+	if not _preserve_curves:
+		var neighbour := _nearest_other_node(node_id, placed, RoadTopology.AUTO_WELD_RADIUS)
+		if neighbour != -1:
+			graph.weld_node(node_id, neighbour)
+			return neighbour
 	var edge_id := builder.pick_edge_at(placed, EDGE_PICK)
 	if edge_id == -1 or not graph.edges.has(edge_id):
 		return node_id
@@ -553,17 +611,19 @@ func _attach_fresh_node(node_id: int) -> int:
 	if split.is_empty():
 		graph.move_node(node_id, placed)
 		return node_id
-	_topology.prune_short_stubs(node_id)
-	# @AI:WHY keep the chain anchor: welding it into this junction would kill the next leg
-	var keep: PackedInt32Array = []
-	if _chain_anchor != -1:
-		keep.append(_chain_anchor)
-	var planned: Array[Vector3] = []
-	if _chain_anchor != -1 and graph.nodes.has(_chain_anchor):
-		var arm := graph.nodes[_chain_anchor] - graph.nodes[node_id]
-		if arm.length() > RoadGeometry.EPS:
-			planned.append(arm.normalized())
-	_topology.absorb_short_arms(node_id, keep, planned, _build_width() * 0.5)
+	# @AI:WHY skipped while preserving: the split node already sits exactly on the drawn curve
+	if not _preserve_curves:
+		_topology.prune_short_stubs(node_id)
+		# @AI:WHY keep the chain anchor: welding it into this junction would kill the next leg
+		var keep: PackedInt32Array = []
+		if _chain_anchor != -1:
+			keep.append(_chain_anchor)
+		var planned: Array[Vector3] = []
+		if _chain_anchor != -1 and graph.nodes.has(_chain_anchor):
+			var arm := graph.nodes[_chain_anchor] - graph.nodes[node_id]
+			if arm.length() > RoadGeometry.EPS:
+				planned.append(arm.normalized())
+		_topology.absorb_short_arms(node_id, keep, planned, _build_width() * 0.5)
 	if not graph.nodes.has(node_id):
 		return _chain_anchor
 	return node_id
@@ -698,6 +758,10 @@ func _cross_click(point: Vector3) -> void:
 func _line_click(point: Vector3) -> void:
 	if builder == null:
 		return
+	# @AI:WHY replace owns every click while it is armed: no vertex pick, no popup
+	if _replace_active:
+		_replace_click(point)
+		return
 	var anchor := builder.pick_paint_anchor(point, ANCHOR_PICK)
 	if anchor.is_empty():
 		if _line_first.is_empty():
@@ -734,6 +798,15 @@ func _line_click(point: Vector3) -> void:
 		hud.set_info("连线已创建,再次点击同一对顶点即可删除\n类型与弧度在顶部可选")
 	else:
 		hud.set_info("已删除该连线")
+
+
+# @AI:FN <=_line_click replace branch ; one click swaps the road under the cursor
+func _replace_click(point: Vector3) -> void:
+	var edge_id := builder.pick_edge_at(point, EDGE_PICK)
+	if edge_id == -1:
+		hud.set_info("道路替换: 点击道路直接替换,或按住左键拖出选框批量替换")
+		return
+	_apply_replace(PackedInt32Array([edge_id]))
 
 
 # @AI:FN select tool: handle hit first, then node, then edge
@@ -859,6 +932,178 @@ func _eyedropper_click(point: Vector3) -> void:
 	_selected_lane = -1
 	_set_tool(RoadHUD.Tool.BUILD)
 	hud.set_info("%s\n已载入建造参数,左键放置同参数道路" % _eyedropper.snapshot_label())
+
+
+# @AI:BLOCK tags=build.bar,handlers,replace
+# @AI:FN <=_build_click transition branch ; two end picks become one connector
+# @AI:WHY confirm only on the second pick: the first click never mutates the graph
+func _transition_click(point: Vector3) -> void:
+	if _transition_first.is_empty():
+		var arm := _pick_road_arm(point, false)
+		if arm.is_empty():
+			hud.set_info("过渡曲线: 点击一条道路的端点附近\n先选第一条道路,再选第二条道路")
+			return
+		_transition_first = arm
+		_update_info()
+		return
+	var first := _transition_first
+	var second := _pick_road_arm(point, true)
+	_transition_first = {}
+	_hide_curve_preview()
+	if second.is_empty():
+		hud.set_info("过渡曲线: 第二个端点无效,请重新选择")
+		_update_info()
+		return
+	var from_node := _resolve_arm_node(first)
+	if from_node == -1:
+		hud.set_info("过渡曲线: 第一个端点无法落点,请重新选择")
+		_update_info()
+		return
+	_connect_transition({"node": from_node, "dir": first.get("dir", Vector3.ZERO)}, second)
+
+
+# @AI:FN <=_transition_click ; tangent aligned cubic between both chosen ends
+# @AI:INVARIANT existing roads keep their control points: only a new edge is added
+func _connect_transition(first: Dictionary, second: Dictionary) -> void:
+	var from_node := int(first["node"])
+	var to_node := int(second["node"])
+	if not graph.nodes.has(from_node) or not graph.nodes.has(to_node) or from_node == to_node:
+		hud.set_info("过渡曲线: 两个端点无效或重合,请重新选择")
+		return
+	if graph.edge_between(from_node, to_node) != -1:
+		hud.set_info("这两个端点之间已有道路,无需过渡段")
+		return
+	var edge_id := _add_edge(from_node, to_node)
+	if edge_id == -1:
+		return
+	var p0 := graph.nodes[from_node]
+	var p3 := graph.nodes[to_node]
+	var chord := p3 - p0
+	var lead := BuildMode.transition_lead(chord.length())
+	var leave_a: Vector3 = first.get("dir", Vector3.ZERO)
+	var leave_b: Vector3 = second.get("dir", Vector3.ZERO)
+	if leave_a.length() < RoadGeometry.EPS:
+		leave_a = chord.normalized()
+	if leave_b.length() < RoadGeometry.EPS:
+		leave_b = -chord.normalized()
+	graph.set_edge_curve(edge_id, leave_a * lead, leave_b * lead)
+	graph.set_edge_tangents(edge_id, leave_a, leave_b)
+	_selected_edge = edge_id
+	_selected_node = -1
+	_selected_lane = 0
+	_update_markers()
+	_update_info()
+	hud.set_info("过渡段 #%d 已生成 · 原道路曲线未改动" % edge_id)
+
+
+# @AI:FN <=_replace_click, box release ; belongs to the caller mouse transaction
+func _apply_replace(edge_ids: PackedInt32Array) -> void:
+	if _replace_preset == null:
+		hud.set_info("道路替换: 先在顶部选择目标道路类型")
+		return
+	if edge_ids.is_empty():
+		hud.set_info("道路替换: 这个范围内没有道路")
+		return
+	var applied := RoadReplace.apply_many(graph, edge_ids, _replace_preset, _replace_keep_width)
+	_update_info()
+	hud.set_info("已替换 %d 条道路为 %s,走向与曲线保持不变" % [applied, _replace_preset.name])
+
+
+# @AI:FN <=hud.build_mode_changed ; switching mode drops the pending transition pick
+func _on_build_mode_changed(mode: int) -> void:
+	_build_mode = clampi(mode, 0, BuildMode.COUNT - 1)
+	_transition_first = {}
+	_cancel_chain()
+	_update_info()
+	hud.set_info("建造模式: %s\n%s" % [BuildMode.LABELS[_build_mode], BuildMode.TIPS[_build_mode]])
+
+
+# @AI:FN <=hud.build_constraint_toggled ; live toggle, the next preview already honours it
+func _on_build_constraint_toggled(kind: int, on: bool) -> void:
+	_build_constraints.set_on(kind, on)
+	var hint := _build_constraints.hint()
+	hud.set_info(hint if not hint.is_empty() else "约束已全部关闭,落点自由")
+
+
+# @AI:FN <=hud.build_constraint_value_changed ; angle and spacing live values
+func _on_build_constraint_value_changed(kind: int, value: float) -> void:
+	if kind == BuildConstraint.Kind.FIXED_ANGLE:
+		_build_constraints.set_angle(value)
+	else:
+		_build_constraints.set_distance(value)
+
+
+# @AI:FN <=hud.preserve_curves_toggled ; off restores the legacy weld/absorb cleanup
+func _on_preserve_curves_toggled(on: bool) -> void:
+	_preserve_curves = on
+	if on:
+		hud.set_info("已开启曲线保护: 新建道路只做精确切分,不改动现有道路走向")
+	else:
+		hud.set_info("已关闭曲线保护: 路口会焊接与吸收短段")
+
+
+# @AI:FN <=hud.road_preset_selected ; the chosen card becomes the next road template
+func _on_road_preset_selected(preset_id: String) -> void:
+	var preset := _find_preset(preset_id)
+	if preset == null:
+		return
+	_set_build_preset(preset)
+	hud.set_values(preset.width, preset.sidewalk_left, preset.sidewalk_right)
+	_update_info()
+	hud.set_info("已选用 %s · %s\n左键放置同参数道路" % [preset.name, preset.summary()])
+
+
+# @AI:FN <=_on_road_preset_selected, _on_replace_preset_selected ; id lookup
+func _find_preset(preset_id: String) -> RoadPreset:
+	for preset in hud.build_presets():
+		if preset.id == preset_id:
+			return preset
+	return null
+
+
+# @AI:FN <=hud.road_preset_save_requested ; current selection or defaults become a card
+func _on_road_preset_save_requested() -> void:
+	var stamp := "自定义 %d" % (Time.get_ticks_msec() % 1000)
+	var preset: RoadPreset
+	if _selected_edge != -1 and graph.edges.has(_selected_edge):
+		preset = RoadPreset.from_edge(graph.edges[_selected_edge], stamp, RoadPreset.CATEGORY_CUSTOM)
+	else:
+		preset = RoadPreset.from_defaults(_road_defaults, null, stamp, RoadPreset.CATEGORY_CUSTOM)
+	hud.add_build_preset(preset)
+	_set_build_preset(preset)
+	hud.set_info("已保存预设 %s,并设为当前道路类型" % preset.name)
+
+
+# @AI:FN <=hud.replace_mode_toggled ; arms click and box replacement, drops line picks
+func _on_replace_mode_toggled(on: bool) -> void:
+	_replace_active = on
+	_line_first = {}
+	_popup_mark = null
+	hud.close_marking_popup()
+	# @AI:WHY seed the first card: arming the mode must not require a dropdown pick first
+	if on and _replace_preset == null:
+		var presets := hud.build_presets()
+		if not presets.is_empty():
+			_replace_preset = presets[0]
+	if builder != null:
+		builder.set_pending_anchor({})
+		builder.set_hover_anchor({})
+	_update_info()
+
+
+# @AI:FN <=hud.replace_preset_selected ; target type applied by every replacement
+func _on_replace_preset_selected(preset_id: String) -> void:
+	var preset := _find_preset(preset_id)
+	if preset == null:
+		return
+	_replace_preset = preset
+	hud.set_info("替换目标: %s · %s" % [preset.name, preset.summary()])
+
+
+# @AI:FN <=hud.replace_keep_width_toggled ; width policy of the replacement
+func _on_replace_keep_width_toggled(on: bool) -> void:
+	_replace_keep_width = on
+	hud.set_info("替换时保留原道路宽度" if on else "替换时按目标类型改写宽度")
 
 
 # @AI:FN <=_on_tool_changed, _handle_left_click ; stable tool label for log rows

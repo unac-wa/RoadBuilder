@@ -195,6 +195,10 @@ func _add_arm_head(handle: Node3D, z: float, material: Material) -> void:
 # @AI:FN <= nearly every handler ; single writer of HUD values/lanes/info
 # @AI:WHY reload_lanes=false keeps lane-button focus during width/height edits
 func _update_info(reload_lanes: bool = true) -> void:
+	# @AI:WHY every refresh mirrors the bar: mode and constraints have no other writer
+	hud.set_build_mode(_build_mode)
+	hud.set_build_constraints(_build_constraints)
+	hud.set_preserve_curves(_preserve_curves)
 	if _selected_edge != -1 and graph.edges.has(_selected_edge):
 		var edge := graph.edges[_selected_edge]
 		_selected_arms.clear()
@@ -244,10 +248,14 @@ func _update_info(reload_lanes: bool = true) -> void:
 			_selected_lane = -1
 			hud.clear_lanes()
 		if _tool == RoadHUD.Tool.BUILD:
-			if _auto_junction:
-				hud.set_info("左键点击地面放置节点,靠近已有节点会自动连接\n与已有道路相交时自动生成路口\n右键或 Esc 结束连续建造")
-			else:
-				hud.set_info("左键点击地面放置节点,不与已有道路自动连接\n右键或 Esc 结束连续建造")
+			var build_hint := "%s · %s" % [BuildMode.LABELS[_build_mode], BuildMode.TIPS[_build_mode]]
+			if _build_mode == BuildMode.Kind.TRANSITION and not _transition_first.is_empty():
+				build_hint += "\n已选第一条道路端点,再点击另一条道路的端点"
+			var constraint_hint := _build_constraints.hint()
+			if not constraint_hint.is_empty():
+				build_hint += "\n" + constraint_hint
+			build_hint += "\n右键或 Esc 结束连续建造"
+			hud.set_info(build_hint)
 		elif _tool == RoadHUD.Tool.SELECT:
 			hud.set_info("点击节点或路段进行选择,拖动节点形成曲线")
 		elif _tool == RoadHUD.Tool.SPLIT:
@@ -258,7 +266,9 @@ func _update_info(reload_lanes: bool = true) -> void:
 			else:
 				hud.set_info("已选道路 #%d,再点击另一条道路\n在两条道路的交叉处生成路口" % _cross_first_edge)
 		elif _tool == RoadHUD.Tool.LINE:
-			if _line_first.is_empty():
+			if _replace_active:
+				hud.set_info("道路替换: 点击道路直接替换,或按住左键拖出选框批量替换\n只替换类型与标线,原位置、走向与曲线保持")
+			elif _line_first.is_empty():
 				hud.set_info("设置标线: 点击青色顶点选起点,再点另一个顶点连线\n顶点涵盖过渡段与路口端面,类型与弧度在顶部可选\n悬停标线高亮,点击可快捷改类型\n右键或 Esc 取消")
 			else:
 				hud.set_info("已选起点顶点,再点击另一个顶点完成连线\n右键或 Esc 取消")
@@ -1163,6 +1173,9 @@ func _reset_before_load() -> void:
 	_line_first = {}
 	_popup_mark = null
 	_preview.visible = false
+	_transition_first = {}
+	_replace_rect_from = Vector3.INF
+	_hide_curve_preview()
 	_clear_selection()
 	_road_template = null
 	if _eyedropper != null:

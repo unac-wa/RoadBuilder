@@ -71,6 +71,19 @@ signal slot_delete_requested(slot: int)  # @AI:SIG emit=hud_editor.gd:_on_slot_d
 signal undo_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_connect_hud
 signal redo_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_connect_hud
 
+# @AI:VAR build bar: modes, constraints, presets; every row leaves as one signal
+signal build_mode_changed(mode: int)  # @AI:SIG emit=hud_build_bar.gd:mode_changed ; connect=main.gd:_connect_hud
+signal build_constraint_toggled(kind: int, on: bool)  # @AI:SIG emit=hud_build_bar.gd:constraint_toggled ; connect=main.gd:_connect_hud
+signal build_constraint_value_changed(kind: int, value: float)  # @AI:SIG emit=hud_build_bar.gd:constraint_value_changed ; connect=main.gd:_connect_hud
+signal road_preset_selected(preset_id: String)  # @AI:SIG emit=hud_build_bar.gd:preset_selected ; connect=main.gd:_connect_hud
+signal road_preset_save_requested  # @AI:SIG emit=hud_build_bar.gd:preset_save_requested ; connect=main.gd:_connect_hud
+signal preserve_curves_toggled(on: bool)  # @AI:SIG emit=hud_build_bar.gd:preserve_curves_toggled ; connect=main.gd:_connect_hud
+
+# @AI:VAR line tool replace sub-mode: configure once, then click or box select roads
+signal replace_mode_toggled(on: bool)  # @AI:SIG emit=_on_replace_toggled ; connect=main.gd:_connect_hud
+signal replace_preset_selected(preset_id: String)  # @AI:SIG emit=_on_replace_preset_selected ; connect=main.gd:_connect_hud
+signal replace_keep_width_toggled(on: bool)  # @AI:SIG emit=_on_replace_keep_width_toggled ; connect=main.gd:_connect_hud
+
 # @AI:VAR shared tool ids; main.gd compares against RoadHUD.Tool
 enum Tool {
 	BUILD,
@@ -224,6 +237,10 @@ const STATUS_TEXT_WIDTH := 596.0
 const STATUS_RESERVE := 92.0
 const STATUS_FLASH_TIME := 0.4
 
+# @AI:VAR build bar: bottom docked above the status pill, never over the eyedropper
+const BUILD_BAR_BOTTOM := 58.0
+const BUILD_BAR_MIN_WIDTH := 520.0
+
 # @AI:VAR layout persistence: one ConfigFile section per card id
 const LAYOUT_PATH := "user://ui_layout.cfg"
 const CARD_MAIN := "main"
@@ -347,6 +364,15 @@ var _line_pattern_option: OptionButton
 var _line_color_option: OptionButton
 var _line_curve_slider: HSlider
 var _line_curve_value: Label
+
+# @AI:VAR line replace sub-mode: target preset + width policy, rebuilt from the build bar
+var _replace_check: CheckBox
+var _replace_option: OptionButton
+var _replace_keep_check: CheckBox
+var _replace_ids: PackedStringArray = []
+
+# @AI:VAR bottom build bar: mounted once, visible only while the build tool is active
+var _build_bar: RoadBuildBar
 
 # @AI:VAR paint quick editor: floats beside the cursor after a paint click
 var _popup: PanelContainer
@@ -946,6 +972,111 @@ func _on_eyedropper_toggled(on: bool) -> void:
 	_emit_tool(Tool.EYEDROPPER if on else Tool.SELECT)
 
 
+# @AI:BLOCK tags=build.bar,mount,layout
+# @AI:FN <=hud.gd:_ready ; bottom docked bar, hidden until the build tool is picked
+# @AI:WHY own class: mode/constraint/preset rows must not crowd the inspector card
+func _make_build_bar(parent: Control) -> void:
+	if parent == null:
+		return
+	_build_bar = RoadBuildBar.new()
+	parent.add_child(_build_bar)
+	_build_bar.mode_changed.connect(func(mode: int): build_mode_changed.emit(mode))
+	_build_bar.constraint_toggled.connect(func(kind: int, on: bool):
+		build_constraint_toggled.emit(kind, on)
+		# @AI:WHY deferred: the field row appears after this signal, the bar height changes
+		call_deferred("_layout_build_bar"))
+	_build_bar.constraint_value_changed.connect(func(kind: int, value: float): build_constraint_value_changed.emit(kind, value))
+	_build_bar.preset_selected.connect(func(preset_id: String): road_preset_selected.emit(preset_id))
+	_build_bar.preset_save_requested.connect(func(): road_preset_save_requested.emit())
+	_build_bar.preserve_curves_toggled.connect(func(on: bool): preserve_curves_toggled.emit(on))
+	_build_bar.visible = false
+	_layout_build_bar()
+
+
+# @AI:FN <=_update_hud_scale, _make_build_bar ; keep the bar centred above the status pill
+func _layout_build_bar() -> void:
+	if _build_bar == null:
+		return
+	var view := _hud_view_size()
+	_build_bar.fit_width(view.x)
+	_build_bar.size = _build_bar.get_combined_minimum_size()
+	_build_bar.position = Vector2(
+		(view.x - _build_bar.size.x) * 0.5,
+		view.y - _build_bar.size.y - BUILD_BAR_BOTTOM)
+
+
+# @AI:FN <=main_ui.gd:_update_info ; mirror the active mode without echoing the signal
+func set_build_mode(mode: int) -> void:
+	if _build_bar != null:
+		_build_bar.set_mode(mode)
+
+
+# @AI:FN <=main_ui.gd:_update_info ; mirror constraint switches and field visibility
+func set_build_constraints(constraint: BuildConstraint) -> void:
+	if _build_bar != null:
+		_build_bar.set_constraints(constraint)
+
+
+# @AI:FN <=main.gd:_on_preserve_curves_toggled ; mirror the curve protection switch
+func set_preserve_curves(on: bool) -> void:
+	if _build_bar != null:
+		_build_bar.set_preserve_curves(on)
+
+
+# @AI:FN <=main.gd:_find_preset ; live preset list owned by the bar
+func build_presets() -> Array[RoadPreset]:
+	if _build_bar == null:
+		return []
+	return _build_bar.presets()
+
+
+# @AI:FN <=main.gd:_on_road_preset_save_requested ; persist a new card and refresh the replace list
+func add_build_preset(preset: RoadPreset) -> void:
+	if _build_bar == null:
+		return
+	_build_bar.add_preset(preset)
+	_fill_replace_presets()
+
+
+# @AI:FN <=hud.gd:_ready, add_build_preset ; replace dropdown mirrors the same preset rows
+func _fill_replace_presets() -> void:
+	if _replace_option == null or _build_bar == null:
+		return
+	_replace_option.clear()
+	_replace_ids.clear()
+	for preset in _build_bar.presets():
+		_replace_option.add_item(preset.name)
+		_replace_ids.append(preset.id)
+
+
+# @AI:FN <=replace check ; arms the click/box replacement flow
+func _on_replace_toggled(on: bool) -> void:
+	if _is_syncing:
+		return
+	replace_mode_toggled.emit(on)
+
+
+# @AI:FN <=replace dropdown ; index -> stable preset id
+func _on_replace_preset_selected(index: int) -> void:
+	if _is_syncing or index < 0 or index >= _replace_ids.size():
+		return
+	replace_preset_selected.emit(_replace_ids[index])
+
+
+# @AI:FN <=keep width check
+func _on_replace_keep_width_toggled(on: bool) -> void:
+	if _is_syncing:
+		return
+	replace_keep_width_toggled.emit(on)
+
+
+# @AI:FN <=main.gd:_on_replace_mode_toggled ; mirror the check without an echo
+func set_replace_mode(on: bool) -> void:
+	if _replace_check == null:
+		return
+	_replace_check.set_pressed_no_signal(on)
+
+
 # @AI:FN <=hud.gd:set_info ; brief accent flash so status changes are noticed
 func _pulse_status() -> void:
 	if _status_panel == null:
@@ -972,6 +1103,7 @@ func _update_hud_scale() -> void:
 		_clamp_panel(card.panel)
 	_layout_status()
 	_layout_eyedropper()
+	_layout_build_bar()
 
 
 # @AI:FN engine loop ; re-fit cards only when their content minimum actually changed
@@ -1155,6 +1287,8 @@ func _sync_tool_visuals(tool: int) -> void:
 		_eyedropper_button.set_pressed_no_signal(tool == Tool.EYEDROPPER)
 	_auto_junction_check.visible = tool == Tool.BUILD
 	_line_options_box.visible = tool == Tool.LINE
+	if _build_bar != null:
+		_build_bar.visible = tool == Tool.BUILD
 
 
 # @AI:FN tool button callback -> main.gd:_on_tool_changed ; suppressed while syncing

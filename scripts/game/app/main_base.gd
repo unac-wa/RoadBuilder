@@ -178,6 +178,31 @@ var _eyedropper: EyedropperTool
 # @AI:VAR absorbed road template: build mode copies it for every new edge
 var _road_template: RoadEdge = null
 
+# @AI:VAR build mode + constraints: every click path reads these two
+var _build_mode: int = BuildMode.Kind.STRAIGHT
+var _build_constraints := BuildConstraint.new()
+var _arc_bulge := BuildMode.ARC_BULGE_DEFAULT
+
+# @AI:VAR preserve curves: build never welds, prunes or absorbs existing geometry
+# @AI:WHY default on: a new road must not bend the roads it meets
+var _preserve_curves := true
+
+# @AI:VAR transition first arm: empty = waiting for the first end pick
+var _transition_first: Dictionary = {}
+
+# @AI:VAR build bar preset: template edge built once, then copied by every new road
+var _build_preset: RoadPreset = null
+var _preset_edge: RoadEdge = null
+
+# @AI:VAR replace sub-mode of the line tool: preset applied per click or per box drag
+var _replace_active := false
+var _replace_keep_width := true
+var _replace_preset: RoadPreset = null
+var _replace_rect_from := Vector3.INF
+
+# @AI:VAR curved preview: pooled planes laid along the sampled cubic
+var _preview_segments: Array[MeshInstance3D] = []
+
 # @AI:VAR graph surgery shared by auto junction, split tool and cross tool
 var _topology: RoadTopology
 
@@ -570,8 +595,12 @@ func _create_demo_network() -> void:
 
 
 # @AI:FN <=_update_info node/none branches, _ready ; push shared default params
-# @AI:WHY template wins: the HUD must show what the next road will actually use
+# @AI:WHY preset wins over template: the bar card is the newest explicit choice
 func _push_default_params() -> void:
+	if _preset_edge != null:
+		hud.set_values(_preset_edge.width, _preset_edge.sidewalk_left, _preset_edge.sidewalk_right)
+		hud.set_stop_solid_length(_preset_edge.stop_solid)
+		return
 	if _road_template != null:
 		hud.set_values(_road_template.width, _road_template.sidewalk_left, _road_template.sidewalk_right)
 		hud.set_stop_solid_length(_road_template.stop_solid)
@@ -998,6 +1027,173 @@ func _angle_snapped_build_point(point: Vector3) -> Vector3:
 	return _angle_snap(origin, point)
 
 
+# @AI:BLOCK tags=build.mode,constraint,transition,preview,replace
+# @AI:FN <=main.gd click and _process preview ; shift snap first, constraint settle wins
+func _resolve_build_point(point: Vector3) -> Vector3:
+	return _settle_build_point(_angle_snapped_build_point(point))
+
+
+# @AI:FN <=_resolve_build_point ; align / angle / spacing locks around the live anchor
+# @AI:WHY node snap wins: an existing node is an explicit target, a constraint must not move it
+func _settle_build_point(point: Vector3) -> Vector3:
+	var snapped := _snap_point(point)
+	if _build_constraints.hint().is_empty() or _snap_target(snapped) != -1:
+		return snapped
+	var origin := Vector3.INF
+	if _chain_anchor != -1 and graph.nodes.has(_chain_anchor):
+		origin = graph.nodes[_chain_anchor]
+	elif _chain_pending_edge != -1:
+		origin = _chain_pending_point
+	if not origin.is_finite():
+		return snapped
+	return _build_constraints.settle(origin, snapped)
+
+
+# @AI:FN <=main.gd:_build_click arc branch ; one continuous curve, no collinear subdivision
+# @AI:WHY a single edge: subdividing an arc into straight legs cannot bend it
+func _build_arc_edge(from_node: int, to_node: int) -> int:
+	var edge_id := _add_edge(from_node, to_node)
+	if edge_id == -1:
+		return to_node
+	var p0 := graph.nodes[from_node]
+	var p3 := graph.nodes[to_node]
+	var offsets := BuildMode.arc_offsets(p0, p3, _arc_bulge)
+	graph.set_edge_curve(edge_id, offsets[0], offsets[1])
+	return to_node
+
+
+# @AI:SCHEMA build_arm: node:int ; edge:int ; point:Vector3 ; dir:Vector3
+# @AI:FN <=main.gd:_transition_click ; node under cursor, else the road waiting for a split
+# @AI:WHY commit=false on the first pick: a cancelled transition must not touch the graph
+func _pick_road_arm(point: Vector3, commit: bool) -> Dictionary:
+	if builder == null:
+		return {}
+	var node_id := graph.nearest_node(point, NODE_PICK)
+	if node_id != -1 and graph.degree(node_id) > 0:
+		return {"node": node_id, "edge": -1, "point": graph.nodes[node_id], "dir": _node_leave_dir(node_id)}
+	var edge_id := builder.pick_edge_at(point, EDGE_PICK)
+	if edge_id == -1:
+		return {}
+	var curve: CurveSample = builder.get_edge_curve(edge_id)
+	if curve == null:
+		return {}
+	var travel := _curve_dir_at(curve, point)
+	if not commit:
+		return {"node": -1, "edge": edge_id, "point": point, "dir": travel}
+	var split := _topology.split_for_junction(edge_id, point)
+	if split.is_empty():
+		return {}
+	return {"node": int(split["node"]), "edge": int(split["lower"]), "point": point, "dir": travel}
+
+
+# @AI:FN <=main.gd:_transition_click ; split a pending arm at confirm time, -1 on failure
+func _resolve_arm_node(arm: Dictionary) -> int:
+	var node_id := int(arm.get("node", -1))
+	if node_id != -1:
+		return node_id
+	var edge_id := int(arm.get("edge", -1))
+	if edge_id == -1:
+		return -1
+	var split := _topology.split_for_junction(edge_id, arm.get("point", Vector3.ZERO))
+	if split.is_empty():
+		return -1
+	return int(split["node"])
+
+
+# @AI:FN <=_pick_road_arm ; direction leaving the road at this node, ZERO when unknown
+func _node_leave_dir(node_id: int) -> Vector3:
+	for eid in graph.incident_edges(node_id):
+		var curve: CurveSample = builder.get_edge_curve(eid)
+		if curve == null:
+			continue
+		if curve.a == node_id:
+			return -curve.start_dir
+		if curve.b == node_id:
+			return curve.end_dir
+	return Vector3.ZERO
+
+
+# @AI:FN <=_pick_road_arm ; travel direction of the sampled segment nearest to the point
+func _curve_dir_at(curve: CurveSample, point: Vector3) -> Vector3:
+	var best := Vector3.ZERO
+	var best_d := INF
+	for i in range(curve.points.size() - 1):
+		var a := curve.points[i]
+		var b := curve.points[i + 1]
+		var ab := b - a
+		var length_squared := maxf(ab.length_squared(), 0.000001)
+		var frac := clampf((point - a).dot(ab) / length_squared, 0.0, 1.0)
+		var distance := point.distance_to(a + ab * frac)
+		if distance < best_d:
+			best_d = distance
+			best = ab.normalized()
+	return best
+
+
+# @AI:FN <=hud.road_preset_selected ; cache one template edge copied by every new road
+func _set_build_preset(preset: RoadPreset) -> void:
+	_build_preset = preset
+	_preset_edge = null
+	if preset == null:
+		return
+	var template := RoadEdge.new(0, 0)
+	preset.write_to(template)
+	_preset_edge = template
+
+
+# @AI:FN <=main.gd:_process ; sampled ghost points of the active mode, empty = straight
+func _build_preview_points(from: Vector3, to: Vector3) -> PackedVector3Array:
+	if _build_mode == BuildMode.Kind.ARC:
+		var offsets := BuildMode.arc_offsets(from, to, _arc_bulge)
+		return BuildMode.sample_curve(from, from + offsets[0], to + offsets[1], to)
+	if _build_mode == BuildMode.Kind.TRANSITION and not _transition_first.is_empty():
+		var leave: Vector3 = _transition_first.get("dir", Vector3.ZERO)
+		var chord := to - from
+		if leave.length() < RoadGeometry.EPS:
+			leave = chord.normalized()
+		var lead := BuildMode.transition_lead(chord.length())
+		var back := (from - to).normalized()
+		return BuildMode.sample_curve(from, from + leave * lead, to + back * lead, to)
+	return PackedVector3Array()
+
+
+# @AI:FN <=main.gd:_process ; lay pooled planes along the sampled curve
+# @AI:WHY pooled planes: no per-frame mesh allocation while the cursor moves
+func _update_curve_preview(points: PackedVector3Array, width: float) -> void:
+	if points.size() < 2:
+		_hide_curve_preview()
+		return
+	var count := points.size() - 1
+	while _preview_segments.size() < count:
+		var inst := MeshInstance3D.new()
+		inst.mesh = _preview.mesh
+		inst.material_override = _preview.material_override
+		inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(inst)
+		_preview_segments.append(inst)
+	for i in _preview_segments.size():
+		var inst := _preview_segments[i]
+		if i >= count:
+			inst.visible = false
+			continue
+		var delta := points[i + 1] - points[i]
+		var length := delta.length()
+		if length < PREVIEW_MIN_LENGTH:
+			inst.visible = false
+			continue
+		inst.visible = true
+		inst.position = (points[i] + points[i + 1]) * 0.5 + Vector3(0.0, PREVIEW_LIFT, 0.0)
+		inst.rotation.y = atan2(delta.x, delta.z)
+		inst.scale = Vector3(width * PREVIEW_WIDTH_RATIO, 1.0, length)
+	_preview.visible = false
+
+
+# @AI:FN <=_transition_click, _on_tool_changed, _cancel_chain ; drop the curved ghost
+func _hide_curve_preview() -> void:
+	for inst in _preview_segments:
+		inst.visible = false
+
+
 # @AI:FN <=_build_click ; one edge, or a chain that stops at every auto junction
 func _create_chain(from_node: int, to_node: int) -> int:
 	if not graph.nodes.has(from_node):
@@ -1033,9 +1229,11 @@ func _create_chain(from_node: int, to_node: int) -> int:
 		planned.append(leg_dir)
 		planned.append(-leg_dir)
 	# @AI:WHY existing nodes beside the junction get welded before the new legs land
+	# @AI:WHY skipped while preserving: welding an existing arm bends the road it belongs to
 	var half_width := _build_width() * 0.5
-	for entry in entries:
-		_topology.absorb_short_arms(int(entry["node"]), skip, planned, half_width)
+	if not _preserve_curves:
+		for entry in entries:
+			_topology.absorb_short_arms(int(entry["node"]), skip, planned, half_width)
 	entries.sort_custom(_chain_entry_less)
 	var chain: PackedInt32Array = [from_node]
 	for entry in entries:
@@ -1050,8 +1248,9 @@ func _create_chain(from_node: int, to_node: int) -> int:
 		if graph.edge_between(chain[i], chain[i + 1]) == -1:
 			_add_subdivided_edge(chain[i], chain[i + 1])
 	# @AI:WHY only now the junctions exist: the real trim is known and drives the final weld
-	for nid in chain:
-		_topology.absorb_inside_trim(nid, skip)
+	if not _preserve_curves:
+		for nid in chain:
+			_topology.absorb_inside_trim(nid, skip)
 	if not graph.nodes.has(to_node):
 		return from_node if graph.nodes.has(from_node) else -1
 	return to_node
@@ -1063,8 +1262,11 @@ func _chain_entry_less(a: Dictionary, b: Dictionary) -> bool:
 
 
 # @AI:FN <=_add_subdivided_edge, _create_chain ; single writer of new edge creation
+# @AI:WHY preset branch first: a bar card carries lanes + surface in one template
 # @AI:WHY template branch: an absorbed road must reproduce every parameter, not the defaults
 func _add_edge(a: int, b: int) -> int:
+	if _preset_edge != null:
+		return graph.add_edge_from_template(a, b, _preset_edge)
 	if _road_template != null:
 		return graph.add_edge_from_template(a, b, _road_template)
 	return graph.add_edge(a, b, _road_defaults)
@@ -1072,6 +1274,8 @@ func _add_edge(a: int, b: int) -> int:
 
 # @AI:FN <=_create_chain, _build_target, _attach_fresh_node, _update_preview ; width in use
 func _build_width() -> float:
+	if _preset_edge != null:
+		return _preset_edge.width
 	return _road_template.width if _road_template != null else _road_defaults.width
 
 

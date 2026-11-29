@@ -10,7 +10,7 @@ extends Node
 # @AI:INVARIANT structural edits(clear/add/remove/weld/restore/bulk) always mark_all
 # @AI:HAZARD never edit edge/lane fields from outside: use setters so changed fires
 
-signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,clear_junction_markings,move_node,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,reverse_lane_group,rebuild ; connect=main.gd:_ready,road_mesh_builder.gd:setup
+signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,clear_junction_markings,move_node,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,apply_road_presets,reverse_lane_group,rebuild ; connect=main.gd:_ready,road_mesh_builder.gd:setup
 
 # @AI:VAR custom link bulge default, percent of chord; stored per link so links never share a curve
 const DEFAULT_CUSTOM_CURVE := 50.0
@@ -790,6 +790,25 @@ func apply_lane_preset(edge_id: int, preset: LanePreset) -> void:
 	preset.apply_to(edge)
 	mark_edge(edge_id)
 	changed.emit()
+
+
+# @AI:FN <=road_replace.gd:apply_many ; swap type + markings on many roads, one rebuild
+# @AI:INVARIANT curve fields stay untouched: replacement must never bend an existing road
+func apply_road_presets(edge_ids: PackedInt32Array, preset: RoadPreset, keep_width := false) -> int:
+	if preset == null:
+		return 0
+	var applied := 0
+	for eid in edge_ids:
+		if not edges.has(eid):
+			continue
+		preset.write_to(edges[eid], keep_width)
+		mark_edge(eid)
+		applied += 1
+	if applied == 0:
+		return 0
+	Log.info("road preset applied ids=%d preset=%s" % [applied, preset.id], "road_graph", "apply_road_presets")
+	changed.emit()
+	return applied
 
 
 # @AI:BLOCK tags=adjacency,query,weld,pick
