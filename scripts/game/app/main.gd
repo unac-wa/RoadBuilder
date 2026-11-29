@@ -878,7 +878,7 @@ func _delete_click(point: Vector3) -> void:
 	var edge_id := graph.nearest_edge(point, EDGE_PICK)
 	if edge_id != -1:
 		Log.info("delete edge=%d" % edge_id, "main", "_delete_click")
-		graph.remove_edge(edge_id)
+		graph.remove_edge_cascade(edge_id)
 		_clear_selection()
 		_update_markers()
 		_update_info()
@@ -897,7 +897,7 @@ func _delete_selection() -> void:
 		_update_info()
 	elif _selected_edge != -1 and graph.edges.has(_selected_edge):
 		Log.info("delete selection edge=%d" % _selected_edge, "main", "_delete_selection")
-		graph.remove_edge(_selected_edge)
+		graph.remove_edge_cascade(_selected_edge)
 		_selected_edge = -1
 		_selected_lane = -1
 		_update_markers()

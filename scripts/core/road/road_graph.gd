@@ -432,15 +432,21 @@ func remove_node(id: int) -> void:
 	for eid in doomed:
 		edges.erase(eid)
 	_invalidate_incident()
+	_forget_node(id)
+	Log.info("node remove id=%d cascade_edges=%d" % [id, doomed.size()], "road_graph", "remove_node")
+	mark_all()
+	changed.emit()
+
+
+# @AI:FN <=remove_node, remove_edge_cascade ; drops one node and its junction side data
+# @AI:WHY no emit: callers batch one mark_all + changed after the topology settles
+func _forget_node(id: int) -> void:
 	nodes.erase(id)
 	transition_markings.erase(id)
 	transition_colors.erase(id)
 	transition_patterns.erase(id)
 	transition_medians.erase(id)
 	transition_median_pairs.erase(id)
-	Log.info("node remove id=%d cascade_edges=%d" % [id, doomed.size()], "road_graph", "remove_node")
-	mark_all()
-	changed.emit()
 
 
 # @AI:FN <=main.gd build click, demo network ; rejects self/duplicate/missing
@@ -508,6 +514,27 @@ func remove_edge(id: int) -> void:
 	_invalidate_incident()
 	_prune_median_links(id)
 	Log.info("edge remove id=%d" % id, "road_graph", "remove_edge")
+	mark_all()
+	changed.emit()
+
+
+# @AI:FN <=main.gd delete handlers ; removes the road, then any endpoint left with no arm
+# @AI:WHY an orphan node would still render as a split/merge dot after its road is gone
+func remove_edge_cascade(id: int) -> void:
+	if not edges.has(id):
+		Log.warn("edge cascade remove ignored: id=%d missing" % id, "road_graph", "remove_edge_cascade")
+		return
+	var edge: RoadEdge = edges[id]
+	var ends := PackedInt32Array([edge.a, edge.b])
+	edges.erase(id)
+	_invalidate_incident()
+	_prune_median_links(id)
+	var pruned := 0
+	for nid in ends:
+		if nodes.has(nid) and degree(nid) == 0:
+			_forget_node(nid)
+			pruned += 1
+	Log.info("edge cascade remove id=%d pruned_nodes=%d" % [id, pruned], "road_graph", "remove_edge_cascade")
 	mark_all()
 	changed.emit()
 
