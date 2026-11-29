@@ -15,7 +15,9 @@ extends RoadMeshBase
 # @AI:INVARIANT asphalt sweeps [trim-1.2, total-trim+1.2]; sidewalks sweep exact trims
 # @AI:WHY sidewalk walls only at outer edges + dead ends: junction corners get patches
 func _build_edge_surface(eid: int, curve: CurveSample, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder) -> void:
-	var edge := graph.edges[eid]
+	var edge := _snap_edge(eid)
+	if edge == null:
+		return
 	var half_width := curve.half_width
 	var jitter := float((eid * EDGE_JITTER_STRIDE) % EDGE_JITTER_MOD) * EDGE_JITTER_STEP
 	var road_y := ROAD_Y + jitter
@@ -80,7 +82,7 @@ func _build_sidewalk_side(curve: CurveSample, sidewalk: SurfaceBuilder, sign: fl
 		sidewalk.add_wall(RoadGeometry.at_height(inner0, 0.0), RoadGeometry.at_height(inner1, 0.0), CURB_HEIGHT, -la * sign)
 		sidewalk.add_wall(RoadGeometry.at_height(outer0, 0.0), RoadGeometry.at_height(outer1, 0.0), CURB_HEIGHT, la * sign)
 	# @AI:WHY dead-end caps: degree<=1 has no junction patch, the ribbon would float open
-	if graph.degree(curve.a) <= 1:
+	if _snap_degree(curve.a) <= 1:
 		var lat0 := laterals[0]
 		var start := points[0]
 		var s0 := offsets[0]
@@ -90,7 +92,7 @@ func _build_sidewalk_side(curve: CurveSample, sidewalk: SurfaceBuilder, sign: fl
 		sidewalk.add_wall(
 			RoadGeometry.at_height(inner_start, 0.0), RoadGeometry.at_height(outer_start, 0.0),
 			CURB_HEIGHT, -dir0)
-	if graph.degree(curve.b) <= 1:
+	if _snap_degree(curve.b) <= 1:
 		var lat1 := laterals[laterals.size() - 1]
 		var finish := points[points.size() - 1]
 		var s1 := offsets[offsets.size() - 1]
@@ -133,9 +135,11 @@ func _build_selection_ribbon(curve: CurveSample, selection: SurfaceBuilder) -> v
 # @AI:INVARIANT degree-2 pads=0; curb lines ignore lane_offset
 # @AI:WHY one EdgePaintContext keeps the long paint signatures short and typed
 func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, NodeInfo], white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, bus: SurfaceBuilder, bike: SurfaceBuilder) -> void:
-	var edge := graph.edges[eid]
-	var a_deg := graph.degree(curve.a)
-	var b_deg := graph.degree(curve.b)
+	var edge := _snap_edge(eid)
+	if edge == null:
+		return
+	var a_deg := _snap_degree(curve.a)
+	var b_deg := _snap_degree(curve.b)
 	var span := _marking_span(curve, edge)
 	var s0 := span.x
 	var s1 := span.y
@@ -217,7 +221,7 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 
 
 # @AI:BLOCK tags=median,strip,rail
-# @AI:FN <=_build_edge_paint ; raised strips for every median lane, one builder per kind
+# @AI:FN <=_task_edge ; raised strips for every median lane, one builder per kind
 # @AI:INVARIANT strip bands follow the lane layout, clamped inside the asphalt like paint
 func _build_edge_median(edge: RoadEdge, curve: CurveSample, green: SurfaceBuilder, rail: SurfaceBuilder) -> void:
 	var span := _marking_span(curve, edge)
@@ -243,7 +247,7 @@ func _build_edge_median(edge: RoadEdge, curve: CurveSample, green: SurfaceBuilde
 # @AI:INVARIANT run fractions use the arm frame of _add_slot_specs: b-end arms mirror it
 # @AI:WHY one face without medians tapers to a point instead of a floating stub
 func _build_transition_median(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, left_points: PackedVector3Array, right_points: PackedVector3Array, green: SurfaceBuilder, rail: SurfaceBuilder) -> void:
-	if graph == null or not graph.get_transition_median(nid):
+	if graph == null or not _snap_transition_median(nid):
 		return
 	if left_points.size() < 2 or right_points.size() < 2:
 		return
@@ -251,7 +255,7 @@ func _build_transition_median(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, le
 	var end_runs := _arm_median_runs(end_arm, 1.0)
 	if start_runs.is_empty() and end_runs.is_empty():
 		return
-	for band in _pair_median_runs(start_runs, end_runs, graph.get_transition_median_pairs(nid)):
+	for band in _pair_median_runs(start_runs, end_runs, _snap_transition_median_pairs(nid)):
 		var builder := rail if int(band["kind"]) == Lane.Kind.MEDIAN_RAIL else green
 		_build_median_band(
 			left_points, right_points,
@@ -265,7 +269,7 @@ func _arm_median_runs(arm: ArmInfo, band_sign: float) -> Array[Dictionary]:
 	var runs: Array[Dictionary] = []
 	if graph == null or arm.half_width <= RoadGeometry.EPS:
 		return runs
-	var edge: RoadEdge = graph.edges.get(arm.edge_id)
+	var edge: RoadEdge = _snap_edge(arm.edge_id)
 	if edge == null:
 		return runs
 	var lane_group := edge.lane_group
@@ -618,8 +622,8 @@ func _build_stop_lines(curve: CurveSample, ctx: EdgePaintContext) -> void:
 		return
 	var color := _slot_color(edge, RoadEdge.SLOT_STOP_LINE, RoadEdge.MarkingColor.WHITE)
 	var painter := ctx.builder_for(color)
-	var a_deg := graph.degree(curve.a)
-	var b_deg := graph.degree(curve.b)
+	var a_deg := _snap_degree(curve.a)
+	var b_deg := _snap_degree(curve.b)
 	if a_deg < 3 and b_deg < 3:
 		return
 	var lane_group := edge.lane_group
@@ -762,7 +766,7 @@ func _add_stop_band(painter: SurfaceBuilder, curve: CurveSample, clipped: Packed
 # @AI:INVARIANT mirrors _build_edge_markings: every road line is painted here
 # @AI:WHY pair by face fraction: raw offsets belong to two different road widths
 # @AI:HAZARD strict slot pairing alone dropped lines on lane count, offset and width changes
-func _build_transition_markings(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, left_points: PackedVector3Array, right_points: PackedVector3Array, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder) -> void:
+func _build_transition_markings(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, left_points: PackedVector3Array, right_points: PackedVector3Array, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, sink: PaintSink) -> void:
 	var painters := {"white": white, "yellow": yellow, "orange": orange}
 	var start_specs := _arm_marking_specs(start_arm, -1.0)
 	var end_specs := _arm_marking_specs(end_arm, 1.0)
@@ -770,7 +774,7 @@ func _build_transition_markings(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, 
 	_cache_transition_anchors(
 		nid, start_arm, end_arm,
 		_arm_anchor_specs(start_arm, -1.0), _arm_anchor_specs(end_arm, 1.0),
-		left_points, right_points)
+		left_points, right_points, sink)
 	if start_specs.is_empty() or end_specs.is_empty():
 		return
 	var matches := _pair_specs(start_specs, end_specs)
@@ -778,10 +782,10 @@ func _build_transition_markings(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, 
 		var from_spec: SeamSpec = pairing["from"]
 		var to_spec: SeamSpec = pairing["to"]
 		# @AI:WHY node override: the seam style is stored on the node, never on the roads
-		var override := graph.get_transition_form(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
-		var override_color := graph.get_transition_color(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
-		var override_pattern := graph.get_transition_pattern(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
-		_draw_transition_mark(nid, left_points, right_points, from_spec, to_spec, painters, override, override_color, override_pattern)
+		var override := _snap_transition_form(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
+		var override_color := _snap_transition_color(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
+		var override_pattern := _snap_transition_pattern(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
+		_draw_transition_mark(nid, left_points, right_points, from_spec, to_spec, painters, override, override_color, override_pattern, sink)
 
 
 # @AI:FN <=_build_transition_markings ; slot pairing first, face fraction fallback for leftovers
@@ -883,7 +887,9 @@ func _spec_f_less(a: SeamSpec, b: SeamSpec) -> bool:
 # @AI:INVARIANT lane_offset and marking forms follow the painted lines of both roads
 func _arm_marking_specs(arm: ArmInfo, band_sign: float) -> Array[SeamSpec]:
 	var specs: Array[SeamSpec] = []
-	var edge: RoadEdge = graph.edges[arm.edge_id]
+	var edge: RoadEdge = _snap_edge(arm.edge_id)
+	if edge == null:
+		return specs
 	var half := arm.half_width
 	if half <= RoadGeometry.EPS:
 		return specs
@@ -944,7 +950,7 @@ func _add_slot_specs(specs: Array[SeamSpec], edge: RoadEdge, arm: ArmInfo, band_
 # @AI:WHY lane geometry only: a deleted paint must not take its slot vertex with it
 func _arm_anchor_specs(arm: ArmInfo, band_sign: float) -> Array[SeamSpec]:
 	var specs: Array[SeamSpec] = []
-	var edge: RoadEdge = graph.edges.get(arm.edge_id)
+	var edge: RoadEdge = _snap_edge(arm.edge_id)
 	if edge == null:
 		return specs
 	var half := arm.half_width
@@ -997,7 +1003,7 @@ func _append_anchor_spec(specs: Array[SeamSpec], arm: ArmInfo, band_sign: float,
 # @AI:FN <=_build_transition_markings ; one line gliding from one face fraction to the other
 # @AI:WHY dashed if either side is dashed: the shorter band must not turn paint solid
 # @AI:INVARIANT override AUTO follows both roads; any other form paints this seam alone
-func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_points: PackedVector3Array, from: SeamSpec, to: SeamSpec, painters: Dictionary, override: int, override_color: int, override_pattern: int) -> void:
+func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_points: PackedVector3Array, from: SeamSpec, to: SeamSpec, painters: Dictionary, override: int, override_color: int, override_pattern: int, sink: PaintSink) -> void:
 	var auto_color := from.color
 	if auto_color == RoadEdge.MarkingColor.WHITE:
 		auto_color = to.color
@@ -1014,14 +1020,14 @@ func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_poin
 	# @AI:VAR seam dash continues the start road's phase, always with the standard spec
 	var phase_advance := 0.0
 	var phase_sign := 1.0
-	var from_edge: RoadEdge = graph.edges.get(from.edge)
+	var from_edge: RoadEdge = _snap_edge(from.edge)
 	if from_edge != null:
 		var from_at_a := from.at_a
 		phase_advance = _road_dash_advance(from_edge, from.edge, from_at_a, from.slot)
 		# @AI:WHY A-end seams run against the road: their phase must wind backwards
 		phase_sign = -1.0 if from_at_a else 1.0
 	# @AI:WHY cache before drawing: hovering and clicking need the polyline and both slots
-	_transition_paints.append({
+	sink.transition_paints.append({
 		"points": _transition_band_points(left_points, right_points, f0, f1, 0.0),
 		"width": width,
 		"dashed": dash_len > 0.0,
@@ -1069,7 +1075,9 @@ func _draw_transition_dashes(painter: SurfaceBuilder, points: PackedVector3Array
 # @AI:FN <=rebuild ; zebra stripes per junction arm, form read from the edge's end slot
 # @AI:WHY s0=trim+0.8 clears the hull edge; stripes 0.45m wide with an adaptive 0.6~0.8m gap
 # @AI:WHY stop lines live on the road segment, not in this crosswalk block
-func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder) -> void:
+# @AI:FN <=road_mesh_builder._task_node ; single node scope, worker thread
+# @AI:INVARIANT pickup rows go to sink: the builder cache is written by the main thread only
+func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, sink: PaintSink) -> void:
 	if not show_crosswalks:
 		return
 	var painters := {"white": white, "yellow": yellow, "orange": orange}
@@ -1079,7 +1087,7 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 		if not node.is_junction():
 			continue
 		for arm in node.arms:
-			var edge: RoadEdge = graph.edges.get(arm.edge_id)
+			var edge: RoadEdge = _snap_edge(arm.edge_id)
 			if edge == null:
 				continue
 			var slot := RoadEdge.SLOT_CROSSWALK_B if edge.b == nid else RoadEdge.SLOT_CROSSWALK_A
@@ -1107,7 +1115,7 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 			var center := node.pos + dir * (pad + band * 0.5)
 			var near_pos := center - dir * (band * 0.5)
 			var far_pos := center + dir * (band * 0.5)
-			_crosswalk_paints.append({
+			sink.crosswalk_paints.append({
 				"node": nid,
 				"edge": arm.edge_id,
 				"slot": slot,
@@ -1282,7 +1290,7 @@ func _custom_line_points(a: Vector3, b: Vector3, dir_a: Vector3, dir_b: Vector3,
 # @AI:BLOCK tags=anchor,cache
 # @AI:FN <=_build_transition_markings ; both faces' vertices as face-fraction samples
 # @AI:INVARIANT group 0 = start face, group 1 = end face; dir points into the node
-func _cache_transition_anchors(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, start_specs: Array[SeamSpec], end_specs: Array[SeamSpec], left_points: PackedVector3Array, right_points: PackedVector3Array) -> void:
+func _cache_transition_anchors(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, start_specs: Array[SeamSpec], end_specs: Array[SeamSpec], left_points: PackedVector3Array, right_points: PackedVector3Array, sink: PaintSink) -> void:
 	var last := left_points.size() - 1
 	if last < 0:
 		return
@@ -1291,7 +1299,7 @@ func _cache_transition_anchors(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, s
 		groups[0].append(_anchor_from_spec(spec, left_points[0], right_points[0], -start_arm.tangent))
 	for spec in end_specs:
 		groups[1].append(_anchor_from_spec(spec, left_points[last], right_points[last], -end_arm.tangent))
-	_paint_anchors[nid] = groups
+	sink.anchors[nid] = groups
 
 
 # @AI:FN <=_cache_*_anchors ; face fraction -> point plus the inward face dir for handles
@@ -1308,14 +1316,14 @@ func _anchor_from_spec(spec: SeamSpec, left: Vector3, right: Vector3, dir: Vecto
 # @AI:FN <=_build_intersection_surface ; one vertex group per junction arm face
 # @AI:INVARIANT frame mirrors _append_anchor_spec: band_sign 1 maps positive offsets to c_left
 # @AI:WHY slot geometry not paint rows: deleting a paint keeps its vertex pickable
-func _cache_junction_anchors(nid: int, node: NodeInfo) -> void:
+func _cache_junction_anchors(nid: int, node: NodeInfo, sink: PaintSink) -> void:
 	var groups: Array = []
 	for arm in node.arms:
 		var group: Array = []
 		for spec in _arm_anchor_specs(arm, 1.0):
 			group.append(_anchor_from_spec(spec, arm.c_left, arm.c_right, -arm.tangent))
 		groups.append(group)
-	_paint_anchors[nid] = groups
+	sink.anchors[nid] = groups
 
 
 # @AI:FN <=_build_custom_lines, _rebuild_highlight ; anchor reference -> entry, empty when stale

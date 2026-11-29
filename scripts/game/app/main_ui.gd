@@ -787,7 +787,7 @@ func _on_junction_markings_clear_requested() -> void:
 	var seam_keys := PackedStringArray()
 	if builder != null:
 		for seam in builder.get_transition_seams(_selected_node):
-			seam_keys.append(graph.transition_mark_key(
+			seam_keys.append(RoadGraph.transition_mark_key(
 				int(seam["edge_a"]), int(seam["slot_a"]), int(seam["edge_b"]), int(seam["slot_b"])))
 	graph.clear_junction_markings(_selected_node, seam_keys)
 	_update_info(false)

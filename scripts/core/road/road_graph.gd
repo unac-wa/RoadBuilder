@@ -227,8 +227,9 @@ func _custom_index(id: int) -> int:
 
 
 # @AI:BLOCK tags=transition.override,seam.key
-# @AI:FN <=builder,_main ; seam key joins both slot ends, order-independent
-func transition_mark_key(edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> String:
+# @AI:FN <=builder,_main,mesh_snapshot ; seam key joins both slot ends, order-independent
+# @AI:WHY static: the mesh snapshot rebuilds the same key without a live graph instance
+static func transition_mark_key(edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> String:
 	var key_a := "%d:%d" % [edge_a, slot_a]
 	var key_b := "%d:%d" % [edge_b, slot_b]
 	if key_a <= key_b:

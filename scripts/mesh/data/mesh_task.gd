@@ -1,0 +1,27 @@
+class_name MeshTask
+extends RefCounted
+
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+#@ai:role=mesh_parallel_task|deps=paint_sink.gd|callers=road_mesh_builder.gd|risk=3
+#@ai:tags=mesh,worker.thread,batch,result
+# @AI:INVARIANT exactly one worker writes a task; the main thread reads it only after completion
+# @AI:INVARIANT a task touches no builder field, no Node and no SceneTree
+# @AI:VAR task_id < 0 means the batch ran inline on the main thread
+
+enum Kind { EDGE, NODE }
+
+var kind := Kind.EDGE
+var batch: PackedInt32Array = PackedInt32Array()
+var task_id := -1
+var sink := PaintSink.new()
+
+# @AI:SCHEMA edge_results[]: eid:int ; curve:CurveSample ; parts:Dictionary[layer -> SurfaceBuilder]
+var edge_results: Array[Dictionary] = []
+# @AI:SCHEMA node_results[]: nid:int ; parts:Dictionary ; crosswalks:Dictionary
+var node_results: Array[Dictionary] = []
+
+
+# @AI:FN <=road_mesh_builder._dispatch_mesh
+func _init(p_kind: int = Kind.EDGE, p_batch := PackedInt32Array()) -> void:
+	kind = p_kind
+	batch = p_batch

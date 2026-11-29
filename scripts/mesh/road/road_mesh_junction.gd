@@ -11,10 +11,12 @@ extends RoadMeshMarkings
 # @AI:BLOCK tags=junction,surface,curb
 # @AI:FN <=rebuild per node ; deg>=3 one panel loop, deg-2 mismatch one curved seam band
 # @AI:WHY deg<3 without mismatch returns early: arms already cover the node
-func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, green: SurfaceBuilder, rail: SurfaceBuilder) -> void:
+# @AI:FN <=road_mesh_builder._task_node ; worker thread: writes only into sink and the passed builders
+# @AI:INVARIANT pickup caches go to sink: a worker must not touch the builder's _paint_anchors
+func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, green: SurfaceBuilder, rail: SurfaceBuilder, sink: PaintSink) -> void:
 	var node: NodeInfo = info[nid]
 	if node.transition_length > 0.0:
-		_build_transition(nid, node, asphalt, sidewalk, white, yellow, orange, green, rail)
+		_build_transition(nid, node, asphalt, sidewalk, white, yellow, orange, green, rail, sink)
 		return
 	if not node.is_junction():
 		return
@@ -23,7 +25,7 @@ func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asph
 	_fill_loop(node.hull, ROAD_Y + HULL_LIFT, asphalt)
 	#@!end critical
 	_build_corner_bands(node, sidewalk)
-	_cache_junction_anchors(nid, node)
+	_cache_junction_anchors(nid, node, sink)
 
 
 # @AI:FN <=_build_intersection_surface ; lofts curb bands over the loop fillet arcs
@@ -47,7 +49,7 @@ func _build_corner_bands(node: NodeInfo, sidewalk: SurfaceBuilder) -> void:
 # @AI:WHY Hermite + real face tangents: a linear smoothstep band kinks at both faces
 # @AI:WHY band sides mirror: start left = arm right, end left = arm left
 # @AI:HAZARD every face/attribute mismatch now draws a band: widths alone no longer skip
-func _build_transition(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, green: SurfaceBuilder, rail: SurfaceBuilder) -> void:
+func _build_transition(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, green: SurfaceBuilder, rail: SurfaceBuilder, sink: PaintSink) -> void:
 	var start_arm := node.arms[0]
 	var end_arm := node.arms[1]
 	var start_sides := _transition_sides(start_arm)
@@ -73,7 +75,7 @@ func _build_transition(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewa
 	if maxf(_face_width(start_right), _face_width(end_right)) >= MIN_SIDEWALK:
 		var right_outer := _transition_curve_points(start_right.outer, end_right.outer, start_dir, end_dir, segments)
 		_transition_band(node.pos, sidewalk, right_points, right_outer)
-	_build_transition_markings(nid, start_arm, end_arm, left_points, right_points, white, yellow, orange)
+	_build_transition_markings(nid, start_arm, end_arm, left_points, right_points, white, yellow, orange, sink)
 	# @AI:WHY per node switch: the inspector toggle hides the joined medians of this seam
 	_build_transition_median(nid, start_arm, end_arm, left_points, right_points, green, rail)
 
@@ -167,8 +169,12 @@ func _faces_coincident(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, curves: D
 	var end_curve: CurveSample = curves.get(end_arm.edge_id)
 	if start_curve == null or end_curve == null:
 		return false
-	var start_s := graph.edges[start_arm.edge_id].get_slide(nid == start_curve.b)
-	var end_s := graph.edges[end_arm.edge_id].get_slide(nid == end_curve.b)
+	var start_row := _snap_edge(start_arm.edge_id)
+	var end_row := _snap_edge(end_arm.edge_id)
+	if start_row == null or end_row == null:
+		return false
+	var start_s := start_row.get_slide(nid == start_curve.b)
+	var end_s := end_row.get_slide(nid == end_curve.b)
 	var start_corners := _end_corners(start_curve, nid, start_s, start_arm.half_width)
 	var end_corners := _end_corners(end_curve, nid, end_s, end_arm.half_width)
 	var start_mid := (start_corners[0] + start_corners[1]) * 0.5
@@ -186,8 +192,12 @@ func _face_tangent_dot(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, curves: D
 	var end_curve: CurveSample = curves.get(end_arm.edge_id)
 	if start_curve == null or end_curve == null:
 		return 2.0
-	var start_s := graph.edges[start_arm.edge_id].get_slide(nid == start_curve.b)
-	var end_s := graph.edges[end_arm.edge_id].get_slide(nid == end_curve.b)
+	var start_row := _snap_edge(start_arm.edge_id)
+	var end_row := _snap_edge(end_arm.edge_id)
+	if start_row == null or end_row == null:
+		return 2.0
+	var start_s := start_row.get_slide(nid == start_curve.b)
+	var end_s := end_row.get_slide(nid == end_curve.b)
 	var start_tan := _end_tangent(start_curve, nid, start_s)
 	var end_tan := _end_tangent(end_curve, nid, end_s)
 	if start_tan.length() < RoadGeometry.EPS or end_tan.length() < RoadGeometry.EPS:
@@ -204,8 +214,10 @@ func _arm_attributes_match(start_arm: ArmInfo, end_arm: ArmInfo) -> bool:
 		return false
 	if absf(start_arm.sidewalk_right - end_arm.sidewalk_left) > TRANSITION_EPS:
 		return false
-	var start_edge: RoadEdge = graph.edges[start_arm.edge_id]
-	var end_edge: RoadEdge = graph.edges[end_arm.edge_id]
+	var start_edge: RoadEdge = _snap_edge(start_arm.edge_id)
+	var end_edge: RoadEdge = _snap_edge(end_arm.edge_id)
+	if start_edge == null or end_edge == null:
+		return false
 	var start_group := start_edge.lane_group
 	var end_group := end_edge.lane_group
 	if absf(start_group.offset - end_group.offset) > TRANSITION_EPS:
@@ -292,9 +304,9 @@ func _transition_length(nid: int, node: NodeInfo, curves: Dictionary[int, CurveS
 	delta = maxf(delta, absf(start_arm.sidewalk_left - end_arm.sidewalk_right))
 	delta = maxf(delta, absf(start_arm.sidewalk_right - end_arm.sidewalk_left))
 	# @AI:WHY manual seams get extra length: one handle swing can need a long graceful band
-	var start_edge: RoadEdge = graph.edges[start_arm.edge_id]
-	var end_edge: RoadEdge = graph.edges[end_arm.edge_id]
-	if start_edge.manual_curve or end_edge.manual_curve:
+	var start_edge: RoadEdge = _snap_edge(start_arm.edge_id)
+	var end_edge: RoadEdge = _snap_edge(end_arm.edge_id)
+	if start_edge != null and end_edge != null and (start_edge.manual_curve or end_edge.manual_curve):
 		var dot := _face_tangent_dot(nid, start_arm, end_arm, curves)
 		if dot <= 1.0:
 			delta = maxf(delta, clampf((1.0 + dot) * 0.5, 0.0, 1.0) * TRANSITION_ANGLE_K)

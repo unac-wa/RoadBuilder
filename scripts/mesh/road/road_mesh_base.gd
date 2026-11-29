@@ -2,9 +2,9 @@ class_name RoadMeshBase
 extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_part1_primitives|deps=road_graph.gd,road_edge.gd,lane.gd,curve_sample.gd,node_info.gd,mesh_layer.gd,sector_layer.gd,surface_builder.gd,road_spatial_index.gd,marking_row.gd,slot_geometry.gd,paint_mark.gd|callers=road_mesh_markings.gd|risk=5
+#@ai:role=mesh_part1_primitives|deps=road_graph.gd,road_edge.gd,lane.gd,curve_sample.gd,node_info.gd,mesh_snapshot.gd,mesh_layer.gd,sector_layer.gd,surface_builder.gd,road_spatial_index.gd,marking_row.gd,slot_geometry.gd,paint_mark.gd|callers=road_mesh_markings.gd|risk=5
 #@ai:split=part1/4|next=road_mesh_markings.gd
-#@ai:tags=mesh,paint,marking.style,slot.geometry,dash,solid,lane.tint,sidewalk.curve,spatial.hash,curve.trim,sector
+#@ai:tags=mesh,paint,marking.style,slot.geometry,dash,solid,lane.tint,sidewalk.curve,spatial.hash,curve.trim,sector,snapshot
 # @AI:INVARIANT arm asphalt overlaps the junction by 1.2m; hull lift 0.004 covers the seam
 # @AI:INVARIANT degree-2 marking pads=0; dashed lines get 1.2m stubs only without a seam band
 # @AI:INVARIANT left/right sidewalk widths are independent per edge
@@ -152,6 +152,8 @@ const CUSTOM_PICK_BIAS := 0.02
 
 # @AI:VAR graph injected by setup; layer refs created once in setup
 var graph: RoadGraph
+# @AI:VAR job snapshot: non-null only while a rebuild job runs, every worker reads it instead of graph
+var snap: MeshSnapshot = null
 var show_crosswalks := true
 var show_traffic_lights := true
 var selected_edge := -1
@@ -212,6 +214,88 @@ var _transition_paints: Array[Dictionary] = []
 # @AI:VAR crosswalk paint cache: arm box + owning edge slot, rebuilt every rebuild
 # @AI:SCHEMA _crosswalk_paints[]: node:int ; edge:int ; slot:int ; center:Vector3 ; dir:Vector3 ; lat:Vector3 ; half:float
 var _crosswalk_paints: Array[Dictionary] = []
+
+
+# @AI:BLOCK tags=snapshot,read.only,worker
+# @AI:FN <=every geometry phase ; snapshot when a job runs, live graph otherwise
+# @AI:INVARIANT geometry code and worker tasks read graph data only through these resolvers
+# @AI:WHY single choke point: worker tasks must never touch a mutable graph while the main thread edits it
+
+# @AI:FN <=_sample_edge, _build_edge_surface, paint paths
+func _snap_edge(eid: int) -> RoadEdge:
+	if snap != null:
+		return snap.edge(eid)
+	return graph.edges.get(eid)
+
+
+# @AI:FN <=_sample_edge, _raw_outward, _handle_length
+func _snap_node(nid: int) -> Vector3:
+	if snap != null:
+		return snap.node(nid)
+	return graph.nodes.get(nid, Vector3.ZERO)
+
+
+# @AI:FN <=_build_edge_markings, _build_stop_lines, _handle_length
+func _snap_degree(nid: int) -> int:
+	if snap != null:
+		return snap.degree(nid)
+	return graph.degree(nid)
+
+
+# @AI:FN <=_handle_length, topology walks
+func _snap_incident(nid: int) -> PackedInt32Array:
+	if snap != null:
+		return snap.incident_edges(nid)
+	return graph.incident_edges(nid)
+
+
+# @AI:FN <=_sample_edge, _raw_outward, _handle_length
+func _snap_other(eid: int, nid: int) -> int:
+	if snap != null:
+		return snap.other_node(eid, nid)
+	return graph.other_node(eid, nid)
+
+
+# @AI:FN <=edge existence guards in geometry phases
+func _snap_has_edge(eid: int) -> bool:
+	if snap != null:
+		return snap.has_edge(eid)
+	return graph.edges.has(eid)
+
+
+# @AI:FN <=_build_transition_markings ; seam style stored on the node, never on the roads
+func _snap_transition_form(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> int:
+	if snap != null:
+		return snap.transition_form(nid, edge_a, slot_a, edge_b, slot_b)
+	return graph.get_transition_form(nid, edge_a, slot_a, edge_b, slot_b)
+
+
+# @AI:FN <=_build_transition_markings
+func _snap_transition_color(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> int:
+	if snap != null:
+		return snap.transition_color(nid, edge_a, slot_a, edge_b, slot_b)
+	return graph.get_transition_color(nid, edge_a, slot_a, edge_b, slot_b)
+
+
+# @AI:FN <=_build_transition_markings
+func _snap_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> int:
+	if snap != null:
+		return snap.transition_pattern(nid, edge_a, slot_a, edge_b, slot_b)
+	return graph.get_transition_pattern(nid, edge_a, slot_a, edge_b, slot_b)
+
+
+# @AI:FN <=_build_transition_median ; inspector toggle of the joined medians
+func _snap_transition_median(nid: int) -> bool:
+	if snap != null:
+		return snap.transition_median(nid)
+	return graph.get_transition_median(nid)
+
+
+# @AI:FN <=_build_transition_median ; manual median pairing rows of one node
+func _snap_transition_median_pairs(nid: int) -> Array:
+	if snap != null:
+		return snap.transition_median_pair_rows(nid)
+	return graph.get_transition_median_pairs(nid)
 
 
 # @AI:FN <=road_topology.gd:segment_crossings ; broad-phase candidate ids around a new leg
@@ -401,8 +485,8 @@ func _stop_solid_zone(deg: int, approach: bool, length: float, span: float) -> f
 
 # @AI:FN <=_build_edge_markings, _build_marking_highlight ; painted arc-length window
 func _marking_span(curve: CurveSample, edge: RoadEdge) -> Vector2:
-	var s0 := curve.trim_a + _marking_pad(graph.degree(curve.a), edge.get_crosswalk_length(edge.b == curve.a))
-	var s1 := curve.total - curve.trim_b - _marking_pad(graph.degree(curve.b), edge.get_crosswalk_length(edge.b == curve.b))
+	var s0 := curve.trim_a + _marking_pad(_snap_degree(curve.a), edge.get_crosswalk_length(edge.b == curve.a))
+	var s1 := curve.total - curve.trim_b - _marking_pad(_snap_degree(curve.b), edge.get_crosswalk_length(edge.b == curve.b))
 	return Vector2(s0, s1)
 
 
@@ -414,7 +498,7 @@ func _road_dash_advance(edge: RoadEdge, edge_id: int, at_a: bool, slot: int) -> 
 	if curve == null:
 		return 0.0
 	var span := _marking_span(curve, edge)
-	var deg_a := graph.degree(curve.a)
+	var deg_a := _snap_degree(curve.a)
 	var zone_a := 0.0
 	if slot > 0:
 		zone_a = _stop_solid_zone(deg_a, _boundary_approach(edge, slot, false), edge.stop_solid, span.y - span.x)
