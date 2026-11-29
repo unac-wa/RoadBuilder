@@ -3,15 +3,30 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=undo.history|deps=road_state.gd,road_graph.gd|callers=main.gd,main_ui.gd,main_base.gd|risk=3
-#@ai:tags=undo,redo,history,transaction,merge.window,slider.drag,snapshot,undo.stack,redo.stack
+#@ai:tags=undo,redo,history,transaction,merge.window,merge.whitelist,slider.drag,snapshot,undo.stack,redo.stack
 # @AI:INVARIANT the game graph is never stored: history owns frozen RoadState copies only
 # @AI:INVARIANT begin is idempotent: a nested begin must not overwrite the transaction start
 # @AI:INVARIANT undo/redo always leaves _before null: no half-open transaction survives a jump
+# @AI:INVARIANT only MERGE_TAGS may collapse inside the window, every other commit pushes its own step
 # @AI:HAZARD apply_to rebuilds the whole graph: callers must refresh markers/selection afterwards
 
 # @AI:VAR depth cap: an unbounded stack would keep every past road network alive
 const MAX_DEPTH := 60
 const MERGE_WINDOW := 0.8
+# @AI:VAR merge whitelist: continuous drags only, so a click never swallows the next click
+# @AI:WHY tag alone is not enough: every mouse release commits "mouse", two quick builds used to merge
+const MERGE_TAGS: Array[String] = [
+	"arm.offset",
+	"bike.setback",
+	"crosswalk.length",
+	"lane.offset",
+	"lane.setback",
+	"lane.speed",
+	"lane.speeds",
+	"lane.width",
+	"popup.curve",
+	"popup.length",
+]
 
 # @AI:VAR story stacks: _undo holds states before each step, _redo holds states after an undo
 var _undo: Array[RoadState] = []
@@ -48,9 +63,10 @@ func commit(graph: RoadGraph, tag: String = "") -> void:
 		_before = null
 		return
 	var now := float(Time.get_ticks_msec())
-	var mergeable := not tag.is_empty() and tag == _merge_tag and now - _merge_at < float(MERGE_WINDOW) * 1000.0
+	var mergeable := not tag.is_empty() and tag == _merge_tag and MERGE_TAGS.has(tag) and now - _merge_at < float(MERGE_WINDOW) * 1000.0
 	# @AI:WHY keep the existing top: it already holds the state from before this drag began
 	# @AI:WHY a merged frame must not push: one slider drag has to read as one undo step
+	# @AI:WHY a non whitelisted tag never merges: two road builds in a row stay two undo steps
 	var merged := mergeable and not _undo.is_empty()
 	if not merged:
 		_undo.append(_before)
