@@ -83,7 +83,7 @@ func _make_graph() -> RoadGraph:
 func _hash_meshes(root: Node) -> Dictionary:
 	var instances: Array[MeshInstance3D] = []
 	_collect_meshes(root, instances)
-	var digests: Array[String] = []
+	var digests: PackedStringArray = []
 	var verts := 0
 	for instance in instances:
 		var mesh := instance.mesh as ArrayMesh

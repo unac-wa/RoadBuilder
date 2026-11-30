@@ -21,9 +21,9 @@ const ENTER_SCALE := 0.9
 const EXIT_SCALE := 1.1
 
 # @AI:VAR layer masks per tier; tier 0 keeps the full nine-layer parity with LOD0 today
-const LAYER_FULL: Array[String] = ["asphalt", "sidewalk", "white", "yellow", "orange", "bus", "bike", "median_green", "median_rail"]
-const LAYER_MID: Array[String] = ["asphalt", "sidewalk", "white", "yellow", "orange"]
-const LAYER_FAR: Array[String] = ["asphalt"]
+const LAYER_FULL: PackedStringArray = ["asphalt", "sidewalk", "white", "yellow", "orange", "bus", "bike", "median_green", "median_rail"]
+const LAYER_MID: PackedStringArray = ["asphalt", "sidewalk", "white", "yellow", "orange"]
+const LAYER_FAR: PackedStringArray = ["asphalt"]
 
 # @AI:VAR tier memory per base cell: sticky until the hysteresis band is crossed
 var _tier: Dictionary[Vector2i, int] = {}
@@ -65,7 +65,7 @@ func cell_size_for_tier(tier: int) -> float:
 
 # @AI:FN <=road_mesh_builder._tier_mask ; layers a tier keeps drawing
 # @AI:WHY duplicate(): callers build masks, the constant table must stay frozen
-func layers_for_tier(tier: int) -> Array[String]:
+func layers_for_tier(tier: int) -> PackedStringArray:
 	if tier <= 0:
 		return LAYER_FULL.duplicate()
 	if tier == 1:

@@ -4,6 +4,8 @@ Applies to every `.gd` under `res://scripts/`. Comments are machine metadata, no
 Every file header MUST reference this document: `# @AI:SPEC res://docs/AI_COMMENT_SPEC.md`
 
 Read comments first instead of all the sources, reducing unnecessary context occupation.
+
+Keep a file's lines less than 1500
  
 ## 0. Header layout (mandatory, 2 fixed lines + optional invariants)
 

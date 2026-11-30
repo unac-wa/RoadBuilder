@@ -239,7 +239,7 @@ func _fill_transition_pair_row(option: OptionButton, entry: MedianPairEntry) -> 
 # @AI:FN <=selection_presenter.gd:_update_info junction branch ; rows are custom links + crosswalks of this node
 # @AI:INVARIANT road slot paint never enters this list: it is not removable here
 func set_junction_markings(entries: Array[JunctionMarkingEntry]) -> void:
-	var keys: Array[String] = []
+	var keys: PackedStringArray = []
 	for entry in entries:
 		keys.append(entry.key)
 	var same := HudUiFactory.keys_match(keys, _junction_marking_keys)
@@ -316,7 +316,7 @@ func _abort_junction_clear() -> void:
 func set_crosswalk_rows(entries: Array[CrosswalkEntry]) -> void:
 	if _crosswalk_box == null:
 		return
-	var keys: Array[String] = []
+	var keys: PackedStringArray = []
 	for entry in entries:
 		keys.append(entry.key)
 	var same := HudUiFactory.keys_match(keys, _crosswalk_keys)

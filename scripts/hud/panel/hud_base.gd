@@ -219,7 +219,7 @@ const LANE_WIDTH_STEP := 0.25
 const LANE_MEDIAN_WIDTH_MIN := Lane.MEDIAN_WIDTH_MIN
 const LANE_MEDIAN_WIDTH_MAX := Lane.MEDIAN_WIDTH_MAX
 # @AI:VAR insert position buttons, display order maps 1:1 onto InsertPos
-const INSERT_POS_LABELS: Array[String] = ["头部", "上方", "下方", "尾部"]
+const INSERT_POS_LABELS: PackedStringArray = ["头部", "上方", "下方", "尾部"]
 const LANE_OFFSET_MIN := -4.0
 const LANE_OFFSET_MAX := 4.0
 const LANE_OFFSET_STEP := 0.25
@@ -275,13 +275,13 @@ const CARD_MAIN := "main"
 const CARD_ROAD := "road"
 
 # @AI:VAR inspector tab bar: labels indexed by Tab, props sits next to surface and markings
-const TAB_LABELS: Array[String] = ["路面", "标线", "摆件", "预设", "交口"]
+const TAB_LABELS: PackedStringArray = ["路面", "标线", "摆件", "预设", "交口"]
 const TAB_HEIGHT := 30.0
 const TAB_SEPARATION := 4
 
 # @AI:VAR option labels: index == RoadEdge.MarkingForm; catalog owned so paint and HUD share one row
-const MARKING_FORM_LABELS: Array[String] = MarkingCatalog.FORM_LABELS
-const MARKING_FORM_HINTS: Array[String] = [
+const MARKING_FORM_LABELS: PackedStringArray = MarkingCatalog.FORM_LABELS
+const MARKING_FORM_HINTS: PackedStringArray = [
 	"按车道方向自动选择线型\n对向分界 4-6线,同向分界 2-4线",
 	"不绘制该标线",
 	"实线,线宽 15 cm",
@@ -295,18 +295,18 @@ const MARKING_FORM_HINTS: Array[String] = [
 	"虚线:线段 2 m,间隔 2 m\n路口导向线",
 ]
 # @AI:VAR strand pattern: combined with every form, so doubles reuse all dash specs
-const MARKING_PATTERN_LABELS: Array[String] = ["自动", "单线", "双线", "虚实线"]
-const MARKING_PATTERN_HINTS: Array[String] = [
+const MARKING_PATTERN_LABELS: PackedStringArray = ["自动", "单线", "双线", "虚实线"]
+const MARKING_PATTERN_HINTS: PackedStringArray = [
 	"自动:单线",
 	"单线:一条线",
 	"双线:两条平行线,净距 15 cm\n如双实线/双虚线",
 	"虚实线:一条实线 + 一条虚线",
 ]
-const MARKING_COLOR_LABELS: Array[String] = ["自动", "白色", "黄色", "橙红"]
+const MARKING_COLOR_LABELS: PackedStringArray = ["自动", "白色", "黄色", "橙红"]
 # @AI:VAR short names appended to AUTO items: 自动(.5-.5) etc, index == enum value
-const MARKING_FORM_SHORT: Array[String] = ["自动", "无", "实线", "4-6", "6-9", "3-9", "2-4", ".6-.3", ".5-.5", "1-1", "2-2"]
-const MARKING_PATTERN_SHORT: Array[String] = ["自动", "单线", "双线", "虚实"]
-const MARKING_COLOR_SHORT: Array[String] = ["自动", "白", "黄", "橙红"]
+const MARKING_FORM_SHORT: PackedStringArray = ["自动", "无", "实线", "4-6", "6-9", "3-9", "2-4", ".6-.3", ".5-.5", "1-1", "2-2"]
+const MARKING_PATTERN_SHORT: PackedStringArray = ["自动", "单线", "双线", "虚实"]
+const MARKING_COLOR_SHORT: PackedStringArray = ["自动", "白", "黄", "橙红"]
 const MARKING_COLOR_WIDTH := 70.0
 const MARKING_PATTERN_WIDTH := 70.0
 const CROSSWALK_COLOR_WIDTH := 62.0
@@ -315,7 +315,7 @@ const MARKING_SCROLL_HEIGHT := 168.0
 const MARKING_REMOVE_WIDTH := 30.0
 
 # @AI:VAR props card option labels: item index == PropSideSettings.Species
-const PROP_SPECIES_LABELS: Array[String] = ["无", "阔叶树", "针叶树", "灌木"]
+const PROP_SPECIES_LABELS: PackedStringArray = ["无", "阔叶树", "针叶树", "灌木"]
 
 const PROP_SPECIES_WIDTH := 120.0
 
@@ -558,7 +558,7 @@ var _junction_marking_box: VBoxContainer
 var _junction_marking_rows: Dictionary[String, OptionButton] = {}
 var _junction_marking_pattern_rows: Dictionary[String, OptionButton] = {}
 var _junction_marking_color_rows: Dictionary[String, OptionButton] = {}
-var _junction_marking_keys: Array[String] = []
+var _junction_marking_keys: PackedStringArray = []
 var _hover_junction_marking := ""
 
 # @AI:VAR clear-all row: countdown confirm, visible only while the node has clearable rows
@@ -570,7 +570,7 @@ var _crosswalk_box: GridContainer
 var _crosswalk_length_rows: Dictionary[String, DragNumber] = {}
 var _crosswalk_color_rows: Dictionary[String, OptionButton] = {}
 var _crosswalk_rows: Dictionary[String, Control] = {}
-var _crosswalk_keys: Array[String] = []
+var _crosswalk_keys: PackedStringArray = []
 
 # @AI:VAR junction auto spec: key -> resolved AUTO spec, x=form y=color z=pattern
 var _junction_auto_specs: Dictionary[String, Vector3i] = {}

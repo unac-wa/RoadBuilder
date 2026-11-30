@@ -202,7 +202,7 @@ func _refresh_cards() -> void:
 func _fill_categories() -> void:
 	_category_option.clear()
 	_category_option.add_item(RoadPreset.CATEGORY_ALL)
-	var seen: Array[String] = []
+	var seen: PackedStringArray = []
 	for preset in _presets:
 		if preset.category.is_empty() or seen.has(preset.category):
 			continue

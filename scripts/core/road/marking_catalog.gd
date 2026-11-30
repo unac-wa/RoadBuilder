@@ -9,7 +9,7 @@ extends RefCounted
 # @AI:EXTEND a new paint form needs one enum value in road_edge.gd, one label and one dash row here
 
 # @AI:VAR HUD labels per form, index = RoadEdge.MarkingForm value
-const FORM_LABELS: Array[String] = [
+const FORM_LABELS: PackedStringArray = [
 	"自动", "无", "实线",
 	"4-6线(对向可变)", "6-9线(同向可跨)", "3-9线(同向可跨)", "2-4线(同向可跨)",
 	".6-.3线(路侧开口)", ".5-.5线(待转区)", "1-1线(换道)", "2-2线(导向)",

@@ -40,7 +40,7 @@ var _trace_tag := ""
 var _trace_counter := 0
 
 # @AI:VAR async plumbing: queue + semaphore + worker thread
-var _queue: Array[String] = []
+var _queue: PackedStringArray = []
 var _mutex := Mutex.new()
 var _sem := Semaphore.new()
 var _thread: Thread = null
@@ -362,7 +362,7 @@ func _worker() -> void:
 
 # @AI:FN <=_worker, flush, shutdown ; move one batch from queue to sink
 func _drain() -> void:
-	var batch: Array[String] = []
+	var batch: PackedStringArray = []
 	_mutex.lock()
 	if not _queue.is_empty():
 		batch = _queue.duplicate()

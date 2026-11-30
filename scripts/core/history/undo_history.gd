@@ -15,7 +15,7 @@ const MAX_DEPTH := 60
 const MERGE_WINDOW := 0.8
 # @AI:VAR merge whitelist: continuous drags only, so a click never swallows the next click
 # @AI:WHY tag alone is not enough: every mouse release commits "mouse", two quick builds used to merge
-const MERGE_TAGS: Array[String] = [
+const MERGE_TAGS: PackedStringArray = [
 	"arm.offset",
 	"bike.setback",
 	"crosswalk.length",

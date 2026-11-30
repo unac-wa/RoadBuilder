@@ -186,12 +186,12 @@ const LAYER_MEDIAN_GREEN := "median_green"
 const LAYER_MEDIAN_RAIL := "median_rail"
 
 # @AI:VAR upload gating: only layers whose cached parts changed are recomposed and uploaded
-const UPLOAD_BASE_LAYERS: Array[String] = [LAYER_ASPHALT, LAYER_SIDEWALK]
-const UPLOAD_MARKING_LAYERS: Array[String] = [LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_BUS, LAYER_BIKE, LAYER_MEDIAN_GREEN, LAYER_MEDIAN_RAIL]
+const UPLOAD_BASE_LAYERS: PackedStringArray = [LAYER_ASPHALT, LAYER_SIDEWALK]
+const UPLOAD_MARKING_LAYERS: PackedStringArray = [LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_BUS, LAYER_BIKE, LAYER_MEDIAN_GREEN, LAYER_MEDIAN_RAIL]
 
 # @AI:VAR sector plane: chunk sizes divide the world plane, mask index follows LAYER_ORDER
 # @AI:SYNC geometry/mesh_chunk_math.gd:LAYER_ORDER ; value defined there only
-const LAYER_ORDER: Array[String] = MeshChunkMath.LAYER_ORDER
+const LAYER_ORDER: PackedStringArray = MeshChunkMath.LAYER_ORDER
 const SECTOR_SIZES: Array[int] = [32, 64, 128, 256, 512]
 
 # @AI:VAR part handle: kind in the high bits so one index table serves edges, nodes and zebras
@@ -228,7 +228,7 @@ var _job_info: Dictionary[int, NodeInfo] = {}
 
 # @AI:VAR upload gating: layers touched by this job, erased one by one as they upload
 var _dirty_layers: Dictionary[String, bool] = {}
-var _upload_layers: Array[String] = []
+var _upload_layers: PackedStringArray = []
 var _upload_usec := 0
 
 # @AI:VAR drag state: input frames schedule the next job at a fixed throttle
@@ -786,7 +786,7 @@ func _store_part(parts: Dictionary, layer: String, builder: SurfaceBuilder) -> v
 
 
 # @AI:FN <=_prepare_scope
-func _mark_dirty(layers: Array[String]) -> void:
+func _mark_dirty(layers: PackedStringArray) -> void:
 	for layer in layers:
 		_dirty_layers[layer] = true
 

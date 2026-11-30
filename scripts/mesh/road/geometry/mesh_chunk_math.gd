@@ -7,7 +7,7 @@ extends RefCounted
 # @AI:INVARIANT a chunk key is floor(world / chunk_size) on x and z
 # @AI:INVARIANT a layer bit is its index inside LAYER_ORDER
 # @AI:SYNC sector_lod.gd:LAYER_FULL ; layer names must match LAYER_ORDER below
-const LAYER_ORDER: Array[String] = ["asphalt", "sidewalk", "white", "yellow", "orange", "bus", "bike", "median_green", "median_rail"]
+const LAYER_ORDER: PackedStringArray = ["asphalt", "sidewalk", "white", "yellow", "orange", "bus", "bike", "median_green", "median_rail"]
 const PART_KIND_SHIFT := 24
 
 

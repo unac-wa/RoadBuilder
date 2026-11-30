@@ -60,7 +60,7 @@ static func free_children(box: Node) -> void:
 
 
 # @AI:FN <=hud_junction_panel.gd:set_junction_markings, set_crosswalk_rows ; row identity is the key order
-static func keys_match(keys: Array[String], previous: Array[String]) -> bool:
+static func keys_match(keys: PackedStringArray, previous: PackedStringArray) -> bool:
 	if keys.size() != previous.size():
 		return false
 	for i in keys.size():
