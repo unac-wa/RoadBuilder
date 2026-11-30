@@ -48,7 +48,8 @@ const HANDLE_MAX_RATIO := 0.42
 # @AI:VAR sidewalk ribbons
 const MIN_SIDEWALK := 0.02
 const MIN_SIDEWALK_SPAN := 0.5
-const END_DIR_TOLERANCE := 0.05
+# @AI:SYNC curve_frames.gd:END_DIR_TOLERANCE ; the value is defined there only
+const END_DIR_TOLERANCE := RoadCurveFrames.END_DIR_TOLERANCE
 
 # @AI:VAR selection overlay sits above paint so it reads over crosswalks
 const SELECTION_INSET := 0.3
@@ -374,7 +375,7 @@ func pick_edge_at(point: Vector3, max_dist: float) -> int:
 		var curve: CurveSample = _edge_curves.get(eid)
 		if curve == null:
 			continue
-		var distance := _distance_to_polyline(point, curve.points)
+		var distance := RoadCurveFrames.distance_to_polyline(point, curve.points)
 		if distance <= max_dist + graph.edges[eid].width * 0.5 and distance < best_d:
 			best_d = distance
 			best = eid
@@ -396,60 +397,7 @@ func _ensure_spatial() -> void:
 		_spatial.insert(eid, curve.points, graph.edges[eid].width * 0.5 + SPATIAL_PAD)
 
 
-# @AI:FN <=pick_edge_at, _pick_edge_marking ; XZ footprint distance
-# @AI:WHY flatten y: an elevated deck must stay pickable from the plan view
-func _distance_to_polyline(point: Vector3, points: PackedVector3Array) -> float:
-	var best := INF
-	for i in range(points.size() - 1):
-		var a := RoadGeometry.at_height(points[i], -points[i].y)
-		var b := RoadGeometry.at_height(points[i + 1], -points[i + 1].y)
-		best = minf(best, RoadGeometry.distance_to_segment(point, a, b))
-	return best
-
-
-
 # @AI:BLOCK tags=curve,offset,corner,sidewalk
-# @AI:FN <=sweep/markings/selection ; per-point lateral shift array
-func _point_offsets(points: PackedVector3Array, start_s: float, curve: CurveSample) -> PackedFloat64Array:
-	var result: PackedFloat64Array = []
-	var s := start_s
-	for i in points.size():
-		if i > 0:
-			s += points[i - 1].distance_to(points[i])
-		result.append(curve.offset_at(s))
-	return result
-
-
-# @AI:FN <=_end_corners, _sidewalk_start ; travel dir at station s, snapped to stored end dirs
-# @AI:WHY snap within END_DIR_TOLERANCE: matches the ribbon endpoint laterals exactly
-func _curve_dir_at(curve: CurveSample, s: float) -> Vector3:
-	if s <= END_DIR_TOLERANCE:
-		return curve.start_dir
-	if s >= curve.total - END_DIR_TOLERANCE:
-		return curve.end_dir
-	return _segment_dir_at(curve, s)
-
-
-# @AI:FN <=_curve_dir_at, _end_tangent ; raw sampled segment dir at station s
-func _segment_dir_at(curve: CurveSample, s: float) -> Vector3:
-	var points := curve.points
-	if points.size() < 2:
-		return curve.start_dir
-	var station := clampf(s, 0.0, curve.total)
-	if curve.cum.size() != points.size():
-		var clipped := RoadGeometry.clip_polyline(points, station, curve.total)
-		if clipped.size() < 2:
-			return curve.end_dir
-		return (clipped[1] - clipped[0]).normalized()
-	var i := RoadGeometry.station_index(curve.cum, station)
-	if i >= points.size() - 1:
-		i = points.size() - 2
-	var dir := points[i + 1] - points[i]
-	if dir.length() < RoadGeometry.MIN_LENGTH:
-		dir = Vector3.FORWARD
-	return dir.normalized()
-
-
 # @AI:FN <=_collect_node_info ; end-face corners, identical to the sweep laterals
 # @AI:INVARIANT c_left/c_right follow arm outward dir (a end = start, b end = reversed)
 # @AI:WHY endpoint-only: the old code clipped and built laterals for the whole remaining curve
@@ -457,7 +405,7 @@ func _end_corners(curve: CurveSample, nid: int, s: float, half_width: float) -> 
 	var at_a := nid == curve.a
 	var station := s if at_a else curve.total - s
 	var center := RoadGeometry.point_at_station(curve, station)
-	var travel_lat := RoadGeometry.lateral(_curve_dir_at(curve, station))
+	var travel_lat := RoadGeometry.lateral(RoadCurveFrames.dir_at(curve, station))
 	# @AI:WHY shift by travel lateral: offset is +left of travel for both ends
 	if at_a:
 		var move_a := travel_lat * curve.offset_a
@@ -473,7 +421,7 @@ func _sidewalk_start(curve: CurveSample, nid: int, trim: float, half_width: floa
 	var at_a := nid == curve.a
 	var station := trim + inset if at_a else curve.total - trim - inset
 	var center := RoadGeometry.point_at_station(curve, station)
-	var travel_lat := RoadGeometry.lateral(_curve_dir_at(curve, station))
+	var travel_lat := RoadGeometry.lateral(RoadCurveFrames.dir_at(curve, station))
 	# @AI:WHY shift by travel lateral: patch ring corners must equal the shifted ribbon faces
 	if at_a:
 		var move_a := travel_lat * curve.offset_a
@@ -489,35 +437,10 @@ func _sidewalk_start(curve: CurveSample, nid: int, trim: float, half_width: floa
 func _end_tangent(curve: CurveSample, nid: int, s: float) -> Vector3:
 	var at_a := nid == curve.a
 	var station := s if at_a else curve.total - s
-	var dir := _segment_dir_at(curve, station)
+	var dir := RoadCurveFrames.segment_dir_at(curve, station)
 	if at_a:
 		return RoadGeometry.flat_normalized(dir)
 	return RoadGeometry.flat_normalized(-dir)
-
-
-# @AI:FN <=_build_edge_surface, _build_selection_ribbon, _end_corners ; per-point lateral
-# @AI:WHY interior points use central difference: smooths Bezier sampling noise
-func _build_laterals(points: PackedVector3Array, curve: CurveSample, from_s: float, to_s: float) -> PackedVector3Array:
-	var laterals: PackedVector3Array = []
-	for i in points.size():
-		var dir: Vector3
-		if i == 0:
-			if from_s <= END_DIR_TOLERANCE:
-				dir = curve.start_dir
-			else:
-				dir = points[1] - points[0]
-		elif i == points.size() - 1:
-			if to_s >= curve.total - END_DIR_TOLERANCE:
-				dir = curve.end_dir
-			else:
-				dir = points[i] - points[i - 1]
-		else:
-			dir = points[i + 1] - points[i - 1]
-		if dir.length() < RoadGeometry.MIN_LENGTH:
-			dir = Vector3.FORWARD
-		laterals.append(RoadGeometry.lateral(dir.normalized()))
-	return laterals
-
 
 
 # @AI:BLOCK tags=marking.zone,stop.solid,dash.advance
@@ -775,7 +698,7 @@ func _draw_offset_line(offset: float, s0: float, s1: float, curve: CurveSample, 
 func _offset_points(points: PackedVector3Array, offset: float, start_dir: Vector3, end_dir: Vector3, curve: CurveSample, start_s: float, offsets := PackedFloat64Array()) -> PackedVector3Array:
 	var shift_table := offsets
 	if shift_table.is_empty():
-		shift_table = _point_offsets(points, start_s, curve)
+		shift_table = RoadCurveFrames.point_offsets(points, start_s, curve)
 	var result: PackedVector3Array = []
 	for i in points.size():
 		var p := points[i]
@@ -798,7 +721,7 @@ func _build_lane_tint(lane_start: float, lane_end: float, s0: float, s1: float, 
 	var clipped := RoadGeometry.clip_curve(curve, s0, s1)
 	if clipped.size() < 2:
 		return
-	var point_offsets := _point_offsets(clipped, s0, curve)
+	var point_offsets := RoadCurveFrames.point_offsets(clipped, s0, curve)
 	var left := _offset_points(clipped, lane_start, Vector3.ZERO, Vector3.ZERO, curve, s0, point_offsets)
 	var right := _offset_points(clipped, lane_end, Vector3.ZERO, Vector3.ZERO, curve, s0, point_offsets)
 	var count := mini(left.size(), right.size())

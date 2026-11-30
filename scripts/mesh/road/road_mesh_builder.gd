@@ -190,14 +190,16 @@ const UPLOAD_BASE_LAYERS: Array[String] = [LAYER_ASPHALT, LAYER_SIDEWALK]
 const UPLOAD_MARKING_LAYERS: Array[String] = [LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_BUS, LAYER_BIKE, LAYER_MEDIAN_GREEN, LAYER_MEDIAN_RAIL]
 
 # @AI:VAR sector plane: chunk sizes divide the world plane, mask index follows LAYER_ORDER
-const LAYER_ORDER: Array[String] = [LAYER_ASPHALT, LAYER_SIDEWALK, LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_BUS, LAYER_BIKE, LAYER_MEDIAN_GREEN, LAYER_MEDIAN_RAIL]
+# @AI:SYNC geometry/mesh_chunk_math.gd:LAYER_ORDER ; value defined there only
+const LAYER_ORDER: Array[String] = MeshChunkMath.LAYER_ORDER
 const SECTOR_SIZES: Array[int] = [32, 64, 128, 256, 512]
 
 # @AI:VAR part handle: kind in the high bits so one index table serves edges, nodes and zebras
 const PART_EDGE := 0
 const PART_NODE := 1
 const PART_CROSSWALK := 2
-const PART_KIND_SHIFT := 24
+# @AI:SYNC geometry/mesh_chunk_math.gd:PART_KIND_SHIFT ; value defined there only
+const PART_KIND_SHIFT := MeshChunkMath.PART_KIND_SHIFT
 
 # @AI:VAR LOD refresh gate: camera step and timeout, visible radius caps drawn chunks
 const LOD_VIEW_RADIUS := 1500.0
@@ -539,17 +541,17 @@ func _prune_dead_parts() -> void:
 			_edge_curves.erase(eid)
 	for eid in _edge_parts.keys():
 		if not graph.edges.has(eid):
-			_unindex_part(_part_handle(PART_EDGE, eid))
+			_unindex_part(MeshChunkMath.part_handle(PART_EDGE, eid))
 			_edge_parts.erase(eid)
 			removed = true
 	for nid in _node_parts.keys():
 		if not graph.nodes.has(nid):
-			_unindex_part(_part_handle(PART_NODE, nid))
+			_unindex_part(MeshChunkMath.part_handle(PART_NODE, nid))
 			_node_parts.erase(nid)
 			removed = true
 	for nid in _crosswalk_parts.keys():
 		if not graph.nodes.has(nid):
-			_unindex_part(_part_handle(PART_CROSSWALK, nid))
+			_unindex_part(MeshChunkMath.part_handle(PART_CROSSWALK, nid))
 			_crosswalk_parts.erase(nid)
 			removed = true
 	for nid in _paint_anchors.keys():
@@ -567,14 +569,14 @@ func _prepare_scope() -> void:
 	_mark_dirty(UPLOAD_MARKING_LAYERS)
 	for eid in _job_edges:
 		_edge_parts.erase(eid)
-		_unindex_part(_part_handle(PART_EDGE, eid))
+		_unindex_part(MeshChunkMath.part_handle(PART_EDGE, eid))
 		if not graph.edges.has(eid):
 			_edge_curves.erase(eid)
 	for nid in _job_nodes:
 		_node_parts.erase(nid)
-		_unindex_part(_part_handle(PART_NODE, nid))
+		_unindex_part(MeshChunkMath.part_handle(PART_NODE, nid))
 		_crosswalk_parts.erase(nid)
-		_unindex_part(_part_handle(PART_CROSSWALK, nid))
+		_unindex_part(MeshChunkMath.part_handle(PART_CROSSWALK, nid))
 		_drop_node_paint(nid)
 		_drop_crosswalk_paint(nid)
 
@@ -603,32 +605,20 @@ func _freeze_snapshot() -> void:
 func _dispatch_mesh() -> void:
 	_tasks.clear()
 	var parallel := _job_edges.size() + _job_nodes.size() > PARALLEL_MIN_ITEMS
-	for batch in _split_ids(_job_edges, PARALLEL_BATCH_EDGES):
+	for batch in MeshChunkMath.split_ids(_job_edges, PARALLEL_BATCH_EDGES):
 		var task := MeshTask.new(MeshTask.Kind.EDGE, batch)
 		if parallel:
 			task.task_id = WorkerThreadPool.add_task(_run_mesh_task.bind(task), false, "road_mesh_edge")
 		else:
 			_run_mesh_task(task)
 		_tasks.append(task)
-	for batch in _split_ids(_job_nodes, PARALLEL_BATCH_NODES):
+	for batch in MeshChunkMath.split_ids(_job_nodes, PARALLEL_BATCH_NODES):
 		var task := MeshTask.new(MeshTask.Kind.NODE, batch)
 		if parallel:
 			task.task_id = WorkerThreadPool.add_task(_run_mesh_task.bind(task), false, "road_mesh_node")
 		else:
 			_run_mesh_task(task)
 		_tasks.append(task)
-
-
-# @AI:FN <=_dispatch_mesh ; id list cut into fixed batches
-func _split_ids(ids: PackedInt32Array, size: int) -> Array[PackedInt32Array]:
-	var batches: Array[PackedInt32Array] = []
-	var step := maxi(size, 1)
-	var index := 0
-	while index < ids.size():
-		var last := mini(index + step, ids.size())
-		batches.append(ids.slice(index, last))
-		index = last
-	return batches
 
 
 # @AI:FN <=_step_rebuild MESH ; merge finished tasks only, never wait inside the budget slice
@@ -807,7 +797,7 @@ func _mark_dirty(layers: Array[String]) -> void:
 # @AI:CONSTRAINT every *_parts write point must call _index_part right after the store: an unindexed
 # part never reaches _compose_cell, which is why the zebra layer drew nothing until it was indexed
 func _index_part(kind: int, owner: int, parts: Dictionary) -> void:
-	var handle := _part_handle(kind, owner)
+	var handle := MeshChunkMath.part_handle(kind, owner)
 	_unindex_part(handle)
 	if parts.is_empty():
 		return
@@ -865,7 +855,7 @@ func _mark_chunks_dirty(box: AABB) -> void:
 		return
 	for size in SECTOR_SIZES:
 		var chunk_size := float(size)
-		for key in _chunk_keys_in_rect(box.position.x, box.position.z, box.end.x, box.end.z, chunk_size):
+		for key in MeshChunkMath.chunk_keys_in_rect(box.position.x, box.position.z, box.end.x, box.end.z, chunk_size):
 			_dirty_chunks[Vector3i(size, key.x, key.y)] = true
 
 
@@ -884,46 +874,12 @@ func _clear_sector_index() -> void:
 	_dirty_all_cells = true
 
 
-# @AI:FN <=_mark_chunks_dirty, _chunk_keys_of_cell ; chunk keys covering a world XZ rect
-func _chunk_keys_in_rect(min_x: float, min_z: float, max_x: float, max_z: float, chunk_size: float) -> Array[Vector2i]:
-	var keys: Array[Vector2i] = []
-	var x0 := floori(min_x / chunk_size)
-	var x1 := floori(max_x / chunk_size)
-	var z0 := floori(min_z / chunk_size)
-	var z1 := floori(max_z / chunk_size)
-	for x in range(x0, x1 + 1):
-		for z in range(z0, z1 + 1):
-			keys.append(Vector2i(x, z))
-	return keys
-
-
-# @AI:FN <=_rebuild_visible_plan ; chunk keys one base cell covers at chunk_size
-func _chunk_keys_of_cell(base_key: Vector2i, chunk_size: float) -> Array[Vector2i]:
-	var x0 := float(base_key.x) * SectorGrid.BASE_CELL
-	var z0 := float(base_key.y) * SectorGrid.BASE_CELL
-	var last := SectorGrid.BASE_CELL - 0.001
-	return _chunk_keys_in_rect(x0, z0, x0 + last, z0 + last, chunk_size)
-
-
 # @AI:FN <=_compose_cell, _chunk_conflict ; base cells under one chunk key
 func _base_cells_for(chunk_size: float, key: Vector2i) -> Array[Vector2i]:
 	var x0 := float(key.x) * chunk_size
 	var z0 := float(key.y) * chunk_size
 	var last := chunk_size - 0.001
 	return _grid.covers(AABB(Vector3(x0, 0.0, z0), Vector3(last, 0.0, last)))
-
-
-# @AI:FN <=_merge_task, _prepare_scope, _prune_dead_parts ; owner id packed with its kind, one int key
-func _part_handle(kind: int, owner: int) -> int:
-	return (kind << PART_KIND_SHIFT) | owner
-
-
-# @AI:FN <=_apply_visibility, _chunk_visible, _tier_mask ; bit of one layer in the chunk mask
-func _layer_bit(layer: String) -> int:
-	var index := LAYER_ORDER.find(layer)
-	if index < 0:
-		return 0
-	return 1 << index
 
 
 # @AI:FN <=_upload_base_layers, _step_rebuild UPLOAD_MARKINGS phase ; dirty chunks of one layer, resumable
@@ -966,7 +922,7 @@ func _upload_base_layers() -> bool:
 # @AI:WHY hidden chunks are skipped: they recompose fresh the next time they become visible
 func _collect_dirty_chunks(layer: String) -> Array[Vector3i]:
 	var keys: Array[Vector3i] = []
-	var bit := _layer_bit(layer)
+	var bit := MeshChunkMath.layer_bit(layer)
 	if _dirty_all_cells:
 		# @AI:WHY full job: _clear_sector_index emptied the plan, so this pass yields no key here;
 		# the repaint of a full job rides the compose queue that _apply_visibility fills in DETAIL
@@ -985,7 +941,7 @@ func _collect_dirty_chunks(layer: String) -> Array[Vector3i]:
 # @AI:FN <=_upload_layer ; layer bit test for one chunk
 func _chunk_visible(layer: String, chunk: Vector3i) -> bool:
 	var mask: int = _visible_chunks.get(chunk, 0)
-	return (mask & _layer_bit(layer)) != 0
+	return (mask & MeshChunkMath.layer_bit(layer)) != 0
 
 
 # @AI:FN <=_compose_chunk, _upload_layer ; compose one cached chunk and swap its mesh
@@ -1071,12 +1027,12 @@ func _rebuild_visible_plan(cam: Vector3) -> void:
 		var tier: int = _cell_tier[base_key]
 		var chunk_size := _chunk_size_for(base_key, tier)
 		if tier == 0 or chunk_size <= int(SectorGrid.BASE_CELL):
-			for key in _chunk_keys_of_cell(base_key, float(chunk_size)):
+			for key in MeshChunkMath.chunk_keys_of_cell(base_key, float(chunk_size)):
 				_plan_add(plan, chunk_size, key, _tier_mask(tier))
 			continue
-		var key := _chunk_key_of(base_key, chunk_size)
+		var key := MeshChunkMath.chunk_key_of(base_key, chunk_size)
 		if _chunk_conflict(chunk_size, key, tier):
-			for fallback in _chunk_keys_of_cell(base_key, SectorGrid.BASE_CELL):
+			for fallback in MeshChunkMath.chunk_keys_of_cell(base_key, SectorGrid.BASE_CELL):
 				_plan_add(plan, int(SectorGrid.BASE_CELL), fallback, _tier_mask(tier))
 			continue
 		_plan_add(plan, chunk_size, key, _tier_mask(tier))
@@ -1101,14 +1057,6 @@ func _chunk_size_for(base_key: Vector2i, tier: int) -> int:
 	return int(_lod.cell_size_for_tier(tier))
 
 
-# @AI:FN <=_rebuild_visible_plan ; chunk key holding one base cell at chunk_size
-func _chunk_key_of(base_key: Vector2i, chunk_size: int) -> Vector2i:
-	var edge := float(chunk_size)
-	var x := float(base_key.x) * SectorGrid.BASE_CELL
-	var z := float(base_key.y) * SectorGrid.BASE_CELL
-	return Vector2i(floori(x / edge), floori(z / edge))
-
-
 # @AI:FN <=_rebuild_visible_plan ; a merged chunk must not swallow a finer tier cell
 func _chunk_conflict(chunk_size: int, key: Vector2i, tier: int) -> bool:
 	for base_key in _base_cells_for(float(chunk_size), key):
@@ -1127,7 +1075,7 @@ func _plan_add(plan: Dictionary[Vector3i, int], chunk_size: int, key: Vector2i, 
 func _tier_mask(tier: int) -> int:
 	var mask := 0
 	for layer in _lod.layers_for_tier(tier):
-		mask |= _layer_bit(layer)
+		mask |= MeshChunkMath.layer_bit(layer)
 	return mask
 
 
@@ -1138,7 +1086,7 @@ func _apply_visibility() -> void:
 		var sector: SectorLayer = _sector_layers.get(layer)
 		if sector == null:
 			continue
-		var bit := _layer_bit(layer)
+		var bit := MeshChunkMath.layer_bit(layer)
 		var wanted: Dictionary[Vector3i, bool] = {}
 		for chunk in _visible_chunks:
 			var cell: Vector3i = chunk
@@ -1423,7 +1371,7 @@ func _apply_elevation(eid: int, edge: RoadEdge, curve: CurveSample) -> void:
 	for i in curve.points.size():
 		var t := clampf(curve.cum[i] / span, 0.0, 1.0)
 		var point := curve.points[i]
-		point.y = _hermite_scalar(h_a, h_b, m_a, m_b, t)
+		point.y = MeshChunkMath.hermite_scalar(h_a, h_b, m_a, m_b, t)
 		curve.points[i] = point
 
 
@@ -1459,18 +1407,6 @@ func _end_grade(eid: int, edge: RoadEdge, nid: int, at_b: bool, span: float) -> 
 		grade = -grade
 	var ease := clampf(edge.get_vertical_curve(at_b) / span, 0.0, 1.0)
 	return lerpf(grade, 0.0, ease)
-
-
-# @AI:FN <=_apply_elevation ; cubic Hermite on one scalar
-static func _hermite_scalar(p0: float, p1: float, m0: float, m1: float, t: float) -> float:
-	var t2 := t * t
-	var t3 := t2 * t
-	return (
-		p0 * (2.0 * t3 - 3.0 * t2 + 1.0)
-		+ m0 * (t3 - 2.0 * t2 + t)
-		+ p1 * (-2.0 * t3 + 3.0 * t2)
-		+ m1 * (t3 - t2)
-	)
 
 
 # @AI:FN <=main.gd curve markers, handle drag
@@ -1776,7 +1712,7 @@ func pick_marking(point: Vector3, max_dist: float) -> PaintMark:
 			best = found
 	for paint in _transition_paints:
 		var points: PackedVector3Array = paint["points"]
-		var distance := _distance_to_polyline(point, points)
+		var distance := RoadCurveFrames.distance_to_polyline(point, points)
 		if distance >= best_distance:
 			continue
 		best_distance = distance
@@ -1801,7 +1737,7 @@ func pick_marking(point: Vector3, max_dist: float) -> PaintMark:
 		best.distance = distance
 	for paint in _custom_paints:
 		var points: PackedVector3Array = paint["points"]
-		var distance := _distance_to_polyline(point, points) - CUSTOM_PICK_BIAS
+		var distance := RoadCurveFrames.distance_to_polyline(point, points) - CUSTOM_PICK_BIAS
 		if distance >= best_distance:
 			continue
 		best_distance = distance
@@ -1846,7 +1782,7 @@ func _pick_edge_marking(eid: int, edge: RoadEdge, curve: CurveSample, point: Vec
 	slots.append(RoadEdge.SLOT_CURB_LEFT)
 	slots.append(RoadEdge.SLOT_CURB_RIGHT)
 	# @AI:WHY every slot shares one clip: shifts depend on span.x only, cache them once
-	var row_offsets := _point_offsets(clipped, span.x, curve)
+	var row_offsets := RoadCurveFrames.point_offsets(clipped, span.x, curve)
 	for slot in slots:
 		if edge.get_marking_form(slot) == RoadEdge.MarkingForm.NONE:
 			continue
@@ -1854,7 +1790,7 @@ func _pick_edge_marking(eid: int, edge: RoadEdge, curve: CurveSample, point: Vec
 		if not geometry.valid:
 			continue
 		var points := _offset_points(clipped, geometry.offset, Vector3.ZERO, Vector3.ZERO, curve, span.x, row_offsets)
-		var distance := _distance_to_polyline(point, points)
+		var distance := RoadCurveFrames.distance_to_polyline(point, points)
 		if distance < best_distance:
 			best_distance = distance
 			best = PaintMark.new()
@@ -2091,7 +2027,7 @@ func _build_marking_highlight(edge: RoadEdge, curve: CurveSample, slot: int, bui
 	var color := _slot_color(edge, slot, geometry.color)
 	var rows := _form_rows(edge.get_marking_form(slot), geometry.offset, geometry.width, geometry.form, color, edge.get_marking_pattern(slot), geometry.pattern)
 	# @AI:WHY rows share one clip: shifts depend on span.x only, cache them once
-	var row_offsets := _point_offsets(clipped, span.x, curve)
+	var row_offsets := RoadCurveFrames.point_offsets(clipped, span.x, curve)
 	for row in rows:
 		var points := _offset_points(clipped, row.offset, Vector3.ZERO, Vector3.ZERO, curve, span.x, row_offsets)
 		for i in range(points.size() - 1):

@@ -44,8 +44,8 @@ func _build_edge_surface(eid: int, curve: CurveSample, asphalt: SurfaceBuilder, 
 	var trim_b := maxf(0.0, curve.trim_b - ASPHALT_END_OVERLAY)
 	var asphalt_points := RoadGeometry.clip_curve(curve, trim_a, curve.total - trim_b)
 	if asphalt_points.size() >= 2:
-		var laterals := _build_laterals(asphalt_points, curve, trim_a, curve.total - trim_b)
-		var offsets := _point_offsets(asphalt_points, trim_a, curve)
+		var laterals := RoadCurveFrames.build_laterals(asphalt_points, curve, trim_a, curve.total - trim_b)
+		var offsets := RoadCurveFrames.point_offsets(asphalt_points, trim_a, curve)
 		for i in range(asphalt_points.size() - 1):
 			var a := asphalt_points[i]
 			var b := asphalt_points[i + 1]
@@ -80,8 +80,8 @@ func _build_sidewalk_side(curve: CurveSample, sidewalk: SurfaceBuilder, sign: fl
 	var points := RoadGeometry.clip_curve(curve, from_s, to_s)
 	if points.size() < 2:
 		return
-	var laterals := _build_laterals(points, curve, from_s, to_s)
-	var offsets := _point_offsets(points, from_s, curve)
+	var laterals := RoadCurveFrames.build_laterals(points, curve, from_s, to_s)
+	var offsets := RoadCurveFrames.point_offsets(points, from_s, curve)
 	var half_width := curve.half_width
 	for i in range(points.size() - 1):
 		var a := points[i]
@@ -131,8 +131,8 @@ func _build_selection_ribbon(curve: CurveSample, selection: SurfaceBuilder) -> v
 	if clipped.size() < 2:
 		return
 	var half_width := curve.half_width * SELECTION_WIDTH_RATIO
-	var laterals := _build_laterals(clipped, curve, from_s, to_s)
-	var offsets := _point_offsets(clipped, from_s, curve)
+	var laterals := RoadCurveFrames.build_laterals(clipped, curve, from_s, to_s)
+	var offsets := RoadCurveFrames.point_offsets(clipped, from_s, curve)
 	for i in range(clipped.size() - 1):
 		var a := clipped[i]
 		var b := clipped[i + 1]
@@ -515,8 +515,8 @@ func _build_median_strip(curve: CurveSample, span: Vector2, from_offset: float, 
 	var points := RoadGeometry.clip_curve(curve, span.x, span.y)
 	if points.size() < 2:
 		return
-	var point_offsets := _point_offsets(points, span.x, curve)
-	var laterals := _build_laterals(points, curve, span.x, span.y)
+	var point_offsets := RoadCurveFrames.point_offsets(points, span.x, curve)
+	var laterals := RoadCurveFrames.build_laterals(points, curve, span.x, span.y)
 	var lo_points: PackedVector3Array = []
 	var hi_points: PackedVector3Array = []
 	for i in points.size():
@@ -616,7 +616,7 @@ func _paint_marking(ctx: EdgePaintContext, slot: int, offset: float, width: floa
 	var rows := _form_rows(edge.get_marking_form(slot), offset, width, auto_form, color, edge.get_marking_pattern(slot), auto_pattern)
 	# @AI:WHY rows differ only by offset: clip + shifts are row-invariant, compute once per slot
 	var span_clipped := RoadGeometry.clip_curve(curve, s0, s1)
-	var span_offsets := _point_offsets(span_clipped, s0, curve)
+	var span_offsets := RoadCurveFrames.point_offsets(span_clipped, s0, curve)
 	for row in rows:
 		var builder := ctx.builder_for(row.color)
 		var row_offset := row.offset
@@ -763,7 +763,7 @@ func _draw_stop_dashes(painter: SurfaceBuilder, curve: CurveSample, clipped: Pac
 # @AI:FN <=_paint_stop_line solid path, _draw_stop_dashes ; lateral sub-band quad strip
 func _add_stop_band(painter: SurfaceBuilder, curve: CurveSample, clipped: PackedVector3Array, s_lo: float, from_offset: float, to_offset: float) -> void:
 	# @AI:WHY both laterals shift the same points: the shift table is computed once
-	var point_offsets := _point_offsets(clipped, s_lo, curve)
+	var point_offsets := RoadCurveFrames.point_offsets(clipped, s_lo, curve)
 	var from_points := _offset_points(clipped, from_offset, Vector3.ZERO, Vector3.ZERO, curve, s_lo, point_offsets)
 	var to_points := _offset_points(clipped, to_offset, Vector3.ZERO, Vector3.ZERO, curve, s_lo, point_offsets)
 	var count := mini(from_points.size(), to_points.size())
@@ -937,7 +937,7 @@ func _arrow_world_point(curve: CurveSample, center: float, tail_s: float, at_a: 
 	var sign := -1.0 if at_a else 1.0
 	var station := clampf(tail_s + sign * local.y, 0.0, curve.total)
 	var point := RoadGeometry.point_at_station(curve, station)
-	var lat := RoadGeometry.lateral(_segment_dir_at(curve, station))
+	var lat := RoadGeometry.lateral(RoadCurveFrames.segment_dir_at(curve, station))
 	var offset := center + sign * local.x
 	return point + lat * offset
 
@@ -1398,7 +1398,7 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 				var face_s := curve.trim_a if at_a else curve.total - curve.trim_b
 				var step := 1.0 if at_a else -1.0
 				var s_mid := face_s + step * (ZEBRA_START_PAD + band * 0.5)
-				dir = _curve_dir_at(curve, s_mid) * step
+				dir = RoadCurveFrames.dir_at(curve, s_mid) * step
 				# @AI:WHY station heights: a level band on a climb sinks under the asphalt and vanishes
 				near_y = RoadGeometry.point_at_station(curve, face_s + step * ZEBRA_START_PAD).y
 				far_y = RoadGeometry.point_at_station(curve, face_s + step * (ZEBRA_START_PAD + band)).y
