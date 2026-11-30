@@ -538,7 +538,7 @@ func set_tool(tool: int) -> void:
 	_is_syncing = false
 
 
-# @AI:FN <=main_base.gd:_push_default_params ; <=main_ui.gd:_update_info ; pushes edge/default params
+# @AI:FN <=main_base.gd:_push_default_params ; <=selection_presenter.gd:_update_info ; pushes edge/default params
 func set_values(width: float, sidewalk_left: float, sidewalk_right: float) -> void:
 	_is_syncing = true
 	_width_field.set_value(width)
@@ -549,7 +549,7 @@ func set_values(width: float, sidewalk_left: float, sidewalk_right: float) -> vo
 	_refresh_lane_total()
 
 
-# @AI:FN <=main_ui.gd:_update_info ; node elevations + transition lengths of the selected road
+# @AI:FN <=selection_presenter.gd:_update_info ; node elevations + transition lengths of the selected road
 func set_elevation(height_a: float, height_b: float, ramp_a: float, ramp_b: float) -> void:
 	_is_syncing = true
 	_height_a_field.set_value(height_a)
@@ -559,7 +559,7 @@ func set_elevation(height_a: float, height_b: float, ramp_a: float, ramp_b: floa
 	_is_syncing = false
 
 
-# @AI:FN <=main_ui.gd:_update_info ; card visibility + tab set from SelectionMode
+# @AI:FN <=selection_presenter.gd:_update_info ; card visibility + tab set from SelectionMode
 func set_selection_mode(mode: int) -> void:
 	var changed := mode != _selection_mode
 	_selection_mode = mode
@@ -589,7 +589,7 @@ func set_measure(text: String) -> void:
 		_measure_label.text = text
 
 
-# @AI:FN <=main_ui.gd:_refresh_network_stats ; same text is skipped, empty never hides
+# @AI:FN <=selection_presenter.gd:_refresh_network_stats ; same text is skipped, empty never hides
 func set_network_stats(text: String) -> void:
 	if _stats_label == null:
 		return

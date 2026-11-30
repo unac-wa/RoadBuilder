@@ -85,7 +85,7 @@ func settle(anchor: Vector3, point: Vector3) -> Vector3:
 	return Vector3(anchor.x + delta.x, 0.0, anchor.z + delta.z)
 
 
-# @AI:FN <=main_base.gd:_update_info ; short hint of every live constraint, "" when none
+# @AI:FN <=selection_presenter.gd:_update_info ; short hint of every live constraint, "" when none
 func hint() -> String:
 	var parts := PackedStringArray()
 	for kind in COUNT:

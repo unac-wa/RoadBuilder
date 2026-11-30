@@ -15,7 +15,7 @@ var slide: SpinBox
 var at_b := false
 
 
-# @AI:FN <=hud_base.gd:_make_arm_row
+# @AI:FN <=hud_junction_panel.gd:_make_arm_row
 func _init(p_check: CheckBox, p_lateral: SpinBox, p_slide: SpinBox, p_at_b: bool) -> void:
 	check = p_check
 	lateral = p_lateral

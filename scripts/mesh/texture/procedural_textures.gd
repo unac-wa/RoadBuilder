@@ -214,7 +214,7 @@ static func arrow_sticker_material(texture: Texture2D) -> StandardMaterial3D:
 	return mat
 
 
-# @AI:FN =>main_base.gd:_setup_markers ; =>road_mesh_builder.setup (selection ribbon)
+# @AI:FN =>road_mesh_builder.gd:setup (selection + hover highlight layers)
 # @AI:WHY NOT cached: callers mutate uv/alpha per instance
 static func marker_material(color: Color) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
@@ -225,7 +225,7 @@ static func marker_material(color: Color) -> StandardMaterial3D:
 	return mat
 
 
-# @AI:FN =>main_base.gd:_make_ring ; rim-lit gizmo body, cached per colour
+# @AI:FN =>marker_factory.gd:_make_ring, _make_core, _make_pin, _make_link ; rim-lit gizmo body, cached per colour
 static func gizmo_material(color: Color) -> ShaderMaterial:
 	if _gizmo_materials.has(color):
 		return _gizmo_materials[color]
@@ -239,7 +239,7 @@ static func gizmo_material(color: Color) -> ShaderMaterial:
 	return _gizmo_materials[color]
 
 
-# @AI:FN =>main_base.gd:_set_hover_gizmo ; same body, white-hot rim for the hovered gizmo
+# @AI:FN =>marker_factory.gd:_set_hover_gizmo ; same body, white-hot rim for the hovered gizmo
 static func gizmo_hover_material(color: Color) -> ShaderMaterial:
 	if _gizmo_hover_materials.has(color):
 		return _gizmo_hover_materials[color]
@@ -253,7 +253,7 @@ static func gizmo_hover_material(color: Color) -> ShaderMaterial:
 	return _gizmo_hover_materials[color]
 
 
-# @AI:FN =>main_base.gd:_setup_markers preview ; same shader, uv border marks both curbs
+# @AI:FN =>marker_factory.gd:_setup_markers ; preview gizmo only, same shader, uv border marks both curbs
 static func gizmo_border_material(color: Color) -> ShaderMaterial:
 	if _preview_material != null:
 		return _preview_material

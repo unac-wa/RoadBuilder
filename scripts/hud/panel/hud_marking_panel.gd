@@ -167,7 +167,7 @@ func _style_marking_row(slot: int, active: bool) -> void:
 
 
 # @AI:BLOCK tags=marking.api,row
-# @AI:FN <=main_ui.gd:_update_info ; mirror edge forms/patterns/colours for the selected edge
+# @AI:FN <=selection_presenter.gd:_update_info ; mirror edge forms/patterns/colours for the selected edge
 func set_markings(forms: Dictionary[int, int], patterns: Dictionary[int, int], colors: Dictionary[int, int], lane_count: int, crosswalk_a: bool = false, crosswalk_b: bool = false) -> void:
 	_marking_forms = forms.duplicate()
 	_marking_patterns = patterns.duplicate()
@@ -319,7 +319,7 @@ func _auto_marking_spec(slot: int) -> Vector3i:
 	return auto_marking_spec(_lanes, slot)
 
 
-# @AI:FN <=_auto_marking_spec, main_ui.gd:_build_junction_markings ; lane list in, resolved spec out
+# @AI:FN <=_auto_marking_spec, selection_presenter.gd:_build_junction_markings ; lane list in, resolved spec out
 func auto_marking_spec(lanes: Array[Lane], slot: int) -> Vector3i:
 	if slot >= 1 and slot < lanes.size():
 		var left := lanes[slot - 1]
@@ -380,13 +380,13 @@ func _marking_slot_label(slot: int) -> String:
 	return "车道分界 %02d" % slot
 
 
-# @AI:FN <=main_ui.gd:_open_marking_popup ; public slot name for the popup title
+# @AI:FN <=marking_popup.gd:_open_marking_popup ; public slot name for the popup title
 func marking_label(slot: int) -> String:
 	return _marking_slot_label(slot)
 
 
 # @AI:BLOCK tags=popup,inspector,drag
-# @AI:FN <=main_ui.gd:_open_marking_popup ; small panel beside the cursor, no title
+# @AI:FN <=marking_popup.gd:_open_marking_popup ; small panel beside the cursor, no title
 # @AI:WHY title removed: the row/slot already identifies the paint, the panel stays compact
 # @AI:WHY crosswalk mode: a zebra only owns colour + band length, no form/pattern/curve
 func open_marking_popup(pos: Vector2, _title: String, form: int, pattern: int, color: int, percent: float, can_delete := true, is_crosswalk := false, length := RoadEdge.DEFAULT_CROSSWALK_LENGTH) -> void:
@@ -467,7 +467,7 @@ func _stack_local(mouse_viewport: Vector2) -> Vector2:
 	return parent.get_global_transform_with_canvas().affine_inverse() * mouse_viewport
 
 
-# @AI:FN <=main_ui.gd:_on_popup_curve_changed ; mirror the percent on both curve widgets
+# @AI:FN <=marking_popup.gd:_on_popup_curve_changed ; mirror the percent on both curve widgets
 func set_line_curve(percent: float) -> void:
 	if _line_curve_slider == null:
 		return

@@ -159,7 +159,7 @@ func get_prop_edge_settings() -> SidewalkPropSettings:
 	return _prop_edge_settings.copy()
 
 
-# @AI:FN <=main_ui.gd:_update_info,_on_prop_override_clear_requested ; rebind the props tab
+# @AI:FN <=selection_presenter.gd:_update_info, main_ui.gd:_on_prop_override_clear_requested ; rebind the props tab
 # @AI:WHY no global scope: the inspector edits one edge or node, defaults only seed a fresh draft
 func set_prop_context(override: SidewalkPropSettings, has_edge: bool) -> void:
 	if not has_edge:

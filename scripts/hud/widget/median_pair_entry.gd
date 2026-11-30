@@ -22,7 +22,7 @@ var peers: Array[Vector2i] = []
 var peer_labels: PackedStringArray = PackedStringArray()
 
 
-# @AI:FN <=main_ui.gd:_build_median_pair_entries ; positional record copy
+# @AI:FN <=selection_presenter.gd:_build_median_pair_entries ; positional record copy
 func _init(p_edge: int = -1, p_lane: int = -1, p_kind: int = 0, p_label: String = "") -> void:
 	edge = p_edge
 	lane = p_lane

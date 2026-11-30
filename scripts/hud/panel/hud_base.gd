@@ -2,7 +2,7 @@ class_name RoadHUDBase
 extends CanvasLayer
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_part1_shell|extends=CanvasLayer|deps=lane.gd,road_edge.gd,road_graph.gd,hud_card.gd,save_confirm_button.gd,sidewalk_prop_settings.gd,prop_side_settings.gd,junction_arm_row.gd,median_pair_entry.gd,road_build_bar.gd,eyedropper_button.gd,radial_menu.gd,collapse_arrow.gd,ui_factory.gd|callers=main.gd|next=hud_marking_panel.gd|risk=2
+#@ai:role=hud_part1_shell|extends=CanvasLayer|deps=lane.gd,road_edge.gd,road_graph.gd,hud_card.gd,save_confirm_button.gd,sidewalk_prop_settings.gd,prop_side_settings.gd,junction_arm_row.gd,median_pair_entry.gd,hud_build_bar.gd,eyedropper_button.gd,radial_menu.gd,collapse_arrow.gd,ui_factory.gd|callers=main.gd|next=hud_marking_panel.gd|risk=2
 #@ai:split=part1/7|next=hud_marking_panel.gd
 #@ai:tags=hud,theme,layout,widget,drag.panel,responsive,ui.scale,content.scale,resolution,hide,card.header,collapse,status.bar,undo,redo,history,measure,stats,network,mileage,signal,radial.wheel,build.bar,tabs,layout.persist,ui.factory
 # @AI:INVARIANT lane editor hidden unless an edge is selected (has_lane)
@@ -972,7 +972,7 @@ func set_status_visible(on: bool) -> void:
 
 
 # @AI:BLOCK tags=info.api,status.text
-# @AI:FN <=main_ui.gd:_update_info ; status pill text + accent flash on real changes
+# @AI:FN <=selection_presenter.gd:_update_info ; status pill text + accent flash on real changes
 func set_info(text: String) -> void:
 	if _info == null or text == _status_last:
 		return
@@ -1072,13 +1072,13 @@ func _layout_build_bar() -> void:
 		view.y - _build_bar.size.y - BUILD_BAR_BOTTOM)
 
 
-# @AI:FN <=main_ui.gd:_update_info ; mirror the active mode without echoing the signal
+# @AI:FN <=selection_presenter.gd:_update_info ; mirror the active mode without echoing the signal
 func set_build_mode(mode: int) -> void:
 	if _build_bar != null:
 		_build_bar.set_mode(mode)
 
 
-# @AI:FN <=main_ui.gd:_update_info ; mirror constraint switches and field visibility
+# @AI:FN <=selection_presenter.gd:_update_info ; mirror constraint switches and field visibility
 func set_build_constraints(constraint: BuildConstraint) -> void:
 	if _build_bar != null:
 		_build_bar.set_constraints(constraint)

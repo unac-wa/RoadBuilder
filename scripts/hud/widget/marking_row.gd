@@ -2,7 +2,7 @@ class_name MarkingRow
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=marking_row|callers=road_mesh_base.gd,road_mesh_markings.gd,road_mesh_builder.gd|risk=2
+#@ai:role=marking_row|callers=road_mesh_base.gd|risk=2
 #@ai:tags=marking,row,dash,solid
 # @AI:INVARIANT dash_len > 0 means dashed; dash_period = segment + gap
 

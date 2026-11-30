@@ -2,7 +2,7 @@ class_name EdgePaintContext
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=edge_paint_context|deps=road_edge.gd:MarkingColor,curve_sample.gd,surface_builder.gd|callers=road_mesh_markings.gd|risk=2
+#@ai:role=edge_paint_context|deps=road_edge.gd:MarkingColor,curve_sample.gd,surface_builder.gd|callers=paint/road_mesh_edge_paint.gd|risk=2
 #@ai:tags=paint,marking,edge,context,builder
 
 # @AI:INVARIANT s0/s1 are arc metres inside the marking span; builders are shared layers
@@ -20,7 +20,7 @@ var seam_a := false
 var seam_b := false
 
 
-# @AI:FN <=road_mesh_markings.gd paint pass ; unknown colour falls back to white
+# @AI:FN <=paint/road_mesh_edge_paint.gd:_paint_marking, _build_stop_lines ; unknown colour falls back to white
 func builder_for(color: int) -> SurfaceBuilder:
 	match color:
 		RoadEdge.MarkingColor.YELLOW:

@@ -547,7 +547,7 @@ func _auto_boundary(edge: RoadEdge, lane_index: int) -> Vector3i:
 
 
 # @AI:FN <=_auto_boundary, _boundary_trim ; travel direction of the nearest non-median lane
-# @AI:WHY lives in the base part: _auto_boundary runs here and must not call a subclass helper
+# @AI:WHY lives in road_mesh_base.gd: _auto_boundary runs here and must not call a subclass helper
 func _flow_forward(lanes: Array[Lane], index: int, step: int) -> int:
 	var i := index
 	while i >= 0 and i < lanes.size():

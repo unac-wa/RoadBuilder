@@ -154,7 +154,7 @@ func _clear_all() -> void:
 
 # @AI:BLOCK tags=footprint,prism,faces,sweep
 # @AI:FN <=rebuild_areas ; swept prism shape for one edge, null when degenerate
-# @AI:INVARIANT footprint lateral uses the same rule as road_mesh_markings._build_edge_surface
+# @AI:INVARIANT footprint lateral uses the same rule as road_mesh_edge_paint._build_edge_surface
 func _build_edge_shape(eid: int) -> ConcavePolygonShape3D:
 	var curve := builder.get_edge_curve(eid)
 	if curve == null or curve.points.size() < 2:

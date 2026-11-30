@@ -18,7 +18,7 @@ var lateral := 0.0
 var slide := 0.0
 
 
-# @AI:FN <=main_ui.gd:_build_junction_arms
+# @AI:FN <=selection_presenter.gd:_build_junction_arms
 func _init(p_edge_id: int = -1, p_at_b: bool = false) -> void:
 	edge_id = p_edge_id
 	at_b = p_at_b

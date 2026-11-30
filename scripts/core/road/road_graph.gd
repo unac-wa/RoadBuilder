@@ -204,18 +204,18 @@ func set_custom_marking_curve(id: int, curve: float) -> void:
 
 
 # @AI:BLOCK tags=transition.override,seam.key
-# @AI:FN =>TransitionOverrideStore.transition_mark_key ; <=builder,_main,mesh_snapshot ; seam key joins both slot ends, order-independent
+# @AI:FN =>TransitionOverrideStore.transition_mark_key ; <=marking_popup.gd, mesh_snapshot.gd ; seam key joins both slot ends, order-independent
 # @AI:WHY static: the mesh snapshot rebuilds the same key without a live graph instance
 static func transition_mark_key(edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> String:
 	return TransitionOverrideStore.transition_mark_key(edge_a, slot_a, edge_b, slot_b)
 
 
-# @AI:FN <=builder._build_transition_markings,_main._open_marking_popup ; AUTO when no override
+# @AI:FN <=road_mesh_base.gd:_snap_transition_form, marking_popup.gd:_open_marking_popup ; AUTO when no override
 func get_transition_form(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> int:
 	return _transitions.form_of(nid, edge_a, slot_a, edge_b, slot_b)
 
 
-# @AI:FN <=main transition popup ; overrides one seam only, both roads keep their forms
+# @AI:FN <=marking_popup.gd transition popup ; overrides one seam only, both roads keep their forms
 func set_transition_form(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int, form: int) -> void:
 	if not _transitions.set_form(nid, edge_a, slot_a, edge_b, slot_b, form):
 		return
@@ -223,12 +223,12 @@ func set_transition_form(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b
 	changed.emit()
 
 
-# @AI:FN <=builder._draw_transition_mark, _main._open_marking_popup ; AUTO when no override
+# @AI:FN <=road_mesh_base.gd:_snap_transition_color, marking_popup.gd:_open_marking_popup ; AUTO when no override
 func get_transition_color(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> int:
 	return _transitions.color_of(nid, edge_a, slot_a, edge_b, slot_b)
 
 
-# @AI:FN <=main transition popup ; colour override of one seam, AUTO cleared
+# @AI:FN <=marking_popup.gd transition popup ; colour override of one seam, AUTO cleared
 func set_transition_color(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int, color: int) -> void:
 	if not _transitions.set_color(nid, edge_a, slot_a, edge_b, slot_b, color):
 		return
@@ -236,12 +236,12 @@ func set_transition_color(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_
 	changed.emit()
 
 
-# @AI:FN <=builder._draw_transition_mark, _main._open_marking_popup ; AUTO when no override
+# @AI:FN <=road_mesh_base.gd:_snap_transition_pattern, marking_popup.gd:_open_marking_popup ; AUTO when no override
 func get_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> int:
 	return _transitions.pattern_of(nid, edge_a, slot_a, edge_b, slot_b)
 
 
-# @AI:FN <=main transition popup ; pattern override of one seam, AUTO cleared
+# @AI:FN <=marking_popup.gd transition popup ; pattern override of one seam, AUTO cleared
 func set_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int, pattern: int) -> void:
 	if not _transitions.set_pattern(nid, edge_a, slot_a, edge_b, slot_b, pattern):
 		return
@@ -249,7 +249,7 @@ func set_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slo
 	changed.emit()
 
 
-# @AI:FN <=road_mesh_markings._build_transition_median, main_ui._update_info ; default on
+# @AI:FN <=road_mesh_base.gd:_snap_transition_median, selection_presenter.gd:_update_info ; default on
 func get_transition_median(nid: int) -> bool:
 	return _transitions.median_of(nid)
 
@@ -262,7 +262,7 @@ func set_transition_median(nid: int, on: bool) -> void:
 	changed.emit()
 
 
-# @AI:FN <=road_mesh_markings._build_transition_median ; raw manual rows, empty = fully auto
+# @AI:FN <=road_mesh_base.gd:_snap_transition_median_pairs, selection_presenter.gd:_build_median_pair_entries ; raw manual rows, empty = fully auto
 func get_transition_median_pairs(nid: int) -> Array:
 	return _transitions.pairs_of(nid)
 
@@ -281,7 +281,7 @@ func set_transition_median_link(nid: int, edge: int, lane: int, mode: int, peer_
 
 
 # @AI:BLOCK tags=junction.marking.clear,transition.override,custom.line
-# @AI:FN <=main_ui.gd:_on_junction_markings_clear_requested ; one mark_all + one emit for the whole wipe
+# @AI:FN <=marking_popup.gd:_on_junction_markings_clear_requested ; one mark_all + one emit for the whole wipe
 # @AI:INVARIANT crosswalk slots are never touched here: they can only be hidden, not deleted
 func clear_junction_markings(node_id: int, seam_keys: PackedStringArray = PackedStringArray()) -> void:
 	if not nodes.has(node_id):

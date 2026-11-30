@@ -2,7 +2,7 @@ class_name SeamSpec
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=seam_spec|callers=road_mesh_markings.gd|risk=2
+#@ai:role=seam_spec|callers=paint/road_mesh_transition_paint.gd,road_mesh_builder.gd|risk=2
 #@ai:tags=seam,transition.marking,anchor,spec
 
 # @AI:INVARIANT f = face fraction in [-1,1]; pair groups the strands of one slot

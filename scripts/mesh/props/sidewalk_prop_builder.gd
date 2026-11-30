@@ -9,7 +9,7 @@ extends Node3D
 # @AI:INVARIANT every instance transform is world space: this node never moves from the origin
 # @AI:INVARIANT node bands come from the mesh builder cache: this builder never samples geometry itself
 # @AI:SYNC road_mesh_builder.gd:get_edge_curve ; scatters along the same curve the sidewalk mesh used
-# @AI:SYNC road_mesh_builder.gd:get_node_prop_band_map ; junction and transition seam bands
+# @AI:SYNC road_mesh_junction.gd:get_node_prop_band_map ; junction and transition seam bands
 # @AI:SYNC road_mesh_builder.gd:mesh_rebuilt ; one throttled rebuild per settled mesh pass
 # @AI:CONSTRAINT never queue_free an instance during rebuild: recycle into _pool instead
 

@@ -2,7 +2,7 @@ class_name ArmPick
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=arm_pick|deps=road_graph.gd,road_mesh_builder.gd,road_topology.gd,arm_handle_data.gd,curve_sample.gd,road_geometry.gd|callers=main_base.gd:_try_pick_arm_handle,main_base.gd:_pick_road_arm,main_base.gd:_arm_curvature,main_base.gd:_resolve_arm_node,main_base.gd:_node_leave_arm,main.gd:_transition_click|risk=4
+#@ai:role=arm_pick|deps=road_graph.gd,road_mesh_builder.gd,road_topology.gd,arm_handle_data.gd,curve_sample.gd,road_geometry.gd|callers=main_base.gd:_try_pick_arm_handle,main_base.gd:_pick_road_arm,main_base.gd:_resolve_arm_node,main_base.gd:_dragging_arm|risk=4
 #@ai:tags=arm.pick,junction,gizmo,curvature,curve.nearest,transition,arm.drag
 # @AI:INVARIANT helpers are stateless: graph, builder, topology and radii are passed in
 # @AI:WHY ArmDrag lives here: only the junction arm gizmo owns a drag session record
@@ -11,7 +11,7 @@ extends RefCounted
 # @AI:FN drag session state; empty edge_id == not dragging
 # @AI:INVARIANT anchor is captured at press time: slide never drifts while lateral changes
 class ArmDrag extends RefCounted:
-	# @AI:FN <=main_base.gd:_sync_builder_dragging ; session open/close must reach the mesh builder
+	# @AI:FN <=main_base.gd:_begin_arm_drag ; session open/close must reach the mesh builder
 	var on_change: Callable = Callable()
 	var edge_id: int = -1:
 		set(value):
@@ -24,11 +24,11 @@ class ArmDrag extends RefCounted:
 	var lateral := 0.0
 	var slide := 0.0
 
-	# @AI:FN <=main.gd mouse release ; back to idle
+	# @AI:FN <=main.gd:_set_tool, _unhandled_input ; <=main_ui.gd:_on_graph_changed, _reset_before_load ; <=main_base.gd:_clear_selection ; back to idle
 	func clear() -> void:
 		edge_id = -1
 
-	# @AI:FN <=main.gd:205 ; true while a drag session is live
+	# @AI:FN <=main.gd:_process, _drag_arm gate ; true while a drag session is live
 	func is_active() -> bool:
 		return edge_id != -1
 

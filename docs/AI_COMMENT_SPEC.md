@@ -28,7 +28,7 @@ Hard rules: ASCII only; `|` separates fields; no spaces around `=`; exactly one 
 
 Placement: file header (line 2) or directly above a high-risk function/region.
 
-Fields: `role` `deps` `callers` `risk` `intent` `boundary` `sidefx` `rollback`
+Fields: `role` `deps` `callers` `risk` `intent` `boundary` `sidefx` `rollback` `chain`
 
 ## 2. Region marks: `#@!begin <tag> (...)` / `#@!end <tag>`
 
@@ -124,7 +124,7 @@ without re-reading the body. Density beats grammar.
 - Never encode type in the name (`width_float`); encode meaning (`half_width`).
 - When a name changes, its `@AI:` tags change in the same edit. Stale tags are defects.
 - In a split chain, `<=`/`=>`/`SYNC` name the concrete part file that defines the symbol
-  (`road_mesh_markings.gd:_build_traffic`), never the entry class.
+  (`paint/road_mesh_crosswalk.gd:_build_traffic`), never the entry class.
 
 ### 6.4 Anti-patterns (do not write)
 
@@ -169,7 +169,8 @@ Goal: an agent finds the single block it needs with one grep, then reads < 300 l
 | a feature area | `grep -rn '#@ai:tags=.*dash' scripts` |
 | a logic block | `grep -rn '# @AI:BLOCK tags=.*stop' scripts` |
 | a symbol | `grep -rn 'func _paint_marking' scripts` |
-| part chain | `grep -rn '#@ai:split=' scripts` |
+| part chain | `grep -rn '#@ai:chain=' scripts` |
+| split parts | `grep -rn '#@ai:split=' scripts` |
 
 Tags never replace names: a tag line must sit above a named, searchable function.
 
@@ -178,17 +179,26 @@ Tags never replace names: a tag line must sit above a named, searchable function
 A file over ~1000 lines must be split by inheritance, never by copy:
 
 ```
-# part 1 road_mesh_base.gd        class_name RoadMeshBase extends Node3D
-# part 2 road_mesh_markings.gd    class_name RoadMeshMarkings extends RoadMeshBase
-# part 3 road_mesh_junction.gd    class_name RoadMeshJunction extends RoadMeshMarkings
-# part 4 road_mesh_builder.gd     class_name RoadMeshBuilder extends RoadMeshJunction
+# scripts/mesh/road/road_mesh_base.gd                    class_name RoadMeshBase extends Node3D
+# scripts/mesh/road/paint/road_mesh_edge_paint.gd        class_name RoadMeshEdgePaint extends RoadMeshBase
+# scripts/mesh/road/paint/road_mesh_median.gd            class_name RoadMeshMedian extends RoadMeshEdgePaint
+# scripts/mesh/road/paint/road_mesh_transition_paint.gd  class_name RoadMeshTransitionPaint extends RoadMeshMedian
+# scripts/mesh/road/paint/road_mesh_anchor_store.gd      class_name RoadMeshAnchorStore extends RoadMeshTransitionPaint
+# scripts/mesh/road/paint/road_mesh_crosswalk.gd         class_name RoadMeshCrosswalk extends RoadMeshAnchorStore
+# scripts/mesh/road/paint/road_mesh_custom_paint.gd      class_name RoadMeshCustomPaint extends RoadMeshCrosswalk
+# scripts/mesh/road/road_mesh_junction.gd                class_name RoadMeshJunction extends RoadMeshCustomPaint
+# scripts/mesh/road/road_mesh_builder.gd                 class_name RoadMeshBuilder extends RoadMeshJunction
 ```
 
-- state (constants + vars) lives in part 1 only; later parts inherit it.
-- call direction is one-way: part N may call parts <= N; never upward.
-- each part header carries `#@ai:split=partN/M|next=<file>.gd` and `tags`.
+- state (constants + vars) lives in the first part only; later parts inherit it.
+- call direction is one-way: a later part may call earlier parts; never upward.
+- the mesh chain is not numbered: the last part carries
+  `#@ai:chain=road_mesh_base.gd,paint/road_mesh_edge_paint.gd,...,road_mesh_builder.gd`.
+- the scene chain (`main.gd`) and the HUD panel chain (`hud.gd`) still number their parts: each
+  header carries `#@ai:split=partN/M|next=<file>.gd` and `tags`. Never add numbered parts to the mesh chain.
 - keep `class_name` of the former public type on the last part; callers do not change.
-- new parts stay below ~900 lines; re-split at the next natural layer (paint -> markings -> junction -> orchestrator).
+- new parts stay below ~900 lines; re-split at the next natural layer (edge paint -> median ->
+  transition paint -> anchor store -> crosswalk -> custom paint -> junction -> builder).
 
 ## 8. Typing policy (comments + code)
 
@@ -213,7 +223,7 @@ Every `signal` declaration carries one `# @AI:SIG` comment **on the same line**,
 declaration, so the definition and its wiring never drift apart.
 
 ```
-signal width_changed(value: float)  # @AI:SIG emit=hud.gd:_on_width_slider ; connect=main.gd:_connect_hud
+signal transition_median_toggled(on: bool)  # @AI:SIG emit=hud_junction_panel.gd:_on_transition_median_toggled ; connect=main.gd:_connect_hud
 signal picked(snapshot)  # @AI:SIG emit=_capture ; connect=none
 ```
 

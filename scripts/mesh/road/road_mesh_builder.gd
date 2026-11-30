@@ -5,7 +5,7 @@ extends RoadMeshJunction
 #@ai:role=mesh_orchestrator|extends=road_mesh_junction.gd|deps=road_mesh_junction.gd,paint/road_mesh_edge_paint.gd,road_mesh_base.gd,mesh_snapshot.gd,mesh_task.gd,paint_sink.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,marking_row.gd,paint_mark.gd|callers=main.gd,main_base.gd|risk=5
 #@ai:chain=road_mesh_base.gd,paint/road_mesh_edge_paint.gd,paint/road_mesh_median.gd,paint/road_mesh_transition_paint.gd,paint/road_mesh_anchor_store.gd,paint/road_mesh_crosswalk.gd,paint/road_mesh_custom_paint.gd,road_mesh_junction.gd,road_mesh_builder.gd
 #@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb,sector,lod,chunk,worker.thread,parallel,snapshot,junction.prop,node.band
-# @AI:INVARIANT full mesh invariant list + layer heights live in road_mesh_base.gd (part 1)
+# @AI:INVARIANT full mesh invariant list + layer heights live in road_mesh_base.gd
 # @AI:INVARIANT every upload composes cached clean parts + this job parts; no part is dropped
 # @AI:INVARIANT geometry of MESH phase runs on worker threads against a frozen MeshSnapshot
 # @AI:INVARIANT a worker writes its own MeshTask only: no builder field, no Node, no material
@@ -18,7 +18,7 @@ extends RoadMeshJunction
 # @AI:SYNC sector_lod.gd:LAYER_FULL ; layer names must match LAYER_ORDER below
 
 # @AI:FN <=_finish_rebuild ; one emit per completed staged job, after caches and selection settle
-# @AI:SIG emit=_finish_rebuild ; connect=road_area_builder.gd:setup,sidewalk_prop_builder.gd:setup
+# @AI:SIG emit=_finish_rebuild ; connect=road_area_builder.gd:setup,sidewalk_prop_builder.gd:setup,tests/test_mesh_hash.gd:_ready
 signal mesh_rebuilt
 
 # @AI:VAR node info reuse: pick/gizmo paths must not recompute the whole graph per call
@@ -128,7 +128,7 @@ func set_show_traffic_lights(value: bool) -> void:
 	rebuild()
 
 
-# @AI:FN <=main_ui.gd:_update_markers ; selection ribbon only: no full mesh pass
+# @AI:FN <=selection_presenter.gd:_update_markers ; selection ribbon only: no full mesh pass
 func set_selected_edge(eid: int) -> void:
 	if selected_edge == eid:
 		return
@@ -1418,7 +1418,7 @@ func get_edge_control_points(eid: int) -> CurveSample:
 	return _sample_edge(eid, info)
 
 
-# @AI:FN <=main_ui.gd:_build_junction_arms, _rebuild_arm_handles ; arm face frame for gizmos
+# @AI:FN <=selection_presenter.gd:_build_junction_arms, _rebuild_arm_handles ; arm face frame for gizmos
 # @AI:INVARIANT center == node + outward*trim + left*lateral
 # @AI:HAZARD recomputes node info: O(E) per call; selection/graph-change rate only
 func get_arm_face(nid: int, eid: int) -> ArmFace:
@@ -1449,7 +1449,7 @@ func get_arm_face(nid: int, eid: int) -> ArmFace:
 	return face
 
 
-# @AI:FN <=main_ui.gd:_build_junction_markings ; seam pairs the transition node really paints
+# @AI:FN <=selection_presenter.gd:_build_junction_markings ; seam pairs the transition node really paints
 # @AI:WHY HUD must mirror _build_transition_markings: a row that paints nothing must not exist
 # @AI:HAZARD recomputes node info: O(E) per call, selection/HUD refresh rate only
 func get_transition_seams(nid: int) -> Array[Dictionary]:
@@ -1676,7 +1676,7 @@ func set_pending_anchor(anchor: Dictionary) -> void:
 	_rebuild_highlight()
 
 
-# @AI:FN <=main_ui.gd:_build_junction_markings ; AUTO colour of a custom link reads its anchors
+# @AI:FN <=selection_presenter.gd:_build_junction_markings ; AUTO colour of a custom link reads its anchors
 func anchor_is_yellow(ref: Dictionary) -> bool:
 	var anchor := _resolve_anchor(ref)
 	return bool(anchor.get("yellow", false))

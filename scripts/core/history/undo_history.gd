@@ -122,12 +122,12 @@ func _reset_merge() -> void:
 	_merge_at = 0.0
 
 
-# @AI:FN <=main.gd:_sync_history_buttons ; true while a state is waiting on the undo stack
+# @AI:FN <=main_base.gd:_sync_history_buttons ; true while a state is waiting on the undo stack
 func can_undo() -> bool:
 	return not _undo.is_empty()
 
 
-# @AI:FN <=main.gd:_sync_history_buttons ; true while a state is waiting on the redo stack
+# @AI:FN <=main_base.gd:_sync_history_buttons ; true while a state is waiting on the redo stack
 func can_redo() -> bool:
 	return not _redo.is_empty()
 

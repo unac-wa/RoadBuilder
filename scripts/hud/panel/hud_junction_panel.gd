@@ -103,7 +103,7 @@ func _build_junction_panel(junction_page: VBoxContainer) -> void:
 
 
 # @AI:BLOCK tags=junction.arm,api
-# @AI:FN <=main_ui.gd:_update_info ; rebuild rows only when the edge set changed
+# @AI:FN <=selection_presenter.gd:_update_info ; rebuild rows only when the edge set changed
 # @AI:INVARIANT unchanged edge set updates values in place to keep spinbox focus
 func set_junction_arms(arms: Array[JunctionArm]) -> void:
 	var ids: PackedInt32Array = []
@@ -136,7 +136,7 @@ func set_junction_arms(arms: Array[JunctionArm]) -> void:
 		junction_arm_selection_changed.emit(_arm_checked.duplicate())
 
 
-# @AI:FN <=main_ui.gd:_update_info road/none branch ; drop rows and checks
+# @AI:FN <=selection_presenter.gd:_update_info road/none branch ; drop rows and checks
 func clear_junction_arms() -> void:
 	_is_syncing = true
 	_clear_arm_rows()
@@ -156,7 +156,7 @@ func _clear_arm_rows() -> void:
 	_arm_rows.clear()
 
 
-# @AI:FN <=main_ui.gd:_update_info ; only edges with auto/manual curve context can reset
+# @AI:FN <=selection_presenter.gd:_update_info ; only edges with auto/manual curve context can reset
 func set_curve_reset_enabled(enabled: bool) -> void:
 	_curve_reset.disabled = not enabled
 
@@ -175,14 +175,14 @@ func set_lights(on: bool) -> void:
 	_is_syncing = false
 
 
-# @AI:FN <=main_ui.gd:_update_info junction branch ; per node switch read back, echo guarded
+# @AI:FN <=selection_presenter.gd:_update_info junction branch ; per node switch read back, echo guarded
 func set_transition_median(on: bool) -> void:
 	_is_syncing = true
 	_transition_median_check.button_pressed = on
 	_is_syncing = false
 
 
-# @AI:FN <=main_ui.gd:_update_info junction branch ; one dropdown per median run of the seam
+# @AI:FN <=selection_presenter.gd:_update_info junction branch ; one dropdown per median run of the seam
 # @AI:INVARIANT row indexes stay parallel to _transition_pair_entries: signals bind by int
 func set_transition_median_pairs(entries: Array[MedianPairEntry]) -> void:
 	_is_syncing = true
@@ -236,7 +236,7 @@ func _fill_transition_pair_row(option: OptionButton, entry: MedianPairEntry) -> 
 
 
 # @AI:BLOCK tags=junction.marking,row
-# @AI:FN <=main_ui.gd:_update_info junction branch ; rows are custom links + crosswalks of this node
+# @AI:FN <=selection_presenter.gd:_update_info junction branch ; rows are custom links + crosswalks of this node
 # @AI:INVARIANT road slot paint never enters this list: it is not removable here
 func set_junction_markings(entries: Array[JunctionMarkingEntry]) -> void:
 	var keys: Array[String] = []
@@ -283,7 +283,7 @@ func _apply_junction_auto_labels() -> void:
 			color_option.set_item_text(0, "自动(%s)" % MARKING_COLOR_SHORT[spec.y])
 
 
-# @AI:FN <=main_ui.gd:_update_info road/none branch ; drop per-arm rows
+# @AI:FN <=selection_presenter.gd:_update_info road/none branch ; drop per-arm rows
 func clear_junction_markings() -> void:
 	_junction_marking_keys.clear()
 	_junction_auto_specs.clear()
@@ -312,7 +312,7 @@ func _abort_junction_clear() -> void:
 		_junction_markings_clear.abort()
 
 
-# @AI:FN <=main_ui.gd:_update_info junction branch ; crosswalk rows: band length + colour
+# @AI:FN <=selection_presenter.gd:_update_info junction branch ; crosswalk rows: band length + colour
 func set_crosswalk_rows(entries: Array[CrosswalkEntry]) -> void:
 	if _crosswalk_box == null:
 		return
@@ -335,7 +335,7 @@ func set_crosswalk_rows(entries: Array[CrosswalkEntry]) -> void:
 	_is_syncing = false
 
 
-# @AI:FN <=main_ui.gd:_update_info road/none branch ; drop crosswalk rows
+# @AI:FN <=selection_presenter.gd:_update_info road/none branch ; drop crosswalk rows
 func clear_crosswalk_rows() -> void:
 	if _crosswalk_box == null:
 		return

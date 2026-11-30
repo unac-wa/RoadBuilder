@@ -355,7 +355,7 @@ func _refresh_bike_row() -> void:
 	_bike_setback_right.set_value(0.0 if not _bike_setback_right.editable else _bike_setback_r)
 
 
-# @AI:FN <=main_ui.gd:_update_info road branch ; edge owns the bike strip retreat values
+# @AI:FN <=selection_presenter.gd:_update_info road branch ; edge owns the bike strip retreat values
 func set_bike_setbacks(left: float, right: float) -> void:
 	_bike_setback_l = clampf(left, 0.0, Lane.SETBACK_MAX)
 	_bike_setback_r = clampf(right, 0.0, Lane.SETBACK_MAX)
@@ -460,7 +460,7 @@ func _on_lane_unhover(index: int) -> void:
 
 
 # @AI:BLOCK tags=lane.api
-# @AI:FN <=main_ui.gd:_update_info, _on_lane_add_requested, _on_lane_remove_requested
+# @AI:FN <=selection_presenter.gd:_update_info, main_ui.gd:_on_lane_add_requested, _on_lane_remove_requested
 # @AI:WHY copies lanes into a UI-owned mirror: graph stays authoritative until user edits
 func set_lanes(group: LaneGroup, selected_index: int = 0) -> void:
 	_lanes.clear()
@@ -479,7 +479,7 @@ func set_lanes(group: LaneGroup, selected_index: int = 0) -> void:
 	_refresh_marking_auto_labels()
 
 
-# @AI:FN <=main_ui.gd:_update_info node/none branch ; drop lane mirror and reset widgets
+# @AI:FN <=selection_presenter.gd:_update_info node/none branch ; drop lane mirror and reset widgets
 func clear_lanes() -> void:
 	_lanes.clear()
 	_lane_speeds.clear()
@@ -493,21 +493,21 @@ func clear_lanes() -> void:
 	_rebuild_marking_rows()
 
 
-# @AI:FN <=main_ui.gd:_update_info, _on_setting_changed ; field follows edge width silently
+# @AI:FN <=selection_presenter.gd:_update_info, main_ui.gd:_on_setting_changed ; field follows edge width silently
 func set_road_width(width: float) -> void:
 	_road_width = width
 	_width_field.set_value(width)
 	_refresh_lane_total()
 
 
-# @AI:FN <=main_ui.gd:_update_info ; pushes edge/default approach solid length
+# @AI:FN <=selection_presenter.gd:_update_info ; pushes edge/default approach solid length
 func set_stop_solid_length(value: float) -> void:
 	_is_syncing = true
 	_stop_solid_field.set_value(value)
 	_is_syncing = false
 
 
-# @AI:FN <=main_ui.gd:_update_info ; pushes edge lane group offset
+# @AI:FN <=selection_presenter.gd:_update_info ; pushes edge lane group offset
 func set_lane_offset(value: float) -> void:
 	_is_syncing = true
 	_lane_offset_field.set_value(value)

@@ -74,7 +74,7 @@ func copy_from(other: RoadDefaults) -> void:
 	vertical_curve_b = other.vertical_curve_b
 
 
-# @AI:FN <=SessionSnapshot.to_dict ; four floats, no nesting
+# @AI:FN <=SessionSnapshot.to_dict ; six floats, no nesting
 func to_dict() -> Dictionary:
 	return {
 		"width": width,

@@ -189,7 +189,7 @@ func get_node_prop_band_map() -> Dictionary[int, Array]:
 
 
 # @AI:FN <=road_mesh_builder._finish_rebuild ; refill the cache from the settled node info
-# @AI:WHY caller passes the info: _collect_node_info lives in the orchestrator part, never in this base
+# @AI:WHY caller passes the info: _collect_node_info lives in road_mesh_builder.gd, never in this base
 func _build_node_prop_band_cache(job_info: Dictionary[int, NodeInfo]) -> void:
 	_node_prop_band_map.clear()
 	if graph == null:

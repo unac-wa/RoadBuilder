@@ -5,7 +5,7 @@ extends PropGenerator
 #@ai:role=tree_prop_generator|deps=prop_generator.gd,prop_context.gd,sidewalk_prop.gd,sidewalk_prop_settings.gd,prop_side_settings.gd,prop_mesh_factory.gd,curve_sample.gd,road_geometry.gd|callers=sidewalk_prop_builder.gd|risk=4
 #@ai:tags=prop,tree,sidewalk,scatter,rng,deterministic,spacing,node.band,junction.prop,elevation,at_height
 # @AI:INVARIANT lateral runs from the curb inward: origin + lateral * (offset_at(s) + (half_width + t) * sign)
-# @AI:INVARIANT left side uses sign=+1, right side sign=-1, matching road_mesh_markings._build_sidewalk_side
+# @AI:INVARIANT left side uses sign=+1, right side sign=-1, matching road_mesh_edge_paint._build_sidewalk_side
 # @AI:INVARIANT y keeps the sampled road elevation plus SIDEWALK_TOP_Y: trees stand on the sidewalk top, never on the asphalt
 # @AI:INVARIANT every random value comes from a per-side seeded RNG: a rebuild reproduces the forest
 # @AI:INVARIANT transition bands are left-pair-then-right-pair: each side keeps its own species

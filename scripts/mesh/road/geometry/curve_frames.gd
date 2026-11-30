@@ -2,13 +2,13 @@ class_name RoadCurveFrames
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=road_curve_frames|deps=road_geometry.gd,curve_sample.gd|callers=road_mesh_base.gd,road_mesh_markings.gd,road_mesh_builder.gd|risk=3
+#@ai:role=road_curve_frames|deps=road_geometry.gd,curve_sample.gd|callers=road_mesh_base.gd,paint/road_mesh_edge_paint.gd,paint/road_mesh_median.gd,paint/road_mesh_crosswalk.gd,road_mesh_builder.gd|risk=3
 #@ai:tags=curve,offset,lateral,dir,end.tangent,pick,distance
 # @AI:VAR endpoint tangent snap: matches the ribbon endpoint laterals exactly
 const END_DIR_TOLERANCE := 0.05
 
 
-# @AI:FN <=road_mesh_base.gd:_pick_edge_at, road_mesh_base.gd:_pick_edge_marking ; XZ footprint distance
+# @AI:FN <=road_mesh_base.gd:pick_edge_at, road_mesh_builder.gd:pick_marking, road_mesh_builder.gd:_pick_edge_marking ; XZ footprint distance
 # @AI:WHY flatten y: an elevated deck must stay pickable from the plan view
 static func distance_to_polyline(point: Vector3, points: PackedVector3Array) -> float:
 	var best := INF
@@ -19,7 +19,7 @@ static func distance_to_polyline(point: Vector3, points: PackedVector3Array) -> 
 	return best
 
 
-# @AI:FN <=road_mesh_base.gd:_build_edge_surface, road_mesh_markings.gd:_build_* ; per-point lateral shift array
+# @AI:FN <=road_mesh_base.gd:_offset_points, _build_lane_tint ; <=paint/road_mesh_edge_paint.gd, paint/road_mesh_median.gd paint passes
 static func point_offsets(points: PackedVector3Array, start_s: float, curve: CurveSample) -> PackedFloat64Array:
 	var result: PackedFloat64Array = []
 	var s := start_s
@@ -60,7 +60,7 @@ static func segment_dir_at(curve: CurveSample, s: float) -> Vector3:
 	return dir.normalized()
 
 
-# @AI:FN <=road_mesh_base.gd:_build_edge_surface, _build_selection_ribbon, _end_corners ; per-point lateral
+# @AI:FN <=paint/road_mesh_edge_paint.gd:_build_edge_surface, _build_sidewalk_side, _build_selection_ribbon ; <=paint/road_mesh_median.gd:_build_median_strip ; per-point lateral
 # @AI:WHY interior points use central difference: smooths Bezier sampling noise
 static func build_laterals(points: PackedVector3Array, curve: CurveSample, from_s: float, to_s: float) -> PackedVector3Array:
 	var laterals: PackedVector3Array = []

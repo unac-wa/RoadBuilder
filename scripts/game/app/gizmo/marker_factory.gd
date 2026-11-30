@@ -2,7 +2,7 @@ class_name MarkerFactory
 extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=scene_part1_gizmo|deps=procedural_textures.gd|callers=main_base.gd:marker.fields,main_ui.gd:_rebuild_arm_handles,main.gd:_process|risk=3
+#@ai:role=scene_part1_gizmo|deps=procedural_textures.gd|callers=main.gd:_ready,view/selection_presenter.gd:_rebuild_arm_handles,view/selection_presenter.gd:_update_gizmo_hover|risk=3
 #@ai:split=part1/6|next=main_base.gd
 #@ai:tags=gizmo,marker,factory,ring,arrow,preview,hover,pole
 # @AI:INVARIANT every gizmo mesh is procedural and unlit: no textures, no shadows
@@ -263,7 +263,7 @@ func _make_control_marker(marker_name: String, radius: float, lift: float, color
 	return marker
 
 
-# @AI:FN <=_setup_markers x2 ; shared unit rod, aim and length are written by main_ui
+# @AI:FN <=_setup_markers x2 ; shared unit rod, aim and length are written by selection_presenter.gd:_aim_link
 func _make_link(link_name: String, color: Color) -> MeshInstance3D:
 	var link := MeshInstance3D.new()
 	link.name = link_name
@@ -275,7 +275,7 @@ func _make_link(link_name: String, color: Color) -> MeshInstance3D:
 	return link
 
 
-# @AI:FN <=main_ui.gd:_rebuild_arm_handles ; single headed arrow pointing away from the junction
+# @AI:FN <=selection_presenter.gd:_rebuild_arm_handles ; single headed arrow pointing away from the junction
 func _make_arm_handle(handle_name: String, material: Material, pos: Vector3, dir: Vector3) -> Node3D:
 	var handle := Node3D.new()
 	handle.name = handle_name
@@ -313,7 +313,7 @@ func _add_arm_head(handle: Node3D, z: float, material: Material) -> void:
 
 
 # @AI:BLOCK tags=gizmo,hover,feedback
-# @AI:FN <=main_ui.gd:_update_gizmo_hover ; brighten + pop one gizmo under the cursor
+# @AI:FN <=selection_presenter.gd:_update_gizmo_hover ; brighten + pop one gizmo under the cursor
 # @AI:WHY arms pop by root scale: stretching the rod alone pushes it out of its cone head
 func _set_hover_gizmo(target: Node3D, color: Color) -> void:
 	if target == _hover_gizmo:
@@ -350,7 +350,7 @@ func _collect_hover_parts(node: Node3D, hover_mat: Material, pop: bool) -> void:
 			_collect_hover_parts(child_node, hover_mat, pop)
 
 
-# @AI:FN <=_set_hover_gizmo ; =>main_ui.gd:_rebuild_arm_handles must call it before free()
+# @AI:FN <=_set_hover_gizmo, _update_gizmo_hover, selection_presenter.gd:_rebuild_arm_handles ; the latter must call it before free()
 func _clear_hover_gizmo() -> void:
 	if _hover_gizmo != null and is_instance_valid(_hover_gizmo):
 		_hover_gizmo.scale = _hover_root_scale
