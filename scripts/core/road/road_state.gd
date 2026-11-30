@@ -2,11 +2,12 @@ class_name RoadState
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=road_snapshot|deps=road_graph.gd,road_edge.gd|callers=session_snapshot.gd|risk=2
-#@ai:tags=save,road.snapshot,serialize,deep.copy,node.props,prop.override,junction.prop,node.height
+#@ai:role=road_snapshot|deps=road_graph.gd,road_edge.gd,graph_serializer.gd|callers=session_snapshot.gd|risk=2
+#@ai:tags=save,road.snapshot,serialize,deep.copy,node.props,prop.override,junction.prop,node.height,roundtrip,transitions
 # @AI:INVARIANT capture and apply both deep-copy: the snapshot never shares objects with RoadGraph
 # @AI:INVARIANT ids are preserved so paint seam keys and custom anchors keep resolving
 # @AI:HAZARD apply never trusts the file: edges rebuild through RoadEdge.from_dict
+# @AI:SYNC graph_serializer.gd:seam_rows,flag_rows,link_rows,custom_rows ; sparse paint rows are encoded there
 
 # @AI:VAR frozen copy of the graph payload: topology, sparse paint, custom links
 var nodes: Dictionary[int, Vector3] = {}
@@ -40,13 +41,12 @@ static func capture(graph: RoadGraph) -> RoadState:
 	for eid in graph.edges:
 		state.edges[int(eid)] = graph.edges[eid].copy()
 	state.node_heights = graph.node_heights.duplicate()
-	for link in graph.custom_markings:
-		state.custom_markings.append(link.duplicate(true))
-	state.transition_markings = _copy_nested(graph.transition_markings)
-	state.transition_colors = _copy_nested(graph.transition_colors)
-	state.transition_patterns = _copy_nested(graph.transition_patterns)
-	state.transition_medians = _copy_flag_map(graph.transition_medians)
-	state.transition_median_pairs = _copy_link_map(graph.transition_median_pairs)
+	state.custom_markings = GraphSerializer.custom_from(graph.custom_markings)
+	state.transition_markings = GraphSerializer.seam_copy(graph.transition_markings)
+	state.transition_colors = GraphSerializer.seam_copy(graph.transition_colors)
+	state.transition_patterns = GraphSerializer.seam_copy(graph.transition_patterns)
+	state.transition_medians = GraphSerializer.flag_copy(graph.transition_medians)
+	state.transition_median_pairs = GraphSerializer.link_copy(graph.transition_median_pairs)
 	state.node_props = _copy_prop_map(graph.node_prop_overrides, graph.nodes)
 	state.counters = graph.id_counters()
 	state.last_curve_edge = graph.last_curve_edge
@@ -69,11 +69,11 @@ func apply_to(graph: RoadGraph) -> void:
 	graph.custom_markings.clear()
 	for link in custom_markings:
 		graph.custom_markings.append(link.duplicate(true))
-	graph.transition_markings = _copy_nested(transition_markings)
-	graph.transition_colors = _copy_nested(transition_colors)
-	graph.transition_patterns = _copy_nested(transition_patterns)
-	graph.transition_medians = _copy_flag_map(transition_medians)
-	graph.transition_median_pairs = _copy_link_map(transition_median_pairs)
+	graph.transition_markings = GraphSerializer.seam_copy(transition_markings)
+	graph.transition_colors = GraphSerializer.seam_copy(transition_colors)
+	graph.transition_patterns = GraphSerializer.seam_copy(transition_patterns)
+	graph.transition_medians = GraphSerializer.flag_copy(transition_medians)
+	graph.transition_median_pairs = GraphSerializer.link_copy(transition_median_pairs)
 	graph.node_prop_overrides = _copy_prop_map(node_props, graph.nodes)
 	graph.last_curve_edge = last_curve_edge
 	graph.restore_ids(counters)
@@ -98,12 +98,12 @@ func to_dict() -> Dictionary:
 		"nodes": node_rows,
 		"edges": edge_rows,
 		"heights": _height_rows(node_heights),
-		"custom": Array(custom_markings),
-		"transitions": _nested_rows(transition_markings),
-		"transition_colors": _nested_rows(transition_colors),
-		"transition_patterns": _nested_rows(transition_patterns),
-		"transition_medians": _flag_rows(transition_medians),
-		"transition_median_pairs": _link_rows(transition_median_pairs),
+		"custom": GraphSerializer.custom_rows(custom_markings),
+		"transitions": GraphSerializer.seam_rows(transition_markings),
+		"transition_colors": GraphSerializer.seam_rows(transition_colors),
+		"transition_patterns": GraphSerializer.seam_rows(transition_patterns),
+		"transition_medians": GraphSerializer.flag_rows(transition_medians),
+		"transition_median_pairs": GraphSerializer.link_rows(transition_median_pairs),
 		"node_props": _prop_rows(node_props),
 		"counters": counters,
 		"last_curve": last_curve_edge,
@@ -134,17 +134,13 @@ static func from_dict(data: Dictionary) -> RoadState:
 			state.edges[int(row[0])] = edge
 	# @AI:WHY absent field: an old save file is entirely at ground level
 	state.node_heights = _height_from(data.get("heights", []), state.nodes)
-	var raw_custom: Variant = data.get("custom", [])
-	if raw_custom is Array:
-		for link in raw_custom:
-			if link is Dictionary:
-				state.custom_markings.append(link.duplicate(true))
-	state.transition_markings = _nested_from(data.get("transitions", []))
-	state.transition_colors = _nested_from(data.get("transition_colors", []))
-	state.transition_patterns = _nested_from(data.get("transition_patterns", []))
+	state.custom_markings = GraphSerializer.custom_from(data.get("custom", []))
+	state.transition_markings = GraphSerializer.seam_from(data.get("transitions", []))
+	state.transition_colors = GraphSerializer.seam_from(data.get("transition_colors", []))
+	state.transition_patterns = GraphSerializer.seam_from(data.get("transition_patterns", []))
 	# @AI:WHY absent field: an old save file keeps every transition median on
-	state.transition_medians = _flag_from(data.get("transition_medians", []))
-	state.transition_median_pairs = _link_from(data.get("transition_median_pairs", []))
+	state.transition_medians = GraphSerializer.flag_from(data.get("transition_medians", []))
+	state.transition_median_pairs = GraphSerializer.link_from(data.get("transition_median_pairs", []))
 	# @AI:WHY absent field: an old save file simply has no node override
 	state.node_props = _prop_from(data.get("node_props", []))
 	state.counters = _read_counters(data.get("counters", PackedInt32Array()))
@@ -174,113 +170,6 @@ static func _height_from(raw: Variant, alive: Dictionary[int, Vector3]) -> Dicti
 		var height := clampf(float(row[1]), RoadGraph.HEIGHT_MIN, RoadGraph.HEIGHT_MAX)
 		if not is_zero_approx(height):
 			result[nid] = height
-	return result
-
-
-# @AI:FN <=to_dict ; nid -> [[seam_key, value], ...]
-static func _nested_rows(source: Dictionary[int, Dictionary]) -> Array:
-	var rows: Array = []
-	for nid in source:
-		var inner: Dictionary = source[nid]
-		var pairs: Array = []
-		for key in inner:
-			pairs.append([String(key), int(inner[key])])
-		rows.append([int(nid), pairs])
-	return rows
-
-
-# @AI:FN <=from_dict ; bad rows skipped, empty inner maps dropped
-static func _nested_from(raw: Variant) -> Dictionary[int, Dictionary]:
-	var result: Dictionary[int, Dictionary] = {}
-	if not raw is Array:
-		return result
-	for row in raw:
-		if not row is Array or row.size() != 2 or not row[1] is Array:
-			continue
-		var inner: Dictionary = {}
-		for pair in row[1]:
-			if pair is Array and pair.size() == 2:
-				inner[String(pair[0])] = int(pair[1])
-		if not inner.is_empty():
-			result[int(row[0])] = inner
-	return result
-
-
-# @AI:FN <=capture, apply_to ; one-level duplicate keeps every node map isolated
-static func _copy_nested(source: Dictionary[int, Dictionary]) -> Dictionary[int, Dictionary]:
-	var result: Dictionary[int, Dictionary] = {}
-	for nid in source:
-		result[int(nid)] = source[nid].duplicate()
-	return result
-
-
-# @AI:FN <=capture, apply_to ; flag maps are value types, a plain copy is enough
-static func _copy_flag_map(source: Dictionary[int, bool]) -> Dictionary[int, bool]:
-	var result: Dictionary[int, bool] = {}
-	for nid in source:
-		result[int(nid)] = bool(source[nid])
-	return result
-
-
-# @AI:FN <=to_dict ; nid -> [nid, bool] pairs so ConfigFile round-trips
-static func _flag_rows(source: Dictionary[int, bool]) -> Array:
-	var rows: Array = []
-	for nid in source:
-		rows.append([int(nid), bool(source[nid])])
-	return rows
-
-
-# @AI:FN <=from_dict ; bad rows skipped, missing field yields an empty map (= all on)
-static func _flag_from(raw: Variant) -> Dictionary[int, bool]:
-	var result: Dictionary[int, bool] = {}
-	if not raw is Array:
-		return result
-	for row in raw:
-		if not row is Array or row.size() != 2:
-			continue
-		if not (row[1] is bool or row[1] is int):
-			continue
-		result[int(row[0])] = bool(row[1])
-	return result
-
-
-# @AI:FN <=capture, apply_to ; link rows are arrays of small int arrays, duplicate two levels
-static func _copy_link_map(source: Dictionary[int, Array]) -> Dictionary[int, Array]:
-	var result: Dictionary[int, Array] = {}
-	for nid in source:
-		var rows: Array = []
-		for row in source[nid]:
-			rows.append(PackedInt32Array(row))
-		result[int(nid)] = rows
-	return result
-
-
-# @AI:FN <=to_dict ; nid -> [nid, [[edge_a, lane_a, edge_b, lane_b], ...]]
-static func _link_rows(source: Dictionary[int, Array]) -> Array:
-	var rows: Array = []
-	for nid in source:
-		var pairs: Array = []
-		for row in source[nid]:
-			pairs.append(Array(row))
-		rows.append([int(nid), pairs])
-	return rows
-
-
-# @AI:FN <=from_dict ; bad rows skipped, missing field yields an empty map (= all auto)
-static func _link_from(raw: Variant) -> Dictionary[int, Array]:
-	var result: Dictionary[int, Array] = {}
-	if not raw is Array:
-		return result
-	for row in raw:
-		if not row is Array or row.size() != 2 or not row[1] is Array:
-			continue
-		var pairs: Array = []
-		for pair in row[1]:
-			if not (pair is Array or pair is PackedInt32Array) or pair.size() != 4:
-				continue
-			pairs.append(PackedInt32Array(pair))
-		if not pairs.is_empty():
-			result[int(row[0])] = pairs
 	return result
 
 

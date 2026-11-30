@@ -2,14 +2,16 @@ class_name RoadGraph
 extends Node
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd|callers=main.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation
+#@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd,custom_marking_store.gd,transition_override_store.gd,graph_adjacency.gd|callers=main.gd,road_mesh_builder.gd|risk=4
+#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,adjacency,incident,seam.key,dirty.set,id.alloc
 # @AI:INVARIANT road width independent of lane widths; lane widths only drive markings
 # @AI:INVARIANT node positions stay planar(y=0); elevation lives in node_heights only
 # @AI:INVARIANT every mutation emits changed; mesh builder rebuilds via deferred flush
 # @AI:INVARIANT every changed.emit is preceded by mark_all/mark_edge/mark_node
 # @AI:INVARIANT structural edits(clear/add/remove/weld/restore/bulk) always mark_all
 # @AI:HAZARD never edit edge/lane fields from outside: use setters so changed fires
+# @AI:WHY the paint maps live in stores: this class owns topology, signals and the dirty set only
+# @AI:SYNC custom_marking_store.gd:links ; transition_override_store.gd:markings,colors,patterns,medians,pairs
 
 signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,clear_junction_markings,move_node,set_node_height,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,apply_road_presets,reverse_lane_group,set_node_prop_override,rebuild ; connect=main.gd:_ready,road_mesh_builder.gd:setup
 
@@ -21,6 +23,7 @@ const HEIGHT_MIN := -50.0
 const HEIGHT_MAX := 200.0
 
 # @AI:VAR manual median link modes: shared by the HUD dropdown and set_transition_median_link
+# @AI:SYNC transition_override_store.gd:MedianLink
 enum MedianLink {
 	AUTO,
 	NONE,
@@ -35,34 +38,6 @@ var edges: Dictionary[int, RoadEdge] = {}
 # @AI:SCHEMA node_heights: nid:int -> float ; shared by every incident edge, so seams never crack
 var node_heights: Dictionary[int, float] = {}
 
-# @AI:VAR node id -> incident edge ids; rebuilt lazily after a topology mutation
-var _incident: Dictionary[int, PackedInt32Array] = {}
-var _incident_dirty := true
-
-# @AI:VAR custom junction paint: vertex-pair links owned by a junction or transition node
-# @AI:SCHEMA custom_markings[]: id:int ; form:int ; pattern:int ; color:int ; curve:float(percent) ; a:anchor ; b:anchor ; anchor=pos,dir,pair,yellow
-var custom_markings: Array[Dictionary] = []
-
-# @AI:VAR transition paint overrides: node id -> {seam key: MarkingForm}; AUTO = follow both roads
-# @AI:SCHEMA transition_markings: nid:int -> (seam_key:String -> MarkingForm:int); seam key = "ea:sa|eb:sb" sorted
-var transition_markings: Dictionary[int, Dictionary] = {}
-
-# @AI:VAR transition paint colour overrides: node id -> {seam key: MarkingColor}; AUTO = follow both roads
-# @AI:SCHEMA transition_colors: nid:int -> (seam_key:String -> MarkingColor:int)
-var transition_colors: Dictionary[int, Dictionary] = {}
-
-# @AI:VAR transition paint pattern overrides: node id -> {seam key: MarkingPattern}; AUTO = follow both roads
-# @AI:SCHEMA transition_patterns: nid:int -> (seam_key:String -> MarkingPattern:int)
-var transition_patterns: Dictionary[int, Dictionary] = {}
-
-# @AI:VAR per node switch: true = medians of both roads are joined across a deg-2 transition
-# @AI:SCHEMA transition_medians: nid:int -> bool; a missing key means true (old save files)
-var transition_medians: Dictionary[int, bool] = {}
-
-# @AI:VAR manual median pairing per node: overrides the nearest-centre auto pairing
-# @AI:SCHEMA transition_median_pairs: nid:int -> Array[PackedInt32Array [edge_a, lane_a, edge_b, lane_b]]; lane_b < 0 = keep unjoined
-var transition_median_pairs: Dictionary[int, Array] = {}
-
 # @AI:VAR per node sidewalk prop override: node id -> settings; a missing key follows the global record
 # @AI:SCHEMA node_prop_overrides: nid:int -> SidewalkPropSettings ; runtime keys stay int, never strings
 var node_prop_overrides: Dictionary[int, SidewalkPropSettings] = {}
@@ -72,7 +47,59 @@ var last_curve_edge := -1
 
 var _next_node := 1
 var _next_edge := 1
-var _next_custom := 1
+
+# @AI:VAR single responsibility helpers: paint stores and the adjacency cache
+var _custom := CustomMarkingStore.new()
+var _transitions := TransitionOverrideStore.new()
+var _adjacency := GraphAdjacency.new()
+
+# @AI:VAR custom junction paint: vertex-pair links owned by a junction or transition node
+# @AI:SCHEMA custom_markings[]: id:int ; form:int ; pattern:int ; color:int ; curve:float(percent) ; a:anchor ; b:anchor ; anchor=pos,dir,pair,yellow
+var custom_markings: Array[Dictionary]:
+	get:
+		return _custom.links
+	set(value):
+		_custom.links = value
+
+# @AI:VAR transition paint overrides: node id -> {seam key: MarkingForm}; AUTO = follow both roads
+# @AI:SCHEMA transition_markings: nid:int -> (seam_key:String -> MarkingForm:int); seam key = "ea:sa|eb:sb" sorted
+var transition_markings: Dictionary[int, Dictionary]:
+	get:
+		return _transitions.markings
+	set(value):
+		_transitions.markings = value
+
+# @AI:VAR transition paint colour overrides: node id -> {seam key: MarkingColor}; AUTO = follow both roads
+# @AI:SCHEMA transition_colors: nid:int -> (seam_key:String -> MarkingColor:int)
+var transition_colors: Dictionary[int, Dictionary]:
+	get:
+		return _transitions.colors
+	set(value):
+		_transitions.colors = value
+
+# @AI:VAR transition paint pattern overrides: node id -> {seam key: MarkingPattern}; AUTO = follow both roads
+# @AI:SCHEMA transition_patterns: nid:int -> (seam_key:String -> MarkingPattern:int)
+var transition_patterns: Dictionary[int, Dictionary]:
+	get:
+		return _transitions.patterns
+	set(value):
+		_transitions.patterns = value
+
+# @AI:VAR per node switch: true = medians of both roads are joined across a deg-2 transition
+# @AI:SCHEMA transition_medians: nid:int -> bool; a missing key means true (old save files)
+var transition_medians: Dictionary[int, bool]:
+	get:
+		return _transitions.medians
+	set(value):
+		_transitions.medians = value
+
+# @AI:VAR manual median pairing per node: overrides the nearest-centre auto pairing
+# @AI:SCHEMA transition_median_pairs: nid:int -> Array[PackedInt32Array [edge_a, lane_a, edge_b, lane_b]]; lane_b < 0 = keep unjoined
+var transition_median_pairs: Dictionary[int, Array]:
+	get:
+		return _transitions.pairs
+	set(value):
+		_transitions.pairs = value
 
 # @AI:VAR dirty set: incremental rebuild scope; _dirty_all wins over the id lists
 var _dirty_edges: PackedInt32Array = PackedInt32Array()
@@ -87,35 +114,20 @@ func clear() -> void:
 	nodes.clear()
 	edges.clear()
 	node_heights.clear()
-	_invalidate_incident()
-	custom_markings.clear()
-	transition_markings.clear()
-	transition_colors.clear()
-	transition_patterns.clear()
-	transition_medians.clear()
-	transition_median_pairs.clear()
+	_adjacency.invalidate()
+	_custom.clear()
+	_transitions.clear_all()
 	node_prop_overrides.clear()
 	last_curve_edge = -1
 	_next_node = 1
 	_next_edge = 1
-	_next_custom = 1
 	mark_all()
 	changed.emit()
 
 
 # @AI:FN <=main.gd line tool ; returns the new link id, emits changed
 func add_custom_marking(a: Dictionary, b: Dictionary, form: int, color: int = RoadEdge.MarkingColor.AUTO, pattern: int = RoadEdge.MarkingPattern.AUTO, curve: float = DEFAULT_CUSTOM_CURVE) -> int:
-	var id := _next_custom
-	_next_custom += 1
-	custom_markings.append({
-		"id": id,
-		"a": _anchor_ref(a),
-		"b": _anchor_ref(b),
-		"form": int(form),
-		"color": int(color),
-		"pattern": int(pattern),
-		"curve": float(curve),
-	})
+	var id := _custom.add(a, b, form, color, pattern, curve)
 	mark_all()
 	changed.emit()
 	return id
@@ -123,227 +135,136 @@ func add_custom_marking(a: Dictionary, b: Dictionary, form: int, color: int = Ro
 
 # @AI:FN <=main.gd paint popup, line toggle ; silent no-op for unknown ids
 func remove_custom_marking(id: int) -> void:
-	var index := _custom_index(id)
-	if index == -1:
+	if not _custom.remove(id):
 		return
-	custom_markings.remove_at(index)
 	mark_all()
 	changed.emit()
 
 
 # @AI:FN <=main.gd paint popup ; form index == RoadEdge.MarkingForm
 func set_custom_marking_form(id: int, form: int) -> void:
-	var index := _custom_index(id)
-	if index == -1 or int(custom_markings[index]["form"]) == form:
+	if not _custom.set_form(id, form):
 		return
-	custom_markings[index]["form"] = int(form)
 	mark_all()
 	changed.emit()
 
 
 # @AI:FN <=main.gd paint popup ; colour index == RoadEdge.MarkingColor
 func set_custom_marking_color(id: int, color: int) -> void:
-	var index := _custom_index(id)
-	if index == -1 or int(custom_markings[index].get("color", RoadEdge.MarkingColor.AUTO)) == color:
+	if not _custom.set_color(id, color):
 		return
-	custom_markings[index]["color"] = int(color)
 	mark_all()
 	changed.emit()
 
 
 # @AI:FN <=main.gd line click toggle ; undirected endpoint match, -1 = not linked
 func find_custom_marking(a: Dictionary, b: Dictionary) -> int:
-	for link in custom_markings:
-		var same := _anchor_matches(link["a"], a) and _anchor_matches(link["b"], b)
-		var flipped := _anchor_matches(link["a"], b) and _anchor_matches(link["b"], a)
-		if same or flipped:
-			return int(link["id"])
-	return -1
+	return _custom.find(a, b)
 
 
 # @AI:FN <=main.gd paint popup ; true while a link id still exists
 func has_custom_marking(id: int) -> bool:
-	return _custom_index(id) != -1
+	return _custom.has_link(id)
 
 
 # @AI:FN <=find_custom_marking ; form index of one link, AUTO when absent
 func get_custom_marking_form(id: int) -> int:
-	var index := _custom_index(id)
-	if index == -1:
-		return RoadEdge.MarkingForm.AUTO
-	return int(custom_markings[index]["form"])
+	return _custom.form_of(id)
 
 
 # @AI:FN <=main.gd paint popup ; colour index of one link, AUTO when absent
 func get_custom_marking_color(id: int) -> int:
-	var index := _custom_index(id)
-	if index == -1:
-		return RoadEdge.MarkingColor.AUTO
-	return int(custom_markings[index].get("color", RoadEdge.MarkingColor.AUTO))
+	return _custom.color_of(id)
 
 
 # @AI:FN <=main.gd paint popup ; pattern index of one link, AUTO when absent
 func get_custom_marking_pattern(id: int) -> int:
-	var index := _custom_index(id)
-	if index == -1:
-		return RoadEdge.MarkingPattern.AUTO
-	return int(custom_markings[index].get("pattern", RoadEdge.MarkingPattern.AUTO))
+	return _custom.pattern_of(id)
 
 
 # @AI:FN <=main.gd paint popup ; pattern index == RoadEdge.MarkingPattern
 func set_custom_marking_pattern(id: int, pattern: int) -> void:
-	var index := _custom_index(id)
-	if index == -1 or int(custom_markings[index].get("pattern", RoadEdge.MarkingPattern.AUTO)) == pattern:
+	if not _custom.set_pattern(id, pattern):
 		return
-	custom_markings[index]["pattern"] = int(pattern)
 	mark_all()
 	changed.emit()
 
 
 # @AI:FN <=main.gd paint popup ; curve percent of one link, default when absent
 func get_custom_marking_curve(id: int) -> float:
-	var index := _custom_index(id)
-	if index == -1:
-		return DEFAULT_CUSTOM_CURVE
-	return float(custom_markings[index].get("curve", DEFAULT_CUSTOM_CURVE))
+	return _custom.curve_of(id, DEFAULT_CUSTOM_CURVE)
 
 
 # @AI:FN <=main.gd paint popup ; writes this link only, sibling junction links stay untouched
 func set_custom_marking_curve(id: int, curve: float) -> void:
-	var index := _custom_index(id)
-	if index == -1 or is_equal_approx(float(custom_markings[index].get("curve", DEFAULT_CUSTOM_CURVE)), curve):
+	if not _custom.set_curve(id, curve, DEFAULT_CUSTOM_CURVE):
 		return
-	custom_markings[index]["curve"] = float(curve)
 	mark_all()
 	changed.emit()
 
 
-# @AI:FN <=add_custom_marking ; keep only the stable vertex identity, not the position
-# @AI:SCHEMA anchor_ref: node:int ; group:int ; index:int
-func _anchor_ref(anchor: Dictionary) -> Dictionary:
-	return {"node": int(anchor["node"]), "group": int(anchor["group"]), "index": int(anchor["index"])}
-
-
-# @AI:FN <=find_custom_marking ; node + group + index identity compare
-func _anchor_matches(ref: Dictionary, anchor: Dictionary) -> bool:
-	return (
-		int(ref["node"]) == int(anchor["node"])
-		and int(ref["group"]) == int(anchor["group"])
-		and int(ref["index"]) == int(anchor["index"])
-	)
-
-
-# @AI:FN <=custom link getters/setters ; index of a link id in custom_markings, -1 when absent
-func _custom_index(id: int) -> int:
-	for i in custom_markings.size():
-		if int(custom_markings[i]["id"]) == id:
-			return i
-	return -1
-
-
 # @AI:BLOCK tags=transition.override,seam.key
-# @AI:FN <=builder,_main,mesh_snapshot ; seam key joins both slot ends, order-independent
+# @AI:FN =>TransitionOverrideStore.transition_mark_key ; <=builder,_main,mesh_snapshot ; seam key joins both slot ends, order-independent
 # @AI:WHY static: the mesh snapshot rebuilds the same key without a live graph instance
 static func transition_mark_key(edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> String:
-	var key_a := "%d:%d" % [edge_a, slot_a]
-	var key_b := "%d:%d" % [edge_b, slot_b]
-	if key_a <= key_b:
-		return "%s|%s" % [key_a, key_b]
-	return "%s|%s" % [key_b, key_a]
+	return TransitionOverrideStore.transition_mark_key(edge_a, slot_a, edge_b, slot_b)
 
 
 # @AI:FN <=builder._build_transition_markings,_main._open_marking_popup ; AUTO when no override
 func get_transition_form(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> int:
-	var forms: Dictionary = transition_markings.get(nid, {})
-	if forms.is_empty():
-		return RoadEdge.MarkingForm.AUTO
-	return int(forms.get(transition_mark_key(edge_a, slot_a, edge_b, slot_b), RoadEdge.MarkingForm.AUTO))
+	return _transitions.form_of(nid, edge_a, slot_a, edge_b, slot_b)
 
 
 # @AI:FN <=main transition popup ; overrides one seam only, both roads keep their forms
 func set_transition_form(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int, form: int) -> void:
-	var key := transition_mark_key(edge_a, slot_a, edge_b, slot_b)
-	if form == RoadEdge.MarkingForm.AUTO:
-		if not transition_markings.has(nid):
-			return
-		transition_markings[nid].erase(key)
-		if transition_markings[nid].is_empty():
-			transition_markings.erase(nid)
-	else:
-		if not transition_markings.has(nid):
-			transition_markings[nid] = {}
-		transition_markings[nid][key] = int(form)
+	if not _transitions.set_form(nid, edge_a, slot_a, edge_b, slot_b, form):
+		return
 	mark_node(nid)
 	changed.emit()
 
 
 # @AI:FN <=builder._draw_transition_mark, _main._open_marking_popup ; AUTO when no override
 func get_transition_color(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> int:
-	var colors: Dictionary = transition_colors.get(nid, {})
-	if colors.is_empty():
-		return RoadEdge.MarkingColor.AUTO
-	return int(colors.get(transition_mark_key(edge_a, slot_a, edge_b, slot_b), RoadEdge.MarkingColor.AUTO))
+	return _transitions.color_of(nid, edge_a, slot_a, edge_b, slot_b)
 
 
 # @AI:FN <=main transition popup ; colour override of one seam, AUTO cleared
 func set_transition_color(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int, color: int) -> void:
-	var key := transition_mark_key(edge_a, slot_a, edge_b, slot_b)
-	if color == RoadEdge.MarkingColor.AUTO:
-		if not transition_colors.has(nid):
-			return
-		transition_colors[nid].erase(key)
-		if transition_colors[nid].is_empty():
-			transition_colors.erase(nid)
-	else:
-		if not transition_colors.has(nid):
-			transition_colors[nid] = {}
-		transition_colors[nid][key] = int(color)
+	if not _transitions.set_color(nid, edge_a, slot_a, edge_b, slot_b, color):
+		return
 	mark_node(nid)
 	changed.emit()
 
 
 # @AI:FN <=builder._draw_transition_mark, _main._open_marking_popup ; AUTO when no override
 func get_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> int:
-	var patterns: Dictionary = transition_patterns.get(nid, {})
-	if patterns.is_empty():
-		return RoadEdge.MarkingPattern.AUTO
-	return int(patterns.get(transition_mark_key(edge_a, slot_a, edge_b, slot_b), RoadEdge.MarkingPattern.AUTO))
+	return _transitions.pattern_of(nid, edge_a, slot_a, edge_b, slot_b)
 
 
 # @AI:FN <=main transition popup ; pattern override of one seam, AUTO cleared
 func set_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int, pattern: int) -> void:
-	var key := transition_mark_key(edge_a, slot_a, edge_b, slot_b)
-	if pattern == RoadEdge.MarkingPattern.AUTO:
-		if not transition_patterns.has(nid):
-			return
-		transition_patterns[nid].erase(key)
-		if transition_patterns[nid].is_empty():
-			transition_patterns.erase(nid)
-	else:
-		if not transition_patterns.has(nid):
-			transition_patterns[nid] = {}
-		transition_patterns[nid][key] = int(pattern)
+	if not _transitions.set_pattern(nid, edge_a, slot_a, edge_b, slot_b, pattern):
+		return
 	mark_node(nid)
 	changed.emit()
 
 
 # @AI:FN <=road_mesh_markings._build_transition_median, main_ui._update_info ; default on
 func get_transition_median(nid: int) -> bool:
-	return bool(transition_medians.get(nid, true))
+	return _transitions.median_of(nid)
 
 
 # @AI:FN <=hud.transition_median_toggled -> main_ui._on_transition_median_toggled ; per node switch
 func set_transition_median(nid: int, on: bool) -> void:
-	if get_transition_median(nid) == on:
+	if not _transitions.set_median(nid, on):
 		return
-	transition_medians[nid] = on
 	mark_node(nid)
 	changed.emit()
 
 
 # @AI:FN <=road_mesh_markings._build_transition_median ; raw manual rows, empty = fully auto
 func get_transition_median_pairs(nid: int) -> Array:
-	return transition_median_pairs.get(nid, [])
+	return _transitions.pairs_of(nid)
 
 
 # @AI:FN <=hud.transition_median_pair_changed -> main_ui._on_transition_median_pair_changed
@@ -354,30 +275,9 @@ func set_transition_median_link(nid: int, edge: int, lane: int, mode: int, peer_
 		return
 	if mode == MedianLink.PAIR and (peer_edge < 0 or peer_lane < 0):
 		return
-	var kept: Array = []
-	for row in transition_median_pairs.get(nid, []):
-		if _median_link_touches(row, edge, lane):
-			continue
-		if mode == MedianLink.PAIR and _median_link_touches(row, peer_edge, peer_lane):
-			continue
-		kept.append(row)
-	if mode == MedianLink.NONE:
-		kept.append(PackedInt32Array([edge, lane, -1, -1]))
-	elif mode == MedianLink.PAIR:
-		kept.append(PackedInt32Array([edge, lane, peer_edge, peer_lane]))
-	if kept.is_empty():
-		transition_median_pairs.erase(nid)
-	else:
-		transition_median_pairs[nid] = kept
+	_transitions.set_median_link(nid, edge, lane, mode, peer_edge, peer_lane)
 	mark_node(nid)
 	changed.emit()
-
-
-# @AI:FN <=set_transition_median_link ; true when the row references this edge-lane run
-func _median_link_touches(row: Variant, edge: int, lane: int) -> bool:
-	if not row is PackedInt32Array or row.size() < 4:
-		return false
-	return (int(row[0]) == edge and int(row[1]) == lane) or (int(row[2]) == edge and int(row[3]) == lane)
 
 
 # @AI:BLOCK tags=junction.marking.clear,transition.override,custom.line
@@ -386,29 +286,9 @@ func _median_link_touches(row: Variant, edge: int, lane: int) -> bool:
 func clear_junction_markings(node_id: int, seam_keys: PackedStringArray = PackedStringArray()) -> void:
 	if not nodes.has(node_id):
 		return
-	var dirty := false
-	# @AI:WHY explicit NONE: an AUTO seam keeps painting, so the row would survive the clear
-	var forms: Dictionary = transition_markings.get(node_id, {})
-	for key in seam_keys:
-		if forms.has(key) and int(forms[key]) == RoadEdge.MarkingForm.NONE:
-			continue
-		forms[key] = RoadEdge.MarkingForm.NONE
+	var dirty := _transitions.mark_seams_none(node_id, seam_keys)
+	if _custom.drop_for_node(node_id):
 		dirty = true
-	for key in forms.keys():
-		if int(forms[key]) == RoadEdge.MarkingForm.NONE:
-			continue
-		forms[key] = RoadEdge.MarkingForm.NONE
-		dirty = true
-	if not forms.is_empty():
-		transition_markings[node_id] = forms
-	var kept: Array[Dictionary] = []
-	for link in custom_markings:
-		if int(link["a"].get("node", -1)) == node_id or int(link["b"].get("node", -1)) == node_id:
-			dirty = true
-			continue
-		kept.append(link)
-	if kept.size() != custom_markings.size():
-		custom_markings = kept
 	if not dirty:
 		return
 	mark_all()
@@ -472,7 +352,7 @@ func remove_node(id: int) -> void:
 	var doomed := incident_edges(id)
 	for eid in doomed:
 		edges.erase(eid)
-	_invalidate_incident()
+	_adjacency.invalidate()
 	_forget_node(id)
 	Log.info("node remove id=%d cascade_edges=%d" % [id, doomed.size()], "road_graph", "remove_node")
 	mark_all()
@@ -484,11 +364,7 @@ func remove_node(id: int) -> void:
 func _forget_node(id: int) -> void:
 	nodes.erase(id)
 	node_heights.erase(id)
-	transition_markings.erase(id)
-	transition_colors.erase(id)
-	transition_patterns.erase(id)
-	transition_medians.erase(id)
-	transition_median_pairs.erase(id)
+	_transitions.forget_node(id)
 	node_prop_overrides.erase(id)
 
 
@@ -514,7 +390,7 @@ func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: LaneGr
 	edge.stop_solid = road.stop_solid
 	edge.lane_group = lane_source.copy() if lane_source != null else LaneGroup.make_default()
 	edges[id] = edge
-	_invalidate_incident()
+	_adjacency.invalidate()
 	Log.info("edge add id=%d %d-%d width=%.2f lanes=%d" % [id, a, b, edge.width, edge.lane_group.lane_count()], "road_graph", "add_edge")
 	mark_all()
 	changed.emit()
@@ -541,7 +417,7 @@ func add_edge_from_template(a: int, b: int, template: RoadEdge) -> int:
 	edge.a = a
 	edge.b = b
 	edges[id] = edge
-	_invalidate_incident()
+	_adjacency.invalidate()
 	Log.info("edge add from template id=%d %d-%d width=%.2f lanes=%d" % [id, a, b, edge.width, edge.lane_group.lane_count()], "road_graph", "add_edge_from_template")
 	mark_all()
 	changed.emit()
@@ -554,8 +430,8 @@ func remove_edge(id: int) -> void:
 		Log.warn("edge remove ignored: id=%d missing" % id, "road_graph", "remove_edge")
 		return
 	edges.erase(id)
-	_invalidate_incident()
-	_prune_median_links(id)
+	_adjacency.invalidate()
+	_transitions.prune_links(id)
 	Log.info("edge remove id=%d" % id, "road_graph", "remove_edge")
 	mark_all()
 	changed.emit()
@@ -570,8 +446,8 @@ func remove_edge_cascade(id: int) -> void:
 	var edge: RoadEdge = edges[id]
 	var ends := PackedInt32Array([edge.a, edge.b])
 	edges.erase(id)
-	_invalidate_incident()
-	_prune_median_links(id)
+	_adjacency.invalidate()
+	_transitions.prune_links(id)
 	var pruned := 0
 	for nid in ends:
 		if nodes.has(nid) and degree(nid) == 0:
@@ -580,24 +456,6 @@ func remove_edge_cascade(id: int) -> void:
 	Log.info("edge cascade remove id=%d pruned_nodes=%d" % [id, pruned], "road_graph", "remove_edge_cascade")
 	mark_all()
 	changed.emit()
-
-
-# @AI:FN <=remove_edge ; forget every manual median row that referenced the removed edge
-func _prune_median_links(edge: int) -> void:
-	if transition_median_pairs.is_empty():
-		return
-	for nid in transition_median_pairs.keys():
-		var kept: Array = []
-		for row in transition_median_pairs[nid]:
-			if not row is PackedInt32Array or row.size() < 4:
-				continue
-			if int(row[0]) == edge or (int(row[2]) >= 0 and int(row[2]) == edge):
-				continue
-			kept.append(row)
-		if kept.is_empty():
-			transition_median_pairs.erase(nid)
-		else:
-			transition_median_pairs[nid] = kept
 
 
 # @AI:FN <=main_ui.gd:_on_setting_changed ; RoadEdge.Param whitelist
@@ -938,48 +796,17 @@ func apply_road_presets(edge_ids: PackedInt32Array, preset: RoadPreset, keep_wid
 # @AI:FN <=main.gd build duplicate guard, demo lane overrides
 # @AI:WHY incident list instead of all edges: duplicate guard runs once per build click
 func edge_between(a: int, b: int) -> int:
-	_ensure_incident()
-	for eid in _incident.get(a, PackedInt32Array()):
-		if edges[eid].has_node(b):
-			return eid
-	return -1
-
-
-# @AI:FN <=add_edge, remove_edge, remove_node, weld_node, clear ; marks the adjacency stale
-func _invalidate_incident() -> void:
-	_incident_dirty = true
-
-
-# @AI:FN <=incident_edges, degree, edge_between ; one O(E) pass after a topology change
-func _ensure_incident() -> void:
-	if not _incident_dirty:
-		return
-	_incident_dirty = false
-	_incident.clear()
-	for eid in edges:
-		var edge: RoadEdge = edges[eid]
-		_append_incident(edge.a, eid)
-		if edge.b != edge.a:
-			_append_incident(edge.b, eid)
-
-
-# @AI:FN <=_ensure_incident ; packed arrays are value types, so append then store back
-func _append_incident(nid: int, eid: int) -> void:
-	var bucket: PackedInt32Array = _incident.get(nid, PackedInt32Array())
-	bucket.append(eid)
-	_incident[nid] = bucket
+	return _adjacency.edge_between(edges, a, b)
 
 
 # @AI:FN <=road_mesh_builder tangents, main junction rows ; cached adjacency lookup
 func incident_edges(node_id: int) -> PackedInt32Array:
-	_ensure_incident()
-	return _incident.get(node_id, PackedInt32Array())
+	return _adjacency.incident_edges(edges, node_id)
 
 
 # @AI:FN <=main.gd info, road_mesh_builder pads ; degree<3 => pass-through/dead-end
 func degree(node_id: int) -> int:
-	_ensure_incident()
-	return _incident.get(node_id, PackedInt32Array()).size()
+	return _adjacency.degree(edges, node_id)
 
 
 # @AI:FN <=road_mesh_builder tangent resolution
@@ -1027,14 +854,14 @@ func weld_node(from_id: int, to_id: int) -> void:
 		var other := edge.other_node(from_id)
 		if other == to_id or edge_between(other, to_id) != -1:
 			edges.erase(eid)
-			_invalidate_incident()
+			_adjacency.invalidate()
 			continue
 		if edge.a == from_id:
 			edge.a = to_id
 		else:
 			edge.b = to_id
 		# @AI:WHY per-mutation: edge_between below must see the rewritten endpoint
-		_invalidate_incident()
+		_adjacency.invalidate()
 	# @AI:WHY transfer: welding a ramp end into a ground node must not flatten the deck
 	if is_zero_approx(get_node_height(to_id)):
 		set_node_height(to_id, get_node_height(from_id))
@@ -1096,7 +923,7 @@ func _edge_or_null(id: int) -> RoadEdge:
 # @AI:BLOCK tags=save.slot,counter,rebuild
 # @AI:FN <=road_state.gd:capture ; [next_node, next_edge, next_custom]
 func id_counters() -> PackedInt32Array:
-	return PackedInt32Array([_next_node, _next_edge, _next_custom])
+	return PackedInt32Array([_next_node, _next_edge, _custom.next_id])
 
 
 # @AI:FN <=road_state.gd:apply_to ; stored counters win, max id + 1 is the floor
@@ -1105,14 +932,14 @@ func restore_ids(saved: PackedInt32Array) -> void:
 		return
 	_next_node = maxi(int(saved[0]), _max_id(nodes) + 1)
 	_next_edge = maxi(int(saved[1]), _max_id(edges) + 1)
-	_next_custom = maxi(int(saved[2]), _max_custom_id() + 1)
-	Log.debug("ids restored node=%d edge=%d custom=%d" % [_next_node, _next_edge, _next_custom], "road_graph", "restore_ids")
+	_custom.next_id = maxi(int(saved[2]), _custom.max_id() + 1)
+	Log.debug("ids restored node=%d edge=%d custom=%d" % [_next_node, _next_edge, _custom.next_id], "road_graph", "restore_ids")
 	mark_all()
 
 
 # @AI:FN <=road_state.gd:apply_to ; one changed emit after an external bulk write
 func rebuild() -> void:
-	_invalidate_incident()
+	_adjacency.invalidate()
 	Log.debug("graph rebuild nodes=%d edges=%d custom=%d" % [nodes.size(), edges.size(), custom_markings.size()], "road_graph", "rebuild")
 	mark_all()
 	changed.emit()
@@ -1123,14 +950,6 @@ func _max_id(source: Dictionary) -> int:
 	var result := 0
 	for id in source:
 		result = maxi(result, int(id))
-	return result
-
-
-# @AI:FN <=restore_ids ; highest custom link id, 0 when none
-func _max_custom_id() -> int:
-	var result := 0
-	for link in custom_markings:
-		result = maxi(result, int(link.get("id", 0)))
 	return result
 
 
