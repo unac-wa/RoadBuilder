@@ -19,11 +19,13 @@ const MERGE_TAGS: Array[String] = [
 	"arm.offset",
 	"bike.setback",
 	"crosswalk.length",
+	"edge.props",
 	"lane.offset",
 	"lane.setback",
 	"lane.speed",
 	"lane.speeds",
 	"lane.width",
+	"node.props",
 	"popup.curve",
 	"popup.length",
 ]
@@ -165,4 +167,17 @@ static func _same_state(a: RoadState, b: RoadState) -> bool:
 		return false
 	if a.transition_patterns != b.transition_patterns:
 		return false
+	if a.node_props.size() != b.node_props.size():
+		return false
+	for nid in a.node_props:
+		if not b.node_props.has(nid):
+			return false
+		var left_settings: SidewalkPropSettings = a.node_props[nid]
+		var right_settings: SidewalkPropSettings = b.node_props[nid]
+		if left_settings == null or right_settings == null:
+			if left_settings != right_settings:
+				return false
+			continue
+		if left_settings.to_dict() != right_settings.to_dict():
+			return false
 	return true

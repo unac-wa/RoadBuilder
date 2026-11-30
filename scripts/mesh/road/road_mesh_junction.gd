@@ -4,7 +4,13 @@ extends RoadMeshMarkings
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_part3_junction|extends=road_mesh_markings.gd|deps=road_mesh_markings.gd,side_face.gd,arm_info.gd,node_info.gd,surface_builder.gd|next=road_mesh_builder.gd|risk=5
 #@ai:split=part3/4|next=road_mesh_builder.gd
-#@ai:tags=junction,transition.band,corners,fillet,curb,hermite,trim,arm.face
+#@ai:tags=junction,transition.band,corners,fillet,curb,hermite,trim,arm.face,junction.prop,node.band,sidewalk.band,prop.band
+
+# @AI:VAR node prop bands: flat pairs [inner0, outer0, inner1, outer1, ...] of every node
+# @AI:SCHEMA _node_prop_band_map: nid:int -> Array[PackedVector3Array] ; inner = curb, outer = walk rim
+# @AI:INVARIANT cleared in _begin_rebuild, refilled on the main thread by _finish_rebuild
+# @AI:CONSTRAINT read from the main thread only: a worker must never touch this cache
+var _node_prop_band_map: Dictionary[int, Array] = {}
 
 
 
@@ -160,6 +166,76 @@ func _side_face(sides: Dictionary[float, SideFace], side: float, corner: Vector3
 # @AI:FN <=_build_transition ; sidewalk width of one stored face
 func _face_width(face: SideFace) -> float:
 	return face.inner.distance_to(face.outer)
+
+
+# @AI:BLOCK tags=junction.prop,node.band,sidewalk.band,prop.band,cache
+# @AI:FN <=sidewalk_prop_builder.rebuild node pass ; cached sidewalk bands per node, main thread only
+# @AI:INVARIANT read only accessor: the map is rebuilt by _finish_rebuild, never recomputed here
+func get_node_prop_band_map() -> Dictionary[int, Array]:
+	return _node_prop_band_map
+
+
+# @AI:FN <=road_mesh_builder._finish_rebuild ; refill the cache from the settled node info
+# @AI:WHY caller passes the info: _collect_node_info lives in the orchestrator part, never in this base
+func _build_node_prop_band_cache(job_info: Dictionary[int, NodeInfo]) -> void:
+	_node_prop_band_map.clear()
+	if graph == null:
+		return
+	for nid in job_info:
+		var bands := _node_band_pairs(job_info[nid])
+		if bands.is_empty():
+			continue
+		_node_prop_band_map[int(nid)] = bands
+
+
+# @AI:FN <=_build_node_prop_band_cache ; flat pair list of one node: corner bands, then seam bands
+# @AI:INVARIANT pair sizes and lengths must match: a generator walks inner and outer in lockstep
+func _node_band_pairs(node: NodeInfo) -> Array[PackedVector3Array]:
+	var bands: Array[PackedVector3Array] = []
+	for i in mini(node.corner_inner.size(), node.corner_outer.size()):
+		var inner: PackedVector3Array = node.corner_inner[i]
+		var outer: PackedVector3Array = node.corner_outer[i]
+		if inner.size() < 2 or outer.size() != inner.size():
+			continue
+		bands.append(inner)
+		bands.append(outer)
+	if node.transition_length > 0.0:
+		_append_transition_band_pairs(node, bands)
+	return bands
+
+
+# @AI:FN <=_node_band_pairs ; deg-2 seam bands, mirroring _build_transition exactly
+# @AI:INVARIANT same sides, face mirroring, dirs and segment count as the drawn transition band
+func _append_transition_band_pairs(node: NodeInfo, bands: Array[PackedVector3Array]) -> void:
+	if node.arms.size() != DEGREE_PASS_THROUGH:
+		return
+	var start_arm := node.arms[0]
+	var end_arm := node.arms[1]
+	var start_sides := _transition_sides(start_arm)
+	var end_sides := _transition_sides(end_arm)
+	var start_left := _side_face(start_sides, -1.0, start_arm.c_right)
+	var start_right := _side_face(start_sides, 1.0, start_arm.c_left)
+	var end_left := _side_face(end_sides, 1.0, end_arm.c_left)
+	var end_right := _side_face(end_sides, -1.0, end_arm.c_right)
+	var start_dir := -start_arm.tangent
+	var end_dir := end_arm.tangent
+	var segments := clampi(int(ceil(node.transition_length / TRANSITION_STEP_LENGTH)), 4, 64)
+	# @AI:BOUNDARY a face narrower than MIN_SIDEWALK draws no band: emit an empty placeholder
+	# @AI:INVARIANT always four entries left-pair-then-right-pair: the prop side mapping relies on it
+	var left_inner := PackedVector3Array()
+	var left_outer := PackedVector3Array()
+	var right_inner := PackedVector3Array()
+	var right_outer := PackedVector3Array()
+	if maxf(_face_width(start_left), _face_width(end_left)) >= MIN_SIDEWALK:
+		left_inner = _transition_curve_points(start_left.inner, end_left.inner, start_dir, end_dir, segments)
+		left_outer = _transition_curve_points(start_left.outer, end_left.outer, start_dir, end_dir, segments)
+	if maxf(_face_width(start_right), _face_width(end_right)) >= MIN_SIDEWALK:
+		right_inner = _transition_curve_points(start_right.inner, end_right.inner, start_dir, end_dir, segments)
+		right_outer = _transition_curve_points(start_right.outer, end_right.outer, start_dir, end_dir, segments)
+	bands.append(left_inner)
+	bands.append(left_outer)
+	bands.append(right_inner)
+	bands.append(right_outer)
 
 
 # @AI:FN <=_transition_length ; true when both trim-0 faces share centre + opposite tangents

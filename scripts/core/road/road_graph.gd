@@ -2,15 +2,15 @@ class_name RoadGraph
 extends Node
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd|callers=main.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal
+#@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd|callers=main.gd,road_mesh_builder.gd|risk=4
+#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band
 # @AI:INVARIANT road width independent of lane widths; lane widths only drive markings
 # @AI:INVARIANT every mutation emits changed; mesh builder rebuilds via deferred flush
 # @AI:INVARIANT every changed.emit is preceded by mark_all/mark_edge/mark_node
 # @AI:INVARIANT structural edits(clear/add/remove/weld/restore/bulk) always mark_all
 # @AI:HAZARD never edit edge/lane fields from outside: use setters so changed fires
 
-signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,clear_junction_markings,move_node,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,apply_road_presets,reverse_lane_group,rebuild ; connect=main.gd:_ready,road_mesh_builder.gd:setup
+signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,clear_junction_markings,move_node,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,apply_road_presets,reverse_lane_group,set_node_prop_override,rebuild ; connect=main.gd:_ready,road_mesh_builder.gd:setup
 
 # @AI:VAR custom link bulge default, percent of chord; stored per link so links never share a curve
 const DEFAULT_CUSTOM_CURVE := 50.0
@@ -54,6 +54,10 @@ var transition_medians: Dictionary[int, bool] = {}
 # @AI:SCHEMA transition_median_pairs: nid:int -> Array[PackedInt32Array [edge_a, lane_a, edge_b, lane_b]]; lane_b < 0 = keep unjoined
 var transition_median_pairs: Dictionary[int, Array] = {}
 
+# @AI:VAR per node sidewalk prop override: node id -> settings; a missing key follows the global record
+# @AI:SCHEMA node_prop_overrides: nid:int -> SidewalkPropSettings ; runtime keys stay int, never strings
+var node_prop_overrides: Dictionary[int, SidewalkPropSettings] = {}
+
 # @AI:VAR last handle-driven edge: degree-2 tangent reload follows the edited edge
 var last_curve_edge := -1
 
@@ -80,6 +84,7 @@ func clear() -> void:
 	transition_patterns.clear()
 	transition_medians.clear()
 	transition_median_pairs.clear()
+	node_prop_overrides.clear()
 	last_curve_edge = -1
 	_next_node = 1
 	_next_edge = 1
@@ -448,6 +453,7 @@ func _forget_node(id: int) -> void:
 	transition_patterns.erase(id)
 	transition_medians.erase(id)
 	transition_median_pairs.erase(id)
+	node_prop_overrides.erase(id)
 
 
 # @AI:FN <=main.gd build click, demo network ; rejects self/duplicate/missing
@@ -565,6 +571,37 @@ func set_edge_param(id: int, param: int, value: float) -> void:
 		return
 	edge.set_param(param, value)
 	mark_edge(id)
+	changed.emit()
+
+
+# @AI:BLOCK tags=prop.override,sidewalk.tree,node.props,junction.prop
+# @AI:FN <=main_ui.gd prop settings handler, HUD edge override ; null clears the override
+# @AI:WHY no rebuild call: the prop builder listens to the mesh_rebuilt signal
+func set_edge_prop_override(eid: int, settings: SidewalkPropSettings) -> void:
+	if not edges.has(eid):
+		return
+	var edge: RoadEdge = edges[eid]
+	edge.set_prop_override(settings)
+	mark_edge(eid)
+	changed.emit()
+
+
+# @AI:FN <=sidewalk_prop_builder.rebuild node pass, HUD node panel ; null = follow the global record
+func get_node_prop_override(nid: int) -> SidewalkPropSettings:
+	return node_prop_overrides.get(nid, null)
+
+
+# @AI:FN <=main_ui.gd node prop handler, HUD junction override ; null clears the override
+# @AI:WHY no rebuild call: the prop builder listens to the mesh_rebuilt signal
+# @AI:INVARIANT unknown node ids are rejected so no orphan override survives a deletion
+func set_node_prop_override(nid: int, settings: SidewalkPropSettings) -> void:
+	if not nodes.has(nid):
+		return
+	if settings != null:
+		node_prop_overrides[nid] = settings.copy()
+	else:
+		node_prop_overrides.erase(nid)
+	mark_node(nid)
 	changed.emit()
 
 

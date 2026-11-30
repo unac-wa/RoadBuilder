@@ -4,7 +4,7 @@ extends RoadMeshJunction
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_part4_orchestrator|extends=road_mesh_junction.gd|deps=road_mesh_junction.gd,road_mesh_markings.gd,road_mesh_base.gd,mesh_snapshot.gd,mesh_task.gd,paint_sink.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,marking_row.gd,paint_mark.gd|callers=main.gd,main_base.gd|risk=5
 #@ai:split=part4/4|parts=road_mesh_base.gd,road_mesh_markings.gd,road_mesh_junction.gd
-#@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb,sector,lod,chunk,worker.thread,parallel,snapshot
+#@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb,sector,lod,chunk,worker.thread,parallel,snapshot,junction.prop,node.band
 # @AI:INVARIANT full mesh invariant list + layer heights live in road_mesh_base.gd (part 1)
 # @AI:INVARIANT every upload composes cached clean parts + this job parts; no part is dropped
 # @AI:INVARIANT geometry of MESH phase runs on worker threads against a frozen MeshSnapshot
@@ -18,7 +18,7 @@ extends RoadMeshJunction
 # @AI:SYNC sector_lod.gd:LAYER_FULL ; layer names must match LAYER_ORDER below
 
 # @AI:FN <=_finish_rebuild ; one emit per completed staged job, after caches and selection settle
-# @AI:SIG emit=_finish_rebuild ; connect=road_area_builder.gd:setup
+# @AI:SIG emit=_finish_rebuild ; connect=road_area_builder.gd:setup,sidewalk_prop_builder.gd:setup
 signal mesh_rebuilt
 
 # @AI:VAR node info reuse: pick/gizmo paths must not recompute the whole graph per call
@@ -340,6 +340,8 @@ func _begin_rebuild() -> void:
 	_job_cursor = 0
 	_tasks.clear()
 	_mesh_dispatched = false
+	# @AI:WHY stale bands must not feed the prop pass of a half built job
+	_node_prop_band_map.clear()
 	_upload_layers.clear()
 	_upload_usec = 0
 	_upload_layer_name = ""
@@ -494,6 +496,11 @@ func _finish_rebuild() -> void:
 	snap = null
 	_tasks.clear()
 	_mesh_dispatched = false
+	# @AI:WHY here: the prop builder reads the bands right after mesh_rebuilt, main thread only
+	var band_info: Dictionary[int, NodeInfo] = _job_info
+	if band_info.is_empty():
+		band_info = _collect_node_info()
+	_build_node_prop_band_cache(band_info)
 	_job_info = {}
 	_spatial_dirty = true
 	_phase = RebuildPhase.IDLE

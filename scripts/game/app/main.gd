@@ -26,6 +26,11 @@ func _ready() -> void:
 	_area_builder.name = "RoadAreaBuilder"
 	add_child(_area_builder)
 	_area_builder.setup(graph, builder)
+	# @AI:WHY after the area builder: props sample the sidewalk footprint it publishes
+	_prop_builder = SidewalkPropBuilder.new()
+	_prop_builder.name = "SidewalkPropBuilder"
+	add_child(_prop_builder)
+	_prop_builder.setup(graph, builder)
 	# @AI:WHY topology reads the builder curve cache: one split path for auto junction and tools
 	_topology = RoadTopology.new(graph, Callable(builder, "get_edge_curve"), Callable(builder, "query_edges_near_segment"))
 	# @AI:VAR eyedropper: road only registry today, other object types just register_target
@@ -119,6 +124,8 @@ func _connect_hud() -> void:
 	hud.replace_mode_toggled.connect(_on_replace_mode_toggled)
 	hud.replace_preset_selected.connect(_on_replace_preset_selected)
 	hud.replace_keep_width_toggled.connect(_on_replace_keep_width_toggled)
+	hud.prop_settings_changed.connect(_on_prop_settings_changed)
+	hud.prop_override_clear_requested.connect(_on_prop_override_clear_requested)
 
 
 # @AI:FN <=hud_base.gd:tool_changed ; clears chain/drag/handle state on any tool switch

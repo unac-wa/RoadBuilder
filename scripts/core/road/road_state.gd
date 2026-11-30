@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_snapshot|deps=road_graph.gd,road_edge.gd|callers=session_snapshot.gd|risk=2
-#@ai:tags=save,road.snapshot,serialize,deep.copy
+#@ai:tags=save,road.snapshot,serialize,deep.copy,node.props,prop.override,junction.prop
 # @AI:INVARIANT capture and apply both deep-copy: the snapshot never shares objects with RoadGraph
 # @AI:INVARIANT ids are preserved so paint seam keys and custom anchors keep resolving
 # @AI:HAZARD apply never trusts the file: edges rebuild through RoadEdge.from_dict
@@ -19,6 +19,8 @@ var transition_patterns: Dictionary[int, Dictionary] = {}
 var transition_medians: Dictionary[int, bool] = {}
 # @AI:VAR per node manual median pairing; a missing key means fully auto
 var transition_median_pairs: Dictionary[int, Array] = {}
+# @AI:VAR per node sidewalk prop overrides: frozen copies, never shared with RoadGraph
+var node_props: Dictionary[int, SidewalkPropSettings] = {}
 
 # @AI:VAR [next_node, next_edge, next_custom]: restored ids never collide with saved ones
 var counters: PackedInt32Array = PackedInt32Array([1, 1, 1])
@@ -42,6 +44,7 @@ static func capture(graph: RoadGraph) -> RoadState:
 	state.transition_patterns = _copy_nested(graph.transition_patterns)
 	state.transition_medians = _copy_flag_map(graph.transition_medians)
 	state.transition_median_pairs = _copy_link_map(graph.transition_median_pairs)
+	state.node_props = _copy_prop_map(graph.node_prop_overrides, graph.nodes)
 	state.counters = graph.id_counters()
 	state.last_curve_edge = graph.last_curve_edge
 	return state
@@ -66,6 +69,7 @@ func apply_to(graph: RoadGraph) -> void:
 	graph.transition_patterns = _copy_nested(transition_patterns)
 	graph.transition_medians = _copy_flag_map(transition_medians)
 	graph.transition_median_pairs = _copy_link_map(transition_median_pairs)
+	graph.node_prop_overrides = _copy_prop_map(node_props, graph.nodes)
 	graph.last_curve_edge = last_curve_edge
 	graph.restore_ids(counters)
 	graph.rebuild()
@@ -94,6 +98,7 @@ func to_dict() -> Dictionary:
 		"transition_patterns": _nested_rows(transition_patterns),
 		"transition_medians": _flag_rows(transition_medians),
 		"transition_median_pairs": _link_rows(transition_median_pairs),
+		"node_props": _prop_rows(node_props),
 		"counters": counters,
 		"last_curve": last_curve_edge,
 	}
@@ -132,6 +137,8 @@ static func from_dict(data: Dictionary) -> RoadState:
 	# @AI:WHY absent field: an old save file keeps every transition median on
 	state.transition_medians = _flag_from(data.get("transition_medians", []))
 	state.transition_median_pairs = _link_from(data.get("transition_median_pairs", []))
+	# @AI:WHY absent field: an old save file simply has no node override
+	state.node_props = _prop_from(data.get("node_props", []))
 	state.counters = _read_counters(data.get("counters", PackedInt32Array()))
 	state.last_curve_edge = int(data.get("last_curve", -1))
 	return state
@@ -241,6 +248,46 @@ static func _link_from(raw: Variant) -> Dictionary[int, Array]:
 			pairs.append(PackedInt32Array(pair))
 		if not pairs.is_empty():
 			result[int(row[0])] = pairs
+	return result
+
+
+# @AI:BLOCK tags=node.props,prop.override,serialize
+# @AI:FN <=capture, apply_to ; deep copies keyed by node id, overrides of missing nodes dropped
+# @AI:INVARIANT runtime values are SidewalkPropSettings, string keys exist only in to_dict
+static func _copy_prop_map(source: Dictionary[int, SidewalkPropSettings], alive: Dictionary[int, Vector3]) -> Dictionary[int, SidewalkPropSettings]:
+	var result: Dictionary[int, SidewalkPropSettings] = {}
+	for nid in source:
+		if not alive.has(nid):
+			continue
+		var row: SidewalkPropSettings = source[nid]
+		if row == null:
+			continue
+		result[int(nid)] = row.copy()
+	return result
+
+
+# @AI:FN <=to_dict ; nid -> [nid, sidewalk_props dictionary] pairs so ConfigFile round-trips
+# @AI:SCHEMA node_props: [[nid:int, sidewalk_props:Dictionary], ...]
+static func _prop_rows(source: Dictionary[int, SidewalkPropSettings]) -> Array:
+	var rows: Array = []
+	for nid in source:
+		var row: SidewalkPropSettings = source[nid]
+		if row == null:
+			continue
+		rows.append([int(nid), row.to_dict()])
+	return rows
+
+
+# @AI:FN <=from_dict ; malformed rows skipped, unknown fields fall back inside SidewalkPropSettings
+static func _prop_from(raw: Variant) -> Dictionary[int, SidewalkPropSettings]:
+	var result: Dictionary[int, SidewalkPropSettings] = {}
+	if not raw is Array:
+		return result
+	for row in raw:
+		if not row is Array or row.size() != 2 or not row[1] is Dictionary:
+			continue
+		var data: Dictionary = row[1]
+		result[int(row[0])] = SidewalkPropSettings.from_dict(data)
 	return result
 
 

@@ -2,8 +2,8 @@ class_name RoadEdge
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=road_edge_model|deps=lane_group.gd|callers=road_graph.gd,road_mesh_builder.gd,main.gd,hud.gd|risk=4
-#@ai:tags=edge,lane.group,marking,param,slot,offset
+#@ai:role=road_edge_model|deps=lane_group.gd,sidewalk_prop_settings.gd|callers=road_graph.gd,road_mesh_builder.gd,main.gd,hud.gd|risk=4
+#@ai:tags=edge,lane.group,marking,param,slot,offset,prop,sidewalk.tree
 # @AI:INVARIANT width is road surface width; lane_group owns lanes and their offset
 # @AI:INVARIANT ctrl_a/ctrl_b are endpoint-relative offsets, y forced 0
 # @AI:INVARIANT tangent_start/end are OUTWARD dirs from their endpoint; ZERO = auto
@@ -111,6 +111,9 @@ var marking_colors: Dictionary[int, int] = {}
 
 # @AI:VAR marking pattern overrides: slot -> MarkingPattern, sparse
 var marking_patterns: Dictionary[int, int] = {}
+
+# @AI:VAR sidewalk prop override for this edge; null = follow the global settings record
+var prop_override: SidewalkPropSettings = null
 
 
 # @AI:BLOCK tags=param,end.offset,tangent
@@ -223,6 +226,17 @@ func set_marking_pattern(slot: int, pattern: int) -> void:
 	marking_patterns[slot] = clampi(pattern, 0, MARKING_PATTERN_COUNT - 1)
 
 
+# @AI:BLOCK tags=prop.override,sidewalk.tree
+# @AI:FN <=SidewalkPropBuilder.rebuild, HUD mirror ; null = global settings apply
+func get_prop_override() -> SidewalkPropSettings:
+	return prop_override
+
+
+# @AI:FN <=RoadGraph.set_edge_prop_override ; stores a copy, null clears the override
+func set_prop_override(p_settings: SidewalkPropSettings) -> void:
+	prop_override = p_settings.copy() if p_settings != null else null
+
+
 # @AI:FN <=RoadGraph.reverse_lane_group ; mirrors every slot-keyed marking override
 # @AI:WHY lanes swap sides but slots keep their keys: paint set on the old side would stay there
 # @AI:INVARIANT interior slot i -> lane_count - i; left/right and curb left/right pairs swap
@@ -298,12 +312,13 @@ func copy() -> RoadEdge:
 	result.marking_forms = marking_forms.duplicate()
 	result.marking_colors = marking_colors.duplicate()
 	result.marking_patterns = marking_patterns.duplicate()
+	result.prop_override = prop_override.copy() if prop_override != null else null
 	return result
 
 
 # @AI:FN <=RoadState.to_dict ; flat record, sparse maps as [slot, value, ...] pairs
 func to_dict() -> Dictionary:
-	return {
+	var data := {
 		"a": a,
 		"b": b,
 		"width": width,
@@ -328,6 +343,10 @@ func to_dict() -> Dictionary:
 		"colors": _flat_pairs(marking_colors),
 		"patterns": _flat_pairs(marking_patterns),
 	}
+	# @AI:WHY optional key: edges without an override keep the old record untouched
+	if prop_override != null:
+		data["props"] = prop_override.to_dict()
+	return data
 
 
 # @AI:FN <=RoadState.from_dict ; every stored value re-clamped, AUTO entries dropped
@@ -355,6 +374,12 @@ static func from_dict(data: Dictionary) -> RoadEdge:
 	_read_flat_pairs(data.get("forms", PackedInt32Array()), edge.marking_forms, MARKING_FORM_COUNT)
 	_read_flat_pairs(data.get("colors", PackedInt32Array()), edge.marking_colors, MARKING_COLOR_COUNT)
 	_read_flat_pairs(data.get("patterns", PackedInt32Array()), edge.marking_patterns, MARKING_PATTERN_COUNT)
+	# @AI:BOUNDARY any stale or mistyped "props" value restores "no override"
+	var raw_props: Variant = data.get("props", null)
+	edge.prop_override = null
+	if raw_props is Dictionary:
+		var props_data: Dictionary = raw_props
+		edge.prop_override = SidewalkPropSettings.from_dict(props_data)
 	return edge
 
 

@@ -2,9 +2,9 @@ class_name RoadHUDBase
 extends CanvasLayer
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_part1_style|deps=lane.gd,road_edge.gd,junction_arm.gd,junction_arm_row.gd,hud_card.gd,save_slot.gd,save_confirm_button.gd,median_pair_entry.gd|next=hud_editor.gd|risk=2
+#@ai:role=hud_part1_style|deps=lane.gd,road_edge.gd,junction_arm.gd,junction_arm_row.gd,hud_card.gd,save_slot.gd,save_confirm_button.gd,median_pair_entry.gd,sidewalk_prop_settings.gd,prop_side_settings.gd|next=hud_editor.gd|risk=2
 #@ai:split=part1/3|next=hud_editor.gd
-#@ai:tags=hud,theme,layout,widget,slider,arm.row,drag.panel,responsive,ui.scale,content.scale,resolution,hide,lane.preset,save.slot,card.header,collapse,status.bar,undo,redo,history,measure,stats,network,mileage,signal,radial.wheel
+#@ai:tags=hud,theme,layout,widget,slider,arm.row,drag.panel,responsive,ui.scale,content.scale,resolution,hide,lane.preset,save.slot,card.header,collapse,status.bar,undo,redo,history,measure,stats,network,mileage,signal,radial.wheel,props,tree,scope
 # @AI:INVARIANT lane editor hidden unless an edge is selected (has_lane)
 # @AI:INVARIANT _is_syncing guards echo loops: programmatic set_* never re-emits user signals
 # @AI:INVARIANT cards float freely: drag a card background to move it, position persists
@@ -81,6 +81,10 @@ signal road_preset_selected(preset_id: String)  # @AI:SIG emit=hud_build_bar.gd:
 signal road_preset_save_requested  # @AI:SIG emit=hud_build_bar.gd:preset_save_requested ; connect=main.gd:_connect_hud
 signal preserve_curves_toggled(on: bool)  # @AI:SIG emit=hud_build_bar.gd:preserve_curves_toggled ; connect=main.gd:_connect_hud
 
+# @AI:VAR sidewalk props: one broadcast per user edit, scope routes it to global or one edge
+signal prop_settings_changed  # @AI:SIG emit=hud.gd:_commit_prop_change ; connect=main.gd:_connect_hud
+signal prop_override_clear_requested  # @AI:SIG emit=hud.gd:_on_prop_clear_pressed ; connect=main.gd:_connect_hud
+
 # @AI:VAR line tool replace sub-mode: configure once, then click or box select roads
 signal replace_mode_toggled(on: bool)  # @AI:SIG emit=_on_replace_toggled ; connect=main.gd:_connect_hud
 signal replace_preset_selected(preset_id: String)  # @AI:SIG emit=_on_replace_preset_selected ; connect=main.gd:_connect_hud
@@ -114,10 +118,11 @@ enum InsertPos {
 	TAIL,
 }
 
-# @AI:VAR inspector tabs: road mode shows 路面/标线/预设 (路面页含车道), junction mode 交口/标线
+# @AI:VAR inspector tabs: road 路面/标线/摆件/预设, junction + transition 交口/标线/摆件 (props shared by both)
 enum Tab {
 	SURFACE,
 	MARKINGS,
+	PROPS,
 	PRESETS,
 	JUNCTION,
 }
@@ -260,8 +265,8 @@ const LAYOUT_PATH := "user://ui_layout.cfg"
 const CARD_MAIN := "main"
 const CARD_ROAD := "road"
 
-# @AI:VAR inspector tab bar: labels indexed by Tab
-const TAB_LABELS: Array[String] = ["路面", "标线", "预设", "交口"]
+# @AI:VAR inspector tab bar: labels indexed by Tab, props sits next to surface and markings
+const TAB_LABELS: Array[String] = ["路面", "标线", "摆件", "预设", "交口"]
 const TAB_HEIGHT := 30.0
 const TAB_SEPARATION := 4
 
@@ -299,6 +304,11 @@ const CROSSWALK_COLOR_WIDTH := 62.0
 const MARKING_FORM_MIN_WIDTH := 150.0
 const MARKING_SCROLL_HEIGHT := 168.0
 const MARKING_REMOVE_WIDTH := 30.0
+
+# @AI:VAR props card option labels: item index == PropSideSettings.Species
+const PROP_SPECIES_LABELS: Array[String] = ["无", "阔叶树", "针叶树", "灌木"]
+
+const PROP_SPECIES_WIDTH := 120.0
 
 # @AI:VAR OptionButton order: 0 forward, 1 reverse; lane kind order == Lane.Kind
 const LANE_DIRECTION_FORWARD := 0
@@ -422,6 +432,25 @@ var _lane_offset_field: DragNumber
 # @AI:VAR width lock: pressed = road width follows lane total deltas, field read-only
 var _lane_width_lock: LockButton
 var _lane_width_locked := false
+
+# @AI:VAR props tab: prop_settings = read-only defaults, _prop_edge_settings = selected road draft
+var prop_settings := SidewalkPropSettings.new()
+var _prop_edge_settings: SidewalkPropSettings = null
+var _prop_edge_clear_button: Button
+var _prop_enabled_check: CheckBox
+var _prop_species_left: OptionButton
+var _prop_species_right: OptionButton
+var _prop_spacing_field: DragNumber
+var _prop_offset_field: DragNumber
+var _prop_range_field: DragNumber
+var _prop_margin_start_field: DragNumber
+var _prop_margin_end_field: DragNumber
+
+# @AI:VAR props re-entry guard: programmatic set_value/select must not reach prop_settings_changed
+var _prop_sync := false
+
+# @AI:VAR true while the selected edge carries its own override: drives the restore button
+var _prop_edge_has_override := false
 
 # @AI:VAR single inspector card: one tab set swaps road/junction pages
 var _prop_card: HudCard
@@ -660,7 +689,7 @@ func _card(stack: Control, style: StyleBoxFlat, id: String, title: String) -> VB
 
 
 # @AI:FN <=_ready ; card = header + scrollable body, position seeded from its column
-# @AI:WHY first card fills the left slot, later cards start in the right slot
+# @AI:WHY column index seeds the offset: card 1 left, card 2 middle, card 3 right
 # @AI:WHY wrapped in a ScrollContainer: a tall card scrolls instead of leaving the screen
 func _card_panel(stack: Control, style: StyleBoxFlat, id: String, title: String) -> HudCard:
 	var panel := PanelContainer.new()
@@ -670,7 +699,7 @@ func _card_panel(stack: Control, style: StyleBoxFlat, id: String, title: String)
 	stack.add_child(panel)
 	var column := stack.get_child_count() - 1
 	var origin := STACK_OFFSET + Vector2(0.0, HUD_TOP_INSET)
-	panel.position = origin if column == 0 else origin + Vector2(PANEL_WIDTH + PANEL_COLUMN_GAP, 0.0)
+	panel.position = origin + Vector2(PANEL_WIDTH + PANEL_COLUMN_GAP, 0.0) * float(column)
 
 	var card := HudCard.new()
 	card.id = id
@@ -809,15 +838,16 @@ func _switch_tab(tab_id: int) -> void:
 	_update_card_scrolls()
 
 
-# @AI:FN <=set_selection_mode ; tabs follow the selection type, marking page is shared
+# @AI:FN <=set_selection_mode ; tabs follow the selection type, marking and props pages are shared
+# @AI:WHY props on junction: transition seams and junction sidewalks carry their own prop override
 func _rebuild_tabs(mode: int) -> void:
 	if mode == SelectionMode.NONE:
 		return
 	var wanted: Array[int] = []
 	if mode == SelectionMode.ROAD:
-		wanted = [Tab.SURFACE, Tab.MARKINGS, Tab.PRESETS]
+		wanted = [Tab.SURFACE, Tab.MARKINGS, Tab.PROPS, Tab.PRESETS]
 	elif mode == SelectionMode.JUNCTION:
-		wanted = [Tab.JUNCTION, Tab.MARKINGS]
+		wanted = [Tab.JUNCTION, Tab.MARKINGS, Tab.PROPS]
 	for id in _tab_buttons:
 		_tab_buttons[id].visible = wanted.has(id)
 	if _road_marking_section != null:
@@ -881,9 +911,59 @@ func reset_layout() -> void:
 	var origin := STACK_OFFSET + Vector2(0.0, HUD_TOP_INSET)
 	for i in _cards.size():
 		var card := _cards[i]
-		card.panel.position = origin if i == 0 else origin + Vector2(PANEL_WIDTH + PANEL_COLUMN_GAP, 0.0)
+		card.panel.position = origin + Vector2(PANEL_WIDTH + PANEL_COLUMN_GAP, 0.0) * float(i)
 		_set_card_collapsed(card, false)
 	_save_layout()
+
+
+# @AI:BLOCK tags=props,tree,settings
+# @AI:FN <=main_ui.gd:_on_prop_settings_changed ; selected edge/node draft copy, null when nothing is bound
+func get_prop_edge_settings() -> SidewalkPropSettings:
+	if _prop_edge_settings == null:
+		return null
+	return _prop_edge_settings.copy()
+
+
+# @AI:FN <=main_ui.gd:_update_info,_on_prop_override_clear_requested ; rebind the props tab
+# @AI:WHY no global scope: the inspector edits one edge or node, defaults only seed a fresh draft
+func set_prop_context(override: SidewalkPropSettings, has_edge: bool) -> void:
+	if not has_edge:
+		_prop_edge_settings = null
+		_prop_edge_has_override = false
+	elif override != null:
+		_prop_edge_settings = override.copy()
+		_prop_edge_has_override = true
+	else:
+		_prop_edge_settings = prop_settings.copy()
+		_prop_edge_has_override = false
+	_refresh_prop_controls()
+
+
+# @AI:FN <=props handlers ; the selected edge/node draft, defaults when nothing is bound
+func _prop_target() -> SidewalkPropSettings:
+	if _prop_edge_settings != null:
+		return _prop_edge_settings
+	return prop_settings
+
+
+# @AI:FN <=set_prop_context ; silent widget mirror
+# @AI:INVARIANT runs under _prop_sync: no widget write may reach prop_settings_changed
+func _refresh_prop_controls() -> void:
+	if _prop_enabled_check == null:
+		return
+	var settings := _prop_target()
+	_prop_sync = true
+	_prop_enabled_check.set_pressed_no_signal(settings.enabled)
+	_prop_species_left.select(settings.left.species)
+	_prop_species_right.select(settings.right.species)
+	_prop_spacing_field.set_value(settings.spacing_m)
+	_prop_offset_field.set_value(settings.lateral_offset_m)
+	_prop_range_field.set_value(settings.lateral_range_m)
+	_prop_margin_start_field.set_value(settings.margin_start_m)
+	_prop_margin_end_field.set_value(settings.margin_end_m)
+	if _prop_edge_clear_button != null:
+		_prop_edge_clear_button.visible = _prop_edge_has_override
+	_prop_sync = false
 
 
 # @AI:FN <=_card_panel ; drag a card by its own background

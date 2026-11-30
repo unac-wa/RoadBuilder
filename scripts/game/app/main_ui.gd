@@ -219,6 +219,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.clear_junction_arms()
 		hud.set_values(edge.width, edge.sidewalk_left, edge.sidewalk_right)
 		hud.set_stop_solid_length(edge.stop_solid)
+		hud.set_prop_context(edge.get_prop_override(), true)
 		hud.set_lane_offset(edge.lane_group.offset)
 		hud.set_markings(edge.marking_forms, edge.marking_patterns, edge.marking_colors, edge.lane_group.lane_count(), graph.degree(edge.a) >= 3, graph.degree(edge.b) >= 3)
 		hud.set_curve_reset_enabled(true)
@@ -236,6 +237,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		])
 	elif _selected_node != -1 and graph.nodes.has(_selected_node):
 		hud.set_selection_mode(RoadHUD.SelectionMode.JUNCTION)
+		hud.set_prop_context(graph.get_node_prop_override(_selected_node), true)
 		_push_default_params()
 		hud.set_curve_reset_enabled(false)
 		if reload_lanes:
@@ -251,6 +253,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 	else:
 		_selected_arms.clear()
 		hud.set_selection_mode(RoadHUD.SelectionMode.NONE)
+		hud.set_prop_context(null, false)
 		hud.clear_junction_arms()
 		hud.clear_junction_markings()
 		hud.clear_crosswalk_rows()
@@ -886,6 +889,43 @@ func _on_crosswalks_toggled(on: bool) -> void:
 # @AI:FN <=hud.lights_toggled ; delegates to builder.set_show_traffic_lights
 func _on_lights_toggled(on: bool) -> void:
 	builder.set_show_traffic_lights(on)
+
+
+# @AI:FN <=hud.prop_settings_changed ; every props edit becomes one undo step on the selected edge or node
+func _on_prop_settings_changed() -> void:
+	var settings := hud.get_prop_edge_settings()
+	# @AI:BOUNDARY a missing draft must not reach the graph: null would clear the override
+	if settings == null:
+		return
+	# @AI:WHY node first: a junction/transition selection owns the props draft over any stale edge id
+	if _selected_node != -1 and graph.nodes.has(_selected_node):
+		_history.begin(graph)
+		graph.set_node_prop_override(_selected_node, settings)
+		_history.commit(graph, "node.props")
+		return
+	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
+		return
+	_history.begin(graph)
+	graph.set_edge_prop_override(_selected_edge, settings)
+	_history.commit(graph, "edge.props")
+
+
+# @AI:FN <=hud.prop_override_clear_requested ; drop the edge/node override, fall back to defaults
+func _on_prop_override_clear_requested() -> void:
+	if _selected_node != -1 and graph.nodes.has(_selected_node):
+		_history.begin(graph)
+		graph.set_node_prop_override(_selected_node, null)
+		_history.commit(graph, "node.props.clear")
+		hud.set_prop_context(null, true)
+		_update_info(false)
+		return
+	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
+		return
+	_history.begin(graph)
+	graph.set_edge_prop_override(_selected_edge, null)
+	_history.commit(graph, "edge.props.clear")
+	hud.set_prop_context(null, true)
+	_update_info(false)
 
 
 # @AI:FN <=hud.transition_median_toggled ; per node switch, the graph emit rebuilds the seam

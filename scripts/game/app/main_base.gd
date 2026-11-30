@@ -2,7 +2,7 @@ class_name RoadBuilderBase
 extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=scene_part1_foundation|deps=road_graph.gd,road_defaults.gd,road_edge.gd,lane.gd,road_mesh_builder.gd,road_topology.gd,hud.gd,camera_rig.gd,procedural_textures.gd,point_hit.gd,arm_handle_data.gd,junction_arm.gd,paint_mark.gd,undo_history.gd|next=main_ui.gd|risk=4
+#@ai:role=scene_part1_foundation|deps=road_graph.gd,road_defaults.gd,road_edge.gd,lane.gd,road_mesh_builder.gd,road_topology.gd,hud.gd,camera_rig.gd,procedural_textures.gd,point_hit.gd,arm_handle_data.gd,junction_arm.gd,paint_mark.gd,undo_history.gd,sidewalk_prop_builder.gd|next=main_ui.gd|risk=4
 #@ai:split=part1/3|next=main_ui.gd
 #@ai:tags=scene,world,markers,demo,hud.wiring,input.snap,snap.angle,state,undo,redo,history,autosave,dirty,unsaved
 # @AI:INVARIANT actions come from ProjectSettings input map
@@ -191,6 +191,9 @@ var hud: RoadHUD
 
 # @AI:VAR road footprint: one curved Area3D + static prism per edge, follows curve and edge width
 var _area_builder: RoadAreaBuilder
+
+# @AI:VAR sidewalk props: trees/props on both sidewalks, follows the HUD prop settings
+var _prop_builder: SidewalkPropBuilder
 
 # @AI:VAR undo/redo history: one transaction per click, one merged step per slider drag
 var _history := UndoHistory.new()
