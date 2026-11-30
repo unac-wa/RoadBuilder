@@ -2,9 +2,9 @@ class_name RoadHUDBase
 extends CanvasLayer
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_part1_style|deps=lane.gd,road_edge.gd,junction_arm.gd,junction_arm_row.gd,hud_card.gd,save_slot.gd,save_confirm_button.gd,median_pair_entry.gd,sidewalk_prop_settings.gd,prop_side_settings.gd|next=hud_editor.gd|risk=2
-#@ai:split=part1/3|next=hud_editor.gd
-#@ai:tags=hud,theme,layout,widget,slider,arm.row,drag.panel,responsive,ui.scale,content.scale,resolution,hide,lane.preset,save.slot,card.header,collapse,status.bar,undo,redo,history,measure,stats,network,mileage,signal,radial.wheel,props,tree,scope
+#@ai:role=hud_part1_shell|extends=CanvasLayer|deps=lane.gd,road_edge.gd,road_graph.gd,hud_card.gd,save_confirm_button.gd,sidewalk_prop_settings.gd,prop_side_settings.gd,junction_arm_row.gd,median_pair_entry.gd,road_build_bar.gd,eyedropper_button.gd,radial_menu.gd,collapse_arrow.gd,ui_factory.gd|callers=main.gd|next=hud_marking_panel.gd|risk=2
+#@ai:split=part1/7|next=hud_marking_panel.gd
+#@ai:tags=hud,theme,layout,widget,drag.panel,responsive,ui.scale,content.scale,resolution,hide,card.header,collapse,status.bar,undo,redo,history,measure,stats,network,mileage,signal,radial.wheel,build.bar,tabs,layout.persist,ui.factory
 # @AI:INVARIANT lane editor hidden unless an edge is selected (has_lane)
 # @AI:INVARIANT _is_syncing guards echo loops: programmatic set_* never re-emits user signals
 # @AI:INVARIANT cards float freely: drag a card background to move it, position persists
@@ -13,67 +13,67 @@ extends CanvasLayer
 # @AI:BLOCK tags=hud.signals,emit,connect
 # @AI:WHY every signal here is consumed one-to-one by main.gd:_connect_hud: a rename is a two-file edit
 signal tool_changed(tool: int)  # @AI:SIG emit=_emit_tool ; connect=main.gd:_connect_hud
-signal width_changed(value: float)  # @AI:SIG emit=hud.gd:_on_width_slider ; connect=main.gd:_connect_hud
+signal width_changed(value: float)  # @AI:SIG emit=hud_lane_panel.gd:_on_width_slider ; connect=main.gd:_connect_hud
 signal sidewalk_left_changed(value: float)  # @AI:SIG emit=_on_sidewalk_left_slider ; connect=main.gd:_connect_hud
 signal sidewalk_right_changed(value: float)  # @AI:SIG emit=_on_sidewalk_right_slider ; connect=main.gd:_connect_hud
 signal stop_solid_changed(value: float)  # @AI:SIG emit=_on_stop_solid_slider ; connect=main.gd:_connect_hud
-signal node_height_changed(at_b: bool, value: float)  # @AI:SIG emit=hud.gd:_on_height_a_changed,_on_height_b_changed ; connect=main.gd:_connect_hud
-signal vertical_curve_changed(at_b: bool, value: float)  # @AI:SIG emit=hud.gd:_on_ramp_a_changed,_on_ramp_b_changed ; connect=main.gd:_connect_hud
-signal junction_arm_offset_changed(edge_id: int, at_b: bool, lateral: float, slide: float)  # @AI:SIG emit=_on_arm_spin ; connect=main.gd:_connect_hud
-signal junction_arm_selection_changed(edges: PackedInt32Array)  # @AI:SIG emit=hud.gd:set_junction_arms,_on_arm_select_all,_on_arm_toggled ; connect=main.gd:_connect_hud
-signal crosswalks_toggled(on: bool)  # @AI:SIG emit=_on_crosswalks_toggled ; connect=main.gd:_connect_hud
+signal node_height_changed(at_b: bool, value: float)  # @AI:SIG emit=_on_height_a_changed,_on_height_b_changed ; connect=main.gd:_connect_hud
+signal vertical_curve_changed(at_b: bool, value: float)  # @AI:SIG emit=_on_ramp_a_changed,_on_ramp_b_changed ; connect=main.gd:_connect_hud
+signal junction_arm_offset_changed(edge_id: int, at_b: bool, lateral: float, slide: float)  # @AI:SIG emit=hud_junction_panel.gd:_on_arm_spin ; connect=main.gd:_connect_hud
+signal junction_arm_selection_changed(edges: PackedInt32Array)  # @AI:SIG emit=hud_junction_panel.gd:set_junction_arms,_on_arm_select_all,_on_arm_toggled ; connect=main.gd:_connect_hud
+signal crosswalks_toggled(on: bool)  # @AI:SIG emit=hud_junction_panel.gd:_on_crosswalks_toggled ; connect=main.gd:_connect_hud
 # @AI:VAR crosswalk rows: key = "x:edge:slot"
-signal crosswalk_length_changed(key: String, value: float)  # @AI:SIG emit=hud_editor.gd:_on_crosswalk_length_field_changed ; connect=main.gd:_connect_hud
-signal crosswalk_color_changed(key: String, value: int)  # @AI:SIG emit=hud_editor.gd:_on_crosswalk_color_selected ; connect=main.gd:_connect_hud
-signal lights_toggled(on: bool)  # @AI:SIG emit=_on_lights_toggled ; connect=main.gd:_connect_hud
-signal transition_median_toggled(on: bool)  # @AI:SIG emit=_on_transition_median_toggled ; connect=main.gd:_connect_hud
-signal transition_median_pair_changed(edge: int, lane: int, mode: int, peer_edge: int, peer_lane: int)  # @AI:SIG emit=_on_transition_pair_selected ; connect=main.gd:_connect_hud
-signal auto_junction_toggled(on: bool)  # @AI:SIG emit=_on_auto_junction_toggled ; connect=main.gd:_connect_hud
-signal clear_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_connect_hud
-signal curve_reset_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_connect_hud
-signal lane_selected(index: int)  # @AI:SIG emit=hud_editor.gd:_on_lane_button_pressed ; connect=main.gd:_connect_hud
-signal lane_forward_changed(index: int, forward: bool)  # @AI:SIG emit=hud.gd:_on_lane_dir_selected ; connect=main.gd:_connect_hud
-signal lane_width_changed(index: int, width: float)  # @AI:SIG emit=hud.gd:_on_lane_width_changed ; connect=main.gd:_connect_hud
-signal lane_kind_changed(index: int, kind: int)  # @AI:SIG emit=hud.gd:_on_lane_kind_selected ; connect=main.gd:_connect_hud
-signal lane_speed_changed(index: int, speed: int)  # @AI:SIG emit=hud.gd:_on_lane_speed_changed ; connect=main.gd:_connect_hud
-signal lane_speeds_changed(speeds: PackedInt32Array)  # @AI:SIG emit=hud.gd:_apply_group_speed ; connect=main.gd:_connect_hud
-signal lane_add_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_connect_hud
-signal median_add_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_connect_hud
-signal lane_remove_requested  # @AI:SIG emit=hud_editor.gd:_on_lane_row_remove_pressed ; connect=main.gd:_connect_hud
+signal crosswalk_length_changed(key: String, value: float)  # @AI:SIG emit=hud_junction_panel.gd:_on_crosswalk_length_field_changed ; connect=main.gd:_connect_hud
+signal crosswalk_color_changed(key: String, value: int)  # @AI:SIG emit=hud_junction_panel.gd:_on_crosswalk_color_selected ; connect=main.gd:_connect_hud
+signal lights_toggled(on: bool)  # @AI:SIG emit=hud_junction_panel.gd:_on_lights_toggled ; connect=main.gd:_connect_hud
+signal transition_median_toggled(on: bool)  # @AI:SIG emit=hud_junction_panel.gd:_on_transition_median_toggled ; connect=main.gd:_connect_hud
+signal transition_median_pair_changed(edge: int, lane: int, mode: int, peer_edge: int, peer_lane: int)  # @AI:SIG emit=hud_junction_panel.gd:_on_transition_pair_selected ; connect=main.gd:_connect_hud
+signal auto_junction_toggled(on: bool)  # @AI:SIG emit=hud_junction_panel.gd:_on_auto_junction_toggled ; connect=main.gd:_connect_hud
+signal clear_requested  # @AI:SIG emit=hud.gd:_build_actions ; connect=main.gd:_connect_hud
+signal curve_reset_requested  # @AI:SIG emit=hud.gd:_build_road_panel ; connect=main.gd:_connect_hud
+signal lane_selected(index: int)  # @AI:SIG emit=hud_lane_panel.gd:_on_lane_button_pressed ; connect=main.gd:_connect_hud
+signal lane_forward_changed(index: int, forward: bool)  # @AI:SIG emit=hud_lane_panel.gd:_on_lane_dir_selected ; connect=main.gd:_connect_hud
+signal lane_width_changed(index: int, width: float)  # @AI:SIG emit=hud_lane_panel.gd:_on_lane_width_changed ; connect=main.gd:_connect_hud
+signal lane_kind_changed(index: int, kind: int)  # @AI:SIG emit=hud_lane_panel.gd:_on_lane_kind_selected ; connect=main.gd:_connect_hud
+signal lane_speed_changed(index: int, speed: int)  # @AI:SIG emit=hud_lane_panel.gd:_on_lane_speed_changed ; connect=main.gd:_connect_hud
+signal lane_speeds_changed(speeds: PackedInt32Array)  # @AI:SIG emit=hud_lane_panel.gd:_apply_group_speed ; connect=main.gd:_connect_hud
+signal lane_add_requested  # @AI:SIG emit=hud_lane_panel.gd:_build_lane_panel ; connect=main.gd:_connect_hud
+signal median_add_requested  # @AI:SIG emit=hud_lane_panel.gd:_build_lane_panel ; connect=main.gd:_connect_hud
+signal lane_remove_requested  # @AI:SIG emit=hud_lane_panel.gd:_on_lane_row_remove_pressed ; connect=main.gd:_connect_hud
 signal lane_offset_changed(value: float)  # @AI:SIG emit=_on_lane_offset_slider ; connect=main.gd:_connect_hud
-signal lane_setback_changed(index: int, value: float)  # @AI:SIG emit=hud.gd:_on_lane_setback_changed ; connect=main.gd:_connect_hud
-signal lane_arrow_changed(index: int, arrow: int)  # @AI:SIG emit=hud.gd:_on_lane_arrow_selected ; connect=main.gd:_connect_hud
-signal lane_arrow_size_changed(index: int, size: int)  # @AI:SIG emit=hud.gd:_on_lane_arrow_size_selected ; connect=main.gd:_connect_hud
-signal bike_setback_changed(left: bool, value: float)  # @AI:SIG emit=hud.gd:_on_bike_setback_changed ; connect=main.gd:_connect_hud
-signal lane_group_reverse_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_connect_hud
+signal lane_setback_changed(index: int, value: float)  # @AI:SIG emit=hud_lane_panel.gd:_on_lane_setback_changed ; connect=main.gd:_connect_hud
+signal lane_arrow_changed(index: int, arrow: int)  # @AI:SIG emit=hud_lane_panel.gd:_on_lane_arrow_selected ; connect=main.gd:_connect_hud
+signal lane_arrow_size_changed(index: int, size: int)  # @AI:SIG emit=hud_lane_panel.gd:_on_lane_arrow_size_selected ; connect=main.gd:_connect_hud
+signal bike_setback_changed(left: bool, value: float)  # @AI:SIG emit=hud_lane_panel.gd:_on_bike_setback_changed ; connect=main.gd:_connect_hud
+signal lane_group_reverse_requested  # @AI:SIG emit=hud_lane_panel.gd:_build_lane_panel ; connect=main.gd:_connect_hud
 signal lane_preset_apply_requested(preset: LanePreset)  # @AI:SIG emit=hud_editor.gd:_on_preset_apply_pressed ; connect=main.gd:_connect_hud
-signal marking_form_changed(slot: int, form: int)  # @AI:SIG emit=_on_marking_form_selected ; connect=main.gd:_connect_hud
-signal marking_pattern_changed(slot: int, pattern: int)  # @AI:SIG emit=_on_marking_pattern_selected ; connect=main.gd:_connect_hud
-signal marking_color_changed(slot: int, color: int)  # @AI:SIG emit=_on_marking_color_selected ; connect=main.gd:_connect_hud
-signal lane_hovered(index: int)  # @AI:SIG emit=hud_editor.gd:_rebuild_lane_buttons,_on_lane_hover,_on_lane_unhover ; connect=main.gd:_connect_hud
-signal marking_hovered(slot: int)  # @AI:SIG emit=hud_editor.gd:_on_marking_hover,_drop_marking_hover,_rebuild_marking_rows ; connect=main.gd:_connect_hud
-signal line_form_changed(form: int)  # @AI:SIG emit=_on_line_form_selected ; connect=main.gd:_connect_hud
-signal line_pattern_changed(pattern: int)  # @AI:SIG emit=_on_line_pattern_selected ; connect=main.gd:_connect_hud
-signal line_color_changed(color: int)  # @AI:SIG emit=_on_line_color_selected ; connect=main.gd:_connect_hud
-signal line_curve_changed(percent: float)  # @AI:SIG emit=_on_line_curve_slider ; connect=main.gd:_connect_hud
-signal marking_popup_form_changed(form: int)  # @AI:SIG emit=hud_editor.gd:_on_popup_form_selected ; connect=main.gd:_connect_hud
-signal marking_popup_pattern_changed(pattern: int)  # @AI:SIG emit=hud_editor.gd:_on_popup_pattern_selected ; connect=main.gd:_connect_hud
-signal marking_popup_color_changed(color: int)  # @AI:SIG emit=hud_editor.gd:_on_popup_color_selected ; connect=main.gd:_connect_hud
-signal marking_popup_curve_changed(percent: float)  # @AI:SIG emit=hud_editor.gd:_on_popup_curve_slider ; connect=main.gd:_connect_hud
-signal marking_popup_length_changed(value: float)  # @AI:SIG emit=hud_editor.gd:_on_popup_length_changed ; connect=main.gd:_connect_hud
-signal marking_popup_delete_requested  # @AI:SIG emit=hud_editor.gd:_on_popup_delete_pressed ; connect=main.gd:_connect_hud
-signal junction_marking_form_changed(key: String, form: int)  # @AI:SIG emit=hud_editor.gd:_on_junction_marking_form_selected ; connect=main.gd:_connect_hud
-signal junction_marking_pattern_changed(key: String, pattern: int)  # @AI:SIG emit=hud_editor.gd:_on_junction_marking_pattern_selected ; connect=main.gd:_connect_hud
-signal junction_marking_color_changed(key: String, color: int)  # @AI:SIG emit=hud_editor.gd:_on_junction_marking_color_selected ; connect=main.gd:_connect_hud
-signal junction_marking_hovered(key: String)  # @AI:SIG emit=hud_editor.gd:_on_junction_marking_hover,_drop_junction_marking_hover ; connect=main.gd:_connect_hud
-signal junction_marking_remove_requested(key: String)  # @AI:SIG emit=hud_editor.gd:_on_junction_marking_remove_pressed ; connect=main.gd:_connect_hud
-signal junction_markings_clear_requested  # @AI:SIG emit=hud.gd:_ready(clear-all confirm) ; connect=main.gd:_connect_hud
+signal marking_form_changed(slot: int, form: int)  # @AI:SIG emit=hud_marking_panel.gd:_on_marking_form_selected ; connect=main.gd:_connect_hud
+signal marking_pattern_changed(slot: int, pattern: int)  # @AI:SIG emit=hud_marking_panel.gd:_on_marking_pattern_selected ; connect=main.gd:_connect_hud
+signal marking_color_changed(slot: int, color: int)  # @AI:SIG emit=hud_marking_panel.gd:_on_marking_color_selected ; connect=main.gd:_connect_hud
+signal lane_hovered(index: int)  # @AI:SIG emit=hud_lane_panel.gd:_rebuild_lane_buttons,_on_lane_hover,_on_lane_unhover ; connect=main.gd:_connect_hud
+signal marking_hovered(slot: int)  # @AI:SIG emit=hud_marking_panel.gd:_on_marking_hover,_drop_marking_hover,_rebuild_marking_rows ; connect=main.gd:_connect_hud
+signal line_form_changed(form: int)  # @AI:SIG emit=hud_marking_panel.gd:_on_line_form_selected ; connect=main.gd:_connect_hud
+signal line_pattern_changed(pattern: int)  # @AI:SIG emit=hud_marking_panel.gd:_on_line_pattern_selected ; connect=main.gd:_connect_hud
+signal line_color_changed(color: int)  # @AI:SIG emit=hud_marking_panel.gd:_on_line_color_selected ; connect=main.gd:_connect_hud
+signal line_curve_changed(percent: float)  # @AI:SIG emit=hud_marking_panel.gd:_on_line_curve_slider ; connect=main.gd:_connect_hud
+signal marking_popup_form_changed(form: int)  # @AI:SIG emit=hud_marking_panel.gd:_on_popup_form_selected ; connect=main.gd:_connect_hud
+signal marking_popup_pattern_changed(pattern: int)  # @AI:SIG emit=hud_marking_panel.gd:_on_popup_pattern_selected ; connect=main.gd:_connect_hud
+signal marking_popup_color_changed(color: int)  # @AI:SIG emit=hud_marking_panel.gd:_on_popup_color_selected ; connect=main.gd:_connect_hud
+signal marking_popup_curve_changed(percent: float)  # @AI:SIG emit=hud_marking_panel.gd:_on_popup_curve_slider ; connect=main.gd:_connect_hud
+signal marking_popup_length_changed(value: float)  # @AI:SIG emit=hud_marking_panel.gd:_on_popup_length_changed ; connect=main.gd:_connect_hud
+signal marking_popup_delete_requested  # @AI:SIG emit=hud_marking_panel.gd:_on_popup_delete_pressed ; connect=main.gd:_connect_hud
+signal junction_marking_form_changed(key: String, form: int)  # @AI:SIG emit=hud_junction_panel.gd:_on_junction_marking_form_selected ; connect=main.gd:_connect_hud
+signal junction_marking_pattern_changed(key: String, pattern: int)  # @AI:SIG emit=hud_junction_panel.gd:_on_junction_marking_pattern_selected ; connect=main.gd:_connect_hud
+signal junction_marking_color_changed(key: String, color: int)  # @AI:SIG emit=hud_junction_panel.gd:_on_junction_marking_color_selected ; connect=main.gd:_connect_hud
+signal junction_marking_hovered(key: String)  # @AI:SIG emit=hud_junction_panel.gd:_on_junction_marking_hover,_drop_junction_marking_hover ; connect=main.gd:_connect_hud
+signal junction_marking_remove_requested(key: String)  # @AI:SIG emit=hud_junction_panel.gd:_on_junction_marking_remove_pressed ; connect=main.gd:_connect_hud
+signal junction_markings_clear_requested  # @AI:SIG emit=hud_junction_panel.gd:_build_junction_marking_panel(clear-all confirm) ; connect=main.gd:_connect_hud
 signal save_requested(slot: int, slot_name: String)  # @AI:SIG emit=hud_editor.gd:_on_save_pressed ; connect=main.gd:_connect_hud
 signal load_requested(slot: int)  # @AI:SIG emit=hud_editor.gd:_on_load_pressed ; connect=main.gd:_connect_hud
 signal slot_delete_requested(slot: int)  # @AI:SIG emit=hud_editor.gd:_on_slot_delete_pressed ; connect=main.gd:_connect_hud
 # @AI:VAR history buttons: part3 main.gd owns the stacks, the HUD only asks for a step
-signal undo_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_connect_hud
-signal redo_requested  # @AI:SIG emit=hud.gd:_ready ; connect=main.gd:_connect_hud
+signal undo_requested  # @AI:SIG emit=hud.gd:_build_toolbar ; connect=main.gd:_connect_hud
+signal redo_requested  # @AI:SIG emit=hud.gd:_build_toolbar ; connect=main.gd:_connect_hud
 
 # @AI:VAR build bar: modes, constraints, presets; every row leaves as one signal
 signal build_mode_changed(mode: int)  # @AI:SIG emit=hud_build_bar.gd:mode_changed ; connect=main.gd:_connect_hud
@@ -84,8 +84,8 @@ signal road_preset_save_requested  # @AI:SIG emit=hud_build_bar.gd:preset_save_r
 signal preserve_curves_toggled(on: bool)  # @AI:SIG emit=hud_build_bar.gd:preserve_curves_toggled ; connect=main.gd:_connect_hud
 
 # @AI:VAR sidewalk props: one broadcast per user edit, scope routes it to global or one edge
-signal prop_settings_changed  # @AI:SIG emit=hud.gd:_commit_prop_change ; connect=main.gd:_connect_hud
-signal prop_override_clear_requested  # @AI:SIG emit=hud.gd:_on_prop_clear_pressed ; connect=main.gd:_connect_hud
+signal prop_settings_changed  # @AI:SIG emit=hud_prop_panel.gd:_commit_prop_change ; connect=main.gd:_connect_hud
+signal prop_override_clear_requested  # @AI:SIG emit=hud_prop_panel.gd:_on_prop_clear_pressed ; connect=main.gd:_connect_hud
 
 # @AI:VAR line tool replace sub-mode: configure once, then click or box select roads
 signal replace_mode_toggled(on: bool)  # @AI:SIG emit=_on_replace_toggled ; connect=main.gd:_connect_hud
@@ -576,17 +576,6 @@ var _crosswalk_keys: Array[String] = []
 var _junction_auto_specs: Dictionary[String, Vector3i] = {}
 
 
-# @AI:BLOCK tags=widget,factory
-# @AI:FN widget factory: labels never eat mouse so clicks pass to 3D viewport
-func _label(text: String, size: int, color: Color) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.add_theme_font_size_override("font_size", size)
-	label.add_theme_color_override("font_color", color)
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return label
-
-
 # @AI:FN option factories ; one source for labels + spec tooltips, index == MarkingForm
 func _fill_marking_form_option(option: OptionButton) -> void:
 	for form in RoadEdge.MARKING_FORM_COUNT:
@@ -607,44 +596,12 @@ func _fill_marking_pattern_option(option: OptionButton) -> void:
 		option.set_item_tooltip(pattern, MARKING_PATTERN_HINTS[pattern])
 
 
-# @AI:FN factory for the tool buttons; toggle+grow so they split width evenly
-# @AI:WHY shortcut lives in the tooltip: the 448px toolbar cannot fit two-line labels
-func _tool_button(parent: Container, text: String, group: ButtonGroup, tip: String) -> Button:
-	var button := Button.new()
-	button.text = text
-	button.tooltip_text = tip
-	button.toggle_mode = true
-	button.button_group = group
-	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button.custom_minimum_size = Vector2(0.0, CONTROL_HEIGHT)
-	parent.add_child(button)
-	return button
-
-
-# @AI:FN <=hud.gd:_ready ; full-width tool strip, two rows total instead of one row per group
-func _tool_strip(parent: VBoxContainer) -> HBoxContainer:
-	var strip := HBoxContainer.new()
-	strip.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	parent.add_child(strip)
-	return strip
-
-
-# @AI:FN <=_section_header, _card_header ; 3px accent bar marking a card or section title
-func _accent_bar(height: float) -> ColorRect:
-	var bar := ColorRect.new()
-	bar.color = COLOR_ACCENT
-	bar.custom_minimum_size = Vector2(3.0, height)
-	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return bar
-
-
 # @AI:FN <=_ready ; accent bar + title row shared by every card section
 func _section_header(title: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
-	row.add_child(_accent_bar(12.0))
-	row.add_child(_label(title, FONT_SECTION, COLOR_SUBTITLE))
+	row.add_child(HudUiFactory.accent_bar(12.0, COLOR_ACCENT))
+	row.add_child(HudUiFactory.label(title, FONT_SECTION, COLOR_SUBTITLE))
 	return row
 
 
@@ -693,7 +650,6 @@ func _on_collapsible_header_input(event: InputEvent, body: VBoxContainer, arrow:
 	if button.button_index == MOUSE_BUTTON_LEFT and button.pressed:
 		body.visible = not body.visible
 		arrow.set_expanded(body.visible)
-
 
 
 # @AI:BLOCK tags=card,header,drag,collapse,persist
@@ -761,8 +717,8 @@ func _card_header(title: String) -> HBoxContainer:
 	header.custom_minimum_size = Vector2(0.0, CARD_HEADER_HEIGHT)
 	header.mouse_filter = Control.MOUSE_FILTER_PASS
 	header.add_theme_constant_override("separation", 8)
-	header.add_child(_accent_bar(14.0))
-	var title_label := _label(title, FONT_TITLE_SMALL, COLOR_TITLE)
+	header.add_child(HudUiFactory.accent_bar(14.0, COLOR_ACCENT))
+	var title_label := HudUiFactory.label(title, FONT_TITLE_SMALL, COLOR_TITLE)
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title_label)
 	return header
@@ -872,21 +828,6 @@ func _rebuild_tabs(mode: int) -> void:
 		_switch_tab(Tab.SURFACE if mode == SelectionMode.ROAD else Tab.JUNCTION)
 
 
-# @AI:FN <=arm 全选/清空 buttons ; one emit for the whole arm set
-func _on_arm_select_all(on: bool) -> void:
-	if _is_syncing:
-		return
-	_arm_checked.clear()
-	for edge_id in _arm_edges:
-		var row: JunctionArmRow = _arm_rows.get(edge_id)
-		if row == null:
-			continue
-		row.check.set_pressed_no_signal(on)
-		if on:
-			_arm_checked.append(edge_id)
-	junction_arm_selection_changed.emit(_arm_checked.duplicate())
-
-
 # @AI:FN <=_update_card_scrolls end, reset button ; restore saved drag positions + folded states
 func _load_layout() -> void:
 	var config := ConfigFile.new()
@@ -928,56 +869,6 @@ func reset_layout() -> void:
 		card.panel.position = origin + Vector2(PANEL_WIDTH + PANEL_COLUMN_GAP, 0.0) * float(i)
 		_set_card_collapsed(card, false)
 	_save_layout()
-
-
-# @AI:BLOCK tags=props,tree,settings
-# @AI:FN <=main_ui.gd:_on_prop_settings_changed ; selected edge/node draft copy, null when nothing is bound
-func get_prop_edge_settings() -> SidewalkPropSettings:
-	if _prop_edge_settings == null:
-		return null
-	return _prop_edge_settings.copy()
-
-
-# @AI:FN <=main_ui.gd:_update_info,_on_prop_override_clear_requested ; rebind the props tab
-# @AI:WHY no global scope: the inspector edits one edge or node, defaults only seed a fresh draft
-func set_prop_context(override: SidewalkPropSettings, has_edge: bool) -> void:
-	if not has_edge:
-		_prop_edge_settings = null
-		_prop_edge_has_override = false
-	elif override != null:
-		_prop_edge_settings = override.copy()
-		_prop_edge_has_override = true
-	else:
-		_prop_edge_settings = prop_settings.copy()
-		_prop_edge_has_override = false
-	_refresh_prop_controls()
-
-
-# @AI:FN <=props handlers ; the selected edge/node draft, defaults when nothing is bound
-func _prop_target() -> SidewalkPropSettings:
-	if _prop_edge_settings != null:
-		return _prop_edge_settings
-	return prop_settings
-
-
-# @AI:FN <=set_prop_context ; silent widget mirror
-# @AI:INVARIANT runs under _prop_sync: no widget write may reach prop_settings_changed
-func _refresh_prop_controls() -> void:
-	if _prop_enabled_check == null:
-		return
-	var settings := _prop_target()
-	_prop_sync = true
-	_prop_enabled_check.set_pressed_no_signal(settings.enabled)
-	_prop_species_left.select(settings.left.species)
-	_prop_species_right.select(settings.right.species)
-	_prop_spacing_field.set_value(settings.spacing_m)
-	_prop_offset_field.set_value(settings.lateral_offset_m)
-	_prop_range_field.set_value(settings.lateral_range_m)
-	_prop_margin_start_field.set_value(settings.margin_start_m)
-	_prop_margin_end_field.set_value(settings.margin_end_m)
-	if _prop_edge_clear_button != null:
-		_prop_edge_clear_button.visible = _prop_edge_has_override
-	_prop_sync = false
 
 
 # @AI:FN <=_card_panel ; drag a card by its own background
@@ -1050,7 +941,7 @@ func _make_status_bar(stack: Control) -> void:
 	panel.theme_type_variation = &"StatusPanel"
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(panel)
-	var label := _label("", FONT_SMALL, COLOR_BODY)
+	var label := HudUiFactory.label("", FONT_SMALL, COLOR_BODY)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.custom_minimum_size = Vector2(STATUS_TEXT_WIDTH, 0.0)
 	panel.add_child(label)
@@ -1080,6 +971,17 @@ func set_status_visible(on: bool) -> void:
 		_layout_status()
 
 
+# @AI:BLOCK tags=info.api,status.text
+# @AI:FN <=main_ui.gd:_update_info ; status pill text + accent flash on real changes
+func set_info(text: String) -> void:
+	if _info == null or text == _status_last:
+		return
+	_status_last = text
+	_info.text = text
+	call_deferred("_layout_status")
+	_pulse_status()
+
+
 # @AI:BLOCK tags=radial.wheel,api
 # @AI:FN <=main.gd right press ; centre the wheel on the press point
 func radial_open(view_pos: Vector2) -> void:
@@ -1104,7 +1006,6 @@ func radial_action() -> int:
 	if radial_menu == null:
 		return RoadRadialMenu.Action.NONE
 	return radial_menu.current_action()
-
 
 
 # @AI:BLOCK tags=hud.pick,float.button
@@ -1243,7 +1144,7 @@ func set_replace_mode(on: bool) -> void:
 	_replace_check.set_pressed_no_signal(on)
 
 
-# @AI:FN <=hud.gd:set_info ; brief accent flash so status changes are noticed
+# @AI:FN <=set_info ; brief accent flash so status changes are noticed
 func _pulse_status() -> void:
 	if _status_panel == null or not _status_panel.visible:
 		return
@@ -1399,13 +1300,13 @@ func _number_row(parent: VBoxContainer, title: String, min_v: float, max_v: floa
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", CARD_SEPARATION)
 	parent.add_child(row)
-	var title_label := _label(title, FONT_ROW, COLOR_ROW_LABEL)
+	var title_label := HudUiFactory.label(title, FONT_ROW, COLOR_ROW_LABEL)
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(title_label)
 	var field := _make_number_field(min_v, max_v, step_v, value, decimals, show_plus, clamp_range)
 	row.add_child(field)
-	var unit := _label("m", FONT_SMALL, COLOR_MUTED)
+	var unit := HudUiFactory.label("m", FONT_SMALL, COLOR_MUTED)
 	unit.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(unit)
 	return field
@@ -1424,45 +1325,6 @@ func _on_slider_gui_input(event: InputEvent, slider: HSlider, default_value: flo
 	if button.button_index == MOUSE_BUTTON_LEFT and button.pressed and button.double_click:
 		slider.value = default_value
 		get_viewport().set_input_as_handled()
-
-
-# @AI:FN <=_make_arm_row ; compact spinbox for arm lateral/slide edits
-func _mini_spin(parent: HBoxContainer, min_v: float, max_v: float, value: float) -> SpinBox:
-	var spin := SpinBox.new()
-	spin.min_value = min_v
-	spin.max_value = max_v
-	spin.step = ARM_SPIN_STEP
-	spin.value = value
-	spin.suffix = "m"
-	spin.custom_minimum_size = Vector2(ARM_SPIN_WIDTH, 0.0)
-	parent.add_child(spin)
-	return spin
-
-
-
-# @AI:BLOCK tags=arm.row,slider,arm.check
-# @AI:FN <=set_junction_arms ; one row per incident edge: check + name + lateral/slide
-func _make_arm_row(arm: JunctionArm) -> JunctionArmRow:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	_junction_arms_box.add_child(row)
-	var check := CheckBox.new()
-	check.custom_minimum_size = Vector2(ARM_CHECK_WIDTH, 0.0)
-	check.button_pressed = _arm_checked.has(arm.edge_id)
-	row.add_child(check)
-	var title := _label(arm.label, FONT_SECTION, COLOR_ROW_LABEL)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.clip_text = true
-	row.add_child(title)
-	row.add_child(_label("横", FONT_SMALL, COLOR_MUTED))
-	var lateral := _mini_spin(row, -ARM_LATERAL_LIMIT, ARM_LATERAL_LIMIT, arm.lateral)
-	row.add_child(_label("退", FONT_SMALL, COLOR_MUTED))
-	var slide := _mini_spin(row, 0.0, ARM_SLIDE_LIMIT, arm.slide)
-	check.toggled.connect(_on_arm_toggled.bind(arm.edge_id))
-	lateral.value_changed.connect(_on_arm_spin.bind(arm.edge_id))
-	slide.value_changed.connect(_on_arm_spin.bind(arm.edge_id))
-	return JunctionArmRow.new(check, lateral, slide, arm.at_b)
-
 
 
 # @AI:BLOCK tags=tool,toolbar
@@ -1489,7 +1351,6 @@ func _emit_tool(tool: int) -> void:
 		return
 	_sync_tool_visuals(tool)
 	tool_changed.emit(tool)
-
 
 
 # @AI:BLOCK tags=signal,handlers
@@ -1521,122 +1382,29 @@ func _on_lane_offset_slider(value: float) -> void:
 	lane_offset_changed.emit(value)
 
 
-# @AI:FN <=marking OptionButton ; main.gd writes the override into RoadEdge
-func _on_marking_form_selected(index: int, slot: int) -> void:
+# @AI:FN <=_build_road_panel height field ; elevation lives on the shared node
+func _on_height_a_changed(value: float) -> void:
 	if _is_syncing:
 		return
-	_marking_forms[slot] = index
-	marking_form_changed.emit(slot, index)
+	node_height_changed.emit(false, value)
 
 
-# @AI:FN <=marking pattern OptionButton ; index == RoadEdge.MarkingPattern
-func _on_marking_pattern_selected(index: int, slot: int) -> void:
+# @AI:FN <=_build_road_panel height field ; elevation lives on the shared node
+func _on_height_b_changed(value: float) -> void:
 	if _is_syncing:
 		return
-	_marking_patterns[slot] = index
-	marking_pattern_changed.emit(slot, index)
+	node_height_changed.emit(true, value)
 
 
-# @AI:FN <=marking colour OptionButton ; index == RoadEdge.MarkingColor
-func _on_marking_color_selected(index: int, slot: int) -> void:
+# @AI:FN <=_build_road_panel ramp field ; edge-scoped transition length
+func _on_ramp_a_changed(value: float) -> void:
 	if _is_syncing:
 		return
-	_marking_colors[slot] = index
-	marking_color_changed.emit(slot, index)
+	vertical_curve_changed.emit(false, value)
 
 
-# @AI:FN <=line form OptionButton ; index == RoadEdge.MarkingForm
-func _on_line_form_selected(index: int) -> void:
+# @AI:FN <=_build_road_panel ramp field ; edge-scoped transition length
+func _on_ramp_b_changed(value: float) -> void:
 	if _is_syncing:
 		return
-	line_form_changed.emit(index)
-
-
-# @AI:FN <=line pattern OptionButton ; index == RoadEdge.MarkingPattern
-func _on_line_pattern_selected(index: int) -> void:
-	if _is_syncing:
-		return
-	_line_pattern = index
-	line_pattern_changed.emit(index)
-
-
-# @AI:FN <=line colour OptionButton ; index == RoadEdge.MarkingColor
-func _on_line_color_selected(index: int) -> void:
-	if _is_syncing:
-		return
-	_line_color = index
-	line_color_changed.emit(index)
-
-
-# @AI:FN <=line curve slider ; percent of the chord used by the bezier handles
-func _on_line_curve_slider(value: float) -> void:
-	_line_curve_value.text = "%d %%" % int(value)
-	if _is_syncing:
-		return
-	line_curve_changed.emit(value)
-
-
-# @AI:FN <=arm CheckBox toggled ; multi-select drives which arms own a 3D gizmo
-func _on_arm_toggled(on: bool, edge_id: int) -> void:
-	if _is_syncing:
-		return
-	if on:
-		if not _arm_checked.has(edge_id):
-			_arm_checked.append(edge_id)
-	else:
-		_arm_checked.erase(edge_id)
-	junction_arm_selection_changed.emit(_arm_checked.duplicate())
-
-
-# @AI:FN <=arm SpinBox value_changed ; emits the row pair so main writes one edge end
-func _on_arm_spin(_value: float, edge_id: int) -> void:
-	if _is_syncing or not _arm_rows.has(edge_id):
-		return
-	var row := _arm_rows[edge_id]
-	junction_arm_offset_changed.emit(edge_id, row.at_b, row.lateral.value, row.slide.value)
-
-
-# @AI:FN <=crosswalk checkbox ; gated emit
-func _on_crosswalks_toggled(on: bool) -> void:
-	if _is_syncing:
-		return
-	crosswalks_toggled.emit(on)
-
-
-# @AI:FN <=lights checkbox ; gated emit
-func _on_lights_toggled(on: bool) -> void:
-	if _is_syncing:
-		return
-	lights_toggled.emit(on)
-
-
-# @AI:FN <=transition median checkbox ; gated emit
-func _on_transition_median_toggled(on: bool) -> void:
-	if _is_syncing:
-		return
-	transition_median_toggled.emit(on)
-
-
-# @AI:FN <=median pairing dropdowns ; gated emit, mode values follow RoadGraph.MedianLink
-func _on_transition_pair_selected(index: int, row: int) -> void:
-	if _is_syncing or row < 0 or row >= _transition_pair_entries.size():
-		return
-	var entry := _transition_pair_entries[row]
-	if index == 0:
-		transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.AUTO, -1, -1)
-		return
-	if index == 1:
-		transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.NONE, -1, -1)
-		return
-	var peer_index := index - 2
-	if peer_index < 0 or peer_index >= entry.peers.size():
-		return
-	var peer := entry.peers[peer_index]
-	transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.PAIR, peer.x, peer.y)
-
-
-# @AI:FN <=auto junction checkbox ; gated emit
-func _on_auto_junction_toggled(on: bool) -> void:
-	if _is_syncing:
-		return
-	auto_junction_toggled.emit(on)
+	vertical_curve_changed.emit(true, value)
