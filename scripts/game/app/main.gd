@@ -1,10 +1,10 @@
 extends RoadBuilderUI
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=scene_part3_fsm|extends=main_ui.gd|deps=main_ui.gd,paint_mark.gd|callers=none_root_node3d|risk=4
-#@ai:split=part3/3|parts=main_base.gd,main_ui.gd
-#@ai:tags=input,tool.fsm,build,split,cross,line,select,delete,preview,undo,redo,history,measure,autosave,camera,focus,jump,radial.wheel,curve.build,curve.cross
-# @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 1)
+#@ai:role=scene_part6_fsm|extends=main_ui.gd|deps=main_ui.gd,signal_router.gd,paint_mark.gd,build_mode.gd,build_constraint.gd,road_replace.gd,road_preset.gd|callers=none_root_node3d|risk=4
+#@ai:split=part6/6|prev=main_ui.gd|parts=gizmo/marker_factory.gd,main_base.gd,view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd
+#@ai:tags=input,tool.fsm,build,select,preview,measure,history,radial.wheel
+# @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 2)
 
 
 
@@ -54,80 +54,13 @@ func _ready() -> void:
 
 
 # @AI:BLOCK tags=hud.wiring,signal
-# @AI:FN <=_ready ; one-to-one wiring: every hud.gd signal has exactly one handler here/in part2
-# @AI:WHY lives in part3: a base class cannot reference handlers declared only in subclasses
+# @AI:FN <=_ready ; one-to-one wiring: every hud.gd signal has exactly one handler here/in parts 2-5
+# @AI:WHY lives in part6: a base class cannot reference handlers declared only in subclasses
+# @AI:WHY table: the pairs come from signal_router.gd, the connect loop stays here so every
+# @AI:WHY hud_base.gd @AI:SIG line keeps naming this function as the single connector
 func _connect_hud() -> void:
-	hud.tool_changed.connect(_on_tool_changed)
-	hud.width_changed.connect(_on_setting_changed.bind(RoadEdge.Param.WIDTH))
-	hud.sidewalk_left_changed.connect(_on_setting_changed.bind(RoadEdge.Param.SIDEWALK_LEFT))
-	hud.sidewalk_right_changed.connect(_on_setting_changed.bind(RoadEdge.Param.SIDEWALK_RIGHT))
-	hud.stop_solid_changed.connect(_on_setting_changed.bind(RoadEdge.Param.STOP_SOLID))
-	hud.node_height_changed.connect(_on_node_height_changed)
-	hud.vertical_curve_changed.connect(_on_vertical_curve_changed)
-	hud.junction_arm_offset_changed.connect(_on_junction_arm_offset_changed)
-	hud.junction_arm_selection_changed.connect(_on_junction_arm_selection_changed)
-	hud.crosswalks_toggled.connect(_on_crosswalks_toggled)
-	hud.lights_toggled.connect(_on_lights_toggled)
-	hud.transition_median_toggled.connect(_on_transition_median_toggled)
-	hud.transition_median_pair_changed.connect(_on_transition_median_pair_changed)
-	hud.auto_junction_toggled.connect(_on_auto_junction_toggled)
-	hud.clear_requested.connect(_on_clear_requested)
-	hud.curve_reset_requested.connect(_on_curve_reset_requested)
-	hud.lane_selected.connect(_on_lane_selected)
-	hud.lane_forward_changed.connect(_on_lane_forward_changed)
-	hud.lane_width_changed.connect(_on_lane_width_changed)
-	hud.lane_kind_changed.connect(_on_lane_kind_changed)
-	hud.lane_setback_changed.connect(_on_lane_setback_changed)
-	hud.lane_arrow_changed.connect(_on_lane_arrow_changed)
-	hud.lane_arrow_size_changed.connect(_on_lane_arrow_size_changed)
-	hud.bike_setback_changed.connect(_on_bike_setback_changed)
-	hud.lane_group_reverse_requested.connect(_on_lane_group_reverse_requested)
-	hud.lane_speed_changed.connect(_on_lane_speed_changed)
-	hud.lane_speeds_changed.connect(_on_lane_speeds_changed)
-	hud.lane_add_requested.connect(_on_lane_add_requested)
-	hud.median_add_requested.connect(_on_median_add_requested)
-	hud.lane_remove_requested.connect(_on_lane_remove_requested)
-	hud.lane_offset_changed.connect(_on_lane_offset_changed)
-	hud.lane_preset_apply_requested.connect(_on_lane_preset_apply_requested)
-	hud.marking_form_changed.connect(_on_marking_form_changed)
-	hud.marking_pattern_changed.connect(_on_marking_pattern_changed)
-	hud.marking_color_changed.connect(_on_marking_color_changed)
-	hud.lane_hovered.connect(_on_lane_hovered)
-	hud.marking_hovered.connect(_on_marking_hovered)
-	hud.line_form_changed.connect(_on_line_form_changed)
-	hud.line_pattern_changed.connect(_on_line_pattern_changed)
-	hud.line_color_changed.connect(_on_line_color_changed)
-	hud.line_curve_changed.connect(_on_line_curve_changed)
-	hud.marking_popup_form_changed.connect(_on_popup_form_changed)
-	hud.marking_popup_pattern_changed.connect(_on_popup_pattern_changed)
-	hud.marking_popup_color_changed.connect(_on_popup_color_changed)
-	hud.marking_popup_curve_changed.connect(_on_popup_curve_changed)
-	hud.marking_popup_length_changed.connect(_on_popup_length_changed)
-	hud.marking_popup_delete_requested.connect(_on_popup_delete_requested)
-	hud.junction_marking_form_changed.connect(_on_junction_marking_form_changed)
-	hud.junction_marking_pattern_changed.connect(_on_junction_marking_pattern_changed)
-	hud.junction_marking_color_changed.connect(_on_junction_marking_color_changed)
-	hud.junction_marking_hovered.connect(_on_junction_marking_hovered)
-	hud.junction_marking_remove_requested.connect(_on_junction_marking_remove_requested)
-	hud.junction_markings_clear_requested.connect(_on_junction_markings_clear_requested)
-	hud.crosswalk_length_changed.connect(_on_crosswalk_length_changed)
-	hud.crosswalk_color_changed.connect(_on_crosswalk_color_changed)
-	hud.save_requested.connect(_on_save_requested)
-	hud.load_requested.connect(_on_load_requested)
-	hud.slot_delete_requested.connect(_on_slot_delete_requested)
-	hud.undo_requested.connect(_history_undo)
-	hud.redo_requested.connect(_history_redo)
-	hud.build_mode_changed.connect(_on_build_mode_changed)
-	hud.build_constraint_toggled.connect(_on_build_constraint_toggled)
-	hud.build_constraint_value_changed.connect(_on_build_constraint_value_changed)
-	hud.road_preset_selected.connect(_on_road_preset_selected)
-	hud.road_preset_save_requested.connect(_on_road_preset_save_requested)
-	hud.preserve_curves_toggled.connect(_on_preserve_curves_toggled)
-	hud.replace_mode_toggled.connect(_on_replace_mode_toggled)
-	hud.replace_preset_selected.connect(_on_replace_preset_selected)
-	hud.replace_keep_width_toggled.connect(_on_replace_keep_width_toggled)
-	hud.prop_settings_changed.connect(_on_prop_settings_changed)
-	hud.prop_override_clear_requested.connect(_on_prop_override_clear_requested)
+	for binding in HudSignalRouter.bindings(hud, self):
+		binding.sig.connect(binding.handler)
 
 
 # @AI:FN <=hud_base.gd:tool_changed ; clears chain/drag/handle state on any tool switch
