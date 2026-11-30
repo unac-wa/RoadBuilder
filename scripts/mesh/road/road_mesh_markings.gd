@@ -1388,17 +1388,27 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 			var band := edge.get_crosswalk_length(edge.b == nid)
 			var pad := node.get_trim(arm.edge_id) + ZEBRA_START_PAD
 			var dir := arm.dir
-			# @AI:WHY handle drags bend the arm: rotate the band to the local arc tangent
-			# @AI:INVARIANT node frame keeps the position: curve stations may lag the face trim
+			# @AI:WHY curve frame: tangent and elevation must both follow the ribbon under the paint
+			var face_y := (arm.c_left.y + arm.c_right.y) * 0.5
+			var near_y := face_y
+			var far_y := face_y
 			var curve: CurveSample = _edge_curves.get(arm.edge_id)
 			if curve != null:
 				var at_a := curve.a == nid
-				var s_mid := (curve.trim_a if at_a else curve.total - curve.trim_b) + ZEBRA_START_PAD + band * 0.5
-				dir = _curve_dir_at(curve, s_mid) * (1.0 if at_a else -1.0)
+				var face_s := curve.trim_a if at_a else curve.total - curve.trim_b
+				var step := 1.0 if at_a else -1.0
+				var s_mid := face_s + step * (ZEBRA_START_PAD + band * 0.5)
+				dir = _curve_dir_at(curve, s_mid) * step
+				# @AI:WHY station heights: a level band on a climb sinks under the asphalt and vanishes
+				near_y = RoadGeometry.point_at_station(curve, face_s + step * ZEBRA_START_PAD).y
+				far_y = RoadGeometry.point_at_station(curve, face_s + step * (ZEBRA_START_PAD + band)).y
 			var lat := RoadGeometry.lateral(dir)
 			var center := node.pos + dir * (pad + band * 0.5)
+			center.y = (near_y + far_y) * 0.5
 			var near_pos := center - dir * (band * 0.5)
 			var far_pos := center + dir * (band * 0.5)
+			near_pos.y = near_y
+			far_pos.y = far_y
 			sink.crosswalk_paints.append({
 				"node": nid,
 				"edge": arm.edge_id,

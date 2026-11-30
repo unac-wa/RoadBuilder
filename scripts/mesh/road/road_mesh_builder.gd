@@ -585,6 +585,7 @@ func _freeze_snapshot() -> void:
 	var frozen := MeshSnapshot.new(graph)
 	frozen.info = _job_info
 	frozen.nodes = graph.nodes.duplicate()
+	frozen.node_heights = graph.node_heights.duplicate()
 	for eid in _job_edges:
 		var edge: RoadEdge = graph.edges.get(eid)
 		if edge != null:
@@ -1395,6 +1396,7 @@ func _sample_edge(eid: int, info: Dictionary[int, NodeInfo]) -> CurveSample:
 		curve.points.append(point)
 		curve.cum.append(acc)
 	curve.total = acc
+	_apply_elevation(eid, edge, curve)
 	# @AI:VAR corner insets keep arm sidewalk ribbons out of the junction pocket square
 	var node_a: NodeInfo = info[a_id]
 	var node_b: NodeInfo = info[b_id]
@@ -1407,6 +1409,68 @@ func _sample_edge(eid: int, info: Dictionary[int, NodeInfo]) -> CurveSample:
 	curve.offset_a = edge.offset_a
 	curve.offset_b = edge.offset_b
 	return curve
+
+
+# @AI:FN <=_sample_edge ; write y on every sample so at_height lifts inherit the grade
+# @AI:INVARIANT cum keeps the planar arc length: trims, clips and markings never shift
+# @AI:WHY cubic Hermite: a ramp eases out of the node instead of kinking at the seam
+func _apply_elevation(eid: int, edge: RoadEdge, curve: CurveSample) -> void:
+	var span := maxf(curve.total, RoadGeometry.MIN_LENGTH)
+	var h_a := _snap_height(curve.a)
+	var h_b := _snap_height(curve.b)
+	var m_a := _limit_tangent(_end_grade(eid, edge, curve.a, false, span) * span, h_a, h_b)
+	var m_b := _limit_tangent(_end_grade(eid, edge, curve.b, true, span) * span, h_a, h_b)
+	for i in curve.points.size():
+		var t := clampf(curve.cum[i] / span, 0.0, 1.0)
+		var point := curve.points[i]
+		point.y = _hermite_scalar(h_a, h_b, m_a, m_b, t)
+		curve.points[i] = point
+
+
+# @AI:FN <=_apply_elevation ; monotone limit: a tangent may not overshoot the end heights
+# @AI:WHY without it a level edge next to a ramp inherits the through grade and dives below ground
+func _limit_tangent(m: float, h_a: float, h_b: float) -> float:
+	var delta := h_b - h_a
+	if is_zero_approx(delta):
+		return 0.0
+	if delta > 0.0:
+		return clampf(m, 0.0, 3.0 * delta)
+	return clampf(m, 3.0 * delta, 0.0)
+
+
+# @AI:FN <=_apply_elevation ; outward slope at one end, blended toward 0 by the ease length
+# @AI:WHY deg-2 shares the through grade: both incident edges compute the same value, no kink
+# @AI:INVARIANT vertical_curve / span = 1 makes the road leave the node perfectly level
+func _end_grade(eid: int, edge: RoadEdge, nid: int, at_b: bool, span: float) -> float:
+	var grade := 0.0
+	if _snap_degree(nid) == DEGREE_PASS_THROUGH:
+		var far := _snap_other(eid, nid)
+		var neighbour := -1
+		for inc in _snap_incident(nid):
+			if inc != eid:
+				neighbour = inc
+				break
+		var far_other := _snap_other(neighbour, nid) if neighbour != -1 else -1
+		if far != -1 and far_other != -1:
+			var reach := span + RoadGeometry.flat_distance(_snap_node(nid), _snap_node(far_other))
+			if reach > RoadGeometry.MIN_LENGTH:
+				grade = (_snap_height(far) - _snap_height(far_other)) / reach
+	if at_b:
+		grade = -grade
+	var ease := clampf(edge.get_vertical_curve(at_b) / span, 0.0, 1.0)
+	return lerpf(grade, 0.0, ease)
+
+
+# @AI:FN <=_apply_elevation ; cubic Hermite on one scalar
+static func _hermite_scalar(p0: float, p1: float, m0: float, m1: float, t: float) -> float:
+	var t2 := t * t
+	var t3 := t2 * t
+	return (
+		p0 * (2.0 * t3 - 3.0 * t2 + 1.0)
+		+ m0 * (t3 - 2.0 * t2 + t)
+		+ p1 * (-2.0 * t3 + 3.0 * t2)
+		+ m1 * (t3 - t2)
+	)
 
 
 # @AI:FN <=main.gd curve markers, handle drag
@@ -1439,6 +1503,8 @@ func get_arm_face(nid: int, eid: int) -> ArmFace:
 	var lateral := curve.offset_a if at_a else curve.offset_b
 	var face := ArmFace.new()
 	face.center = graph.nodes[nid] + outward * trim + left * lateral
+	# @AI:WHY node elevation: the gizmo must grab the face where the ramp actually leaves it
+	face.center.y = graph.get_node_height(nid)
 	face.outward = outward
 	face.left = left
 	face.half_width = edge.width * 0.5
@@ -1493,7 +1559,7 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 	_resolve_node_tangents()
 	var info: Dictionary[int, NodeInfo] = {}
 	for nid in graph.nodes:
-		info[nid] = NodeInfo.new(graph.nodes[nid])
+		info[nid] = NodeInfo.new(graph.nodes[nid], graph.get_node_height(nid))
 	for eid in graph.edges:
 		var edge := graph.edges[eid]
 		var a_id := edge.a
@@ -1752,6 +1818,11 @@ func _crosswalk_distance(point: Vector3, paint: Dictionary) -> float:
 	var dir: Vector3 = paint["dir"]
 	var lat: Vector3 = paint["lat"]
 	var delta := point - center
+	# @AI:WHY flattened: picking runs on the plan plane, so deck elevation must not bias the reach
+	delta.y = 0.0
+	var flat_dir := Vector3(dir.x, 0.0, dir.z)
+	if flat_dir.length() > RoadGeometry.MIN_LENGTH:
+		dir = flat_dir.normalized()
 	var along := maxf(absf(delta.dot(dir)) - float(paint["length"]) * 0.5, 0.0)
 	var across := maxf(absf(delta.dot(lat)) - float(paint["half"]), 0.0)
 	return sqrt(along * along + across * across) + CROSSWALK_PICK_BIAS
@@ -1822,6 +1893,8 @@ func _stop_band_distance(point: Vector3, curve: CurveSample, station: float) -> 
 	if clipped.size() < 2:
 		return INF
 	var middle := (clipped[0] + clipped[clipped.size() - 1]) * 0.5
+	# @AI:WHY drop the deck elevation: the pick point lives on the plan plane, not the deck
+	middle.y = point.y
 	var dir := clipped[clipped.size() - 1] - clipped[0]
 	if dir.length() < RoadGeometry.MIN_LENGTH:
 		return INF
@@ -1913,9 +1986,17 @@ func _find_crosswalk_paint(edge: int, slot: int) -> Dictionary:
 # @AI:FN <=_build_paint_highlight ; one padded cyan quad over the whole crosswalk box
 func _highlight_crosswalk(paint: Dictionary, builder: SurfaceBuilder) -> void:
 	var center: Vector3 = paint["center"]
+	var dir: Vector3 = paint["dir"]
 	var lat: Vector3 = paint["lat"]
-	var reach := float(paint["half"])
-	_highlight_quad(builder, center - lat * reach, center + lat * reach, float(paint["length"]) + HIGHLIGHT_WIDTH_PAD)
+	var reach := float(paint["half"]) + HIGHLIGHT_WIDTH_PAD * 0.5
+	var half := float(paint["length"]) * 0.5 + HIGHLIGHT_WIDTH_PAD * 0.5
+	# @AI:WHY four explicit corners: the overlay must climb with the deck instead of floating flat
+	var y := MARK_Y + HIGHLIGHT_LIFT
+	builder.add_quad(
+		RoadGeometry.at_height(center - dir * half - lat * reach, y),
+		RoadGeometry.at_height(center + dir * half - lat * reach, y),
+		RoadGeometry.at_height(center + dir * half + lat * reach, y),
+		RoadGeometry.at_height(center - dir * half + lat * reach, y), UP)
 
 
 # @AI:FN <=_build_paint_highlight ; cached custom link centreline by id
@@ -2038,11 +2119,12 @@ func _highlight_stop_band(curve: CurveSample, curb: float, s0: float, builder: S
 	_build_lane_tint(curb, -curb, s0, s0 + STOP_LINE_WIDTH, curve, builder, MARK_Y + HIGHLIGHT_LIFT)
 
 
-# @AI:FN <=_rebuild_highlight ; flat square marking one exposed vertex
+# @AI:FN <=_rebuild_highlight ; anchor dot
+# @AI:WHY pos.y kept: the slot dot must sit on the deck edge of a graded junction, not on the ground
 func _add_anchor_quad(pos: Vector3, builder: SurfaceBuilder, half: float) -> void:
 	var y := MARK_Y + HIGHLIGHT_LIFT * 2.0
 	builder.add_quad(
-		Vector3(pos.x - half, y, pos.z - half),
-		Vector3(pos.x - half, y, pos.z + half),
-		Vector3(pos.x + half, y, pos.z + half),
-		Vector3(pos.x + half, y, pos.z - half), UP)
+		RoadGeometry.at_height(Vector3(pos.x - half, pos.y, pos.z - half), y),
+		RoadGeometry.at_height(Vector3(pos.x - half, pos.y, pos.z + half), y),
+		RoadGeometry.at_height(Vector3(pos.x + half, pos.y, pos.z + half), y),
+		RoadGeometry.at_height(Vector3(pos.x + half, pos.y, pos.z - half), y), UP)

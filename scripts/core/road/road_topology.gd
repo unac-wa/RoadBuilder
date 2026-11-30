@@ -54,9 +54,13 @@ func split_edge(edge_id: int, point: Vector3, reuse_node: int = -1, lock_tangent
 	var curve: CurveSample = params["curve"]
 	var t := float(params["t"])
 	var split_point: Vector3 = params["point"]
+	# @AI:WHY curve sample: a split on a ramp must place the new node on the deck, not the ground
+	var elevation := RoadGeometry.point_at_station(curve, t * curve.total).y
 	var node_id := reuse_node
 	if node_id == -1:
-		node_id = graph.add_node(split_point)
+		node_id = graph.add_node(split_point, elevation)
+	else:
+		graph.set_node_height(node_id, elevation)
 	var lower_id := graph.add_edge(edge.a, node_id, null, edge.lane_group)
 	var upper_id := graph.add_edge(node_id, edge.b, null, edge.lane_group)
 	if lower_id == -1 or upper_id == -1:
@@ -116,6 +120,8 @@ func dissolve_node(node_id: int) -> int:
 	merged.set_end_offset(true, second.get_offset(second.a != n2), second.get_slide(second.a != n2))
 	merged.crosswalk_length_a = first.get_crosswalk_length(first.b == n1)
 	merged.crosswalk_length_b = second.get_crosswalk_length(second.b == n2)
+	merged.vertical_curve_a = first.get_vertical_curve(first.a != n1)
+	merged.vertical_curve_b = second.get_vertical_curve(second.a != n2)
 	if first.manual_curve or second.manual_curve:
 		merged.manual_curve = true
 		merged.ctrl_a = _end_ctrl(first_id, n1)
@@ -509,6 +515,9 @@ func _inherit(source: RoadEdge, target: RoadEdge, keep_original_a: bool) -> void
 	target.marking_forms = source.marking_forms.duplicate()
 	target.crosswalk_length_a = source.crosswalk_length_a
 	target.crosswalk_length_b = source.crosswalk_length_b
+	# @AI:WHY end-local: each half keeps only the transition of the end it still owns
+	target.vertical_curve_a = source.vertical_curve_a if keep_original_a else 0.0
+	target.vertical_curve_b = 0.0 if keep_original_a else source.vertical_curve_b
 	if keep_original_a:
 		target.set_end_offset(false, source.get_offset(false), source.get_slide(false))
 	else:

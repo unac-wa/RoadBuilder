@@ -62,6 +62,8 @@ func _connect_hud() -> void:
 	hud.sidewalk_left_changed.connect(_on_setting_changed.bind(RoadEdge.Param.SIDEWALK_LEFT))
 	hud.sidewalk_right_changed.connect(_on_setting_changed.bind(RoadEdge.Param.SIDEWALK_RIGHT))
 	hud.stop_solid_changed.connect(_on_setting_changed.bind(RoadEdge.Param.STOP_SOLID))
+	hud.node_height_changed.connect(_on_node_height_changed)
+	hud.vertical_curve_changed.connect(_on_vertical_curve_changed)
 	hud.junction_arm_offset_changed.connect(_on_junction_arm_offset_changed)
 	hud.junction_arm_selection_changed.connect(_on_junction_arm_selection_changed)
 	hud.crosswalks_toggled.connect(_on_crosswalks_toggled)

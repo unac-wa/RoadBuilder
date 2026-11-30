@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_snapshot|deps=road_graph.gd,road_edge.gd|callers=session_snapshot.gd|risk=2
-#@ai:tags=save,road.snapshot,serialize,deep.copy,node.props,prop.override,junction.prop
+#@ai:tags=save,road.snapshot,serialize,deep.copy,node.props,prop.override,junction.prop,node.height
 # @AI:INVARIANT capture and apply both deep-copy: the snapshot never shares objects with RoadGraph
 # @AI:INVARIANT ids are preserved so paint seam keys and custom anchors keep resolving
 # @AI:HAZARD apply never trusts the file: edges rebuild through RoadEdge.from_dict
@@ -11,6 +11,8 @@ extends RefCounted
 # @AI:VAR frozen copy of the graph payload: topology, sparse paint, custom links
 var nodes: Dictionary[int, Vector3] = {}
 var edges: Dictionary[int, RoadEdge] = {}
+# @AI:VAR nid -> elevation; sparse, a missing key means ground level
+var node_heights: Dictionary[int, float] = {}
 var custom_markings: Array[Dictionary] = []
 var transition_markings: Dictionary[int, Dictionary] = {}
 var transition_colors: Dictionary[int, Dictionary] = {}
@@ -37,6 +39,7 @@ static func capture(graph: RoadGraph) -> RoadState:
 		state.nodes[int(nid)] = graph.nodes[nid]
 	for eid in graph.edges:
 		state.edges[int(eid)] = graph.edges[eid].copy()
+	state.node_heights = graph.node_heights.duplicate()
 	for link in graph.custom_markings:
 		state.custom_markings.append(link.duplicate(true))
 	state.transition_markings = _copy_nested(graph.transition_markings)
@@ -56,11 +59,13 @@ func apply_to(graph: RoadGraph) -> void:
 		return
 	graph.nodes.clear()
 	graph.edges.clear()
+	graph.node_heights.clear()
 	for nid in nodes:
 		graph.nodes[int(nid)] = nodes[nid]
 	# @AI:WHY copy in again: a second apply must not hand the graph the snapshot's own objects
 	for eid in edges:
 		graph.edges[int(eid)] = edges[eid].copy()
+	graph.node_heights = node_heights.duplicate()
 	graph.custom_markings.clear()
 	for link in custom_markings:
 		graph.custom_markings.append(link.duplicate(true))
@@ -92,6 +97,7 @@ func to_dict() -> Dictionary:
 	return {
 		"nodes": node_rows,
 		"edges": edge_rows,
+		"heights": _height_rows(node_heights),
 		"custom": Array(custom_markings),
 		"transitions": _nested_rows(transition_markings),
 		"transition_colors": _nested_rows(transition_colors),
@@ -126,6 +132,8 @@ static func from_dict(data: Dictionary) -> RoadState:
 			if edge.a == edge.b or not state.nodes.has(edge.a) or not state.nodes.has(edge.b):
 				continue
 			state.edges[int(row[0])] = edge
+	# @AI:WHY absent field: an old save file is entirely at ground level
+	state.node_heights = _height_from(data.get("heights", []), state.nodes)
 	var raw_custom: Variant = data.get("custom", [])
 	if raw_custom is Array:
 		for link in raw_custom:
@@ -142,6 +150,31 @@ static func from_dict(data: Dictionary) -> RoadState:
 	state.counters = _read_counters(data.get("counters", PackedInt32Array()))
 	state.last_curve_edge = int(data.get("last_curve", -1))
 	return state
+
+
+# @AI:FN <=to_dict ; nid -> [nid, elev] pairs so ConfigFile round-trips
+static func _height_rows(source: Dictionary[int, float]) -> Array:
+	var rows: Array = []
+	for nid in source:
+		rows.append([int(nid), float(source[nid])])
+	return rows
+
+
+# @AI:FN <=from_dict ; bad or orphan rows skipped, zero dropped, value clamped
+static func _height_from(raw: Variant, alive: Dictionary[int, Vector3]) -> Dictionary[int, float]:
+	var result: Dictionary[int, float] = {}
+	if not raw is Array:
+		return result
+	for row in raw:
+		if not row is Array or row.size() != 2:
+			continue
+		var nid := int(row[0])
+		if not alive.has(nid):
+			continue
+		var height := clampf(float(row[1]), RoadGraph.HEIGHT_MIN, RoadGraph.HEIGHT_MAX)
+		if not is_zero_approx(height):
+			result[nid] = height
+	return result
 
 
 # @AI:FN <=to_dict ; nid -> [[seam_key, value], ...]

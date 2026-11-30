@@ -336,6 +336,48 @@ func _ready() -> void:
 	_sidewalk_right_field.value_changed.connect(_on_sidewalk_right_slider)
 	_stop_solid_field = _number_row(road_body, "停止线前实线长度", STOP_SOLID_MIN, STOP_SOLID_MAX, STOP_SOLID_STEP, RoadEdge.DEFAULT_STOP_SOLID, 2)
 	_stop_solid_field.value_changed.connect(_on_stop_solid_slider)
+	# @AI:VAR elevation row: node heights are shared by every incident road
+	var height_row := HBoxContainer.new()
+	height_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	road_body.add_child(height_row)
+	var height_title := _label("节点高程", FONT_ROW, COLOR_ROW_LABEL)
+	height_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	height_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	height_row.add_child(height_title)
+	height_row.add_child(_label("起", FONT_SMALL, COLOR_MUTED))
+	_height_a_field = _make_number_field(HEIGHT_MIN, HEIGHT_MAX, HEIGHT_STEP, 0.0, 2)
+	_height_a_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
+	_height_a_field.tooltip_text = "起点节点高程\n高程由相连道路共享,改一处两边同步抬升"
+	height_row.add_child(_height_a_field)
+	height_row.add_child(_label("终", FONT_SMALL, COLOR_MUTED))
+	_height_b_field = _make_number_field(HEIGHT_MIN, HEIGHT_MAX, HEIGHT_STEP, 0.0, 2)
+	_height_b_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
+	_height_b_field.tooltip_text = "终点节点高程\n高程由相连道路共享,改一处两边同步抬升"
+	height_row.add_child(_height_b_field)
+	height_row.add_child(_label("m", FONT_SMALL, COLOR_MUTED))
+	_height_a_field.value_changed.connect(_on_height_a_changed)
+	_height_b_field.value_changed.connect(_on_height_b_changed)
+	# @AI:VAR transition row: 0 = follow the auto shared grade, larger = flatter entry
+	var ramp_row := HBoxContainer.new()
+	ramp_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	road_body.add_child(ramp_row)
+	var ramp_title := _label("过渡段长度", FONT_ROW, COLOR_ROW_LABEL)
+	ramp_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ramp_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	ramp_row.add_child(ramp_title)
+	ramp_row.add_child(_label("起", FONT_SMALL, COLOR_MUTED))
+	_ramp_a_field = _make_number_field(RAMP_MIN, RAMP_MAX, RAMP_STEP, 0.0, 2)
+	_ramp_a_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
+	_ramp_a_field.tooltip_text = "起点竖曲线长度\n0 = 跟随相邻道路坡度,数值越大进出越平缓"
+	ramp_row.add_child(_ramp_a_field)
+	ramp_row.add_child(_label("终", FONT_SMALL, COLOR_MUTED))
+	_ramp_b_field = _make_number_field(RAMP_MIN, RAMP_MAX, RAMP_STEP, 0.0, 2)
+	_ramp_b_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
+	_ramp_b_field.tooltip_text = "终点竖曲线长度\n0 = 跟随相邻道路坡度,数值越大进出越平缓"
+	ramp_row.add_child(_ramp_b_field)
+	ramp_row.add_child(_label("m", FONT_SMALL, COLOR_MUTED))
+	_ramp_a_field.value_changed.connect(_on_ramp_a_changed)
+	_ramp_b_field.value_changed.connect(_on_ramp_b_changed)
 	_lane_offset_field = _number_row(road_body, "车道组偏移", LANE_OFFSET_MIN, LANE_OFFSET_MAX, LANE_OFFSET_STEP, 0.0, 2, true, false)
 	_lane_offset_field.value_changed.connect(_on_lane_offset_slider)
 	# @AI:WHY extra hook: the bike row lives in the editor part, base cannot call it
@@ -908,6 +950,34 @@ func _on_width_slider(value: float) -> void:
 	width_changed.emit(value)
 
 
+# @AI:FN -> main.gd:_on_node_height_changed ; elevation lives on the shared node
+func _on_height_a_changed(value: float) -> void:
+	if _is_syncing:
+		return
+	node_height_changed.emit(false, value)
+
+
+# @AI:FN -> main.gd:_on_node_height_changed ; elevation lives on the shared node
+func _on_height_b_changed(value: float) -> void:
+	if _is_syncing:
+		return
+	node_height_changed.emit(true, value)
+
+
+# @AI:FN -> main.gd:_on_vertical_curve_changed ; edge-scoped transition length
+func _on_ramp_a_changed(value: float) -> void:
+	if _is_syncing:
+		return
+	vertical_curve_changed.emit(false, value)
+
+
+# @AI:FN -> main.gd:_on_vertical_curve_changed ; edge-scoped transition length
+func _on_ramp_b_changed(value: float) -> void:
+	if _is_syncing:
+		return
+	vertical_curve_changed.emit(true, value)
+
+
 # @AI:FN -> main_base.gd:_on_lane_forward_changed -> RoadGraph.set_lane_forward
 func _on_lane_dir_selected(index: int) -> void:
 	if not _can_edit_lane():
@@ -1160,6 +1230,16 @@ func set_values(width: float, sidewalk_left: float, sidewalk_right: float) -> vo
 	_road_width = width
 	_is_syncing = false
 	_refresh_lane_total()
+
+
+# @AI:FN <=main_ui.gd:_update_info ; node elevations + transition lengths of the selected road
+func set_elevation(height_a: float, height_b: float, ramp_a: float, ramp_b: float) -> void:
+	_is_syncing = true
+	_height_a_field.set_value(height_a)
+	_height_b_field.set_value(height_b)
+	_ramp_a_field.set_value(ramp_a)
+	_ramp_b_field.set_value(ramp_b)
+	_is_syncing = false
 
 
 # @AI:FN <=main_ui.gd:_update_info ; card visibility + tab set from SelectionMode

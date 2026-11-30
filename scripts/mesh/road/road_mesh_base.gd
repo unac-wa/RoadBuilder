@@ -289,6 +289,13 @@ func _snap_degree(nid: int) -> int:
 	return graph.degree(nid)
 
 
+# @AI:FN <=_sample_edge elevation profile, junction panels ; 0 = ground level
+func _snap_height(nid: int) -> float:
+	if snap != null:
+		return snap.height(nid)
+	return graph.get_node_height(nid)
+
+
 # @AI:FN <=_handle_length, topology walks
 func _snap_incident(nid: int) -> PackedInt32Array:
 	if snap != null:
@@ -389,11 +396,14 @@ func _ensure_spatial() -> void:
 		_spatial.insert(eid, curve.points, graph.edges[eid].width * 0.5 + SPATIAL_PAD)
 
 
-# @AI:FN <=pick_edge_at ; flat distance to a sampled centreline
+# @AI:FN <=pick_edge_at, _pick_edge_marking ; XZ footprint distance
+# @AI:WHY flatten y: an elevated deck must stay pickable from the plan view
 func _distance_to_polyline(point: Vector3, points: PackedVector3Array) -> float:
 	var best := INF
 	for i in range(points.size() - 1):
-		best = minf(best, RoadGeometry.distance_to_segment(point, points[i], points[i + 1]))
+		var a := RoadGeometry.at_height(points[i], -points[i].y)
+		var b := RoadGeometry.at_height(points[i + 1], -points[i + 1].y)
+		best = minf(best, RoadGeometry.distance_to_segment(point, a, b))
 	return best
 
 
@@ -945,15 +955,21 @@ func _highlight_quad(builder: SurfaceBuilder, a: Vector3, b: Vector3, width: flo
 
 # @AI:FN <=_build_intersection_surface ; CCW ring -> triangle soup at y
 # @AI:HAZARD fallback: self-intersecting loop(large offsets) degrades to a convex hull
-func _fill_loop(ring: PackedVector2Array, y: float, builder: SurfaceBuilder) -> void:
+# @AI:VAR elevations: per-vertex absolute y, same length as ring; empty = flat at y
+func _fill_loop(ring: PackedVector2Array, y: float, builder: SurfaceBuilder, elevations := PackedFloat32Array()) -> void:
 	if ring.size() < 3:
 		return
 	var poly := ring.duplicate()
+	var ys := elevations.duplicate() if elevations.size() == ring.size() else PackedFloat32Array()
 	if RoadGeometry.signed_area(poly) < 0.0:
 		poly.reverse()
+		if not ys.is_empty():
+			ys.reverse()
 	var tri := Geometry2D.triangulate_polygon(poly)
 	if tri.is_empty():
 		poly = Geometry2D.convex_hull(poly)
+		# @AI:WHY dropped: the hull reorders vertices, so the elevation track no longer matches
+		ys = PackedFloat32Array()
 		if poly.size() < 3:
 			return
 		if RoadGeometry.signed_area(poly) < 0.0:
@@ -963,8 +979,10 @@ func _fill_loop(ring: PackedVector2Array, y: float, builder: SurfaceBuilder) -> 
 		var a := poly[tri[i]]
 		var b := poly[tri[i + 1]]
 		var c := poly[tri[i + 2]]
-		builder.add_tri(Vector3(a.x, y, a.y), Vector3(b.x, y, b.y), Vector3(c.x, y, c.y), UP)
-
+		var ya := ys[tri[i]] if not ys.is_empty() else y
+		var yb := ys[tri[i + 1]] if not ys.is_empty() else y
+		var yc := ys[tri[i + 2]] if not ys.is_empty() else y
+		builder.add_tri(Vector3(a.x, ya, a.y), Vector3(b.x, yb, b.y), Vector3(c.x, yc, c.y), UP)
 
 
 # @AI:BLOCK tags=loop,fillet,cap
@@ -1004,19 +1022,24 @@ func _arc_outward(p: Vector3, p0: Vector3, p1: Vector3, p2: Vector3, t: float, c
 
 
 # @AI:FN <=_build_junction_loop, _append_corner_arc ; skip near-duplicate neighbours
-func _loop_append(loop: PackedVector2Array, p: Vector3) -> void:
+# @AI:FN <=_build_junction_loop ; append a loop vertex plus its track elevation
+func _loop_append(loop: PackedVector2Array, elevations: PackedFloat32Array, p: Vector3) -> void:
 	var q := Vector2(p.x, p.z)
 	if loop.size() > 0 and loop[loop.size() - 1].distance_to(q) < MIN_CAP_LENGTH:
 		return
 	loop.append(q)
+	elevations.append(p.y)
 
 
-# @AI:FN <=_build_junction_loop ; drop closing duplicate, force CCW
-func _close_ring(ring: PackedVector2Array) -> void:
+# @AI:FN <=_build_junction_loop ; drop closing duplicate, force CCW, keep the track in step
+func _close_ring(ring: PackedVector2Array, elevations: PackedFloat32Array) -> void:
 	if ring.size() >= 2 and ring[0].distance_to(ring[ring.size() - 1]) < MIN_CAP_LENGTH:
 		ring.remove_at(ring.size() - 1)
+		if not elevations.is_empty():
+			elevations.remove_at(elevations.size() - 1)
 	if ring.size() >= 3 and RoadGeometry.signed_area(ring) < 0.0:
 		ring.reverse()
+		elevations.reverse()
 
 
 # @AI:FN <=_draw_transition_dashes ; flat polyline length in metres

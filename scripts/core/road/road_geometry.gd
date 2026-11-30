@@ -4,7 +4,8 @@ extends RefCounted
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=xz_geometry_utils|deps=point_hit.gd|callers=road_graph.gd,road_mesh_builder.gd,traffic_light_system.gd,main.gd|risk=3
 #@ai:tags=geometry,intersection,polyline,angle,distance
-# @AI:INVARIANT helpers ignore y except at_height/bezier; road network stays planar
+# @AI:INVARIANT helpers ignore y except at_height/bezier; node positions stay planar (y = 0)
+# @AI:INVARIANT sampled curve points carry elevation in y; at_height ADDS the layer lift
 # @AI:INVARIANT lateral = +90 deg left of travel in XZ; left side of a->b is +lateral
 
 const EPS := 0.001
@@ -22,9 +23,9 @@ static func travel_from_lateral(lat: Vector3) -> Vector3:
 	return Vector3(lat.z, 0.0, -lat.x)
 
 
-# @AI:FN <=all layer writers ; lift a flat point to layer height
+# @AI:FN <=all layer writers ; lift a point that already carries its road elevation
 static func at_height(p: Vector3, y: float) -> Vector3:
-	return Vector3(p.x, y, p.z)
+	return Vector3(p.x, p.y + y, p.z)
 
 
 # @AI:FN <=curve sampling, corner fillets ; cubic bezier at t

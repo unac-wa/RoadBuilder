@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_edge_model|deps=lane_group.gd,sidewalk_prop_settings.gd|callers=road_graph.gd,road_mesh_builder.gd,main.gd,hud.gd|risk=4
-#@ai:tags=edge,lane.group,marking,param,slot,offset,prop,sidewalk.tree
+#@ai:tags=edge,lane.group,marking,param,slot,offset,prop,sidewalk.tree,elevation,vertical.curve
 # @AI:INVARIANT width is road surface width; lane_group owns lanes and their offset
 # @AI:INVARIANT ctrl_a/ctrl_b are endpoint-relative offsets, y forced 0
 # @AI:INVARIANT tangent_start/end are OUTWARD dirs from their endpoint; ZERO = auto
@@ -16,6 +16,8 @@ enum Param {
 	SIDEWALK_LEFT,
 	SIDEWALK_RIGHT,
 	STOP_SOLID,
+	VERTICAL_CURVE_A,
+	VERTICAL_CURVE_B,
 }
 
 # @AI:VAR paint forms per GB 5768.3-2025: AUTO = standard default by slot role, dashed = segment-gap metres
@@ -99,6 +101,11 @@ var slide_b := 0.0
 var crosswalk_length_a := DEFAULT_CROSSWALK_LENGTH
 var crosswalk_length_b := DEFAULT_CROSSWALK_LENGTH
 
+# @AI:VAR vertical ease length per end, metres; 0 = follow the auto shared grade
+# @AI:INVARIANT elevation itself lives on the nodes; this only shapes the transition
+var vertical_curve_a := 0.0
+var vertical_curve_b := 0.0
+
 # @AI:VAR bike strip stop-line retreat per side, metres, 0 = flush with the crosswalk
 var bike_setback_left := 0.0
 var bike_setback_right := 0.0
@@ -134,6 +141,10 @@ func set_param(param: int, value: float) -> void:
 			sidewalk_right = value
 		Param.STOP_SOLID:
 			stop_solid = value
+		Param.VERTICAL_CURVE_A:
+			vertical_curve_a = maxf(0.0, value)
+		Param.VERTICAL_CURVE_B:
+			vertical_curve_b = maxf(0.0, value)
 
 
 # @AI:FN <=HUD default sliders, main defaults mirror ; safe for unknown params
@@ -147,7 +158,16 @@ func get_param(param: int) -> float:
 			return sidewalk_right
 		Param.STOP_SOLID:
 			return stop_solid
+		Param.VERTICAL_CURVE_A:
+			return vertical_curve_a
+		Param.VERTICAL_CURVE_B:
+			return vertical_curve_b
 	return 0.0
+
+
+# @AI:FN <=mesh builder elevation profile, HUD push
+func get_vertical_curve(at_b: bool) -> float:
+	return vertical_curve_b if at_b else vertical_curve_a
 
 
 # @AI:FN <=RoadMeshBuilder._sample_edge, _build_edge_markings
@@ -307,6 +327,8 @@ func copy() -> RoadEdge:
 	result.slide_b = slide_b
 	result.crosswalk_length_a = crosswalk_length_a
 	result.crosswalk_length_b = crosswalk_length_b
+	result.vertical_curve_a = vertical_curve_a
+	result.vertical_curve_b = vertical_curve_b
 	result.bike_setback_left = bike_setback_left
 	result.bike_setback_right = bike_setback_right
 	result.marking_forms = marking_forms.duplicate()
@@ -337,6 +359,8 @@ func to_dict() -> Dictionary:
 		"slide_b": slide_b,
 		"crosswalk_length_a": crosswalk_length_a,
 		"crosswalk_length_b": crosswalk_length_b,
+		"vertical_curve_a": vertical_curve_a,
+		"vertical_curve_b": vertical_curve_b,
 		"bike_setback_left": bike_setback_left,
 		"bike_setback_right": bike_setback_right,
 		"forms": _flat_pairs(marking_forms),
@@ -369,6 +393,8 @@ static func from_dict(data: Dictionary) -> RoadEdge:
 	edge.slide_b = maxf(0.0, float(data.get("slide_b", 0.0)))
 	edge.crosswalk_length_a = clampf(float(data.get("crosswalk_length_a", DEFAULT_CROSSWALK_LENGTH)), CROSSWALK_LENGTH_MIN, CROSSWALK_LENGTH_MAX)
 	edge.crosswalk_length_b = clampf(float(data.get("crosswalk_length_b", DEFAULT_CROSSWALK_LENGTH)), CROSSWALK_LENGTH_MIN, CROSSWALK_LENGTH_MAX)
+	edge.vertical_curve_a = maxf(0.0, float(data.get("vertical_curve_a", 0.0)))
+	edge.vertical_curve_b = maxf(0.0, float(data.get("vertical_curve_b", 0.0)))
 	edge.bike_setback_left = clampf(float(data.get("bike_setback_left", 0.0)), 0.0, Lane.SETBACK_MAX)
 	edge.bike_setback_right = clampf(float(data.get("bike_setback_right", 0.0)), 0.0, Lane.SETBACK_MAX)
 	_read_flat_pairs(data.get("forms", PackedInt32Array()), edge.marking_forms, MARKING_FORM_COUNT)

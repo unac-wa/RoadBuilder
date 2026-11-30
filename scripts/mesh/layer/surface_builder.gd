@@ -68,11 +68,11 @@ func add_band_quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vecto
 
 
 # @AI:FN <=curb faces + corner outer walls
-# @AI:INVARIANT p0/p1 are ground points; vertical span is 0..top; normal is caller-computed
+# @AI:INVARIANT p0/p1 carry their own elevation; the wall spans p.y..p.y+top
 # @AI:WHY wall uv is edge-length based, not world XZ: compose must never rebase it
 func add_wall(p0: Vector3, p1: Vector3, top: float, normal: Vector3) -> void:
-	var t0 := Vector3(p0.x, top, p0.z)
-	var t1 := Vector3(p1.x, top, p1.z)
+	var t0 := Vector3(p0.x, p0.y + top, p0.z)
+	var t1 := Vector3(p1.x, p1.y + top, p1.z)
 	var u_len := p0.distance_to(p1) / uv_scale
 	var v_len := maxf(top, MIN_WALL_HEIGHT) / uv_scale
 	_append_tri(p0, p1, t1, normal, Vector2(0.0, 0.0), Vector2(u_len, 0.0), Vector2(u_len, v_len), false)

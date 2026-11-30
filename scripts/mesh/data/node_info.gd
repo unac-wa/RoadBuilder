@@ -9,10 +9,16 @@ extends RefCounted
 
 # @AI:VAR node position + sorted incident arms
 var pos := Vector3.ZERO
+
+# @AI:VAR node elevation in metres: junction panels and paint sit on this level
+var elev := 0.0
 var arms: Array[ArmInfo] = []
 
 # @AI:VAR CCW panel loop for deg>=3(end faces + fillet arcs); empty otherwise
 var hull := PackedVector2Array()
+
+# @AI:VAR per-vertex absolute elevation of hull; same length, lets a graded junction tilt
+var hull_y: PackedFloat32Array = []
 
 # @AI:VAR corner curb bands: inner points ARE loop arc points; paired by index
 var corner_inner: Array[PackedVector3Array] = []
@@ -28,8 +34,9 @@ var inset_right: Dictionary[int, float] = {}
 
 
 # @AI:FN <=road_mesh_builder._collect_node_info
-func _init(p_pos: Vector3) -> void:
+func _init(p_pos: Vector3, p_elev := 0.0) -> void:
 	pos = p_pos
+	elev = p_elev
 
 
 # @AI:FN <=marking pads, arm faces ; 0 when the edge has no trim yet

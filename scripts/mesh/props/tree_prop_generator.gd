@@ -3,10 +3,10 @@ extends PropGenerator
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=tree_prop_generator|deps=prop_generator.gd,prop_context.gd,sidewalk_prop.gd,sidewalk_prop_settings.gd,prop_side_settings.gd,prop_mesh_factory.gd,curve_sample.gd,road_geometry.gd|callers=sidewalk_prop_builder.gd|risk=4
-#@ai:tags=prop,tree,sidewalk,scatter,rng,deterministic,spacing,node.band,junction.prop
+#@ai:tags=prop,tree,sidewalk,scatter,rng,deterministic,spacing,node.band,junction.prop,elevation,at_height
 # @AI:INVARIANT lateral runs from the curb inward: origin + lateral * (offset_at(s) + (half_width + t) * sign)
 # @AI:INVARIANT left side uses sign=+1, right side sign=-1, matching road_mesh_markings._build_sidewalk_side
-# @AI:INVARIANT y is constant: trees stand on the sidewalk top, never on the asphalt
+# @AI:INVARIANT y keeps the sampled road elevation plus SIDEWALK_TOP_Y: trees stand on the sidewalk top, never on the asphalt
 # @AI:INVARIANT every random value comes from a per-side seeded RNG: a rebuild reproduces the forest
 # @AI:INVARIANT transition bands are left-pair-then-right-pair: each side keeps its own species
 # @AI:INVARIANT junction corner bands carry no side: left species wins, right is the fallback
@@ -152,7 +152,7 @@ func _collect_band(context: PropContext, result: Array[SidewalkProp], inner: Pac
 			var rng := _band_rng(context.node_id, band_index, station)
 			var t := clampf(settings.lateral_offset_m + rng.randf_range(-settings.lateral_range_m, settings.lateral_range_m), MIN_CLEARANCE, width - MIN_CLEARANCE)
 			var pos := curb + across.normalized() * t
-			pos = Vector3(pos.x, SIDEWALK_TOP_Y, pos.z)
+			pos = RoadGeometry.at_height(pos, SIDEWALK_TOP_Y)
 			var tangent := _band_tangent(inner, outer, cursor)
 			var yaw := atan2(tangent.x, tangent.z)
 			# @AI:BOUNDARY a NaN station or a degenerate band heading skips the tree; the loop advances
@@ -236,7 +236,7 @@ func _collect(context: PropContext, result: Array[SidewalkProp], sign: float, sw
 		var lat := RoadGeometry.lateral(dir)
 		var t := clampf(settings.lateral_offset_m + rng.randf_range(-settings.lateral_range_m, settings.lateral_range_m), MIN_CLEARANCE, sw - MIN_CLEARANCE)
 		var pos := RoadGeometry.point_at_station(curve, s) + lat * (curve.offset_at(s) + (curve.half_width + t) * sign)
-		pos = Vector3(pos.x, SIDEWALK_TOP_Y, pos.z)
+		pos = RoadGeometry.at_height(pos, SIDEWALK_TOP_Y)
 		var yaw := atan2(dir.x, dir.z)
 		# @AI:BOUNDARY a NaN station or heading skips the tree; the loop still advances
 		if pos.is_finite() and is_finite(yaw):

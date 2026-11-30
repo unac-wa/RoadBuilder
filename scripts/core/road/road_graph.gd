@@ -3,17 +3,22 @@ extends Node
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd|callers=main.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band
+#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation
 # @AI:INVARIANT road width independent of lane widths; lane widths only drive markings
+# @AI:INVARIANT node positions stay planar(y=0); elevation lives in node_heights only
 # @AI:INVARIANT every mutation emits changed; mesh builder rebuilds via deferred flush
 # @AI:INVARIANT every changed.emit is preceded by mark_all/mark_edge/mark_node
 # @AI:INVARIANT structural edits(clear/add/remove/weld/restore/bulk) always mark_all
 # @AI:HAZARD never edit edge/lane fields from outside: use setters so changed fires
 
-signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,clear_junction_markings,move_node,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,apply_road_presets,reverse_lane_group,set_node_prop_override,rebuild ; connect=main.gd:_ready,road_mesh_builder.gd:setup
+signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,clear_junction_markings,move_node,set_node_height,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,apply_road_presets,reverse_lane_group,set_node_prop_override,rebuild ; connect=main.gd:_ready,road_mesh_builder.gd:setup
 
 # @AI:VAR custom link bulge default, percent of chord; stored per link so links never share a curve
 const DEFAULT_CUSTOM_CURVE := 50.0
+
+# @AI:VAR node elevation range: HUD fields share the same window
+const HEIGHT_MIN := -50.0
+const HEIGHT_MAX := 200.0
 
 # @AI:VAR manual median link modes: shared by the HUD dropdown and set_transition_median_link
 enum MedianLink {
@@ -25,6 +30,10 @@ enum MedianLink {
 # @AI:VAR id -> node position (y=0); id -> edge; ids start at 1 (0 == invalid)
 var nodes: Dictionary[int, Vector3] = {}
 var edges: Dictionary[int, RoadEdge] = {}
+
+# @AI:VAR id -> elevation in metres; sparse, a missing key means ground level (0)
+# @AI:SCHEMA node_heights: nid:int -> float ; shared by every incident edge, so seams never crack
+var node_heights: Dictionary[int, float] = {}
 
 # @AI:VAR node id -> incident edge ids; rebuilt lazily after a topology mutation
 var _incident: Dictionary[int, PackedInt32Array] = {}
@@ -77,6 +86,7 @@ func clear() -> void:
 	Log.info("graph clear nodes=%d edges=%d custom=%d" % [nodes.size(), edges.size(), custom_markings.size()], "road_graph", "clear")
 	nodes.clear()
 	edges.clear()
+	node_heights.clear()
 	_invalidate_incident()
 	custom_markings.clear()
 	transition_markings.clear()
@@ -405,15 +415,40 @@ func clear_junction_markings(node_id: int, seam_keys: PackedStringArray = Packed
 	changed.emit()
 
 
-# @AI:BLOCK tags=node.crud,edge.crud,face.offset,curve
+# @AI:BLOCK tags=node.crud,edge.crud,face.offset,curve,node.height,elevation
 # @AI:FN <=main_base.gd:_create_demo_network ; <=main.gd:_build_click ; returns new id
-func add_node(pos: Vector3) -> int:
+func add_node(pos: Vector3, height := 0.0) -> int:
 	var id := _next_node
 	_next_node += 1
 	nodes[id] = Vector3(pos.x, 0.0, pos.z)
-	Log.debug("node add id=%d pos=(%.1f, %.1f)" % [id, pos.x, pos.z], "road_graph", "add_node")
+	if not is_zero_approx(height):
+		node_heights[id] = clampf(height, HEIGHT_MIN, HEIGHT_MAX)
+	Log.debug("node add id=%d pos=(%.1f, %.1f) height=%.2f" % [id, pos.x, pos.z, get_node_height(id)], "road_graph", "add_node")
 	# @AI:WHY no emit: a node without edges has no mesh, so the first build click stays free
 	return id
+
+
+# @AI:FN <=mesh builder elevation profile, HUD push, save ; 0 = ground level
+func get_node_height(nid: int) -> float:
+	return node_heights.get(nid, 0.0)
+
+
+# @AI:FN <=HUD height field -> main_ui.gd:_on_node_height_changed ; raises every incident edge
+# @AI:WHY incident edges marked: shared node height changes both their profiles
+func set_node_height(nid: int, height: float) -> void:
+	if not nodes.has(nid):
+		return
+	var clamped := clampf(height, HEIGHT_MIN, HEIGHT_MAX)
+	if is_equal_approx(get_node_height(nid), clamped):
+		return
+	if is_zero_approx(clamped):
+		node_heights.erase(nid)
+	else:
+		node_heights[nid] = clamped
+	mark_node(nid)
+	for eid in incident_edges(nid):
+		mark_edge(eid)
+	changed.emit()
 
 
 # @AI:FN <=main.gd node drag (select tool)
@@ -448,6 +483,7 @@ func remove_node(id: int) -> void:
 # @AI:WHY no emit: callers batch one mark_all + changed after the topology settles
 func _forget_node(id: int) -> void:
 	nodes.erase(id)
+	node_heights.erase(id)
 	transition_markings.erase(id)
 	transition_colors.erase(id)
 	transition_patterns.erase(id)
@@ -999,6 +1035,9 @@ func weld_node(from_id: int, to_id: int) -> void:
 			edge.b = to_id
 		# @AI:WHY per-mutation: edge_between below must see the rewritten endpoint
 		_invalidate_incident()
+	# @AI:WHY transfer: welding a ramp end into a ground node must not flatten the deck
+	if is_zero_approx(get_node_height(to_id)):
+		set_node_height(to_id, get_node_height(from_id))
 	remove_node(from_id)
 
 

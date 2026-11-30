@@ -28,10 +28,24 @@ func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asph
 		return
 	#@!begin critical (reason=hull_y_must_beat_arm_jitter)
 	# @AI:INVARIANT one triangulate call covers asphalt + fillets: no sub-patch seams
-	_fill_loop(node.hull, ROAD_Y + HULL_LIFT, asphalt)
+	_fill_loop(node.hull, ROAD_Y + HULL_LIFT + node.elev, asphalt, _hull_lift(node))
 	#@!end critical
 	_build_corner_bands(node, sidewalk)
 	_cache_junction_anchors(nid, node, sink)
+
+
+# @AI:FN <=_build_intersection_surface ; hull elevations lifted to the asphalt layer
+# @AI:WHY per-vertex: a graded junction must land exactly on its arm faces, else a step opens
+# @AI:BOUNDARY a missing or stale track falls back to the flat node level
+func _hull_lift(node: NodeInfo) -> PackedFloat32Array:
+	var result := PackedFloat32Array()
+	if node.hull_y.size() != node.hull.size():
+		return result
+	var lift := ROAD_Y + HULL_LIFT
+	result.resize(node.hull_y.size())
+	for i in node.hull_y.size():
+		result[i] = node.hull_y[i] + lift
+	return result
 
 
 # @AI:FN <=_build_intersection_surface ; lofts curb bands over the loop fillet arcs
@@ -395,6 +409,8 @@ func _transition_length(nid: int, node: NodeInfo, curves: Dictionary[int, CurveS
 # @AI:WHY absorbed arms are bridged: their deep notch used to shift every neighbour face
 func _build_junction_loop(node: NodeInfo, corners: PackedVector3Array) -> PackedVector2Array:
 	var loop := PackedVector2Array()
+	# @AI:VAR absolute y per loop vertex: the panel follows the graded arm faces
+	var elevations := PackedFloat32Array()
 	var count := node.arms.size()
 	var i := 0
 	while i < count:
@@ -407,30 +423,31 @@ func _build_junction_loop(node: NodeInfo, corners: PackedVector3Array) -> Packed
 		while step < count and node.arms[(i + step) % count].absorbed:
 			step += 1
 		var next := node.arms[(i + step) % count]
-		_loop_append(loop, arm.c_right)
-		_loop_append(loop, arm.c_left)
+		_loop_append(loop, elevations, arm.c_right)
+		_loop_append(loop, elevations, arm.c_left)
 		var corner := Vector3.INF
 		if step == 1 and i < corners.size():
 			corner = corners[i]
 		if step >= count:
-			_loop_append(loop, next.c_right)
+			_loop_append(loop, elevations, next.c_right)
 			i += step
 			continue
 		if step > 1 or not _corner_usable(node, corner, arm, next):
 			# @AI:WHY collinear pair still needs a curb band: chord alone leaves the walk open
 			if _straight_pair(arm, next):
 				_append_straight_band(node, arm, next)
-			_loop_append(loop, next.c_right)
+			_loop_append(loop, elevations, next.c_right)
 			i += step
 			continue
-		_append_corner_arc(loop, node, corner, arm, next)
+		_append_corner_arc(loop, elevations, node, corner, arm, next)
 		i += step
-	_close_ring(loop)
+	_close_ring(loop, elevations)
+	node.hull_y = elevations
 	return loop
 
 
 # @AI:FN <=_build_junction_loop ; quadratic fillet + matching curb band outline
-func _append_corner_arc(loop: PackedVector2Array, node: NodeInfo, corner: Vector3, arm: ArmInfo, next: ArmInfo) -> void:
+func _append_corner_arc(loop: PackedVector2Array, elevations: PackedFloat32Array, node: NodeInfo, corner: Vector3, arm: ArmInfo, next: ArmInfo) -> void:
 	var q0 := arm.c_left
 	var q2 := next.c_right
 	var sw_a := maxf(arm.sidewalk_left, 0.0)
@@ -444,7 +461,7 @@ func _append_corner_arc(loop: PackedVector2Array, node: NodeInfo, corner: Vector
 	for step in range(1, CORNER_ARC_STEPS + 1):
 		var t := float(step) / float(CORNER_ARC_STEPS)
 		var p := _quadratic_point(q0, corner, q2, t)
-		_loop_append(loop, p)
+		_loop_append(loop, elevations, p)
 		if not has_band or step == CORNER_ARC_STEPS:
 			continue
 		var outward := _arc_outward(p, q0, corner, q2, t, node.pos)

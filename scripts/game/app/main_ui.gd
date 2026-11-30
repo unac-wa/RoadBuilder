@@ -219,6 +219,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.clear_junction_arms()
 		hud.set_values(edge.width, edge.sidewalk_left, edge.sidewalk_right)
 		hud.set_stop_solid_length(edge.stop_solid)
+		hud.set_elevation(graph.get_node_height(edge.a), graph.get_node_height(edge.b), edge.vertical_curve_a, edge.vertical_curve_b)
 		hud.set_prop_context(edge.get_prop_override(), true)
 		hud.set_lane_offset(edge.lane_group.offset)
 		hud.set_markings(edge.marking_forms, edge.marking_patterns, edge.marking_colors, edge.lane_group.lane_count(), graph.degree(edge.a) >= 3, graph.degree(edge.b) >= 3)
@@ -239,6 +240,9 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.set_selection_mode(RoadHUD.SelectionMode.JUNCTION)
 		hud.set_prop_context(graph.get_node_prop_override(_selected_node), true)
 		_push_default_params()
+		# @AI:WHY both fields: a junction has one elevation, both ends read the same node
+		var node_height := graph.get_node_height(_selected_node)
+		hud.set_elevation(node_height, node_height, 0.0, 0.0)
 		hud.set_curve_reset_enabled(false)
 		if reload_lanes:
 			_selected_lane = -1
@@ -261,6 +265,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		if builder != null and _popup_mark == null:
 			builder.set_hover_paint(null)
 		_push_default_params()
+		hud.set_elevation(0.0, 0.0, 0.0, 0.0)
 		hud.set_curve_reset_enabled(false)
 		if reload_lanes:
 			_selected_lane = -1
@@ -1146,6 +1151,23 @@ func _on_setting_changed(value: float, param: int) -> void:
 	# @AI:WHY per-param tag: two different sliders must never collapse into one undo step
 	_history.commit(graph, "setting.%d" % param)
 	_update_info(false)
+
+
+# @AI:FN <=hud.gd node_height_changed ; elevation lives on the node, both roads follow
+func _on_node_height_changed(at_b: bool, value: float) -> void:
+	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
+		return
+	_history.begin(graph)
+	var edge := graph.edges[_selected_edge]
+	graph.set_node_height(edge.b if at_b else edge.a, value)
+	_history.commit(graph, "node.height")
+	_update_info(false)
+
+
+# @AI:FN <=hud.gd vertical_curve_changed ; edge-scoped param, same routing as the width row
+func _on_vertical_curve_changed(at_b: bool, value: float) -> void:
+	var param := RoadEdge.Param.VERTICAL_CURVE_B if at_b else RoadEdge.Param.VERTICAL_CURVE_A
+	_on_setting_changed(value, param)
 
 
 

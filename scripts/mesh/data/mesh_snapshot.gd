@@ -15,6 +15,9 @@ var nodes: Dictionary[int, Vector3] = {}
 var edges: Dictionary[int, RoadEdge] = {}
 var incident: Dictionary[int, PackedInt32Array] = {}
 
+# @AI:VAR nid -> elevation; frozen with the nodes so workers can shape the grade
+var node_heights: Dictionary[int, float] = {}
+
 var transition_forms: Dictionary[int, Dictionary] = {}
 var transition_colors: Dictionary[int, Dictionary] = {}
 var transition_patterns: Dictionary[int, Dictionary] = {}
@@ -53,6 +56,15 @@ func node(nid: int) -> Vector3:
 	if _live == null:
 		return Vector3.ZERO
 	return _live.nodes.get(nid, Vector3.ZERO)
+
+
+# @AI:FN <=road_mesh_base._snap_height
+func height(nid: int) -> float:
+	if node_heights.has(nid):
+		return node_heights[nid]
+	if _live == null:
+		return 0.0
+	return _live.get_node_height(nid)
 
 
 # @AI:FN <=road_mesh_base._snap_degree

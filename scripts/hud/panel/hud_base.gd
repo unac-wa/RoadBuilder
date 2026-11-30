@@ -17,6 +17,8 @@ signal width_changed(value: float)  # @AI:SIG emit=hud.gd:_on_width_slider ; con
 signal sidewalk_left_changed(value: float)  # @AI:SIG emit=_on_sidewalk_left_slider ; connect=main.gd:_connect_hud
 signal sidewalk_right_changed(value: float)  # @AI:SIG emit=_on_sidewalk_right_slider ; connect=main.gd:_connect_hud
 signal stop_solid_changed(value: float)  # @AI:SIG emit=_on_stop_solid_slider ; connect=main.gd:_connect_hud
+signal node_height_changed(at_b: bool, value: float)  # @AI:SIG emit=hud.gd:_on_height_a_changed,_on_height_b_changed ; connect=main.gd:_connect_hud
+signal vertical_curve_changed(at_b: bool, value: float)  # @AI:SIG emit=hud.gd:_on_ramp_a_changed,_on_ramp_b_changed ; connect=main.gd:_connect_hud
 signal junction_arm_offset_changed(edge_id: int, at_b: bool, lateral: float, slide: float)  # @AI:SIG emit=_on_arm_spin ; connect=main.gd:_connect_hud
 signal junction_arm_selection_changed(edges: PackedInt32Array)  # @AI:SIG emit=hud.gd:set_junction_arms,_on_arm_select_all,_on_arm_toggled ; connect=main.gd:_connect_hud
 signal crosswalks_toggled(on: bool)  # @AI:SIG emit=_on_crosswalks_toggled ; connect=main.gd:_connect_hud
@@ -203,6 +205,13 @@ const SIDEWALK_STEP := 0.25
 const STOP_SOLID_MIN := 0.0
 const STOP_SOLID_MAX := 60.0
 const STOP_SOLID_STEP := 0.25
+# @AI:VAR elevation rows: node height window mirrors RoadGraph, ramp 0 = follow the auto grade
+const HEIGHT_MIN := RoadGraph.HEIGHT_MIN
+const HEIGHT_MAX := RoadGraph.HEIGHT_MAX
+const HEIGHT_STEP := 0.25
+const RAMP_MIN := 0.0
+const RAMP_MAX := 120.0
+const RAMP_STEP := 1.0
 const LANE_WIDTH_MIN := 2.0
 const LANE_WIDTH_MAX := 5.0
 const LANE_WIDTH_STEP := 0.25
@@ -428,6 +437,11 @@ var _sidewalk_left_field: DragNumber
 var _sidewalk_right_field: DragNumber
 var _stop_solid_field: DragNumber
 var _lane_offset_field: DragNumber
+# @AI:VAR elevation rows: node heights + per-end transition lengths
+var _height_a_field: DragNumber
+var _height_b_field: DragNumber
+var _ramp_a_field: DragNumber
+var _ramp_b_field: DragNumber
 
 # @AI:VAR width lock: pressed = road width follows lane total deltas, field read-only
 var _lane_width_lock: LockButton
