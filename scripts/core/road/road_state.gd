@@ -88,10 +88,10 @@ func has_content() -> bool:
 # @AI:BLOCK tags=serialize,pairs,storage
 # @AI:FN <=SessionSnapshot.to_dict ; every map becomes array pairs so ConfigFile round-trips
 func to_dict() -> Dictionary:
-	var node_rows: Array = []
+	var node_rows: Array[Array] = []
 	for nid in nodes:
 		node_rows.append([int(nid), nodes[nid]])
-	var edge_rows: Array = []
+	var edge_rows: Array[Array] = []
 	for eid in edges:
 		edge_rows.append([int(eid), edges[eid].to_dict()])
 	return {
@@ -149,8 +149,8 @@ static func from_dict(data: Dictionary) -> RoadState:
 
 
 # @AI:FN <=to_dict ; nid -> [nid, elev] pairs so ConfigFile round-trips
-static func _height_rows(source: Dictionary[int, float]) -> Array:
-	var rows: Array = []
+static func _height_rows(source: Dictionary[int, float]) -> Array[Array]:
+	var rows: Array[Array] = []
 	for nid in source:
 		rows.append([int(nid), float(source[nid])])
 	return rows
@@ -190,8 +190,8 @@ static func _copy_prop_map(source: Dictionary[int, SidewalkPropSettings], alive:
 
 # @AI:FN <=to_dict ; nid -> [nid, sidewalk_props dictionary] pairs so ConfigFile round-trips
 # @AI:SCHEMA node_props: [[nid:int, sidewalk_props:Dictionary], ...]
-static func _prop_rows(source: Dictionary[int, SidewalkPropSettings]) -> Array:
-	var rows: Array = []
+static func _prop_rows(source: Dictionary[int, SidewalkPropSettings]) -> Array[Array]:
+	var rows: Array[Array] = []
 	for nid in source:
 		var row: SidewalkPropSettings = source[nid]
 		if row == null:

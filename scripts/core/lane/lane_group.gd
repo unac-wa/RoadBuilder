@@ -150,7 +150,7 @@ func replace_lanes(source: Array[Lane], limits := PackedInt32Array()) -> void:
 # @AI:BLOCK tags=lane.group.serialize,storage
 # @AI:FN <=RoadEdge.to_dict ; plain lane rows, typed records do not round-trip
 func to_dict() -> Dictionary:
-	var lane_rows: Array = []
+	var lane_rows: Array[Dictionary] = []
 	for lane in lanes:
 		lane_rows.append({
 			"width": lane.width,

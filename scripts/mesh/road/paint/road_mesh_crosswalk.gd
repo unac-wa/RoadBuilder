@@ -15,7 +15,7 @@ extends RoadMeshAnchorStore
 func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, sink: PaintSink) -> void:
 	if not show_crosswalks:
 		return
-	var painters := {"white": white, "yellow": yellow, "orange": orange}
+	var painters: Dictionary[String, SurfaceBuilder] = {"white": white, "yellow": yellow, "orange": orange}
 	var yv := Vector3(0.0, MARK_Y, 0.0)
 	for nid in info:
 		var node: NodeInfo = info[nid]
@@ -95,7 +95,7 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 
 
 # @AI:FN <=_build_crosswalks ; explicit form replaces zebra with line rows across the arm
-func _draw_crosswalk_form(center: Vector3, dir: Vector3, lat: Vector3, reach: float, form: int, painters: Dictionary, color: int, yv: Vector3, pattern := RoadEdge.MarkingPattern.AUTO) -> void:
+func _draw_crosswalk_form(center: Vector3, dir: Vector3, lat: Vector3, reach: float, form: int, painters: Dictionary[String, SurfaceBuilder], color: int, yv: Vector3, pattern := RoadEdge.MarkingPattern.AUTO) -> void:
 	for row in _form_rows(form, 0.0, CROSSWALK_LINE_WIDTH, RoadEdge.MarkingForm.SOLID, color, pattern):
 		var painter := _paint_builder(painters, row.color)
 		var shift := row.offset

@@ -37,11 +37,11 @@ static func seam_copy(source: Dictionary[int, Dictionary]) -> Dictionary[int, Di
 
 
 # @AI:FN <=road_state.gd:to_dict ; nid -> [[seam_key, value], ...]
-static func seam_rows(source: Dictionary[int, Dictionary]) -> Array:
-	var rows: Array = []
+static func seam_rows(source: Dictionary[int, Dictionary]) -> Array[Array]:
+	var rows: Array[Array] = []
 	for nid in source:
 		var inner: Dictionary = source[nid]
-		var pairs: Array = []
+		var pairs: Array[Array] = []
 		for key in inner:
 			pairs.append([String(key), int(inner[key])])
 		rows.append([int(nid), pairs])
@@ -74,8 +74,8 @@ static func flag_copy(source: Dictionary[int, bool]) -> Dictionary[int, bool]:
 
 
 # @AI:FN <=road_state.gd:to_dict ; nid -> [nid, bool] pairs so ConfigFile round-trips
-static func flag_rows(source: Dictionary[int, bool]) -> Array:
-	var rows: Array = []
+static func flag_rows(source: Dictionary[int, bool]) -> Array[Array]:
+	var rows: Array[Array] = []
 	for nid in source:
 		rows.append([int(nid), bool(source[nid])])
 	return rows
@@ -108,10 +108,10 @@ static func link_copy(source: Dictionary[int, Array]) -> Dictionary[int, Array]:
 
 
 # @AI:FN <=road_state.gd:to_dict ; nid -> [nid, [[edge_a, lane_a, edge_b, lane_b], ...]]
-static func link_rows(source: Dictionary[int, Array]) -> Array:
-	var rows: Array = []
+static func link_rows(source: Dictionary[int, Array]) -> Array[Array]:
+	var rows: Array[Array] = []
 	for nid in source:
-		var pairs: Array = []
+		var pairs: Array[Array] = []
 		for row in source[nid]:
 			pairs.append(Array(row))
 		rows.append([int(nid), pairs])

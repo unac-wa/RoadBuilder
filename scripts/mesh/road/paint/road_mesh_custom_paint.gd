@@ -33,7 +33,7 @@ func set_custom_line_curve_ratio(ratio: float) -> void:
 # @AI:INVARIANT graph.clear reuses node ids: dead links must not rebind to the new network
 func _build_custom_lines(white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder) -> void:
 	_custom_paints.clear()
-	var painters := {"white": white, "yellow": yellow, "orange": orange}
+	var painters: Dictionary[String, SurfaceBuilder] = {"white": white, "yellow": yellow, "orange": orange}
 	var kept: Array[Dictionary] = []
 	for link in graph.custom_markings:
 		var a := _resolve_anchor(link["a"])

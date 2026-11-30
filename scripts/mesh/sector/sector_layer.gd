@@ -57,7 +57,7 @@ func clear_cell(cell_size: float, key: Vector2i) -> void:
 
 
 # @AI:FN <=road_mesh_builder._apply_visibility ; hide every active chunk outside the plan
-func hide_others(visible_cells: Dictionary) -> void:
+func hide_others(visible_cells: Dictionary[Vector3i, bool]) -> void:
 	for chunk in _active.keys():
 		var id: Vector3i = chunk
 		if visible_cells.has(id):

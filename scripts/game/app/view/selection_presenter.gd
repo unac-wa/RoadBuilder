@@ -32,7 +32,7 @@ func _sync_node_dots() -> void:
 		for dot in _node_dots:
 			dot.visible = false
 		return
-	var ids: Array = graph.nodes.keys()
+	var ids: Array[int] = graph.nodes.keys()
 	ids.sort()
 	while _node_dots.size() < ids.size():
 		var inst := MeshInstance3D.new()

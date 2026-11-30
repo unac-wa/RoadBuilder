@@ -131,6 +131,7 @@ var _curve_points := PackedVector3Array()
 var _preserve_curves := true
 
 # @AI:VAR transition first arm: empty = waiting for the first end pick
+# @AI:SCHEMA _transition_first: node:int ; group:int ; index:int ; pos:Vector3
 var _transition_first: Dictionary = {}
 
 # @AI:VAR build bar preset: template edge built once, then copied by every new road
@@ -173,6 +174,7 @@ var _dragging: bool = false:
 var _cross_first_edge := -1
 
 # @AI:VAR line tool first vertex; empty = waiting for the first pick
+# @AI:SCHEMA _line_first: node:int ; group:int ; index:int ; pos:Vector3
 var _line_first: Dictionary = {}
 
 # @AI:VAR paint owning the open quick editor; null = popup closed
