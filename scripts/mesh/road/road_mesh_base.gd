@@ -620,25 +620,9 @@ func _form_rows(form: int, offset: float, width: float, auto_form: int, auto_col
 
 
 # @AI:FN <=_form_rows, _paint_stop_form ; segment length / gap in metres, ZERO for non-dashed forms
+# @AI:WHY catalog owned: the dash table and the HUD labels stay one edit per new form
 func _dash_shape(form: int) -> Vector2:
-	match form:
-		RoadEdge.MarkingForm.DASH_4_6:
-			return Vector2(4.0, 6.0)
-		RoadEdge.MarkingForm.DASH_6_9:
-			return Vector2(6.0, 9.0)
-		RoadEdge.MarkingForm.DASH_3_9:
-			return Vector2(3.0, 9.0)
-		RoadEdge.MarkingForm.DASH_2_4:
-			return Vector2(2.0, 4.0)
-		RoadEdge.MarkingForm.DASH_0_6_0_3:
-			return Vector2(0.6, 0.3)
-		RoadEdge.MarkingForm.DASH_0_5_0_5:
-			return Vector2(0.5, 0.5)
-		RoadEdge.MarkingForm.DASH_1_1:
-			return Vector2(1.0, 1.0)
-		RoadEdge.MarkingForm.DASH_2_2:
-			return Vector2(2.0, 2.0)
-	return Vector2.ZERO
+	return MarkingCatalog.dash_shape(form)
 
 
 # @AI:FN <=_form_rows ; one paint row record

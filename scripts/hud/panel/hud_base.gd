@@ -279,8 +279,8 @@ const TAB_LABELS: Array[String] = ["路面", "标线", "摆件", "预设", "交�
 const TAB_HEIGHT := 30.0
 const TAB_SEPARATION := 4
 
-# @AI:VAR option labels: index == RoadEdge.MarkingForm; dashed forms carry their GB scenario
-const MARKING_FORM_LABELS: Array[String] = ["自动", "无", "实线", "4-6线(对向可变)", "6-9线(同向可跨)", "3-9线(同向可跨)", "2-4线(同向可跨)", ".6-.3线(路侧开口)", ".5-.5线(待转区)", "1-1线(换道)", "2-2线(导向)"]
+# @AI:VAR option labels: index == RoadEdge.MarkingForm; catalog owned so paint and HUD share one row
+const MARKING_FORM_LABELS: Array[String] = MarkingCatalog.FORM_LABELS
 const MARKING_FORM_HINTS: Array[String] = [
 	"按车道方向自动选择线型\n对向分界 4-6线,同向分界 2-4线",
 	"不绘制该标线",
