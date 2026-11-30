@@ -1,0 +1,743 @@
+class_name RoadMeshEdgePaint
+extends RoadMeshBase
+
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+#@ai:role=mesh_paint_edge|extends=road_mesh_base.gd|deps=road_mesh_base.gd,marking_row.gd,edge_paint_context.gd,curve_sample.gd,node_info.gd,surface_builder.gd|next=road_mesh_median.gd|risk=5
+#@ai:tags=mesh,edge.sweep,sidewalk,selection,marking,stop.line,direction.arrow,arrow.sticker,lane.tint
+# @AI:INVARIANT layer heights and mesh layer vars live in road_mesh_base.gd
+# @AI:INVARIANT paint order: MARK_Y > TINT_Y > ROAD_Y, defined in road_mesh_base.gd
+
+
+# @AI:VAR direction arrow base units in centimetres: docs/arrows.md figure 42, scaled by length / 3 m
+const ARROW_BASE_WIDTH := 0.15
+const ARROW_HEAD_RATIO := 3.0
+# @AI:VAR arrow tip gap behind the stop-line band: the first group sits clear of the zebra
+const ARROW_GAP := 2.0
+const ARROW_END_PAD := 1.0
+const ARROW_TOTAL_LENGTH := 300.0
+const ARROW_STEM_HEIGHT := 180.0
+const ARROW_BEND_OFFSET := 30.0
+const ARROW_BEND_HEIGHT := 210.0
+const ARROW_APEX_OFFSET := 120.0
+const ARROW_LOOP_RADIUS := 37.5
+const ARROW_LOOP_STEPS := 12
+const ARROW_UTURN_STEM := 120.0
+const ARROW_UTURN_DROP := 100.0
+const ARROW_UTURN_HEAD := 100.0
+const ARROW_CENTIMETRE := 0.01
+
+
+# @AI:BLOCK tags=edge,sweep,sidewalk,selection
+# @AI:FN <=rebuild per edge ; asphalt ribbon +/-hw, then independent left/right sidewalks
+# @AI:INVARIANT asphalt sweeps [trim-1.2, total-trim+1.2]; sidewalks sweep exact trims
+# @AI:WHY sidewalk walls only at outer edges + dead ends: junction corners get patches
+func _build_edge_surface(eid: int, curve: CurveSample, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder) -> void:
+	var edge := _snap_edge(eid)
+	if edge == null:
+		return
+	var half_width := curve.half_width
+	var jitter := float((eid * EDGE_JITTER_STRIDE) % EDGE_JITTER_MOD) * EDGE_JITTER_STEP
+	var road_y := ROAD_Y + jitter
+	#@!begin critical (reason=asphalt_overlap_hides_junction_seam)
+	var trim_a := maxf(0.0, curve.trim_a - ASPHALT_END_OVERLAY)
+	var trim_b := maxf(0.0, curve.trim_b - ASPHALT_END_OVERLAY)
+	var asphalt_points := RoadGeometry.clip_curve(curve, trim_a, curve.total - trim_b)
+	if asphalt_points.size() >= 2:
+		var laterals := RoadCurveFrames.build_laterals(asphalt_points, curve, trim_a, curve.total - trim_b)
+		var offsets := RoadCurveFrames.point_offsets(asphalt_points, trim_a, curve)
+		for i in range(asphalt_points.size() - 1):
+			var a := asphalt_points[i]
+			var b := asphalt_points[i + 1]
+			var la := laterals[i]
+			var lb := laterals[i + 1]
+			var oa := offsets[i]
+			var ob := offsets[i + 1]
+			asphalt.add_quad(
+				RoadGeometry.at_height(a + la * (oa - half_width), road_y),
+				RoadGeometry.at_height(b + lb * (ob - half_width), road_y),
+				RoadGeometry.at_height(b + lb * (ob + half_width), road_y),
+				RoadGeometry.at_height(a + la * (oa + half_width), road_y), UP)
+	#@!end critical
+	# @AI:WHY both sidewalks empty => skip wall work entirely (lane-only visual)
+	if edge.sidewalk_left <= MIN_SIDEWALK and edge.sidewalk_right <= MIN_SIDEWALK:
+		return
+	_build_sidewalk_side(curve, sidewalk, 1.0, edge.sidewalk_left)
+	_build_sidewalk_side(curve, sidewalk, -1.0, edge.sidewalk_right)
+
+
+# @AI:FN <=_build_edge_surface twice (left/right) ; one sidewalk ribbon + walls + caps
+# @AI:WHY inset per side: corner patch owns the pocket square, ribbon starts past it
+func _build_sidewalk_side(curve: CurveSample, sidewalk: SurfaceBuilder, sign: float, sw_width: float) -> void:
+	if sw_width <= MIN_SIDEWALK:
+		return
+	var from_inset := curve.inset_left_a if sign > 0.0 else curve.inset_right_a
+	var to_inset := curve.inset_left_b if sign > 0.0 else curve.inset_right_b
+	var from_s := curve.trim_a + from_inset
+	var to_s := curve.total - curve.trim_b - to_inset
+	if to_s - from_s < MIN_SIDEWALK_SPAN:
+		return
+	var points := RoadGeometry.clip_curve(curve, from_s, to_s)
+	if points.size() < 2:
+		return
+	var laterals := RoadCurveFrames.build_laterals(points, curve, from_s, to_s)
+	var offsets := RoadCurveFrames.point_offsets(points, from_s, curve)
+	var half_width := curve.half_width
+	for i in range(points.size() - 1):
+		var a := points[i]
+		var b := points[i + 1]
+		var la := laterals[i]
+		var lb := laterals[i + 1]
+		var oa := offsets[i]
+		var ob := offsets[i + 1]
+		var inner0 := a + la * (oa + half_width * sign)
+		var inner1 := b + lb * (ob + half_width * sign)
+		var outer0 := a + la * (oa + (half_width + sw_width) * sign)
+		var outer1 := b + lb * (ob + (half_width + sw_width) * sign)
+		sidewalk.add_quad(
+			RoadGeometry.at_height(inner0, CURB_HEIGHT), RoadGeometry.at_height(inner1, CURB_HEIGHT),
+			RoadGeometry.at_height(outer1, CURB_HEIGHT), RoadGeometry.at_height(outer0, CURB_HEIGHT), UP)
+		sidewalk.add_wall(RoadGeometry.at_height(inner0, 0.0), RoadGeometry.at_height(inner1, 0.0), CURB_HEIGHT, -la * sign)
+		sidewalk.add_wall(RoadGeometry.at_height(outer0, 0.0), RoadGeometry.at_height(outer1, 0.0), CURB_HEIGHT, la * sign)
+	# @AI:WHY dead-end caps: degree<=1 has no junction patch, the ribbon would float open
+	if _snap_degree(curve.a) <= 1:
+		var lat0 := laterals[0]
+		var start := points[0]
+		var s0 := offsets[0]
+		var inner_start := start + lat0 * (s0 + half_width * sign)
+		var outer_start := start + lat0 * (s0 + (half_width + sw_width) * sign)
+		var dir0 := RoadGeometry.travel_from_lateral(lat0)
+		sidewalk.add_wall(
+			RoadGeometry.at_height(inner_start, 0.0), RoadGeometry.at_height(outer_start, 0.0),
+			CURB_HEIGHT, -dir0)
+	if _snap_degree(curve.b) <= 1:
+		var lat1 := laterals[laterals.size() - 1]
+		var finish := points[points.size() - 1]
+		var s1 := offsets[offsets.size() - 1]
+		var inner_end := finish + lat1 * (s1 + half_width * sign)
+		var outer_end := finish + lat1 * (s1 + (half_width + sw_width) * sign)
+		var dir1 := RoadGeometry.travel_from_lateral(lat1)
+		sidewalk.add_wall(
+			RoadGeometry.at_height(inner_end, 0.0), RoadGeometry.at_height(outer_end, 0.0),
+			CURB_HEIGHT, dir1)
+
+
+# @AI:FN <=road_mesh_builder._flush_selection when selected_edge valid ; translucent ribbon inset from trims
+# @AI:WHY lift above MARK_Y: selection must read over paint and crosswalks
+func _build_selection_ribbon(curve: CurveSample, selection: SurfaceBuilder) -> void:
+	var from_s := curve.trim_a + SELECTION_INSET
+	var to_s := curve.total - curve.trim_b - SELECTION_INSET
+	var clipped := RoadGeometry.clip_curve(curve, from_s, to_s)
+	if clipped.size() < 2:
+		return
+	var half_width := curve.half_width * SELECTION_WIDTH_RATIO
+	var laterals := RoadCurveFrames.build_laterals(clipped, curve, from_s, to_s)
+	var offsets := RoadCurveFrames.point_offsets(clipped, from_s, curve)
+	for i in range(clipped.size() - 1):
+		var a := clipped[i]
+		var b := clipped[i + 1]
+		var la := laterals[i]
+		var lb := laterals[i + 1]
+		var oa := offsets[i]
+		var ob := offsets[i + 1]
+		selection.add_quad(
+			RoadGeometry.at_height(a + la * (oa - half_width), SELECTION_LIFT),
+			RoadGeometry.at_height(b + lb * (ob - half_width), SELECTION_LIFT),
+			RoadGeometry.at_height(b + lb * (ob + half_width), SELECTION_LIFT),
+			RoadGeometry.at_height(a + la * (oa + half_width), SELECTION_LIFT), UP)
+
+
+
+# @AI:BLOCK tags=marking,edge,stop.line,lane.tint
+# @AI:FN <=rebuild per edge ; boundaries, edge lines, stop lines, bus/bike tints
+# @AI:INVARIANT degree-2 pads=0; curb lines ignore lane_offset
+# @AI:WHY one EdgePaintContext keeps the long paint signatures short and typed
+func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, NodeInfo], white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, bus: SurfaceBuilder, bike: SurfaceBuilder) -> void:
+	var edge := _snap_edge(eid)
+	if edge == null:
+		return
+	var a_deg := _snap_degree(curve.a)
+	var b_deg := _snap_degree(curve.b)
+	var span := _marking_span(curve, edge)
+	var s0 := span.x
+	var s1 := span.y
+	if s1 - s0 < MIN_MARKING_SPAN:
+		return
+	var half_width := curve.half_width
+	var lane_group := edge.lane_group
+	var lane_total := lane_group.total_width()
+	var lane_offset := lane_group.offset
+	var ctx := EdgePaintContext.new()
+	ctx.edge = edge
+	ctx.curve = curve
+	ctx.white = white
+	ctx.yellow = yellow
+	ctx.orange = orange
+	ctx.s0 = s0
+	ctx.s1 = s1
+	ctx.a_deg = a_deg
+	ctx.b_deg = b_deg
+	ctx.solid_len = edge.stop_solid
+	ctx.seam_a = _seam_has_transition(info, curve.a)
+	ctx.seam_b = _seam_has_transition(info, curve.b)
+	# @AI:VAR interior boundaries: AUTO follows _auto_boundary (direction + lane kinds)
+	var cursor := -lane_total * 0.5
+	for lane_index in lane_group.lanes.size():
+		var lane := lane_group.lanes[lane_index]
+		if lane_index > 0:
+			var boundary := cursor + lane_offset
+			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half_width - EDGE_LINE_INSET:
+				# @AI:WHY setback pockets: a receded lane drags its two boundaries back with it
+				var auto := _auto_boundary(edge, lane_index)
+				_paint_marking(ctx, lane_index, boundary + _median_line_shift(lane_group.lanes, lane_index), LINE_WIDTH, auto.x, auto.y, auto.z,
+					_boundary_approach(edge, lane_index, false),
+					_boundary_approach(edge, lane_index, true), true,
+					_boundary_trim(edge, lane_index, true), _boundary_trim(edge, lane_index, false))
+		cursor += lane.width
+	# @AI:WHY layout edge lines: skip when coincident with the road edge to avoid double paint
+	var layout_left := lane_total * 0.5 + lane_offset
+	var layout_right := -lane_total * 0.5 + lane_offset
+	var last_lane := lane_group.lanes.size() - 1
+	# @AI:WHY group edge lines border the bike strip: same direction, so the shallower retreat wins
+	var has_bike_l := BikeLaneCalculator.left_width(edge.width, lane_total, lane_offset) > BikeLaneCalculator.MIN_BIKE_WIDTH
+	var has_bike_r := BikeLaneCalculator.right_width(edge.width, lane_total, lane_offset) > BikeLaneCalculator.MIN_BIKE_WIDTH
+	var trim_la := _lane_end_trim(edge, last_lane, true)
+	var trim_lb := _lane_end_trim(edge, last_lane, false)
+	if has_bike_l:
+		trim_la = minf(trim_la, _bike_end_trim(edge, true, true))
+		trim_lb = minf(trim_lb, _bike_end_trim(edge, true, false))
+	var trim_ra := _lane_end_trim(edge, 0, true)
+	var trim_rb := _lane_end_trim(edge, 0, false)
+	if has_bike_r:
+		trim_ra = minf(trim_ra, _bike_end_trim(edge, false, true))
+		trim_rb = minf(trim_rb, _bike_end_trim(edge, false, false))
+	if absf(layout_left) < half_width - EDGE_LINE_MIN_CLEAR:
+		_paint_marking(ctx, RoadEdge.SLOT_LANE_LEFT, layout_left, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false, trim_la, trim_lb)
+	if absf(layout_right) < half_width - EDGE_LINE_MIN_CLEAR:
+		_paint_marking(ctx, RoadEdge.SLOT_LANE_RIGHT, layout_right, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false, trim_ra, trim_rb)
+	var edge_offset := half_width - EDGE_LINE_INSET
+	if edge_offset > MIN_EDGE_OFFSET:
+		_paint_marking(ctx, RoadEdge.SLOT_CURB_LEFT, edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
+		_paint_marking(ctx, RoadEdge.SLOT_CURB_RIGHT, -edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
+	# @AI:VAR special lane tints: bus red, bike green; motor and median skipped
+	cursor = -lane_total * 0.5 + lane_offset
+	for lane_index in lane_group.lanes.size():
+		var lane := lane_group.lanes[lane_index]
+		if Lane.is_median(lane.kind):
+			cursor += lane.width
+			continue
+		if lane.kind != Lane.Kind.MOTOR:
+			var target := bus if lane.kind == Lane.Kind.BUS else bike
+			var lane_start := clampf(cursor, -half_width + LANE_TINT_CLAMP, half_width - LANE_TINT_CLAMP)
+			var lane_end := clampf(cursor + lane.width, -half_width + LANE_TINT_CLAMP, half_width - LANE_TINT_CLAMP)
+			if lane_end - lane_start >= MIN_TINT_WIDTH:
+				var tint_s0 := s0 + _lane_end_trim(edge, lane_index, true)
+				var tint_s1 := maxf(tint_s0, s1 - _lane_end_trim(edge, lane_index, false))
+				_build_lane_tint(lane_start, lane_end, tint_s0, tint_s1, curve, target)
+		cursor += lane.width
+	_build_stop_lines(curve, ctx)
+	_build_direction_arrows(curve, ctx, lane_group, s0, s1)
+
+
+
+
+# @AI:FN <=_build_edge_markings ; paint one slot by its MarkingForm rows
+# @AI:INVARIANT offset already includes lane_offset
+func _paint_marking(ctx: EdgePaintContext, slot: int, offset: float, width: float, auto_form: int, auto_color: int, auto_pattern: int, approach_a: bool, approach_b: bool, zoned: bool, trim_a := 0.0, trim_b := 0.0) -> void:
+	var edge := ctx.edge
+	var curve := ctx.curve
+	# @AI:WHY per end: forward lanes stop at the a face, reverse lanes at the b face
+	var s0 := minf(ctx.s1, ctx.s0 + trim_a)
+	var s1 := maxf(s0, ctx.s1 - trim_b)
+	var a_deg := ctx.a_deg
+	var b_deg := ctx.b_deg
+	var solid_len := ctx.solid_len
+	var seam_a := ctx.seam_a
+	var seam_b := ctx.seam_b
+	var color := _slot_color(edge, slot, auto_color)
+	var rows := _form_rows(edge.get_marking_form(slot), offset, width, auto_form, color, edge.get_marking_pattern(slot), auto_pattern)
+	# @AI:WHY rows differ only by offset: clip + shifts are row-invariant, compute once per slot
+	var span_clipped := RoadGeometry.clip_curve(curve, s0, s1)
+	var span_offsets := RoadCurveFrames.point_offsets(span_clipped, s0, curve)
+	for row in rows:
+		var builder := ctx.builder_for(row.color)
+		var row_offset := row.offset
+		var row_width := row.width
+		var dash_len := row.dash_len
+		if dash_len > 0.0:
+			if zoned and row.zoned:
+				_draw_dashed_boundary(row_offset, s0, s1, curve, builder, row_width, dash_len, row.dash_period, a_deg, b_deg, solid_len, approach_a, approach_b, seam_a, seam_b)
+			else:
+				_draw_offset_line(row_offset, s0, s1, curve, builder, row_width, true, dash_len, row.dash_period, span_clipped, span_offsets)
+		else:
+			_draw_offset_line(row_offset, s0, s1, curve, builder, row_width, false, 0.0, 0.0, span_clipped, span_offsets)
+
+
+# @AI:FN <=_build_edge_markings ; one stop line per approaching lane, always drawn
+# @AI:INVARIANT inside end = lane partition, outside end = curb line: meets the centre paint
+# @AI:WHY per lane: one skewed quad failed on asymmetric lanes and curved arms
+func _build_stop_lines(curve: CurveSample, ctx: EdgePaintContext) -> void:
+	var edge := ctx.edge
+	var form := edge.get_marking_form(RoadEdge.SLOT_STOP_LINE)
+	if form == RoadEdge.MarkingForm.NONE:
+		return
+	var color := _slot_color(edge, RoadEdge.SLOT_STOP_LINE, RoadEdge.MarkingColor.WHITE)
+	var painter := ctx.builder_for(color)
+	var a_deg := _snap_degree(curve.a)
+	var b_deg := _snap_degree(curve.b)
+	if a_deg < 3 and b_deg < 3:
+		return
+	var lane_group := edge.lane_group
+	var lane_total := lane_group.total_width()
+	if lane_total <= RoadGeometry.EPS:
+		return
+	var curb := curve.half_width - EDGE_LINE_INSET
+	var group_lo := clampf(-lane_total * 0.5 + lane_group.offset, -curb, curb)
+	var group_hi := clampf(lane_total * 0.5 + lane_group.offset, -curb, curb)
+	# @AI:VAR side bike strips: they own a separate stop line with an independent retreat
+	var bike_left := BikeLaneCalculator.left_width(edge.width, lane_total, lane_group.offset)
+	var bike_right := BikeLaneCalculator.right_width(edge.width, lane_total, lane_group.offset)
+	# @AI:VAR outer medians must not steal the curb extension from the road lane beside them
+	var first_road := -1
+	var last_road := -1
+	for i in lane_group.lanes.size():
+		if not Lane.is_median(lane_group.lanes[i].kind):
+			if first_road == -1:
+				first_road = i
+			last_road = i
+	var cursor := -lane_total * 0.5 + lane_group.offset
+	for lane_index in lane_group.lanes.size():
+		var lane := lane_group.lanes[lane_index]
+		var neg := cursor
+		var pos := cursor + lane.width
+		cursor += lane.width
+		# @AI:WHY a median never carries a stop line: it is not an approach lane
+		if Lane.is_median(lane.kind):
+			continue
+		# @AI:WHY outermost road lanes reach the curb only when no bike strip takes that space
+		if lane_index == first_road and bike_right <= BikeLaneCalculator.MIN_BIKE_WIDTH and curb > MIN_EDGE_OFFSET:
+			neg = -curb
+		if lane_index == last_road and bike_left <= BikeLaneCalculator.MIN_BIKE_WIDTH and curb > MIN_EDGE_OFFSET:
+			pos = curb
+		# @AI:WHY lane_offset can push a lane past the curb: keep paint on the asphalt
+		neg = clampf(neg, -curb, curb)
+		pos = clampf(pos, -curb, curb)
+		if pos - neg <= RoadGeometry.MIN_LENGTH:
+			continue
+		if a_deg >= 3 and lane.forward:
+			_paint_stop_form(curve, painter, neg, pos, true, form, edge.get_crosswalk_length(false), lane.setback)
+		if b_deg >= 3 and not lane.forward:
+			_paint_stop_form(curve, painter, neg, pos, false, form, edge.get_crosswalk_length(true), lane.setback)
+	# @AI:WHY bike strip band: independent from the first lane so each side can recede alone
+	var lanes := lane_group.lanes
+	if bike_right > BikeLaneCalculator.MIN_BIKE_WIDTH and not lanes.is_empty():
+		_paint_bike_stop(curve, painter, -curb, group_lo, form, edge, lanes[0].forward, a_deg, b_deg, edge.bike_setback_right)
+	if bike_left > BikeLaneCalculator.MIN_BIKE_WIDTH and not lanes.is_empty():
+		_paint_bike_stop(curve, painter, group_hi, curb, form, edge, lanes.back().forward, a_deg, b_deg, edge.bike_setback_left)
+
+
+# @AI:FN <=_build_stop_lines ; one bike strip band, follows the outer lane direction
+func _paint_bike_stop(curve: CurveSample, painter: SurfaceBuilder, neg: float, pos: float, form: int, edge: RoadEdge, forward: bool, a_deg: int, b_deg: int, setback: float) -> void:
+	if pos - neg <= RoadGeometry.MIN_LENGTH:
+		return
+	if a_deg >= 3 and forward:
+		_paint_stop_form(curve, painter, neg, pos, true, form, edge.get_crosswalk_length(false), setback)
+	if b_deg >= 3 and not forward:
+		_paint_stop_form(curve, painter, neg, pos, false, form, edge.get_crosswalk_length(true), setback)
+
+
+# @AI:FN <=_build_stop_lines ; MarkingForm -> stop line paint, AUTO = solid band
+# @AI:WHY period = segment + gap: the stop band must not squeeze its gaps
+func _paint_stop_form(curve: CurveSample, painter: SurfaceBuilder, neg: float, pos: float, at_a: bool, form: int, band: float, setback := 0.0) -> void:
+	var resolved := RoadEdge.MarkingForm.SOLID if form == RoadEdge.MarkingForm.AUTO else form
+	var shape := _dash_shape(resolved)
+	_paint_stop_line(curve, painter, neg, pos, at_a, band, shape.x, shape.x + shape.y, setback)
+
+
+# @AI:FN <=_paint_stop_form ; short cross-road band at the stop position
+# @AI:INVARIANT spans two lane-frame offsets: neighbouring lane bands stay parallel
+func _paint_stop_line(curve: CurveSample, painter: SurfaceBuilder, neg: float, pos: float, at_a: bool, band: float, dash_len: float, dash_period: float, setback := 0.0) -> void:
+	var reach := ZEBRA_START_PAD + band + STOP_LINE_GAP + setback
+	var s_lo := curve.total - curve.trim_b - reach - STOP_LINE_WIDTH
+	var s_hi := curve.total - curve.trim_b - reach
+	if at_a:
+		s_lo = curve.trim_a + reach
+		s_hi = s_lo + STOP_LINE_WIDTH
+	if s_lo < 0.0 or s_hi > curve.total:
+		return
+	var clipped := RoadGeometry.clip_curve(curve, s_lo, s_hi)
+	if clipped.size() < 2:
+		return
+	if dash_len > 0.0:
+		_draw_stop_dashes(painter, curve, clipped, s_lo, neg, pos, dash_len, dash_period)
+		return
+	_add_stop_band(painter, curve, clipped, s_lo, neg, pos)
+
+
+# @AI:FN <=_paint_stop_line dashed path ; dash the band across the carriageway
+# @AI:WHY lateral t accumulates across the band: dash phase stays continuous over lanes
+func _draw_stop_dashes(painter: SurfaceBuilder, curve: CurveSample, clipped: PackedVector3Array, s_lo: float, neg: float, pos: float, dash_len: float, dash_period: float) -> void:
+	var span := pos - neg
+	if not is_finite(span) or span <= RoadGeometry.MIN_LENGTH:
+		return
+	# @AI:WHY degenerate dash spec (NaN / zero gap) would never advance: draw the whole band
+	if not is_finite(dash_len) or not is_finite(dash_period) or dash_len <= 0.0 or dash_period <= dash_len:
+		_add_stop_band(painter, curve, clipped, s_lo, neg, pos)
+		return
+	var t := 0.0
+	var guard := 0
+	while t < span - RoadGeometry.MIN_LENGTH and guard < DASH_LOOP_LIMIT:
+		guard += 1
+		var phase := fmod(t, dash_period)
+		if phase < dash_len:
+			var run := minf(dash_len - phase, span - t)
+			if run <= RoadGeometry.MIN_LENGTH:
+				break
+			_add_stop_band(painter, curve, clipped, s_lo, neg + t, neg + t + run)
+			t += run
+		else:
+			var skip := minf(dash_period - phase, span - t)
+			if skip <= RoadGeometry.MIN_LENGTH:
+				break
+			t += skip
+
+
+# @AI:FN <=_paint_stop_line solid path, _draw_stop_dashes ; lateral sub-band quad strip
+func _add_stop_band(painter: SurfaceBuilder, curve: CurveSample, clipped: PackedVector3Array, s_lo: float, from_offset: float, to_offset: float) -> void:
+	# @AI:WHY both laterals shift the same points: the shift table is computed once
+	var point_offsets := RoadCurveFrames.point_offsets(clipped, s_lo, curve)
+	var from_points := _offset_points(clipped, from_offset, Vector3.ZERO, Vector3.ZERO, curve, s_lo, point_offsets)
+	var to_points := _offset_points(clipped, to_offset, Vector3.ZERO, Vector3.ZERO, curve, s_lo, point_offsets)
+	var count := mini(from_points.size(), to_points.size())
+	var run := 0.0
+	for i in range(count - 1):
+		var next_run := run + from_points[i].distance_to(from_points[i + 1])
+		painter.add_band_quad(
+			RoadGeometry.at_height(from_points[i], MARK_Y),
+			RoadGeometry.at_height(from_points[i + 1], MARK_Y),
+			RoadGeometry.at_height(to_points[i + 1], MARK_Y),
+			RoadGeometry.at_height(to_points[i], MARK_Y), UP,
+			Vector2(0.0, run), Vector2(0.0, next_run), Vector2(1.0, next_run), Vector2(1.0, run))
+		run = next_run
+
+
+
+# @AI:BLOCK tags=direction.arrow,lane.arrow,gb5768.3,arrow.shape
+# @AI:FN <=_build_edge_markings ; one guidance arrow group per travel lane, before its stop line
+# @AI:INVARIANT arrow faces the arrival end: forward lanes arrive at a, reverse lanes at b
+# @AI:WHY white only: GB 5768.3-2025 line 30 paints every direction arrow white
+func _build_direction_arrows(curve: CurveSample, ctx: EdgePaintContext, lane_group: LaneGroup, s0: float, s1: float) -> void:
+	var lane_total := lane_group.total_width()
+	if lane_total <= RoadGeometry.EPS:
+		return
+	var painter := ctx.white
+	var half_width := curve.half_width
+	var cursor := -lane_total * 0.5 + lane_group.offset
+	for lane_index in lane_group.lanes.size():
+		var lane := lane_group.lanes[lane_index]
+		var center := cursor + lane.width * 0.5
+		cursor += lane.width
+		if Lane.is_median(lane.kind):
+			continue
+		var arrow := Lane.resolve_arrow(lane)
+		if arrow == Lane.Arrow.NONE:
+			continue
+		var limit := lane_group.speed_limits[lane_index] if lane_index < lane_group.speed_limits.size() else 0
+		var length := Lane.arrow_length(lane.arrow_size, limit)
+		# @AI:WHY skip: a matching sticker file paints this size on the main thread
+		if _arrow_sticker_key(arrow, length) >= 0:
+			continue
+		var scale := length / Lane.ARROW_BASE_LENGTH
+		# @AI:WHY bbox span: a turn arrow is wider than its head base, so the curb test needs the real reach
+		if absf(center) + _arrow_cm(_arrow_half_span_cm(arrow), scale) > half_width - EDGE_LINE_INSET:
+			continue
+		var at_a := lane.forward
+		var tip := _arrow_tip_station(curve, ctx.edge, ctx.a_deg, ctx.b_deg, lane, at_a)
+		# @AI:WHY extent not length: the U-turn shape stops at its loop, it must not leave a gap
+		var extent := _arrow_cm(_arrow_extent_cm(arrow), scale)
+		var tail := tip + extent if at_a else tip - extent
+		if at_a:
+			if tip < s0 or tail > s1:
+				continue
+		else:
+			if tail < s0 or tip > s1:
+				continue
+		# @AI:WHY recentre: a one-sided turn shape would otherwise hang over the neighbouring lane
+		var sign := -1.0 if at_a else 1.0
+		var shift := -_arrow_cm(_arrow_centre_cm(arrow), scale)
+		_paint_arrow(painter, curve, center + sign * shift, tail, scale, at_a, arrow)
+
+
+# @AI:FN <=_build_direction_arrows, _build_edge_arrow_stickers ; upstream of the stop line
+# @AI:INVARIANT reuses the stop-line reach so the arrow never lands under the zebra band
+func _arrow_tip_station(curve: CurveSample, edge: RoadEdge, a_deg: int, b_deg: int, lane: Lane, at_a: bool) -> float:
+	var deg := a_deg if at_a else b_deg
+	var band := edge.get_crosswalk_length(not at_a)
+	if deg >= 3:
+		var reach := ZEBRA_START_PAD + band + STOP_LINE_GAP + lane.setback + STOP_LINE_WIDTH + ARROW_GAP
+		return curve.trim_a + reach if at_a else curve.total - curve.trim_b - reach
+	return curve.trim_a + ARROW_END_PAD if at_a else curve.total - curve.trim_b - ARROW_END_PAD
+
+
+# @AI:FN <=_build_direction_arrows ; shape length along travel in base centimetres
+func _arrow_extent_cm(arrow: int) -> float:
+	if arrow == Lane.Arrow.U_TURN:
+		return ARROW_UTURN_STEM + ARROW_LOOP_RADIUS
+	return ARROW_TOTAL_LENGTH
+
+
+# @AI:FN <=_build_direction_arrows ; shape bbox centre in base centimetres, -x = left of travel
+func _arrow_centre_cm(arrow: int) -> float:
+	var half_width := ARROW_BASE_WIDTH * 0.5 / ARROW_CENTIMETRE
+	match arrow:
+		Lane.Arrow.LEFT:
+			return (half_width - ARROW_APEX_OFFSET) * 0.5
+		Lane.Arrow.RIGHT:
+			return (ARROW_APEX_OFFSET - half_width) * 0.5
+		Lane.Arrow.U_TURN:
+			return (half_width - ARROW_LOOP_RADIUS * 2.0 - ARROW_HEAD_RATIO * half_width) * 0.5
+	return 0.0
+
+
+# @AI:FN <=_build_direction_arrows ; half of the shape bbox width in base centimetres
+func _arrow_half_span_cm(arrow: int) -> float:
+	var half_width := ARROW_BASE_WIDTH * 0.5 / ARROW_CENTIMETRE
+	match arrow:
+		Lane.Arrow.LEFT, Lane.Arrow.RIGHT:
+			return (ARROW_APEX_OFFSET + half_width) * 0.5
+		Lane.Arrow.LEFT_RIGHT:
+			return ARROW_APEX_OFFSET
+		Lane.Arrow.U_TURN:
+			return (ARROW_LOOP_RADIUS * 2.0 + ARROW_HEAD_RATIO * half_width + half_width) * 0.5
+	return ARROW_HEAD_RATIO * half_width
+
+
+# @AI:FN <=_build_direction_arrows ; dispatch one arrow shape, local y runs from tail to tip
+func _paint_arrow(painter: SurfaceBuilder, curve: CurveSample, center: float, tail_s: float, scale: float, at_a: bool, arrow: int) -> void:
+	match arrow:
+		Lane.Arrow.STRAIGHT:
+			_paint_arrow_straight(painter, curve, center, tail_s, scale, at_a)
+		Lane.Arrow.LEFT:
+			_paint_arrow_turn(painter, curve, center, tail_s, scale, at_a, -1.0, true)
+		Lane.Arrow.RIGHT:
+			_paint_arrow_turn(painter, curve, center, tail_s, scale, at_a, 1.0, true)
+		Lane.Arrow.LEFT_RIGHT:
+			_paint_arrow_turn(painter, curve, center, tail_s, scale, at_a, -1.0, true)
+			_paint_arrow_turn(painter, curve, center, tail_s, scale, at_a, 1.0, false)
+		Lane.Arrow.U_TURN:
+			_paint_arrow_uturn(painter, curve, center, tail_s, scale, at_a)
+
+
+# @AI:FN <=_paint_arrow ; straight stem plus a 3W triangular head
+func _paint_arrow_straight(painter: SurfaceBuilder, curve: CurveSample, center: float, tail_s: float, scale: float, at_a: bool) -> void:
+	var width := ARROW_BASE_WIDTH * scale
+	var stem := _arrow_cm(ARROW_STEM_HEIGHT, scale)
+	var total := _arrow_cm(ARROW_TOTAL_LENGTH, scale)
+	_arrow_segment(painter, curve, center, tail_s, at_a, Vector2.ZERO, Vector2(0.0, stem), width, width)
+	_arrow_segment(painter, curve, center, tail_s, at_a, Vector2(0.0, stem), Vector2(0.0, total), width * ARROW_HEAD_RATIO, 0.0)
+
+
+# @AI:FN <=_paint_arrow ; 45 deg turn branch: stem, bend, then a 3W head toward branch side
+# @AI:WHY with_stem=false: the left/right pair shares one stem, overlapping paint would z-fight
+func _paint_arrow_turn(painter: SurfaceBuilder, curve: CurveSample, center: float, tail_s: float, scale: float, at_a: bool, branch: float, with_stem: bool) -> void:
+	var width := ARROW_BASE_WIDTH * scale
+	var stem := _arrow_cm(ARROW_STEM_HEIGHT, scale)
+	var bend := Vector2(branch * _arrow_cm(ARROW_BEND_OFFSET, scale), _arrow_cm(ARROW_BEND_HEIGHT, scale))
+	var apex := Vector2(branch * _arrow_cm(ARROW_APEX_OFFSET, scale), _arrow_cm(ARROW_TOTAL_LENGTH, scale))
+	if with_stem:
+		_arrow_segment(painter, curve, center, tail_s, at_a, Vector2.ZERO, Vector2(0.0, stem), width, width)
+	_arrow_segment(painter, curve, center, tail_s, at_a, Vector2(0.0, stem), bend, width, width)
+	_arrow_segment(painter, curve, center, tail_s, at_a, bend, apex, width * ARROW_HEAD_RATIO, 0.0)
+
+
+# @AI:FN <=_paint_arrow ; U-turn: stem, back loop, drop and a downward 3W head
+func _paint_arrow_uturn(painter: SurfaceBuilder, curve: CurveSample, center: float, tail_s: float, scale: float, at_a: bool) -> void:
+	var width := ARROW_BASE_WIDTH * scale
+	var stem := _arrow_cm(ARROW_UTURN_STEM, scale)
+	var radius := _arrow_cm(ARROW_LOOP_RADIUS, scale)
+	var drop := _arrow_cm(ARROW_UTURN_DROP, scale)
+	var head := _arrow_cm(ARROW_UTURN_HEAD, scale)
+	_arrow_segment(painter, curve, center, tail_s, at_a, Vector2.ZERO, Vector2(0.0, stem), width, width)
+	var previous := Vector2(0.0, stem)
+	for loop_index in range(1, ARROW_LOOP_STEPS + 1):
+		var angle := PI * float(loop_index) / float(ARROW_LOOP_STEPS)
+		var point := Vector2(-radius + radius * cos(angle), stem + radius * sin(angle))
+		_arrow_segment(painter, curve, center, tail_s, at_a, previous, point, width, width)
+		previous = point
+	_arrow_segment(painter, curve, center, tail_s, at_a, Vector2(-radius * 2.0, stem), Vector2(-radius * 2.0, drop), width, width)
+	_arrow_segment(painter, curve, center, tail_s, at_a, Vector2(-radius * 2.0, drop), Vector2(-radius * 2.0, drop - head), width * ARROW_HEAD_RATIO, 0.0)
+
+
+# @AI:FN <=_paint_arrow_* ; base centimetre -> scaled metre
+func _arrow_cm(value: float, scale: float) -> float:
+	return value * ARROW_CENTIMETRE * scale
+
+
+# @AI:FN <=_paint_arrow_* ; project one local arrow edge onto the lane frame
+# @AI:INVARIANT local x < 0 = left of travel ; lateral() is right of the a->b direction
+func _arrow_world_point(curve: CurveSample, center: float, tail_s: float, at_a: bool, local: Vector2) -> Vector3:
+	var sign := -1.0 if at_a else 1.0
+	var station := clampf(tail_s + sign * local.y, 0.0, curve.total)
+	var point := RoadGeometry.point_at_station(curve, station)
+	var lat := RoadGeometry.lateral(RoadCurveFrames.segment_dir_at(curve, station))
+	var offset := center + sign * local.x
+	return point + lat * offset
+
+
+# @AI:FN <=_paint_arrow_* ; one tapered band segment with band-local uv for the paint bevel
+func _arrow_segment(painter: SurfaceBuilder, curve: CurveSample, center: float, tail_s: float, at_a: bool, from: Vector2, to: Vector2, width_from: float, width_to: float) -> void:
+	var a := _arrow_world_point(curve, center, tail_s, at_a, from)
+	var b := _arrow_world_point(curve, center, tail_s, at_a, to)
+	var run := a.distance_to(b)
+	if run < RoadGeometry.EPS:
+		return
+	var lat := RoadGeometry.lateral((b - a).normalized()) * 0.5
+	var a0 := RoadGeometry.at_height(a - lat * width_from, MARK_Y)
+	var a1 := RoadGeometry.at_height(a + lat * width_from, MARK_Y)
+	var b0 := RoadGeometry.at_height(b - lat * width_to, MARK_Y)
+	var b1 := RoadGeometry.at_height(b + lat * width_to, MARK_Y)
+	painter.add_band_quad(a0, b0, b1, a1, UP,
+		Vector2(0.0, 0.0), Vector2(0.0, run), Vector2(1.0, run), Vector2(1.0, 0.0))
+
+
+# @AI:BLOCK tags=direction.arrow,sticker,texture,decal
+# @AI:FN <=_step_rebuild CUSTOM phase ; rebuild every sticker decal on the main thread
+# @AI:INVARIANT decals read live edge lane data, so arrow type / width edits need no worker pass
+func _rebuild_arrow_stickers() -> void:
+	if _arrow_sticker_layers.is_empty():
+		return
+	var builders: Dictionary[int, SurfaceBuilder] = {}
+	for key in _arrow_sticker_layers:
+		builders[key] = SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	for key in graph.edges.keys():
+		var eid := int(key)
+		var curve: CurveSample = _edge_curves.get(eid)
+		if curve == null:
+			continue
+		var edge := _snap_edge(eid)
+		if edge == null:
+			continue
+		_build_edge_arrow_stickers(curve, edge, builders)
+	for key in _arrow_sticker_layers:
+		_arrow_sticker_layers[key].upload(builders[key])
+
+
+# @AI:FN <=_rebuild_arrow_stickers ; one decal group per sticker-backed lane
+func _build_edge_arrow_stickers(curve: CurveSample, edge: RoadEdge, builders: Dictionary[int, SurfaceBuilder]) -> void:
+	var a_deg := _snap_degree(curve.a)
+	var b_deg := _snap_degree(curve.b)
+	var span := _marking_span(curve, edge)
+	var s0 := span.x
+	var s1 := span.y
+	if s1 - s0 < MIN_MARKING_SPAN:
+		return
+	var lane_group := edge.lane_group
+	var lane_total := lane_group.total_width()
+	if lane_total <= RoadGeometry.EPS:
+		return
+	var half_width := curve.half_width
+	var cursor := -lane_total * 0.5 + lane_group.offset
+	for lane_index in lane_group.lanes.size():
+		var lane := lane_group.lanes[lane_index]
+		var center := cursor + lane.width * 0.5
+		cursor += lane.width
+		if Lane.is_median(lane.kind):
+			continue
+		var arrow := Lane.resolve_arrow(lane)
+		var limit := lane_group.speed_limits[lane_index] if lane_index < lane_group.speed_limits.size() else 0
+		var length := Lane.arrow_length(lane.arrow_size, limit)
+		var key := _arrow_sticker_key(arrow, length)
+		if key < 0:
+			continue
+		var texture: Texture2D = _arrow_stickers[key]
+		var texture_height := float(texture.get_height())
+		if texture_height <= 0.0:
+			continue
+		var half_span := length * float(texture.get_width()) / texture_height * 0.5
+		if absf(center) + half_span > half_width - EDGE_LINE_INSET:
+			continue
+		var at_a := lane.forward
+		var tip := _arrow_tip_station(curve, edge, a_deg, b_deg, lane, at_a)
+		var tail := tip + length if at_a else tip - length
+		if at_a:
+			if tip < s0 or tail > s1:
+				continue
+		else:
+			if tail < s0 or tip > s1:
+				continue
+		_paint_arrow_sticker(builders[key], curve, center, tail, length, half_span, at_a)
+
+
+# @AI:FN <=_build_edge_arrow_stickers ; curve-conforming decal strips, texture v=0 at the tip
+func _paint_arrow_sticker(builder: SurfaceBuilder, curve: CurveSample, center: float, tail_s: float, length: float, half_span: float, at_a: bool) -> void:
+	var segments := maxi(1, int(ceil(length / ARROW_STICKER_SEGMENT)))
+	var lift := MARK_Y + ARROW_STICKER_LIFT
+	for segment in segments:
+		var y0 := length * float(segment) / float(segments)
+		var y1 := length * float(segment + 1) / float(segments)
+		var v0 := 1.0 - y0 / length
+		var v1 := 1.0 - y1 / length
+		var a0 := _arrow_world_point(curve, center, tail_s, at_a, Vector2(-half_span, y0))
+		var a1 := _arrow_world_point(curve, center, tail_s, at_a, Vector2(half_span, y0))
+		var b0 := _arrow_world_point(curve, center, tail_s, at_a, Vector2(-half_span, y1))
+		var b1 := _arrow_world_point(curve, center, tail_s, at_a, Vector2(half_span, y1))
+		builder.add_band_quad(
+			RoadGeometry.at_height(a0, lift), RoadGeometry.at_height(b0, lift),
+			RoadGeometry.at_height(b1, lift), RoadGeometry.at_height(a1, lift), UP,
+			Vector2(0.0, v0), Vector2(0.0, v1), Vector2(1.0, v1), Vector2(1.0, v0))
+
+
+
+
+# @AI:FN <=_build_edge_markings, _build_edge_median, main_ui HUD ; effective retreat at one end
+# @AI:INVARIANT forward lanes stop at the a end, reverse lanes at the b end, so the other end is 0
+func _lane_end_trim(edge: RoadEdge, index: int, at_a: bool) -> float:
+	var lanes := edge.lane_group.lanes
+	if index < 0 or index >= lanes.size():
+		return 0.0
+	var lane := lanes[index]
+	if not Lane.is_median(lane.kind):
+		return lane.setback if lane.forward == at_a else 0.0
+	# @AI:WHY walk across the whole median run: a wide strip still belongs to both road sides
+	var trim := 0.0
+	var i := index - 1
+	while i >= 0:
+		if not Lane.is_median(lanes[i].kind):
+			trim = maxf(trim, _lane_end_trim(edge, i, at_a))
+			break
+		i -= 1
+	var j := index + 1
+	while j < lanes.size():
+		if not Lane.is_median(lanes[j].kind):
+			trim = maxf(trim, _lane_end_trim(edge, j, at_a))
+			break
+		j += 1
+	return trim
+
+
+# @AI:FN <=_build_edge_markings ; boundary retreat: same direction keeps the shallower, opposite the deeper
+# @AI:WHY median edges look across the whole strip: both side lines resolve on their own road lanes
+func _boundary_trim(edge: RoadEdge, slot: int, at_a: bool) -> float:
+	var lanes := edge.lane_group.lanes
+	if slot <= 0 or slot >= lanes.size():
+		return 0.0
+	var trim_left := _lane_end_trim(edge, slot - 1, at_a)
+	var trim_right := _lane_end_trim(edge, slot, at_a)
+	var left := _flow_forward(lanes, slot - 1, -1)
+	var right := _flow_forward(lanes, slot, 1)
+	# @AI:WHY no road lane on one side (outer median): keep the conservative deeper retreat
+	if left < 0 or right < 0:
+		return maxf(trim_left, trim_right)
+	return minf(trim_left, trim_right) if left == right else maxf(trim_left, trim_right)
+
+
+# @AI:FN <=_build_edge_markings ; bike strip retreat at one end, follows its outer lane direction
+func _bike_end_trim(edge: RoadEdge, left: bool, at_a: bool) -> float:
+	var lanes := edge.lane_group.lanes
+	if lanes.is_empty():
+		return 0.0
+	var forward: bool = lanes.back().forward if left else lanes[0].forward
+	if forward != at_a:
+		return 0.0
+	return edge.bike_setback_left if left else edge.bike_setback_right
+
+

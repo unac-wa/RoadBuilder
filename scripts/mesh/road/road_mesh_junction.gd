@@ -1,9 +1,8 @@
 class_name RoadMeshJunction
-extends RoadMeshMarkings
+extends RoadMeshCustomPaint
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_part3_junction|extends=road_mesh_markings.gd|deps=road_mesh_markings.gd,side_face.gd,arm_info.gd,node_info.gd,surface_builder.gd|next=road_mesh_builder.gd|risk=5
-#@ai:split=part3/4|next=road_mesh_builder.gd
+#@ai:role=mesh_junction|extends=road_mesh_custom_paint.gd|deps=road_mesh_custom_paint.gd,side_face.gd,arm_info.gd,node_info.gd,surface_builder.gd|next=road_mesh_builder.gd|risk=5
 #@ai:tags=junction,transition.band,corners,fillet,curb,hermite,trim,arm.face,junction.prop,node.band,sidewalk.band,prop.band
 
 # @AI:VAR node prop bands: flat pairs [inner0, outer0, inner1, outer1, ...] of every node

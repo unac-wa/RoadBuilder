@@ -2,8 +2,7 @@ class_name RoadMeshBase
 extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_part1_primitives|deps=road_graph.gd,road_edge.gd,lane.gd,curve_sample.gd,node_info.gd,mesh_snapshot.gd,mesh_layer.gd,sector_layer.gd,surface_builder.gd,road_spatial_index.gd,marking_row.gd,slot_geometry.gd,paint_mark.gd|callers=road_mesh_markings.gd|risk=5
-#@ai:split=part1/4|next=road_mesh_markings.gd
+#@ai:role=mesh_core_state|deps=road_graph.gd,road_edge.gd,lane.gd,curve_sample.gd,node_info.gd,mesh_snapshot.gd,mesh_layer.gd,sector_layer.gd,surface_builder.gd,road_spatial_index.gd,marking_row.gd,slot_geometry.gd,paint_mark.gd|callers=paint/road_mesh_edge_paint.gd|next=paint/road_mesh_edge_paint.gd|risk=5
 #@ai:tags=mesh,paint,marking.style,slot.geometry,dash,solid,lane.tint,sidewalk.curve,spatial.hash,curve.trim,sector,snapshot
 # @AI:INVARIANT arm asphalt overlaps the junction by 1.2m; hull lift 0.004 covers the seam
 # @AI:INVARIANT degree-2 marking pads=0; dashed lines get 1.2m stubs only without a seam band
@@ -142,7 +141,6 @@ const CUSTOM_LINE_CURVE_MAX := 24.0
 const CUSTOM_LINE_CURVE_PERCENT_MAX := 100.0
 # @AI:VAR UI percent is eased (t*t): 50 percent keeps the old bulge, 100 percent reaches 0.90 chord
 const CUSTOM_LINE_CURVE_RATIO_MAX := 0.90
-
 # @AI:VAR crosswalk stripes: per-edge band depth, 0.45m wide, adaptive 0.6~0.8m gap
 const ZEBRA_START_PAD := 0.8
 const ZEBRA_WIDTH := 0.45
@@ -170,6 +168,18 @@ const CROSSWALK_PICK_BIAS := 0.3
 
 # @AI:VAR custom pick bias: custom paint sits on top, so it wins ties against slot rows
 const CUSTOM_PICK_BIAS := 0.02
+
+
+# @AI:FN <=main.gd line curve slider ; UI percent -> chord ratio with ease-in: 100 percent == 0.90
+static func curve_ratio_from_percent(percent: float) -> float:
+	var t := clampf(percent, 0.0, CUSTOM_LINE_CURVE_PERCENT_MAX) / CUSTOM_LINE_CURVE_PERCENT_MAX
+	return t * t * CUSTOM_LINE_CURVE_RATIO_MAX
+
+
+# @AI:FN <=add_custom_line, main.gd popup ; chord ratio -> UI percent, inverse of the ease-in
+static func curve_percent_from_ratio(ratio: float) -> float:
+	var t := clampf(ratio, 0.0, CUSTOM_LINE_CURVE_RATIO_MAX) / CUSTOM_LINE_CURVE_RATIO_MAX
+	return sqrt(t) * CUSTOM_LINE_CURVE_PERCENT_MAX
 
 
 # @AI:VAR graph injected by setup; layer refs created once in setup
