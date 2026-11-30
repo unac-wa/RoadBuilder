@@ -1662,17 +1662,17 @@ func set_hover_marking(slot: int) -> void:
 
 # @AI:FN <=main.gd line tool ; hovered vertex, empty dictionary clears
 func set_hover_anchor(anchor: Dictionary) -> void:
-	if _same_anchor(_hover_anchor, anchor):
+	if _same_anchor(_hover_anchor_ref, anchor):
 		return
-	_hover_anchor = anchor.duplicate()
+	_hover_anchor_ref = anchor.duplicate()
 	_rebuild_highlight()
 
 
 # @AI:FN <=main.gd line tool ; first picked vertex stays lit until the second pick
 func set_pending_anchor(anchor: Dictionary) -> void:
-	if _same_anchor(_pending_anchor, anchor):
+	if _same_anchor(_pending_anchor_ref, anchor):
 		return
-	_pending_anchor = anchor.duplicate()
+	_pending_anchor_ref = anchor.duplicate()
 	_rebuild_highlight()
 
 
@@ -1978,12 +1978,12 @@ func _rebuild_highlight() -> void:
 				for entry in list:
 					var pos: Vector3 = entry["pos"]
 					_add_anchor_quad(pos, surface, ANCHOR_DOT_HALF)
-	if not _hover_anchor.is_empty():
-		var hover := _resolve_anchor(_hover_anchor)
+	if not _hover_anchor_ref.is_empty():
+		var hover := _resolve_anchor(_hover_anchor_ref)
 		if not hover.is_empty():
 			_add_anchor_quad(hover["pos"], surface, ANCHOR_DOT_HALF * 1.8)
-	if not _pending_anchor.is_empty():
-		var pending := _resolve_anchor(_pending_anchor)
+	if not _pending_anchor_ref.is_empty():
+		var pending := _resolve_anchor(_pending_anchor_ref)
 		if not pending.is_empty():
 			_add_anchor_quad(pending["pos"], surface, ANCHOR_DOT_HALF * 1.8)
 	if _hover_paint != null:

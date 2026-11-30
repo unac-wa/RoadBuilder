@@ -199,5 +199,3 @@ func _refresh_prop_controls() -> void:
 	if _prop_edge_clear_button != null:
 		_prop_edge_clear_button.visible = _prop_edge_has_override
 	_prop_sync = false
-
-

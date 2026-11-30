@@ -231,8 +231,8 @@ var _hover_marking := 0
 # @AI:SCHEMA anchor: pos:Vector3 ; dir:Vector3 ; pair:String ; yellow:bool
 # @AI:SCHEMA _paint_anchors: node:int -> Array[anchor]
 var _show_anchors := false
-var _hover_anchor: Dictionary = {}
-var _pending_anchor: Dictionary = {}
+var _hover_anchor_ref: Dictionary = {}
+var _pending_anchor_ref: Dictionary = {}
 var _paint_anchors: Dictionary[int, Array] = {}
 # @AI:VAR custom paint pick cache: link id + drawn centreline, rebuilt with the custom layer
 # @AI:SCHEMA _custom_paints[]: id:int ; points:PackedVector3Array
