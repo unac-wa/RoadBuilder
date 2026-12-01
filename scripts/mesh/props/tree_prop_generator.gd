@@ -3,10 +3,11 @@ extends PropGenerator
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=tree_prop_generator|deps=prop_generator.gd,prop_context.gd,sidewalk_prop.gd,sidewalk_prop_settings.gd,prop_side_settings.gd,prop_mesh_factory.gd,curve_sample.gd,road_geometry.gd|callers=sidewalk_prop_builder.gd|risk=4
-#@ai:tags=prop,tree,sidewalk,scatter,rng,deterministic,spacing,node.band,junction.prop,elevation,at_height
+#@ai:tags=prop,tree,sidewalk,scatter,rng,deterministic,spacing,node.band,junction.prop,elevation,at_height,gltf.model,trunk.foot
 # @AI:INVARIANT lateral runs from the curb inward: origin + lateral * (offset_at(s) + (half_width + t) * sign)
 # @AI:INVARIANT left side uses sign=+1, right side sign=-1, matching road_mesh_edge_paint._build_sidewalk_side
 # @AI:INVARIANT y keeps the sampled road elevation plus SIDEWALK_TOP_Y: trees stand on the sidewalk top, never on the asphalt
+# @AI:INVARIANT broadleaf lod level is chosen at upload time: generation always emits the same placements
 # @AI:INVARIANT every random value comes from a per-side seeded RNG: a rebuild reproduces the forest
 # @AI:INVARIANT transition bands are left-pair-then-right-pair: each side keeps its own species
 # @AI:INVARIANT junction corner bands carry no side: left species wins, right is the fallback
@@ -40,6 +41,14 @@ const NODE_SEED_BAND_STRIDE := 131
 # @AI:VAR transition cache always holds two pairs, left first, matching _append_transition_band_pairs
 const TRANSITION_BAND_PAIRS := 2
 
+# @AI:VAR per instance variety: scale and tint derive from the tree origin, so a rebuild keeps them
+const INSTANCE_SCALE_MIN := 0.9
+const INSTANCE_SCALE_MAX := 1.12
+const INSTANCE_TINT_MIN := 0.88
+const INSTANCE_TINT_MAX := 1.05
+const TINT_SALT_SCALE := 17.0
+const TINT_SALT_COLOR := 53.0
+
 
 # @AI:FN <=sidewalk_prop_builder._collect_props ; both sidewalk sides, empty when unusable
 # @AI:FN <=sidewalk_prop_builder._collect_node_props ; node band path when node_id >= 0
@@ -63,14 +72,44 @@ func generate(context: PropContext) -> Array[SidewalkProp]:
 	return result
 
 
-# @AI:FN <=sidewalk_prop_builder._upload_bucket ; shared trunk + crown mesh per species
-func mesh_for(species: int) -> ArrayMesh:
-	return PropMeshFactory.tree_mesh(species)
+# @AI:FN <=sidewalk_prop_builder._upload_bucket ; one imported lod mesh per level, box species ignore the level
+func mesh_for(species: int, lod: int) -> ArrayMesh:
+	return PropMeshFactory.tree_mesh(species, lod)
 
 
-# @AI:FN <=sidewalk_prop_builder._upload_bucket ; vertex-colour material shared by every tree
-func material_for() -> Material:
-	return PropMeshFactory.tree_material()
+# @AI:FN <=sidewalk_prop_builder._upload_bucket ; vertex-colour material for box species, null keeps gltf materials
+func material_for(species: int) -> Material:
+	return PropMeshFactory.tree_material(species)
+
+
+# @AI:FN <=sidewalk_prop_builder._upload_cell ; broadleaf has four lod meshes, box species only one
+func supports_lod(species: int) -> bool:
+	return PropMeshFactory.tree_material(species) == null
+
+
+# @AI:FN <=sidewalk_prop_builder._upload_bucket ; per level trunk foot correction, box species stay at zero
+func mesh_offset(species: int, lod: int) -> Vector3:
+	return PropMeshFactory.mesh_offset(species, lod)
+
+
+# @AI:FN <=sidewalk_prop_builder._upload_bucket ; broadleaf model scale with a per tree size jitter
+func instance_scale(species: int, _lod: int, origin: Vector3) -> float:
+	if PropMeshFactory.resolve_species(species) != PropSideSettings.Species.BROADLEAF:
+		return 1.0
+	var variety := lerpf(INSTANCE_SCALE_MIN, INSTANCE_SCALE_MAX, _hash01(origin, TINT_SALT_SCALE))
+	return PropMeshFactory.model_scale() * variety
+
+
+# @AI:FN <=sidewalk_prop_builder._upload_bucket ; brightness and a slight hue shift per tree
+func instance_tint(_species: int, origin: Vector3) -> Color:
+	var brightness := lerpf(INSTANCE_TINT_MIN, INSTANCE_TINT_MAX, _hash01(origin, TINT_SALT_COLOR))
+	return Color(brightness * 0.98, brightness, brightness * 0.96)
+
+
+# @AI:FN <=instance_scale, instance_tint ; stable pseudo random in [0,1) from the world position
+func _hash01(origin: Vector3, salt: float) -> float:
+	var value := sin(origin.x * 12.9898 + origin.z * 78.233 + salt) * 43758.5453
+	return value - floorf(value)
 
 
 # @AI:BLOCK tags=scatter,sampling,seeded.rng
@@ -158,10 +197,11 @@ func _collect_band(context: PropContext, result: Array[SidewalkProp], inner: Pac
 			# @AI:BOUNDARY a NaN station or a degenerate band heading skips the tree; the loop advances
 			if pos.is_finite() and is_finite(yaw) and tangent != Vector3.ZERO:
 				yaw += rng.randf_range(-TREE_YAW_JITTER, TREE_YAW_JITTER)
+				var basis := Basis(Vector3.UP, yaw)
 				var prop := SidewalkProp.new()
 				prop.kind = SidewalkProp.Kind.TREE
 				prop.species = species
-				prop.transform = Transform3D(Basis(Vector3.UP, yaw), pos)
+				prop.transform = Transform3D(basis, pos)
 				result.append(prop)
 		s += spacing
 
@@ -241,10 +281,11 @@ func _collect(context: PropContext, result: Array[SidewalkProp], sign: float, sw
 		# @AI:BOUNDARY a NaN station or heading skips the tree; the loop still advances
 		if pos.is_finite() and is_finite(yaw):
 			yaw += rng.randf_range(-TREE_YAW_JITTER, TREE_YAW_JITTER)
+			var basis := Basis(Vector3.UP, yaw)
 			var prop := SidewalkProp.new()
 			prop.kind = SidewalkProp.Kind.TREE
 			prop.species = species
-			prop.transform = Transform3D(Basis(Vector3.UP, yaw), pos)
+			prop.transform = Transform3D(basis, pos)
 			result.append(prop)
 		s += spacing
 

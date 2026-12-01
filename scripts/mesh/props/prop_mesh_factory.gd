@@ -2,19 +2,33 @@ class_name PropMeshFactory
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=prop_mesh_factory|deps=prop_side_settings.gd|callers=sidewalk_prop_builder.gd|risk=3
-#@ai:tags=prop,mesh,tree,vertex.color,cache,material,box
-# @AI:INVARIANT one ArrayMesh and one material per species: every instance shares them
-# @AI:INVARIANT trunk base sits at y=0; crown floats above it, so a transform places the tree
-# @AI:INVARIANT surfaces are unindexed triangles: 36 vertices per box, one normal per face
+#@ai:role=prop_mesh_factory|deps=prop_side_settings.gd|callers=sidewalk_prop_builder.gd,tree_prop_generator.gd|risk=3
+#@ai:tags=prop,mesh,tree,gltf,lod,alpha.scissor,cache,material,box
+# @AI:INVARIANT one ArrayMesh and one material per species and lod: every instance shares them
+# @AI:INVARIANT broadleaf draws the imported gltf lod set; conifer and shrub stay box meshes
+# @AI:INVARIANT every lod mesh keeps the same local frame, the builder shifts the trunk foot per level
+# @AI:INVARIANT box surfaces are unindexed triangles: 36 vertices per box, one normal per face
 # @AI:INVARIANT emitted order makes the geometric normal oppose the face normal: surface_builder rule
-# @AI:CONSTRAINT never build a material per instance: the vertex colour drives the albedo
+# @AI:CONSTRAINT broadleaf keeps its embedded gltf materials: material_for returns null for it
 
 # @AI:VAR trunk albedo shared by every species; crowns differ per species
 const TRUNK_COLOR := Color(0.33, 0.21, 0.11)
 const BROADLEAF_CROWN := Color(0.22, 0.45, 0.17)
 const CONIFER_CROWN := Color(0.15, 0.34, 0.19)
 const SHRUB_CROWN := Color(0.28, 0.5, 0.2)
+
+# @AI:VAR imported broadleaf lod set: node names end with LOD0..LOD3, each node offset in local x
+const LOD_PATH := "res://models/boader_trees/1/boarder_tree_lods.gltf"
+const LOD_COUNT := 4
+# @AI:VAR local trunk foot of the exported mesh, derived from the gltf accessor bounds:
+# trunk xz centre and the lowest vertex; every level shares this local frame
+const MODEL_BASE := Vector3(0.082, -0.024, 0.765)
+# @AI:VAR model height 4.56m -> about 6.8m street tree: a 1.5x uniform instance scale
+const MODEL_SCALE := 1.5
+const MODEL_ALPHA_SCISSOR := 0.5
+# @AI:VAR distant foliage thins out when mipmaps average the cutout: keep more leaf area far away
+const MODEL_ALPHA_SCISSOR_FAR := 0.25
+const MODEL_FAR_LOD := 2
 
 # @AI:VAR box topology: 6 quads, corner order -t-b, +t-b, +t+b, -t+b per face
 const BOX_FACES := 6
@@ -23,12 +37,110 @@ const MATERIAL_KEY := 0
 # @AI:VAR static cache: species -> merged tree mesh, MATERIAL_KEY -> shared material
 static var _meshes: Dictionary[int, ArrayMesh] = {}
 static var _materials: Dictionary[int, StandardMaterial3D] = {}
+static var _lod_meshes: Array[ArrayMesh] = []
+static var _lod_offsets: Array[Vector3] = []
+static var _lods_attempted := false
 
 
-# @AI:BLOCK tags=tree.mesh,box,vertex.color
-# @AI:FN <=sidewalk_prop_builder._upload_bucket ; trunk box + crown box merged, cached per species
+# @AI:BLOCK tags=tree.mesh,gltf,lod,box,vertex.color
+# @AI:FN <=sidewalk_prop_builder._upload_bucket ; broadleaf uses the lod model, others box meshes
 # @AI:BOUNDARY an unknown species falls back to BROADLEAF, never crashes
-static func tree_mesh(species: int) -> ArrayMesh:
+static func tree_mesh(species: int, lod := 0) -> ArrayMesh:
+	var resolved := resolve_species(species)
+	if resolved == PropSideSettings.Species.BROADLEAF:
+		var model := lod_mesh(lod_level_for(lod))
+		if model != null:
+			return model
+	return box_tree_mesh(resolved)
+
+
+# @AI:FN <=tree_mesh,mesh_offset ; an absent level falls back to level 0 so the tree never vanishes
+static func lod_level_for(level: int) -> int:
+	_ensure_lods()
+	if level >= 0 and level < _lod_meshes.size() and _lod_meshes[level] != null:
+		return level
+	return 0
+
+
+# @AI:FN <=tree_mesh,tree_prop_generator ; one imported lod mesh, cached; null when unavailable
+# @AI:BOUNDARY load failure falls back to the box tree, a headless run must not break
+static func lod_mesh(level: int) -> ArrayMesh:
+	_ensure_lods()
+	if level < 0 or level >= _lod_meshes.size():
+		return null
+	return _lod_meshes[level]
+
+
+# @AI:FN <=tree_prop_generator.mesh_offset ; world space trunk foot shift of one lod level
+static func lod_offset(level: int) -> Vector3:
+	_ensure_lods()
+	if level < 0 or level >= _lod_offsets.size():
+		return Vector3.ZERO
+	return _lod_offsets[level]
+
+
+# @AI:FN <=lod_mesh,lod_offset ; load the gltf once and index every LODn mesh instance
+static func _ensure_lods() -> void:
+	if _lods_attempted:
+		return
+	_lods_attempted = true
+	if not ResourceLoader.exists(LOD_PATH):
+		return
+	var scene := ResourceLoader.load(LOD_PATH) as PackedScene
+	if scene == null:
+		return
+	var root := scene.instantiate()
+	var meshes: Array[ArrayMesh] = []
+	var offsets: Array[Vector3] = []
+	meshes.resize(LOD_COUNT)
+	offsets.resize(LOD_COUNT)
+	_collect_lods(root, meshes, offsets)
+	root.free()
+	_lod_meshes = meshes
+	_lod_offsets = offsets
+
+
+# @AI:FN <=_ensure_lods ; depth first walk, each LODn node owns one mesh and one local offset
+static func _collect_lods(node: Node, meshes: Array[ArrayMesh], offsets: Array[Vector3]) -> void:
+	if node is MeshInstance3D:
+		var instance := node as MeshInstance3D
+		var level := _lod_level_of(String(instance.name))
+		if level >= 0 and level < LOD_COUNT and instance.mesh is ArrayMesh:
+			var mesh := instance.mesh as ArrayMesh
+			var scissor := MODEL_ALPHA_SCISSOR_FAR if level >= MODEL_FAR_LOD else MODEL_ALPHA_SCISSOR
+			_prepare_model_materials(mesh, scissor)
+			meshes[level] = mesh
+			offsets[level] = instance.global_transform.origin + MODEL_BASE
+	for child: Node in node.get_children():
+		_collect_lods(child, meshes, offsets)
+
+
+# @AI:FN <=_collect_lods ; node suffix LODn -> level, -1 when the node carries no lod marker
+static func _lod_level_of(node_name: String) -> int:
+	var marker := node_name.rfind("LOD")
+	if marker < 0:
+		return -1
+	return node_name.substr(marker + 3).to_int()
+
+
+# @AI:FN <=_ensure_lods ; blended foliage becomes alpha scissor, every surface takes the instance tint
+# @AI:WHY duplicate before mutation: the material may be shared with the imported scene resource
+static func _prepare_model_materials(mesh: ArrayMesh, alpha_threshold: float) -> void:
+	for surface in mesh.get_surface_count():
+		var material := mesh.surface_get_material(surface)
+		if not (material is BaseMaterial3D):
+			continue
+		var prepared := (material as BaseMaterial3D).duplicate() as BaseMaterial3D
+		if prepared.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA:
+			prepared.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		prepared.alpha_scissor_threshold = alpha_threshold
+		# @AI:WHY vertex colour on: the multimesh instance colour is the tint channel of this shader
+		prepared.vertex_color_use_as_albedo = true
+		mesh.surface_set_material(surface, prepared)
+
+
+# @AI:FN <=tree_mesh ; trunk box + crown box merged, cached per species
+static func box_tree_mesh(species: int) -> ArrayMesh:
 	var resolved := resolve_species(species)
 	var cached: ArrayMesh = _meshes.get(resolved)
 	if cached != null:
@@ -91,8 +203,11 @@ static func tree_mesh(species: int) -> ArrayMesh:
 	return mesh
 
 
-# @AI:FN <=sidewalk_prop_builder._upload_bucket ; one shared material for every species
-static func tree_material() -> StandardMaterial3D:
+# @AI:FN <=sidewalk_prop_builder._upload_bucket ; box species share one vertex-colour material
+# @AI:WHY null only when the lod model loaded: the box fallback still needs vertex colours to show
+static func tree_material(species: int) -> StandardMaterial3D:
+	if resolve_species(species) == PropSideSettings.Species.BROADLEAF and lod_mesh(0) != null:
+		return null
 	var cached: StandardMaterial3D = _materials.get(MATERIAL_KEY)
 	if cached != null:
 		return cached
@@ -104,6 +219,24 @@ static func tree_material() -> StandardMaterial3D:
 	material.metallic = 0.0
 	_materials[MATERIAL_KEY] = material
 	return material
+
+
+# @AI:FN <=tree_prop_generator.mesh_offset ; shift that puts one lod trunk foot onto the origin
+# @AI:BOUNDARY zero for box species and for a level whose mesh failed to load
+static func mesh_offset(species: int, level: int) -> Vector3:
+	if resolve_species(species) != PropSideSettings.Species.BROADLEAF:
+		return Vector3.ZERO
+	var resolved_level := lod_level_for(level)
+	if lod_mesh(resolved_level) == null:
+		return Vector3.ZERO
+	return lod_offset(resolved_level)
+
+
+# @AI:FN <=tree_prop_generator.instance_scale ; 1.0 when the model is missing, the box tree keeps its size
+static func model_scale() -> float:
+	if lod_mesh(0) == null:
+		return 1.0
+	return MODEL_SCALE
 
 
 # @AI:FN <=tree_mesh ; species id normalised: NONE and out-of-range become BROADLEAF
