@@ -9,46 +9,38 @@ extends RefCounted
 # @AI:INVARIANT cull disabled on all materials; SurfaceBuilder winding is already correct
 # @AI:INVARIANT asphalt blends world-space procedural noise with UV-tiled Asphalt002 PBR maps
 
-const SIZE := 256
-
-# @AI:VAR texture generation: tiles, seeds and noise tuning, all deterministic
-const SIDEWALK_TILE := 64
-const SIDEWALK_SEAM_WIDTH := 1
-const GROUND_CELL := 32
-const SIDEWALK_SEED := 23
-const GROUND_SEED := 5
-const SIDEWALK_RNG_SEED := 9981
-const GROUND_RNG_SEED := 777
-const SIDEWALK_FREQUENCY := 0.08
-const GROUND_FREQUENCY := 0.06
-const SIDEWALK_BASE := 0.42
-const SIDEWALK_CHECKER_GAIN := 0.022
-const SIDEWALK_NOISE_GAIN := 0.035
-const SIDEWALK_NOISE_JITTER := 0.012
-const SIDEWALK_SEAM_SCALE := 0.72
-const SIDEWALK_GREEN_TINT := 0.99
-const SIDEWALK_BLUE_TINT := 0.985
-const GROUND_BASE := 0.245
-const GROUND_NOISE_GAIN := 0.03
-const GROUND_NOISE_JITTER := 0.012
-const GROUND_RED_TINT := 0.82
-const GROUND_GREEN_TINT := 1.05
-const GROUND_BLUE_TINT := 0.72
-const GROUND_CELL_COLOR := Color(0.4, 0.47, 0.37)
-const GROUND_CELL_BLEND := 0.35
-
 # @AI:VAR asphalt is procedural in the shader, blended with Asphalt002 8K PBR textures
 const ASPHALT_SHADER := preload("res://scripts/mesh/texture/asphalt.gdshader")
 const MARKING_SHADER := preload("res://scripts/mesh/texture/marking.gdshader")
+const SURFACE_SHADER := preload("res://scripts/mesh/texture/surface.gdshader")
 const GIZMO_SHADER := preload("res://scripts/mesh/texture/gizmo.gdshader")
 const ASPHALT_ALBEDO := preload("res://materials/asphalt/1/Asphalt002_8K_Color_seamless.jpg")
 const ASPHALT_NORMAL := preload("res://materials/asphalt/1/Asphalt002_8K_NormalGL_seamless.jpg")
 const ASPHALT_ROUGH := preload("res://materials/asphalt/1/Asphalt002_8K_Roughness_seamless.jpg")
 const ASPHALT_AO := preload("res://materials/asphalt/1/Asphalt002_8K_AO_seamless.png")
+# @AI:VAR ground: brown mud with leaves, 4K Poly Haven set
+const GROUND_ALBEDO := preload("res://materials/ground/1/brown_mud_leaves_01_diff_4k.jpg")
+const GROUND_NORMAL := preload("res://materials/ground/1/brown_mud_leaves_01_nor_gl_4k.jpg")
+const GROUND_ROUGH := preload("res://materials/ground/1/brown_mud_leaves_01_rough_4k.jpg")
+const GROUND_AO := preload("res://materials/ground/1/brown_mud_leaves_01_ao_4k.jpg")
+# @AI:VAR ground second set: blended in by a low-frequency mask to break the single-texture period
+const GROUND2_ALBEDO := preload("res://materials/ground/2/Ground037_4K-JPG_Color.jpg")
+const GROUND2_NORMAL := preload("res://materials/ground/2/Ground037_4K-JPG_NormalGL.jpg")
+const GROUND2_ROUGH := preload("res://materials/ground/2/Ground037_4K-JPG_Roughness.jpg")
+const GROUND2_AO := preload("res://materials/ground/2/Ground037_4K-JPG_AmbientOcclusion.jpg")
+# @AI:VAR sidewalk: paving stones, same channel layout (Color / NormalGL / Roughness / AO)
+const PAVEMENT_ALBEDO := preload("res://materials/pavement/2/PavingStones109_4K-JPG_Color.jpg")
+const PAVEMENT_NORMAL := preload("res://materials/pavement/2/PavingStones109_4K-JPG_NormalGL.jpg")
+const PAVEMENT_ROUGH := preload("res://materials/pavement/2/PavingStones109_4K-JPG_Roughness.jpg")
+const PAVEMENT_AO := preload("res://materials/pavement/2/PavingStones109_4K-JPG_AmbientOcclusion.jpg")
 
 # @AI:VAR material tuning
 const SIDEWALK_ROUGHNESS := 0.9
 const GROUND_ROUGHNESS := 1.0
+# @AI:VAR tile metres: sidewalk uv unit is 2m, ground uv unit is one plane span
+const SIDEWALK_TILE_METRES := 2.4
+const SIDEWALK_UV_METRES := 2.0
+const GROUND_TILE_METRES := 14.0
 
 # @AI:VAR gizmo tuning: rim light gives the unlit markers a polished edge
 const GIZMO_RIM_POWER := 2.6
@@ -74,12 +66,10 @@ const ARROW_STICKER_TINT := Color(0.78, 0.79, 0.76)
 const ARROW_STICKER_ROUGHNESS := 0.9
 const ARROW_STICKER_ALPHA_CUT := 0.35
 
-# @AI:VAR explicit caches: one slot per texture/material family, no string keys
-static var _sidewalk_texture: Texture2D
-static var _ground_texture: Texture2D
+# @AI:VAR explicit caches: one slot per material family, no string keys
 static var _asphalt_material: ShaderMaterial
-static var _sidewalk_material: StandardMaterial3D
-static var _ground_material: StandardMaterial3D
+static var _sidewalk_material: ShaderMaterial
+static var _ground_material: ShaderMaterial
 static var _median_green_material: StandardMaterial3D
 static var _median_rail_material: StandardMaterial3D
 static var _marking_materials: Dictionary[Color, ShaderMaterial] = {}
@@ -89,57 +79,55 @@ static var _gizmo_hover_materials: Dictionary[Color, ShaderMaterial] = {}
 static var _preview_material: ShaderMaterial
 
 
-# @AI:FN =>road_mesh_builder.setup via sidewalk_material ; tile grid + seam darkening
-static func sidewalk_texture() -> Texture2D:
-	if _sidewalk_texture != null:
-		return _sidewalk_texture
-	var img := Image.create(SIZE, SIZE, false, Image.FORMAT_RGB8)
-	var noise := FastNoiseLite.new()
-	noise.seed = SIDEWALK_SEED
-	noise.noise_type = FastNoiseLite.TYPE_VALUE
-	noise.frequency = SIDEWALK_FREQUENCY
-	var rng := RandomNumberGenerator.new()
-	rng.seed = SIDEWALK_RNG_SEED
-	# @AI:WHY checker offset + 1px dark seam reads as paving slabs at any uv_scale
-	for y in SIZE:
-		for x in SIZE:
-			var tx := int(floor(float(x) / float(SIDEWALK_TILE)))
-			var ty := int(floor(float(y) / float(SIDEWALK_TILE)))
-			var base := SIDEWALK_BASE
-			if (tx + ty) % 2 == 0:
-				base += SIDEWALK_CHECKER_GAIN
-			var value := base + noise.get_noise_2d(float(x), float(y)) * SIDEWALK_NOISE_GAIN
-			value += rng.randf_range(-SIDEWALK_NOISE_JITTER, SIDEWALK_NOISE_JITTER)
-			if x % SIDEWALK_TILE <= SIDEWALK_SEAM_WIDTH or y % SIDEWALK_TILE <= SIDEWALK_SEAM_WIDTH:
-				value *= SIDEWALK_SEAM_SCALE
-			img.set_pixel(x, y, Color(value, value * SIDEWALK_GREEN_TINT, value * SIDEWALK_BLUE_TINT))
-	img.generate_mipmaps()
-	_sidewalk_texture = ImageTexture.create_from_image(img)
-	return _sidewalk_texture
+# @AI:FN <=sidewalk_material, ground_material ; shared surface shader, only the map set differs
+static func _bind_surface_maps(mat: ShaderMaterial, albedo: Texture2D, normal: Texture2D, rough: Texture2D, ao: Texture2D, tile_uv_scale: float) -> void:
+	mat.shader = SURFACE_SHADER
+	mat.set_shader_parameter("albedo_tex", albedo)
+	mat.set_shader_parameter("normal_tex", normal)
+	mat.set_shader_parameter("roughness_tex", rough)
+	mat.set_shader_parameter("ao_tex", ao)
+	mat.set_shader_parameter("tile_uv_scale", tile_uv_scale)
 
 
-# @AI:FN =>main_base.gd:_setup_world via ground_material ; green-gray grass, cell grid
-static func ground_texture() -> Texture2D:
-	if _ground_texture != null:
-		return _ground_texture
-	var img := Image.create(SIZE, SIZE, false, Image.FORMAT_RGB8)
-	var noise := FastNoiseLite.new()
-	noise.seed = GROUND_SEED
-	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	noise.frequency = GROUND_FREQUENCY
-	var rng := RandomNumberGenerator.new()
-	rng.seed = GROUND_RNG_SEED
-	for y in SIZE:
-		for x in SIZE:
-			var n := noise.get_noise_2d(float(x), float(y)) * GROUND_NOISE_GAIN
-			var value := GROUND_BASE + n + rng.randf_range(-GROUND_NOISE_JITTER, GROUND_NOISE_JITTER)
-			var color := Color(value * GROUND_RED_TINT, value * GROUND_GREEN_TINT, value * GROUND_BLUE_TINT)
-			if x % GROUND_CELL == 0 or y % GROUND_CELL == 0:
-				color = color.lerp(GROUND_CELL_COLOR, GROUND_CELL_BLEND)
-			img.set_pixel(x, y, color)
-	img.generate_mipmaps()
-	_ground_texture = ImageTexture.create_from_image(img)
-	return _ground_texture
+# @AI:FN =>road_mesh_builder.setup ; pavement slabs, sidewalk uv unit is 2m
+static func sidewalk_material() -> ShaderMaterial:
+	if _sidewalk_material != null:
+		return _sidewalk_material
+	var mat := ShaderMaterial.new()
+	_bind_surface_maps(mat, PAVEMENT_ALBEDO, PAVEMENT_NORMAL, PAVEMENT_ROUGH, PAVEMENT_AO, SIDEWALK_UV_METRES / SIDEWALK_TILE_METRES)
+	mat.set_shader_parameter("albedo_gain", 0.78)
+	mat.set_shader_parameter("albedo_tint", Color(0.97, 0.98, 1.0))
+	mat.set_shader_parameter("roughness_base", SIDEWALK_ROUGHNESS)
+	mat.set_shader_parameter("normal_strength", 0.8)
+	mat.set_shader_parameter("macro_strength", 0.28)
+	_sidewalk_material = mat
+	return _sidewalk_material
+
+
+# @AI:FN =>main_base.gd:_setup_world ; caller overrides tile_uv_scale for the ground plane span
+static func ground_material() -> ShaderMaterial:
+	if _ground_material != null:
+		return _ground_material
+	var mat := ShaderMaterial.new()
+	_bind_surface_maps(mat, GROUND_ALBEDO, GROUND_NORMAL, GROUND_ROUGH, GROUND_AO, 1.0)
+	mat.set_shader_parameter("albedo_gain", 0.66)
+	mat.set_shader_parameter("albedo_tint", Color(0.92, 0.93, 0.9))
+	mat.set_shader_parameter("roughness_base", GROUND_ROUGHNESS)
+	mat.set_shader_parameter("normal_strength", 1.0)
+	mat.set_shader_parameter("macro_strength", 0.44)
+	mat.set_shader_parameter("macro2_strength", 0.26)
+	# @AI:WHY ground only: pavement joints must stay crisp, dirt tiles are what the eye catches
+	mat.set_shader_parameter("mirror_tiling", 1.0)
+	mat.set_shader_parameter("albedo_tex2", GROUND2_ALBEDO)
+	mat.set_shader_parameter("normal_tex2", GROUND2_NORMAL)
+	mat.set_shader_parameter("roughness_tex2", GROUND2_ROUGH)
+	mat.set_shader_parameter("ao_tex2", GROUND2_AO)
+	mat.set_shader_parameter("blend_scale", 0.02)
+	mat.set_shader_parameter("blend_strength", 0.55)
+	mat.set_shader_parameter("uv_scale2", 0.35)
+	mat.set_shader_parameter("albedo_gain2", 0.38)
+	_ground_material = mat
+	return _ground_material
 
 
 # @AI:BLOCK tags=material.cache,filter
@@ -160,33 +148,6 @@ static func asphalt_material() -> ShaderMaterial:
 	_bind_asphalt_maps(mat)
 	_asphalt_material = mat
 	return _asphalt_material
-
-
-# @AI:FN =>road_mesh_builder.setup ; shares sidewalk_texture, slightly smoother than asphalt
-static func sidewalk_material() -> StandardMaterial3D:
-	if _sidewalk_material != null:
-		return _sidewalk_material
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = sidewalk_texture()
-	mat.roughness = SIDEWALK_ROUGHNESS
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	_sidewalk_material = mat
-	return _sidewalk_material
-
-
-# @AI:FN =>main_base.gd:_setup_world ; caller overrides uv1_scale for ground tiling
-static func ground_material() -> StandardMaterial3D:
-	if _ground_material != null:
-		return _ground_material
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = ground_texture()
-	mat.roughness = GROUND_ROUGHNESS
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	mat.uv1_scale = Vector3.ONE
-	_ground_material = mat
-	return _ground_material
 
 
 # @AI:FN =>road_mesh_builder.setup (white/yellow) ; lit paint shader keeps relief and sheen

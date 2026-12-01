@@ -45,10 +45,10 @@ const TONEMAP_EXPOSURE := 1.0
 const TONEMAP_WHITE := 6.0
 # @AI:VAR sun shadows: near splits stay tight so curb and median shadows keep their contact
 const SUN_ANGULAR_DIAMETER := 0.6
-const SUN_SHADOW_DISTANCE := 220.0
-const SUN_SHADOW_SPLIT_1 := 0.08
-const SUN_SHADOW_SPLIT_2 := 0.2
-const SUN_SHADOW_SPLIT_3 := 0.5
+const SUN_SHADOW_DISTANCE := 850.0
+const SUN_SHADOW_SPLIT_1 := 0.04
+const SUN_SHADOW_SPLIT_2 := 0.13
+const SUN_SHADOW_SPLIT_3 := 0.30
 const SUN_SHADOW_BIAS := 0.06
 const SUN_SHADOW_NORMAL_BIAS := 1.5
 const SUN_SHADOW_BLUR := 1.2
@@ -67,7 +67,6 @@ const GLOW_THRESHOLD := 1.1
 const ADJUST_CONTRAST := 1.04
 const ADJUST_SATURATION := 1.02
 const GROUND_SIZE := 900.0
-const GROUND_TILE := 8.0
 const CAMERA_START_TARGET := Vector3(4.0, 0.0, 4.0)
 const CAMERA_START_DISTANCE := 220.0
 
@@ -281,15 +280,14 @@ func _setup_world() -> void:
 	sun.shadow_blur = SUN_SHADOW_BLUR
 	add_child(sun)
 
-	# @AI:VAR ground plane; uv1_scale 8m per tile matches texture grid
+	# @AI:VAR ground plane; tile_uv_scale keeps one texture tile per GROUND_TILE_METRES
 	var ground := MeshInstance3D.new()
 	ground.name = "Ground"
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(GROUND_SIZE, GROUND_SIZE)
 	ground.mesh = plane
 	var ground_mat := ProceduralTextures.ground_material()
-	var tiles := GROUND_SIZE / GROUND_TILE
-	ground_mat.uv1_scale = Vector3(tiles, tiles, 1.0)
+	ground_mat.set_shader_parameter("tile_uv_scale", GROUND_SIZE / ProceduralTextures.GROUND_TILE_METRES)
 	ground.material_override = ground_mat
 	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ground)
