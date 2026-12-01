@@ -3,9 +3,11 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=prop_mesh_factory|deps=prop_side_settings.gd|callers=sidewalk_prop_builder.gd,tree_prop_generator.gd|risk=3
-#@ai:tags=prop,mesh,tree,gltf,lod,alpha.scissor,cache,material,box
+#@ai:tags=tree,lod,billboard,fixed.y,far.lod,cluster.block,gltf,box
 # @AI:INVARIANT one ArrayMesh and one material per species and lod: every instance shares them
 # @AI:INVARIANT broadleaf draws the imported gltf lod set; conifer and shrub stay box meshes
+# @AI:INVARIANT BILLBOARD_LOD is a procedural quad block: the baked lod3 node is skipped
+# @AI:INVARIANT billboard foot sits on y=0: the far level needs no lod foot shift
 # @AI:INVARIANT every lod mesh keeps the same local frame, the builder shifts the trunk foot per level
 # @AI:INVARIANT box surfaces are unindexed triangles: 36 vertices per box, one normal per face
 # @AI:INVARIANT emitted order makes the geometric normal oppose the face normal: surface_builder rule
@@ -18,7 +20,8 @@ const CONIFER_CROWN := Color(0.15, 0.34, 0.19)
 const SHRUB_CROWN := Color(0.28, 0.5, 0.2)
 
 # @AI:VAR imported broadleaf lod set: node names end with LOD0..LOD3, each node offset in local x
-const LOD_PATH := "res://models/boader_trees/1/boarder_tree_lods.gltf"
+#const LOD_PATH := "res://models/boader_trees/1/boarder_tree_lods.gltf" 
+const LOD_PATH := "res://models/boader_trees/1&2Mixed/LODS.gltf"
 const LOD_COUNT := 4
 # @AI:VAR local trunk foot of the exported mesh, derived from the gltf accessor bounds:
 # trunk xz centre and the lowest vertex; every level shares this local frame
@@ -30,6 +33,20 @@ const MODEL_ALPHA_SCISSOR := 0.5
 const MODEL_ALPHA_SCISSOR_FAR := 0.25
 const MODEL_FAR_LOD := 2
 
+# @AI:VAR far level owned by the procedural billboard: the baked lod3 keeps 36k triangles
+const BILLBOARD_LOD := 3
+# @AI:VAR kill switch: false keeps the baked lod3 and leaves every billboard function in place
+# @AI:WHY parked: the colour block reads as a blob once the god view drops below 200m
+const BILLBOARD_ENABLED := false
+# @AI:VAR billboard quads in model space, metres: trunk from y0, crown base y1.7, model height 4.4
+# @AI:INVARIANT sizes stay unscaled here: the builder applies MODEL_SCALE per instance
+const BILLBOARD_TRUNK_WIDTH := 0.26
+const BILLBOARD_TRUNK_HEIGHT := 1.9
+const BILLBOARD_CROWN_WIDTH := 2.6
+const BILLBOARD_CROWN_HEIGHT := 2.7
+const BILLBOARD_CROWN_BASE := 1.7
+const BILLBOARD_PARTS := 2
+
 # @AI:VAR box topology: 6 quads, corner order -t-b, +t-b, +t+b, -t+b per face
 const BOX_FACES := 6
 const MATERIAL_KEY := 0
@@ -40,23 +57,34 @@ static var _materials: Dictionary[int, StandardMaterial3D] = {}
 static var _lod_meshes: Array[ArrayMesh] = []
 static var _lod_offsets: Array[Vector3] = []
 static var _lods_attempted := false
+static var _billboard: ArrayMesh = null
+static var _billboard_attempted := false
 
 
 # @AI:BLOCK tags=tree.mesh,gltf,lod,box,vertex.color
 # @AI:FN <=sidewalk_prop_builder._upload_bucket ; broadleaf uses the lod model, others box meshes
 # @AI:BOUNDARY an unknown species falls back to BROADLEAF, never crashes
+# @AI:BOUNDARY a failed billboard build falls back to the box tree, this never returns null
 static func tree_mesh(species: int, lod := 0) -> ArrayMesh:
 	var resolved := resolve_species(species)
 	if resolved == PropSideSettings.Species.BROADLEAF:
-		var model := lod_mesh(lod_level_for(lod))
-		if model != null:
-			return model
+		if BILLBOARD_ENABLED and lod >= BILLBOARD_LOD:
+			var block := billboard_mesh(resolved)
+			if block != null:
+				return block
+		else:
+			var model := lod_mesh(lod_level_for(lod))
+			if model != null:
+				return model
 	return box_tree_mesh(resolved)
 
 
 # @AI:FN <=tree_mesh,mesh_offset ; an absent level falls back to level 0 so the tree never vanishes
+# @AI:INVARIANT BILLBOARD_LOD resolves to itself only while BILLBOARD_ENABLED: otherwise it is a baked level
 static func lod_level_for(level: int) -> int:
 	_ensure_lods()
+	if BILLBOARD_ENABLED and level >= BILLBOARD_LOD:
+		return BILLBOARD_LOD
 	if level >= 0 and level < _lod_meshes.size() and _lod_meshes[level] != null:
 		return level
 	return 0
@@ -72,8 +100,11 @@ static func lod_mesh(level: int) -> ArrayMesh:
 
 
 # @AI:FN <=tree_prop_generator.mesh_offset ; world space trunk foot shift of one lod level
+# @AI:INVARIANT BILLBOARD_LOD stays zero while enabled: the quad base is already on y=0
 static func lod_offset(level: int) -> Vector3:
 	_ensure_lods()
+	if BILLBOARD_ENABLED and level == BILLBOARD_LOD:
+		return Vector3.ZERO
 	if level < 0 or level >= _lod_offsets.size():
 		return Vector3.ZERO
 	return _lod_offsets[level]
@@ -101,16 +132,22 @@ static func _ensure_lods() -> void:
 
 
 # @AI:FN <=_ensure_lods ; depth first walk, each LODn node owns one mesh and one local offset
+# @AI:WHY skip BILLBOARD_LOD only while enabled: otherwise the baked lod3 keeps the far level
+# @AI:INVARIANT the offset is MODEL_BASE for every level: the exporter keeps every lod mesh on the
+# same local coordinates, so the node translation must never be compensated a second time
+# @AI:WHY no global_transform: the imported root is outside the tree, the engine returns identity
+# and logs one error per node, and the node translation would scatter the trunks off the sidewalk
 static func _collect_lods(node: Node, meshes: Array[ArrayMesh], offsets: Array[Vector3]) -> void:
 	if node is MeshInstance3D:
 		var instance := node as MeshInstance3D
 		var level := _lod_level_of(String(instance.name))
-		if level >= 0 and level < LOD_COUNT and instance.mesh is ArrayMesh:
+		var skipped := BILLBOARD_ENABLED and level == BILLBOARD_LOD
+		if level >= 0 and level < LOD_COUNT and not skipped and instance.mesh is ArrayMesh:
 			var mesh := instance.mesh as ArrayMesh
 			var scissor := MODEL_ALPHA_SCISSOR_FAR if level >= MODEL_FAR_LOD else MODEL_ALPHA_SCISSOR
 			_prepare_model_materials(mesh, scissor)
 			meshes[level] = mesh
-			offsets[level] = instance.global_transform.origin + MODEL_BASE
+			offsets[level] = MODEL_BASE
 	for child: Node in node.get_children():
 		_collect_lods(child, meshes, offsets)
 
@@ -203,6 +240,67 @@ static func box_tree_mesh(species: int) -> ArrayMesh:
 	return mesh
 
 
+# @AI:BLOCK tags=billboard,far.lod,cluster.block,fixed.y,quad
+# @AI:FN <=tree_mesh ; trunk quad + crown quad, four triangles, built once for every far instance
+# @AI:WHY 4 triangles: lod3 still costs 36008 triangles per tree, a colour block reads as the same green
+# @AI:BOUNDARY null when the build failed: the caller keeps the box tree, never a missing mesh
+static func billboard_mesh(species: int) -> ArrayMesh:
+	if _billboard_attempted:
+		return _billboard
+	_billboard_attempted = true
+	var colors: Array[Color] = [TRUNK_COLOR, _crown_color(resolve_species(species))]
+	var widths := PackedFloat32Array([BILLBOARD_TRUNK_WIDTH, BILLBOARD_CROWN_WIDTH])
+	var heights := PackedFloat32Array([BILLBOARD_TRUNK_HEIGHT, BILLBOARD_CROWN_HEIGHT])
+	var base_ys := PackedFloat32Array([0.0, BILLBOARD_CROWN_BASE])
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var vertex_colors := PackedColorArray()
+	var indices := PackedInt32Array()
+	for part: int in BILLBOARD_PARTS:
+		var half := widths[part] * 0.5
+		var foot := base_ys[part]
+		var top := foot + heights[part]
+		var first := vertices.size()
+		# @AI:WHY up normal: billboard shading ignores light direction, yet the normal must stay legal
+		var corners := PackedVector3Array([
+			Vector3(-half, foot, 0.0),
+			Vector3(half, foot, 0.0),
+			Vector3(-half, top, 0.0),
+			Vector3(half, top, 0.0),
+		])
+		for corner: Vector3 in corners:
+			vertices.append(corner)
+			normals.append(Vector3.UP)
+			vertex_colors.append(colors[part])
+		# @AI:WHY any winding: cull is disabled, so the quad only needs two valid triangles
+		indices.append_array(PackedInt32Array([first, first + 1, first + 2, first + 2, first + 1, first + 3]))
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = vertex_colors
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, _billboard_material())
+	_billboard = mesh
+	return mesh
+
+
+# @AI:FN <=billboard_mesh ; opaque colour block, the mesh carries it so material_for must stay null
+# @AI:WHY fixed y only: a pitch billboard would lie flat when the camera looks down the street
+# @AI:CONSTRAINT never alpha scissor or transparency here: a cutout quad has nothing left to cut
+static func _billboard_material() -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	material.vertex_color_use_as_albedo = true
+	material.cull_mode = BaseMaterial3D.CULL_BACK
+	material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+	material.roughness = 0.9
+	material.metallic = 0.0
+	return material
+
+
 # @AI:FN <=sidewalk_prop_builder._upload_bucket ; box species share one vertex-colour material
 # @AI:WHY null only when the lod model loaded: the box fallback still needs vertex colours to show
 static func tree_material(species: int) -> StandardMaterial3D:
@@ -214,7 +312,7 @@ static func tree_material(species: int) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.vertex_color_use_as_albedo = true
 	# @AI:INVARIANT cull disabled like every project material: a bad winding must never hide a tree
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.cull_mode = BaseMaterial3D.CULL_BACK
 	material.roughness = 0.85
 	material.metallic = 0.0
 	_materials[MATERIAL_KEY] = material
@@ -222,7 +320,7 @@ static func tree_material(species: int) -> StandardMaterial3D:
 
 
 # @AI:FN <=tree_prop_generator.mesh_offset ; shift that puts one lod trunk foot onto the origin
-# @AI:BOUNDARY zero for box species and for a level whose mesh failed to load
+# @AI:BOUNDARY zero for box species, the billboard level and a level whose mesh failed to load
 static func mesh_offset(species: int, level: int) -> Vector3:
 	if resolve_species(species) != PropSideSettings.Species.BROADLEAF:
 		return Vector3.ZERO

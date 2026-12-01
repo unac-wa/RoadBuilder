@@ -15,7 +15,7 @@ extends PropGenerator
 # @AI:CONSTRAINT never read global randomness: a drag would shuffle the trees on every frame
 
 # @AI:VAR trunk footprint radius used for the curb/outer clearance test, metres
-const TREE_RADIUS := 0.45
+const TREE_RADIUS := 0.00
 # @AI:VAR keep the trunk clear of the curb and of the outer sidewalk edge, metres
 const MIN_CLEARANCE := 0.15
 # @AI:VAR hard cap per edge and side: a 1cm spacing must not explode the instance count
@@ -42,8 +42,8 @@ const NODE_SEED_BAND_STRIDE := 131
 const TRANSITION_BAND_PAIRS := 2
 
 # @AI:VAR per instance variety: scale and tint derive from the tree origin, so a rebuild keeps them
-const INSTANCE_SCALE_MIN := 0.9
-const INSTANCE_SCALE_MAX := 1.12
+const INSTANCE_SCALE_MIN := 1.2
+const INSTANCE_SCALE_MAX := 1.32
 const INSTANCE_TINT_MIN := 0.88
 const INSTANCE_TINT_MAX := 1.05
 const TINT_SALT_SCALE := 17.0

@@ -170,7 +170,7 @@ static func arrow_sticker_material(texture: Texture2D) -> StandardMaterial3D:
 	mat.roughness = ARROW_STICKER_ROUGHNESS
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	mat.alpha_scissor_threshold = ARROW_STICKER_ALPHA_CUT
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_BACK
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	return mat
 
@@ -182,7 +182,7 @@ static func marker_material(color: Color) -> StandardMaterial3D:
 	mat.albedo_color = color
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_BACK
 	return mat
 
 
@@ -249,7 +249,7 @@ static func median_green_material() -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = MEDIAN_GREEN_COLOR
 	mat.roughness = MEDIAN_GREEN_ROUGHNESS
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_BACK
 	_median_green_material = mat
 	return _median_green_material
 
@@ -262,6 +262,6 @@ static func median_rail_material() -> StandardMaterial3D:
 	mat.albedo_color = MEDIAN_RAIL_COLOR
 	mat.metallic = MEDIAN_RAIL_METALLIC
 	mat.roughness = MEDIAN_RAIL_ROUGHNESS
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_BACK
 	_median_rail_material = mat
 	return _median_rail_material

@@ -10,10 +10,10 @@ extends RefCounted
 # @AI:CONSTRAINT sanitize() is the only writer of the 0.25 grid; setters stay raw
 # @AI:SYNC road_edge.gd:prop_override ; per-edge override serialises this record under "props"
 
-# @AI:VAR tree spacing along the sidewalk, metres: 8m is the shipped density
+# @AI:VAR tree spacing along the sidewalk, metres: 6m is the shipped density
 const SPACING_MIN := 2.0
 const SPACING_MAX := 40.0
-const SPACING_DEFAULT := 8.0
+const SPACING_DEFAULT := 6.0
 
 # @AI:VAR longitudinal clearance kept at both sidewalk ends, metres
 const MARGIN_MIN := 0.0

@@ -3,11 +3,12 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_accumulator|deps=none|callers=road_mesh_builder.gd,mesh_layer.gd,sector_layer.gd|risk=3
-#@ai:tags=mesh,surface.builder,vertex,triangle
+#@ai:tags=mesh,surface.builder,vertex,triangle,bounds.minmax,buffer.reuse
 # @AI:INVARIANT winding normalized so geo normal opposes requested normal; prevents backface artifacts
 # @AI:INVARIANT unindexed triangles: no ARRAY_INDEX, vertex order IS the triangle order
 # @AI:INVARIANT planar uv = (world-XZ - uv_origin) / uv_scale; wall and paint uv stay local
 # @AI:INVARIANT paint quads carry band-local uv instead: x = 0..1 across the band, y = metres along
+# @AI:INVARIANT _bounds accumulates the same expand/merge arithmetic as AABB, only allocation-free
 # @AI:HAZARD buffers are append-only: to change geometry, discard instance and rebuild layer
 
 # @AI:VAR per-layer texel density: asphalt coarse, sidewalk medium, markings fine
@@ -111,13 +112,20 @@ func _append_tri(a: Vector3, b: Vector3, c: Vector3, normal: Vector3, ua: Vector
 	_uv_planar[base] = flag
 	_uv_planar[base + 1] = flag
 	_uv_planar[base + 2] = flag
-	var tri_box := AABB(a, Vector3.ZERO)
-	tri_box = tri_box.expand(b)
-	tri_box = tri_box.expand(c)
+	# @AI:WHY inline min/max: AABB(a, ZERO) plus two expand plus one merge built four boxes per triangle
+	# @AI:INVARIANT arithmetic mirrors expand_to/merge_with exactly: same float ops, no AABB allocation
+	var lo := a.min(b)
+	var tri_end := lo + (a.max(b) - lo)
+	lo = lo.min(c)
+	tri_end = tri_end.max(c)
+	var tri_size := tri_end - lo
 	if _has_bounds:
-		_bounds = _bounds.merge(tri_box)
+		var cur_end := _bounds.position + _bounds.size
+		_bounds.position = _bounds.position.min(lo)
+		_bounds.size = cur_end.max(lo + tri_size) - _bounds.position
 	else:
-		_bounds = tri_box
+		_bounds.position = lo
+		_bounds.size = tri_size
 		_has_bounds = true
 
 
@@ -129,14 +137,14 @@ func append_from(other: SurfaceBuilder, uv_shift := Vector2.ZERO) -> void:
 		return
 	_verts.append_array(other._verts)
 	_normals.append_array(other._normals)
-	if uv_shift.is_zero_approx():
-		_uvs.append_array(other._uvs)
-	else:
-		var shifted := other._uvs.duplicate()
-		for i in shifted.size():
-			if other._uv_planar[i] != 0:
-				shifted[i] -= uv_shift
-		_uvs.append_array(shifted)
+	# @AI:WHY append then fix the tail in place: duplicating the whole uv buffer copied it twice
+	var start := _uvs.size()
+	_uvs.append_array(other._uvs)
+	if not uv_shift.is_zero_approx():
+		var stop := start + other._uvs.size()
+		for i in range(start, stop):
+			if other._uv_planar[i - start] != 0:
+				_uvs[i] = _uvs[i] - uv_shift
 	_uv_planar.append_array(other._uv_planar)
 	if other._has_bounds:
 		if _has_bounds:
@@ -151,11 +159,21 @@ func bounds() -> AABB:
 	return _bounds
 
 
-# @AI:FN <=MeshLayer.upload, sector_layer.upload_cell ; empty buffers still return a mesh so callers can clear layers
+# @AI:FN <=road_mesh_builder._upload_chunk_cell, sector_layer.upload_cell ; empty buffers still return a mesh so callers can clear layers
 func build(material: Material) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
+	build_into(mesh, material)
+	return mesh
+
+
+# @AI:FN <=build, MeshLayer.upload ; refill one existing mesh in place
+# @AI:WHY clear then add: a fresh ArrayMesh per rebuild re-creates the Mesh RID and its surface
+# @AI:CONSTRAINT empty buffers must still clear: callers rely on it to blank the layer
+# @AI:SYNC mesh_layer.gd:upload
+func build_into(mesh: ArrayMesh, material: Material) -> void:
+	mesh.clear_surfaces()
 	if _verts.is_empty():
-		return mesh
+		return
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = _verts
@@ -164,4 +182,3 @@ func build(material: Material) -> ArrayMesh:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	if material != null:
 		mesh.surface_set_material(0, material)
-	return mesh

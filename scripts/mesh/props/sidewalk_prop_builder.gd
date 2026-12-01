@@ -3,13 +3,15 @@ extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=sidewalk_prop_builder|deps=road_graph.gd,road_edge.gd,curve_sample.gd,sidewalk_prop_settings.gd,prop_side_settings.gd,prop_context.gd,prop_generator.gd,prop_bucket.gd,sidewalk_prop.gd,tree_prop_generator.gd,prop_mesh_factory.gd,road_mesh_builder.gd|callers=main.gd|risk=4
-#@ai:tags=prop,sidewalk,tree,multimesh,cell,batch,rebuild,throttle,pool,node.band,junction.prop,node.props,frustum.cull,visibility.range,lod,distance.split
+#@ai:tags=prop,sidewalk,tree,multimesh,multimesh.buffer,packed.buffer,cell,dirty.cell,hysteresis,rebuild,pool,lod
 # @AI:INVARIANT one MultiMeshInstance3D per (cell, kind, species, lod); instances are reused, never freed by a rebuild
 # @AI:INVARIANT the nearest tree ring casts shadows through a lod2 shadow-only proxy; the visible batch never casts
 # @AI:INVARIANT a rebuild only reads the graph: trees are regenerated from the seeded generators
 # @AI:INVARIANT every instance transform is world space: this node never moves from the origin
 # @AI:INVARIANT node bands come from the mesh builder cache: this builder never samples geometry itself
 # @AI:INVARIANT the per cell cache survives camera moves; a pan re-selects, it does not regenerate
+# @AI:INVARIANT a cell uploads only when its per instance lod signature changes; an unchanged cell replays its keys
+# @AI:INVARIANT scale and tint are baked at generation: the upload path never calls a generator hash again
 # @AI:INVARIANT only cells of the road plan are generated and uploaded, plus a 1500m engine range test
 # @AI:SYNC road_mesh_builder.gd:get_edge_curve ; scatters along the same curve the sidewalk mesh used
 # @AI:SYNC road_mesh_junction.gd:get_node_prop_band_map ; junction and transition seam bands
@@ -29,11 +31,16 @@ const REFILL_INTERVAL_MSEC := 500
 const CAM_STEP := 8.0
 const CAM_TURN_DOT := 0.999
 
-# @AI:VAR per instance lod: broadleaf switches mesh by distance, box species stay on level 0
-const LOD_DISTANCES: PackedFloat32Array = [80.0, 1200.0, 4000.0]
-# @AI:VAR only the nearest lod ring casts shadows, through a cheap proxy: the 607k lod0 mesh never enters the shadow pass
-const LOD_SHADOW_LEVELS := 1
+# @AI:VAR lod band ends, metres: god view keeps the near ring tight, the baked far than the billboard
+const LOD_DISTANCES: PackedFloat32Array = [40.0, 200.0, 1200.0]
+# @AI:VAR hysteresis: a level is entered at band_end * (1 + H) and left at band_end * (1 - H)
+const LOD_HYSTERESIS := 0.12
+# @AI:VAR every lod ring below the far level casts, through a cheap proxy: sun distance is 850m
+# @AI:WHY 3: a 1 level cap dropped the tree shadows at 20m, the road shadows still reached 850m
+const LOD_SHADOW_LEVELS := 3
 const LOD_SHADOW_SOURCE := 2
+# @AI:VAR one flat instance run: 12 transform floats, then r, g, b, a
+const FLOATS_PER_INSTANCE := PropBucket.FLOATS_PER_TRANSFORM + 4
 
 # @AI:VAR source graph + settings; settings is the global record, edges may override it
 var graph: RoadGraph
@@ -57,6 +64,10 @@ var _shadow_seen: Dictionary[Vector3i, bool] = {}
 # @AI:VAR generated batches per 128m cell: the cache survives camera moves, so panning never regenerates
 # @AI:SCHEMA _cell_buckets: cell:Vector2i -> Array[PropBucket]
 var _cell_buckets: Dictionary[Vector2i, Array] = {}
+# @AI:VAR per cell lod assignment: one byte per cached instance, same iteration order as _cell_buckets[cell]
+var _cell_lod: Dictionary[Vector2i, PackedByteArray] = {}
+# @AI:VAR per cell uploaded batch keys, replayed when the assignment did not change
+var _cell_keys: Dictionary[Vector2i, Array] = {}
 
 # @AI:VAR throttle state: dirty flag set by signals, flushed in _process
 var _dirty := false
@@ -65,6 +76,9 @@ var _last_refill_msec := 0
 var _cam_pos := Vector3(INF, INF, INF)
 var _cam_dir := Vector3.ZERO
 var _last_rebuild_msec := 0
+# @AI:VAR last valid camera position: a null camera must not turn the whole forest into the far lod
+var _last_good_cam := Vector3.ZERO
+var _has_cam := false
 
 
 # @AI:BLOCK tags=api,setup,signal.wiring
@@ -120,7 +134,7 @@ func _process(_delta: float) -> void:
 		rebuild(true)
 
 
-# @AI:BLOCK tags=rebuild,bucket,upload,recycle,cull
+# @AI:BLOCK tags=rebuild,bucket,upload,lod,dirty.cell,recycle,cull
 # @AI:FN <=_process ; full pass: resolve settings per edge, bucket the props, cache per cell
 # @AI:INVARIANT a bucket is created only when at least one prop landed in it
 # @AI:WHY refill_only: a camera reveal keeps the existing cache and only generates the missing cells
@@ -128,9 +142,9 @@ func rebuild(refill_only := false) -> void:
 	_dirty = false
 	_last_rebuild_msec = Time.get_ticks_msec()
 	if not refill_only:
-		_cell_buckets.clear()
+		_reset_cell_cache()
 	if graph == null or not _curve_source.is_valid():
-		_cell_buckets.clear()
+		_reset_cell_cache()
 		_clear_visible()
 		return
 	var buckets: Array[PropBucket] = []
@@ -165,12 +179,20 @@ func rebuild(refill_only := false) -> void:
 	_refresh_visibility()
 
 
-# @AI:FN <=rebuild ; split the generated batches into the per cell cache
+# @AI:FN <=rebuild, clear ; split the generated batches into the per cell cache
 func _cache_buckets(buckets: Array[PropBucket]) -> void:
 	for bucket: PropBucket in buckets:
 		if not _cell_buckets.has(bucket.cell):
 			_cell_buckets[bucket.cell] = []
 		(_cell_buckets[bucket.cell] as Array).append(bucket)
+
+
+# @AI:FN <=rebuild, clear ; drop the generated cells together with their lod signature
+# @AI:INVARIANT a new tree layout makes every cached signature stale: the three maps are dropped as one
+func _reset_cell_cache() -> void:
+	_cell_buckets.clear()
+	_cell_lod.clear()
+	_cell_keys.clear()
 
 
 # @AI:FN <=rebuild, _process ; upload cached cells the road plan keeps, recycle the rest
@@ -181,19 +203,19 @@ func _refresh_visibility() -> bool:
 	var seen: Dictionary[Vector3i, bool] = {}
 	var missing := false
 	var cam := get_viewport().get_camera_3d()
-	var cam_pos := Vector3.INF
 	if cam != null:
-		cam_pos = cam.global_position
+		_last_good_cam = cam.global_position
+		_has_cam = true
 	_shadow_seen.clear()
 	if cull:
 		for cell: Vector2i in _mesh_builder.visible_cells():
 			if not _cell_buckets.has(cell):
 				missing = true
 				continue
-			_upload_cell(cell, seen, cam_pos)
+			_upload_cell(cell, seen, _last_good_cam)
 	else:
 		for cell: Vector2i in _cell_buckets:
-			_upload_cell(cell, seen, cam_pos)
+			_upload_cell(cell, seen, _last_good_cam)
 	# @AI:WHY iterate the registry: a batch whose cell left the plan must disappear
 	for key: Vector3i in _active.keys():
 		if seen.has(key):
@@ -208,33 +230,135 @@ func _refresh_visibility() -> bool:
 	return missing
 
 
-# @AI:FN <=_refresh_visibility ; one cell, split every cached batch by per instance lod, upload it
+# @AI:FN <=_refresh_visibility ; one cell: recompute the lod signature, upload only when it changed
 # @AI:INVARIANT lod is a function of distance only: the cached placements never change on a pan
 func _upload_cell(cell: Vector2i, seen: Dictionary[Vector3i, bool], cam_pos: Vector3) -> void:
-	var split: Array[PropBucket] = []
-	var split_index: Dictionary[Vector3i, int] = {}
-	for cached: PropBucket in _cell_buckets[cell]:
-		var generator: PropGenerator = _by_kind.get(cached.kind)
-		var lod_supported := generator != null and generator.supports_lod(cached.species)
-		for placed: Transform3D in cached.transforms:
-			var lod := 0
+	var buckets: Array = _cell_buckets[cell]
+	var known: PackedByteArray = _cell_lod.get(cell, PackedByteArray())
+	var lods := _assign_cell_lod(buckets, known, cam_pos)
+	# @AI:WHY signature: a pan that keeps every tree inside its band must not touch a single buffer
+	if lods == known and _replay_cell_keys(cell, seen):
+		return
+	_upload_cell_batches(cell, buckets, lods, seen)
+	_cell_lod[cell] = lods
+
+
+# @AI:FN <=_upload_cell ; one byte of lod per cached instance, hysteresis keeps a boundary camera quiet
+# @AI:INVARIANT byte order equals the _cell_buckets[cell] order: an unchanged cell compares byte for byte
+func _assign_cell_lod(buckets: Array, previous: PackedByteArray, cam_pos: Vector3) -> PackedByteArray:
+	var total := 0
+	for bucket: PropBucket in buckets:
+		total += bucket.instance_count()
+	var lods := PackedByteArray()
+	lods.resize(total)
+	# @AI:WHY no camera yet: lod 0 keeps the first upload cheap, a distance is meaningless without a view
+	if total == 0 or not _has_cam:
+		return lods
+	var has_previous := previous.size() == total
+	var cursor := 0
+	for bucket: PropBucket in buckets:
+		var generator: PropGenerator = _by_kind.get(bucket.kind)
+		var lod_supported := generator != null and generator.supports_lod(bucket.species)
+		for i in bucket.instance_count():
 			if lod_supported:
-				lod = _lod_for_distance(placed.origin.distance_to(cam_pos))
-			_bucket_for_lod(split, split_index, cached, lod).transforms.append(placed)
-	for bucket: PropBucket in split:
-		seen[_bucket_key(bucket.cell, bucket.kind, bucket.species, bucket.lod)] = true
-		_upload_bucket(bucket)
+				var origin := bucket.transform_at(i).origin
+				var prev_lod := previous[cursor] if has_previous else 0
+				lods[cursor] = _lod_for_distance(sqrt(origin.distance_squared_to(cam_pos)), prev_lod)
+			cursor += 1
+	return lods
 
 
-# @AI:FN <=_upload_cell ; fixed distance steps, NaN falls to the cheapest level
-func _lod_for_distance(distance: float) -> int:
-	if distance <= LOD_DISTANCES[0]:
-		return 0
-	if distance <= LOD_DISTANCES[1]:
-		return 1
-	if distance <= LOD_DISTANCES[2]:
-		return 2
-	return 3
+# @AI:FN <=_upload_cell ; unchanged signature: mark the live batches seen, rebuild nothing
+# @AI:INVARIANT a recycled batch is not live: a missing key forces the caller back to a full upload
+func _replay_cell_keys(cell: Vector2i, seen: Dictionary[Vector3i, bool]) -> bool:
+	var keys: Array = _cell_keys.get(cell, [])
+	if keys.is_empty():
+		return false
+	for key: Vector3i in keys:
+		if not _active.has(key):
+			return false
+	for key: Vector3i in keys:
+		seen[key] = true
+		if _shadow_active.has(key):
+			_shadow_seen[key] = true
+	return true
+
+
+# @AI:FN <=_upload_cell ; group one cell by (family, species, lod), one flat buffer per group
+# @AI:INVARIANT the flat run is FLOATS_PER_INSTANCE long per instance: 12 transform rows, then r, g, b, a
+# @AI:WHY local buffers: a PackedFloat32Array read out of a Dictionary is copy on write, appending in place would copy the run every instance
+func _upload_cell_batches(cell: Vector2i, buckets: Array, lods: PackedByteArray, seen: Dictionary[Vector3i, bool]) -> void:
+	var keys: Array = []
+	var base := 0
+	for bucket: PropBucket in buckets:
+		var count := bucket.instance_count()
+		var generator: PropGenerator = _by_kind.get(bucket.kind)
+		var is_shadow := generator != null and generator.supports_lod(bucket.species)
+		for lod in LOD_DISTANCES.size() + 1:
+			var flat := PackedFloat32Array()
+			var shadow := PackedFloat32Array()
+			var offset := Vector3.ZERO
+			if generator != null:
+				offset = generator.mesh_offset(bucket.species, lod)
+			# @AI:WHY lod 0 only: the far rings never cast, their proxy would submit nothing
+			var wants_shadow := is_shadow and lod < LOD_SHADOW_LEVELS
+			for i in count:
+				if lods[base + i] != lod:
+					continue
+				# @AI:WHY inline: a packed array passed to a helper is copy on write, the append would land in the copy
+				var row := i * PropBucket.FLOATS_PER_TRANSFORM
+				var r0x := bucket.data[row]
+				var r0y := bucket.data[row + 1]
+				var r0z := bucket.data[row + 2]
+				var r1x := bucket.data[row + 4]
+				var r1y := bucket.data[row + 5]
+				var r1z := bucket.data[row + 6]
+				var r2x := bucket.data[row + 8]
+				var r2y := bucket.data[row + 9]
+				var r2z := bucket.data[row + 10]
+				flat.append(r0x)
+				flat.append(r0y)
+				flat.append(r0z)
+				flat.append(bucket.data[row + 3] - (r0x * offset.x + r0y * offset.y + r0z * offset.z))
+				flat.append(r1x)
+				flat.append(r1y)
+				flat.append(r1z)
+				flat.append(bucket.data[row + 7] - (r1x * offset.x + r1y * offset.y + r1z * offset.z))
+				flat.append(r2x)
+				flat.append(r2y)
+				flat.append(r2z)
+				flat.append(bucket.data[row + 11] - (r2x * offset.x + r2y * offset.y + r2z * offset.z))
+				var tint := bucket.tints[i]
+				flat.append(tint.r)
+				flat.append(tint.g)
+				flat.append(tint.b)
+				flat.append(tint.a)
+				# @AI:WHY tail: the shadow run is the transform half of the row just appended, no second pass
+				if wants_shadow:
+					var tail := flat.size() - FLOATS_PER_INSTANCE
+					for k in PropBucket.FLOATS_PER_TRANSFORM:
+						shadow.append(flat[tail + k])
+			if flat.is_empty():
+				continue
+			var key := _bucket_key(cell, bucket.kind, bucket.species, lod)
+			if _upload_bucket(key, generator, bucket.species, lod, flat, shadow, seen):
+				keys.append(key)
+		base += count
+	_cell_keys[cell] = keys
+
+
+# @AI:FN <=_upload_cell_batches ; fixed distance steps with hysteresis, NaN falls to the far level
+# @AI:INVARIANT a level is entered at band_end * (1 + H) and left at band_end * (1 - H): a boundary camera cannot oscillate
+func _lod_for_distance(distance: float, previous_lod: int) -> int:
+	for i in LOD_DISTANCES.size():
+		var enter := LOD_DISTANCES[i]
+		if previous_lod > i:
+			enter *= 1.0 - LOD_HYSTERESIS
+		elif previous_lod < i:
+			enter *= 1.0 + LOD_HYSTERESIS
+		if distance <= enter:
+			return i
+	return LOD_DISTANCES.size()
 
 
 # @AI:FN <=_process ; camera step or view turn, the same gate the road LOD uses
@@ -293,11 +417,17 @@ func _collect_props(context: PropContext, buckets: Array[PropBucket], bucket_ind
 			# @AI:INVARIANT species stays below SPECIES_COUNT: _bucket_key packs kind and species
 			if prop.species < 0 or prop.species >= PropSideSettings.SPECIES_COUNT:
 				continue
-			var cell := _cell_of(prop.transform.origin)
+			var origin := prop.transform.origin
+			var cell := _cell_of(origin)
 			# @AI:WHY generation filter: per prop placement is the dominant cost, an off-screen tree is skipped
 			if not _cell_wanted(cell):
 				continue
-			_bucket_for(buckets, bucket_index, prop, cell).transforms.append(prop.transform)
+			# @AI:WHY generation time: scale and tint only depend on the origin, a re-selection must not hash them again
+			var scale := generator.instance_scale(prop.species, 0, origin)
+			# @AI:BOUNDARY a non-finite or non-positive scale would collapse the tree into the ground
+			if not is_finite(scale) or scale <= 0.0:
+				scale = 1.0
+			_bucket_for(buckets, bucket_index, cell, prop.kind, prop.species).add(prop.transform, scale, generator.instance_tint(prop.species, origin))
 			placed += 1
 	return placed
 
@@ -316,58 +446,41 @@ func _cell_of(origin: Vector3) -> Vector2i:
 	return Vector2i(int(floorf(origin.x / CELL_SIZE)), int(floorf(origin.z / CELL_SIZE)))
 
 
-# @AI:FN <=_collect_props ; one bucket per (cell, kind, species, lod), appended in first-seen order
-func _bucket_for(buckets: Array[PropBucket], bucket_index: Dictionary[Vector3i, int], prop: SidewalkProp, cell: Vector2i) -> PropBucket:
-	var key := _bucket_key(cell, prop.kind, prop.species, 0)
+# @AI:FN <=_collect_props ; one bucket per (cell, kind, species), appended in first-seen order
+# @AI:INVARIANT the caller adds the placement: the bucket only stores packed rows and tints
+func _bucket_for(buckets: Array[PropBucket], bucket_index: Dictionary[Vector3i, int], cell: Vector2i, kind: int, species: int) -> PropBucket:
+	var key := _bucket_key(cell, kind, species, 0)
 	if bucket_index.has(key):
 		return buckets[bucket_index[key]]
 	var bucket := PropBucket.new()
 	bucket.cell = cell
-	bucket.kind = prop.kind
-	bucket.species = prop.species
+	bucket.kind = kind
+	bucket.species = species
 	bucket.lod = 0
 	buckets.append(bucket)
 	bucket_index[key] = buckets.size() - 1
 	return bucket
 
 
-# @AI:FN <=_upload_cell ; clone a cached batch into one lod specific batch
-func _bucket_for_lod(buckets: Array[PropBucket], bucket_index: Dictionary[Vector3i, int], source: PropBucket, lod: int) -> PropBucket:
-	var key := _bucket_key(source.cell, source.kind, source.species, lod)
-	if bucket_index.has(key):
-		return buckets[bucket_index[key]]
-	var bucket := PropBucket.new()
-	bucket.cell = source.cell
-	bucket.kind = source.kind
-	bucket.species = source.species
-	bucket.lod = lod
-	buckets.append(bucket)
-	bucket_index[key] = buckets.size() - 1
-	return bucket
-
-
-# @AI:FN <=_bucket_for, _bucket_for_lod, rebuild seen set, _upload_bucket ; one namespace: cell + family + species + lod
+# @AI:FN <=_bucket_for, _upload_cell_batches, rebuild seen set ; one namespace: cell + family + species + lod
 # @AI:INVARIANT species stays below SPECIES_COUNT and lod below LOD_COUNT: the packed z coordinate cannot collide
 func _bucket_key(cell: Vector2i, kind: int, species: int, lod: int) -> Vector3i:
 	return Vector3i(cell.x, cell.y, (kind * PropSideSettings.SPECIES_COUNT + species) * PropMeshFactory.LOD_COUNT + lod)
 
 
-# @AI:FN <=rebuild ; one MultiMesh per bucket: family mesh + shared material, world transforms
+# @AI:FN <=_upload_cell_batches ; one MultiMesh per (cell, family, species, lod), buffer written in one call
 # @AI:INVARIANT mesh is assigned before instance_count: a mesh swap resets the count
-func _upload_bucket(bucket: PropBucket) -> void:
-	var key := _bucket_key(bucket.cell, bucket.kind, bucket.species, bucket.lod)
+# @AI:WHY buffer: one upload replaces N set_instance_transform plus N set_instance_color calls
+func _upload_bucket(key: Vector3i, generator: PropGenerator, species: int, lod: int, flat: PackedFloat32Array, shadow: PackedFloat32Array, seen: Dictionary[Vector3i, bool]) -> bool:
 	var instance: MultiMeshInstance3D = _active.get(key)
-	var generator: PropGenerator = _by_kind.get(bucket.kind)
 	var mesh: ArrayMesh = null
-	var offset := Vector3.ZERO
 	if generator != null:
-		mesh = generator.mesh_for(bucket.species, bucket.lod)
-		offset = generator.mesh_offset(bucket.species, bucket.lod)
+		mesh = generator.mesh_for(species, lod)
 	# @AI:BOUNDARY an unregistered family or a missing mesh retires the stale batch
-	if bucket.transforms.is_empty() or mesh == null:
+	if mesh == null:
 		if instance != null:
 			_recycle(key)
-		return
+		return false
 	if instance == null:
 		instance = _take_instance()
 		instance.name = "PropCell%d_%d_%d" % [key.x, key.y, key.z]
@@ -378,55 +491,37 @@ func _upload_bucket(bucket: PropBucket) -> void:
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	multimesh.use_colors = true
 	multimesh.mesh = mesh
-	multimesh.instance_count = bucket.transforms.size()
-	var shadow_candidate := generator.supports_lod(bucket.species) and bucket.lod < LOD_SHADOW_LEVELS
-	var placements: Array[Transform3D] = []
-	if shadow_candidate:
-		placements.resize(bucket.transforms.size())
-	for i in bucket.transforms.size():
-		var placed := bucket.transforms[i]
-		# @AI:WHY anchor: scale and tint must not change when the lod specific foot offset shifts the tree
-		var anchor := placed.origin
-		var scale := generator.instance_scale(bucket.species, bucket.lod, anchor)
-		# @AI:BOUNDARY a non-finite or non-positive scale would collapse the tree into the ground
-		if not is_finite(scale) or scale <= 0.0:
-			scale = 1.0
-		if not is_equal_approx(scale, 1.0):
-			placed.basis = placed.basis.scaled(Vector3.ONE * scale)
-		# @AI:WHY per level offset: every lod node sits at a different local x, the trunk foot must match
-		if offset != Vector3.ZERO:
-			placed.origin -= placed.basis * offset
-		multimesh.set_instance_transform(i, placed)
-		multimesh.set_instance_color(i, generator.instance_tint(bucket.species, anchor))
-		if shadow_candidate:
-			placements[i] = placed
-	instance.material_override = generator.material_for(bucket.species)
+	multimesh.instance_count = flat.size() / FLOATS_PER_INSTANCE
+	multimesh.buffer = flat
+	instance.material_override = generator.material_for(species)
 	# @AI:WHY proxy: the lod0 mesh is 607k triangles, casting it every frame dropped the frame rate even when no tree was on screen
-	var casts := bucket.lod < LOD_SHADOW_LEVELS
-	if shadow_candidate:
-		casts = not _upload_shadow_proxy(key, bucket, generator, placements)
+	var casts := lod < LOD_SHADOW_LEVELS
+	if lod < LOD_SHADOW_LEVELS and generator.supports_lod(species):
+		casts = not _upload_shadow_bucket(key, generator, species, shadow)
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if casts else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	instance.visible = true
+	seen[key] = true
+	return true
 
 
 # @AI:FN <=_upload_bucket ; shadow only batch on a cheap lod mesh, same transforms, no colour buffer
 # @AI:WHY the sun frustum covers casters behind the camera: the visible mesh must never own the shadow draw
-func _upload_shadow_proxy(key: Vector3i, bucket: PropBucket, generator: PropGenerator, placements: Array[Transform3D]) -> bool:
-	var mesh := generator.mesh_for(bucket.species, LOD_SHADOW_SOURCE)
-	if mesh == null:
+func _upload_shadow_bucket(key: Vector3i, generator: PropGenerator, species: int, flat: PackedFloat32Array) -> bool:
+	var mesh := generator.mesh_for(species, LOD_SHADOW_SOURCE)
+	if mesh == null or flat.is_empty():
 		return false
 	var proxy: MultiMeshInstance3D = _shadow_active.get(key)
 	if proxy == null:
 		proxy = _take_shadow_proxy()
 		_shadow_active[key] = proxy
 	var multimesh := proxy.multimesh
+	# @AI:HAZARD transform_format, use_colors and mesh are writable only while the buffer is empty
 	multimesh.instance_count = 0
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	multimesh.use_colors = false
 	multimesh.mesh = mesh
-	multimesh.instance_count = placements.size()
-	for i in placements.size():
-		multimesh.set_instance_transform(i, placements[i])
+	multimesh.instance_count = flat.size() / PropBucket.FLOATS_PER_TRANSFORM
+	multimesh.buffer = flat
 	proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	proxy.visible = true
 	_shadow_seen[key] = true
@@ -466,7 +561,7 @@ func _hide(instance: MultiMeshInstance3D) -> void:
 	instance.visible = false
 
 
-# @AI:FN <=_upload_shadow_proxy ; recycle a hidden shadow batch or create one under this node
+# @AI:FN <=_upload_bucket ; recycle a hidden shadow batch or create one under this node
 func _take_shadow_proxy() -> MultiMeshInstance3D:
 	if not _shadow_pool.is_empty():
 		return _shadow_pool.pop_back()
@@ -520,7 +615,7 @@ func clear() -> void:
 		_recycle_shadow(key)
 	_active.clear()
 	_shadow_active.clear()
-	_cell_buckets.clear()
+	_reset_cell_cache()
 	for instance: MultiMeshInstance3D in _pool:
 		if is_instance_valid(instance):
 			instance.queue_free()
