@@ -2,8 +2,8 @@ class_name ProceduralTextures
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=texture_material_cache|deps=godot.Image,FastNoiseLite,RandomNumberGenerator,asphalt.gdshader,marking.gdshader,gizmo.gdshader|callers=main.gd,road_mesh_builder.gd|risk=2
-#@ai:tags=texture,material,asphalt,sidewalk,ground,marking,gizmo
+#@ai:role=texture_material_cache|deps=godot.Image,FastNoiseLite,RandomNumberGenerator,asphalt.gdshader,marking.gdshader,arrow_sticker.gdshader,gizmo.gdshader|callers=main.gd,road_mesh_builder.gd|risk=2
+#@ai:tags=texture,material,asphalt,sidewalk,ground,marking,arrow,sticker,gizmo
 # @AI:INVARIANT explicit static caches: second call returns the same instance
 # @AI:INVARIANT albedo is grayscale-ish; markings and lane tints are lit paint shaders, no unshaded override
 # @AI:INVARIANT cull disabled on all materials; SurfaceBuilder winding is already correct
@@ -12,6 +12,7 @@ extends RefCounted
 # @AI:VAR asphalt is procedural in the shader, blended with Asphalt002 8K PBR textures
 const ASPHALT_SHADER := preload("res://scripts/mesh/texture/asphalt.gdshader")
 const MARKING_SHADER := preload("res://scripts/mesh/texture/marking.gdshader")
+const ARROW_STICKER_SHADER := preload("res://scripts/mesh/texture/arrow_sticker.gdshader")
 const SURFACE_SHADER := preload("res://scripts/mesh/texture/surface.gdshader")
 const GIZMO_SHADER := preload("res://scripts/mesh/texture/gizmo.gdshader")
 const ASPHALT_ALBEDO := preload("res://materials/asphalt/1/Asphalt002_8K_Color_seamless.jpg")
@@ -61,9 +62,9 @@ const MEDIAN_GREEN_ROUGHNESS := 0.9
 const MEDIAN_RAIL_ROUGHNESS := 0.45
 const MEDIAN_RAIL_METALLIC := 0.55
 
-# @AI:VAR arrow sticker decal: tinted like white paint, alpha cut keeps it depth-stable
-const ARROW_STICKER_TINT := Color(0.78, 0.79, 0.76)
-const ARROW_STICKER_ROUGHNESS := 0.9
+# @AI:VAR arrow sticker decal: bright white paint, bevel + rim shadow from the alpha silhouette
+const ARROW_STICKER_TINT := Color(0.84, 0.847, 0.827, 1.0)
+const ARROW_STICKER_ROUGHNESS := 0.75
 const ARROW_STICKER_ALPHA_CUT := 0.35
 
 # @AI:VAR explicit caches: one slot per material family, no string keys
@@ -162,16 +163,15 @@ static func marking_material(color: Color) -> ShaderMaterial:
 	return mat
 
 
-# @AI:FN =>road_mesh_builder._setup_arrow_stickers ; textured decal, alpha scissor avoids sorting
-static func arrow_sticker_material(texture: Texture2D) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = texture
-	mat.albedo_color = ARROW_STICKER_TINT
-	mat.roughness = ARROW_STICKER_ROUGHNESS
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	mat.alpha_scissor_threshold = ARROW_STICKER_ALPHA_CUT
-	mat.cull_mode = BaseMaterial3D.CULL_BACK
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+# @AI:FN =>road_mesh_builder._setup_arrow_stickers ; paint shader, same relief language as markings
+static func arrow_sticker_material(texture: Texture2D) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = ARROW_STICKER_SHADER
+	mat.set_shader_parameter("albedo_texture", texture)
+	mat.set_shader_parameter("albedo_color", ARROW_STICKER_TINT)
+	mat.set_shader_parameter("alpha_cut", ARROW_STICKER_ALPHA_CUT)
+	mat.set_shader_parameter("edge_aspect", float(texture.get_width()) / float(maxi(texture.get_height(), 1)))
+	mat.set_shader_parameter("roughness_paint", ARROW_STICKER_ROUGHNESS)
 	return mat
 
 
