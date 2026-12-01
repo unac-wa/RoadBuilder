@@ -4,7 +4,7 @@ extends RoadMeshJunction
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_orchestrator|extends=road_mesh_junction.gd|deps=road_mesh_junction.gd,paint/road_mesh_edge_paint.gd,road_mesh_base.gd,mesh_snapshot.gd,mesh_task.gd,paint_sink.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,marking_row.gd,paint_mark.gd|callers=main.gd,main_base.gd|risk=5
 #@ai:chain=road_mesh_base.gd,paint/road_mesh_edge_paint.gd,paint/road_mesh_median.gd,paint/road_mesh_transition_paint.gd,paint/road_mesh_anchor_store.gd,paint/road_mesh_crosswalk.gd,paint/road_mesh_custom_paint.gd,road_mesh_junction.gd,road_mesh_builder.gd
-#@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb,sector,lod,chunk,worker.thread,parallel,snapshot,junction.prop,node.band,frustum.cull
+#@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb,sector,lod,chunk,worker.thread,parallel,snapshot,junction.prop,node.band,frustum.cull,owner.slot,part.owner,dedupe,overdraw
 # @AI:INVARIANT full mesh invariant list + layer heights live in road_mesh_base.gd
 # @AI:INVARIANT every upload composes cached clean parts + this job parts; no part is dropped
 # @AI:INVARIANT geometry of MESH phase runs on worker threads against a frozen MeshSnapshot
@@ -13,6 +13,8 @@ extends RoadMeshJunction
 # @AI:INVARIANT a layer uploads only when a part of that layer changed; its flag clears on upload
 # @AI:INVARIANT part cache and anchor tables are cleared only on an all=true job
 # @AI:INVARIANT one chunk area is drawn by one tier: a coarse chunk needs a uniform cell tier
+# @AI:INVARIANT one part is drawn by one chunk: the chunk holding its owner slot, never its 2..4 cells
+# @AI:INVARIANT the owner slot is geometry only: no tier, no camera, no plan may change the owner
 # @AI:INVARIANT every composed chunk rebases planar uv on its own origin, paint stays band-local
 # @AI:INVARIANT a cell outside the padded camera frustum is dropped only after FRUSTUM_CULL_PLANS plans
 # @AI:SYNC road_graph.gd:take_dirty
@@ -75,9 +77,14 @@ func setup(g: RoadGraph) -> void:
 	}
 	_selection = MeshLayer.new(self, "EdgeSelection", ProceduralTextures.marker_material(Color(1.0, 0.78, 0.2, 0.22)))
 	_highlight = MeshLayer.new(self, "HoverHighlight", ProceduralTextures.marker_material(Color(0.25, 0.9, 1.0, 0.42)))
-	_custom_white = MeshLayer.new(self, "CustomLinesWhite", ProceduralTextures.marking_material(Color(0.72, 0.73, 0.7)))
-	_custom_yellow = MeshLayer.new(self, "CustomLinesYellow", ProceduralTextures.marking_material(Color(0.95, 0.78, 0.18)))
-	_custom_orange = MeshLayer.new(self, "CustomLinesOrange", ProceduralTextures.marking_material(Color(0.95, 0.34, 0.12)))
+	_custom_white = SectorLayer.new(self, "CustomLinesWhite", ProceduralTextures.marking_material(Color(0.72, 0.73, 0.7)))
+	_custom_yellow = SectorLayer.new(self, "CustomLinesYellow", ProceduralTextures.marking_material(Color(0.95, 0.78, 0.18)))
+	_custom_orange = SectorLayer.new(self, "CustomLinesOrange", ProceduralTextures.marking_material(Color(0.95, 0.34, 0.12)))
+	_overlay_layers = {
+		OVERLAY_CUSTOM_WHITE: _custom_white,
+		OVERLAY_CUSTOM_YELLOW: _custom_yellow,
+		OVERLAY_CUSTOM_ORANGE: _custom_orange,
+	}
 	_setup_arrow_stickers()
 	_traffic = TrafficLightSystem.new()
 	_traffic.name = "TrafficLights"
@@ -94,12 +101,15 @@ func _arrow_sticker_path(arrow: int, suffix: int) -> String:
 	return "res://stickers/%s%d.png" % [ARROW_STICKER_NAMES[index], suffix]
 
 
-# @AI:FN <=setup ; one decal layer per existing file, missing sizes fall back to xx2
+# @AI:FN <=setup ; one chunked decal layer per existing file, missing sizes fall back to xx2
 # @AI:INVARIANT sticker textures load on the main thread: workers only read the table
 func _setup_arrow_stickers() -> void:
-	for layer in _arrow_sticker_layers.values():
-		if is_instance_valid(layer.instance):
-			layer.instance.queue_free()
+	for layer: SectorLayer in _arrow_sticker_layers.values():
+		layer.discard()
+	for key: int in _arrow_sticker_layers:
+		var id := _overlay_id_arrow(key)
+		_overlay_cells.erase(id)
+		_overlay_layers.erase(id)
 	_arrow_sticker_layers.clear()
 	_arrow_stickers.clear()
 	for arrow_index in ARROW_STICKER_NAMES.size():
@@ -114,7 +124,9 @@ func _setup_arrow_stickers() -> void:
 				continue
 			var key := arrow * ARROW_STICKER_STRIDE + suffix
 			_arrow_stickers[key] = texture
-			_arrow_sticker_layers[key] = MeshLayer.new(self, "ArrowSticker%d_%d" % [arrow, suffix], ProceduralTextures.arrow_sticker_material(texture))
+			var layer := SectorLayer.new(self, "ArrowSticker%d_%d" % [arrow, suffix], ProceduralTextures.arrow_sticker_material(texture))
+			_arrow_sticker_layers[key] = layer
+			_overlay_layers[_overlay_id_arrow(key)] = layer
 
 
 # @AI:FN <=main_ui.gd:_on_crosswalks_toggled ; rebuild is cheap enough to run eagerly
@@ -195,6 +207,10 @@ const UPLOAD_MARKING_LAYERS: PackedStringArray = [LAYER_WHITE, LAYER_YELLOW, LAY
 const LAYER_ORDER: PackedStringArray = MeshChunkMath.LAYER_ORDER
 const SECTOR_SIZES: Array[int] = [32, 64, 128, 256, 512]
 
+# @AI:VAR drawing ownership: finest slot a part can own, = BASE_CELL >> MAX_LEVEL, metres
+# @AI:SYNC sector/sector_grid.gd:MAX_LEVEL ; a deeper subdivision must lower this value and SECTOR_SIZES
+const OWNER_SLOT := 32
+
 # @AI:VAR part handle: kind in the high bits so one index table serves edges, nodes and zebras
 const PART_EDGE := 0
 const PART_NODE := 1
@@ -254,7 +270,7 @@ var _node_parts: Dictionary[int, Dictionary] = {}
 var _crosswalk_parts: Dictionary[int, Dictionary] = {}
 
 # @AI:VAR sector plan: content-driven grid, per-cell LOD tier table, pooled chunk layers
-# @AI:SCHEMA _sector_layers: layer:String -> SectorLayer ; nine base layers only, overlays stay MeshLayer
+# @AI:SCHEMA _sector_layers: layer:String -> SectorLayer ; nine base layers only, overlays chunk per base cell
 var _grid := SectorGrid.new()
 var _lod := SectorLod.new()
 var _sector_layers: Dictionary[String, SectorLayer] = {}
@@ -265,6 +281,10 @@ var _sector_layers: Dictionary[String, SectorLayer] = {}
 var _cell_index: Dictionary[Vector2i, Dictionary] = {}
 var _part_cells: Dictionary[int, Array] = {}
 var _part_aabb: Dictionary[int, AABB] = {}
+
+# @AI:VAR drawing ownership: the 32m slot of each part, the only chunk that may compose it
+# @AI:SCHEMA _part_slot: handle:int -> Vector2i ; kept apart from _part_cells, pick reads those
+var _part_slot: Dictionary[int, Vector2i] = {}
 
 # @AI:VAR visible chunk plan, key = (cell_size:int, key.x, key.y) -> layer bit mask
 var _visible_chunks: Dictionary[Vector3i, int] = {}
@@ -331,6 +351,7 @@ func _process(delta: float) -> void:
 		return
 	_tick_lod()
 	_drain_compose()
+	_drain_overlay()
 	if _pending_delay < 0.0:
 		return
 	_pending_delay -= delta
@@ -830,6 +851,8 @@ func visible_cells() -> Array[Vector2i]:
 # @AI:INVARIANT the parts dictionary is shared with _edge_parts/_node_parts/_crosswalk_parts: no copy lives here
 # @AI:CONSTRAINT every *_parts write point must call _index_part right after the store: an unindexed
 # part never reaches _compose_cell, which is why the zebra layer drew nothing until it was indexed
+# @AI:WHY two records: _part_cells keeps every crossed cell for pick and for the split heuristic,
+# _part_slot alone decides which chunk composes the part
 func _index_part(kind: int, owner: int, parts: Dictionary) -> void:
 	var handle := MeshChunkMath.part_handle(kind, owner)
 	_unindex_part(handle)
@@ -860,7 +883,16 @@ func _index_part(kind: int, owner: int, parts: Dictionary) -> void:
 		_cell_index[base_key] = bucket
 	_part_cells[handle] = cells
 	_part_aabb[handle] = box
+	_part_slot[handle] = _owner_slot(box)
 	_mark_chunks_dirty(box)
+
+
+# @AI:FN <=_index_part ; the one slot a part owns, the chunk holding it is the only one drawing it
+# @AI:WHY box centre: a part crossing a cell line still lands on exactly one slot, so the 2..4 cells
+# it is indexed in cannot each paste it again
+func _owner_slot(box: AABB) -> Vector2i:
+	var centre := box.get_center()
+	return Vector2i(floori(centre.x / OWNER_SLOT), floori(centre.z / OWNER_SLOT))
 
 
 # @AI:FN <=_index_part, _prune_dead_parts ; delete must drop every cell entry of the owner
@@ -881,6 +913,7 @@ func _unindex_part(handle: int) -> void:
 		_mark_chunks_dirty(_part_aabb[handle])
 	_part_cells.erase(handle)
 	_part_aabb.erase(handle)
+	_part_slot.erase(handle)
 
 
 # @AI:FN <=_index_part, _unindex_part ; the part box touches every size, the plan keeps one
@@ -898,11 +931,14 @@ func _clear_sector_index() -> void:
 	_cell_index.clear()
 	_part_cells.clear()
 	_part_aabb.clear()
+	_part_slot.clear()
 	_grid.clear()
 	_lod.clear()
 	_dirty_chunks.clear()
 	_compose_queue.clear()
 	_compose_cursor = 0
+	_overlay_queue.clear()
+	_overlay_queued.clear()
 	_visible_chunks.clear()
 	_cell_tier.clear()
 	_cull_misses.clear()
@@ -991,8 +1027,10 @@ func _upload_chunk_cell(layer: String, chunk_size: float, key: Vector2i) -> void
 		sector.upload_cell(chunk_size, key, surface)
 
 
-# @AI:FN <=_upload_chunk_cell ; parts of one layer inside one chunk, dedup by owner handle
-# @AI:WHY dedup: a long edge part is indexed in every base cell it crosses
+# @AI:FN <=_upload_chunk_cell ; the parts this chunk owns, seen dedup over the crossed base cells
+# @AI:WHY owner filter: a part is indexed in every cell it crosses AND a subdivided cell hands its
+# whole bucket to each leaf chunk, so membership alone pasted one part into 2..16 chunk meshes
+# @AI:INVARIANT one part reaches one chunk mesh only, the chunk holding its _part_slot
 # @AI:INVARIANT uv rebased on the chunk origin: two neighbouring chunks share one world grid
 # @AI:CONSTRAINT SurfaceBuilder.append_from copies buffers, no triangle is recomputed
 func _compose_cell(layer: String, chunk_size: float, key: Vector2i) -> SurfaceBuilder:
@@ -1008,9 +1046,25 @@ func _compose_cell(layer: String, chunk_size: float, key: Vector2i) -> SurfaceBu
 			if seen.has(id):
 				continue
 			seen[id] = true
+			if not _chunk_owns(_part_slot[id], chunk_size, key):
+				continue
 			var parts: Dictionary = bucket[id]
 			result.append_from(parts.get(layer), shift)
 	return result
+
+
+# @AI:FN <=_compose_cell ; does this chunk hold one owner slot whole
+# @AI:INVARIANT dyadic nesting: every chunk size is a power of two multiple of OWNER_SLOT, so one
+# slot sits inside exactly one chunk per size and inside that chunk's parent at every coarser size
+# @AI:INVARIANT a visible cell is tiled by its own chunks, so its owner chunk always reaches the plan
+func _chunk_owns(slot: Vector2i, chunk_size: float, key: Vector2i) -> bool:
+	var origin := Vector2(key.x, key.y) * chunk_size
+	var x := float(slot.x) * OWNER_SLOT
+	var z := float(slot.y) * OWNER_SLOT
+	return (
+		x >= origin.x and x + OWNER_SLOT <= origin.x + chunk_size
+		and z >= origin.y and z + OWNER_SLOT <= origin.y + chunk_size
+	)
 
 
 # @AI:FN <=_compose_cell ; uv density must match what the cached part was built with
@@ -1150,6 +1204,7 @@ func _apply_visibility() -> void:
 			if _dirty_all_cells or not sector.has_cell(float(cell.x), Vector2i(cell.y, cell.z)):
 				_enqueue_compose(cell)
 		sector.hide_others(wanted)
+	_queue_overlay_visibility()
 
 
 # @AI:FN <=_apply_visibility ; a chunk joins the queue once, the drain clears it
@@ -1186,6 +1241,43 @@ func _compose_chunk(chunk: Vector3i) -> void:
 		if (mask & (1 << index)) == 0:
 			continue
 		_upload_chunk_cell(LAYER_ORDER[index], float(chunk.x), Vector2i(chunk.y, chunk.z))
+
+
+# @AI:BLOCK tags=overlay,chunk,sector,upload
+# @AI:FN <=_process ; overlay chunk meshes follow the plan inside the compose budget
+# @AI:WHY budget: a camera step can flip hundreds of overlay cells at once
+func _drain_overlay() -> void:
+	if _overlay_queue.is_empty():
+		return
+	var deadline := Time.get_ticks_usec() + REBUILD_BUDGET_USEC
+	while not _overlay_queue.is_empty():
+		var cell: Vector2i = _overlay_queue.pop_back()
+		_overlay_queued.erase(cell)
+		_sync_overlay_cell(cell)
+		if Time.get_ticks_usec() >= deadline:
+			return
+
+
+# @AI:FN <=_drain_overlay ; one base cell, every overlay id: upload when wanted, clear otherwise
+# @AI:INVARIANT has_cell guard: an unchanged visible cell keeps its mesh across plan refreshes
+func _sync_overlay_cell(cell: Vector2i) -> void:
+	var wanted := _overlay_cell_visible(cell)
+	for id: int in _overlay_layers:
+		var sector: SectorLayer = _overlay_layers[id]
+		var buckets: Dictionary = _overlay_cells.get(id, {})
+		var surface: SurfaceBuilder = buckets.get(cell)
+		if wanted and surface != null and not surface.is_empty():
+			if not sector.has_cell(SectorGrid.BASE_CELL, cell):
+				sector.upload_cell(SectorGrid.BASE_CELL, cell, surface)
+			continue
+		sector.clear_cell(SectorGrid.BASE_CELL, cell)
+
+
+# @AI:FN <=_sync_overlay_cell ; overlays draw on the near and mid tiers only
+# @AI:WHY no far tier: a 128m decal chunk at 1km is a sub-pixel smear that only costs a draw call
+func _overlay_cell_visible(cell: Vector2i) -> bool:
+	var tier := int(_cell_tier.get(cell, -1))
+	return tier == 0 or tier == 1
 
 
 # @AI:FN <=_rebuild_visible_plan ; flat distance from the camera to a cell box, y ignored

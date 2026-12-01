@@ -4,13 +4,15 @@ extends RoadBuilderBase
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part3_view|extends=main_base.gd|deps=main_base.gd,gizmo/marker_factory.gd,junction_arm.gd,junction_marking_entry.gd,crosswalk_entry.gd,median_pair_entry.gd,paint_mark.gd,lane.gd|callers=main_ui.gd,main.gd|next=marking_popup.gd|risk=4
 #@ai:split=part3/6|next=marking_popup.gd
-#@ai:tags=view,markers,info,gizmo.refresh,junction.rows,hud.stats,mileage,median
+#@ai:tags=view,markers,info,gizmo.refresh,junction.rows,hud.stats,mileage,median,node.dot,multimesh
 # @AI:INVARIANT presentation only: this part never writes the graph except through inherited helpers
 # @AI:INVARIANT marker nodes and their consts live in marker_factory.gd, never here
 
+# @AI:VAR node dots: one batched MultiMeshInstance3D, transforms refilled per sync
+var _node_dot_batch: MultiMeshInstance3D
 
 
-# @AI:BLOCK tags=markers,gizmo,refresh
+# @AI:BLOCK tags=markers,gizmo,refresh,node.dot,multimesh
 # @AI:FN selection visual sync; also pushes edge selection to builder (ribbon rebuild)
 func _update_markers() -> void:
 	_node_marker.visible = false
@@ -26,29 +28,50 @@ func _update_markers() -> void:
 
 # @AI:FN <=_update_markers ; every node gets a dot while split or merge is active
 # @AI:WHY both tools act on a node the user must see: no hidden pick target
+# @AI:WHY one MultiMesh batch: a per-node MeshInstance3D costs one draw call per node
 func _sync_node_dots() -> void:
 	var wanted := _tool == RoadHUD.Tool.SPLIT or _tool == RoadHUD.Tool.MERGE
 	if not wanted or _node_dot_mesh == null:
-		for dot in _node_dots:
-			dot.visible = false
+		_hide_node_dots()
 		return
 	var ids: Array[int] = graph.nodes.keys()
 	ids.sort()
-	while _node_dots.size() < ids.size():
-		var inst := MeshInstance3D.new()
-		inst.mesh = _node_dot_mesh
-		inst.material_override = _node_dot_mat
-		inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		inst.visible = false
-		add_child(inst)
-		_node_dots.append(inst)
-	for i in _node_dots.size():
-		var dot := _node_dots[i]
-		if i < ids.size():
-			dot.visible = true
-			dot.position = graph.nodes[int(ids[i])] + Vector3(0.0, NODE_DOT_LIFT, 0.0)
-		else:
-			dot.visible = false
+	var batch := _ensure_node_dot_batch()
+	var multimesh := batch.multimesh
+	# @AI:WHY instance_count before transforms: the buffer must exist before instance writes
+	if multimesh.instance_count != ids.size():
+		multimesh.instance_count = ids.size()
+	for i in ids.size():
+		var pos: Vector3 = graph.nodes[int(ids[i])] + Vector3(0.0, NODE_DOT_LIFT, 0.0)
+		multimesh.set_instance_transform(i, Transform3D(Basis.IDENTITY, pos))
+	batch.visible = true
+
+
+# @AI:FN <=_sync_node_dots ; lazy single batch node, mesh and material come from marker_factory
+# @AI:CONSTRAINT material shared with the old per-node dots: the look must not change
+func _ensure_node_dot_batch() -> MultiMeshInstance3D:
+	if _node_dot_batch != null:
+		return _node_dot_batch
+	var multimesh := MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.mesh = _node_dot_mesh
+	_node_dot_batch = MultiMeshInstance3D.new()
+	_node_dot_batch.name = "NodeDotBatch"
+	_node_dot_batch.multimesh = multimesh
+	_node_dot_batch.material_override = _node_dot_mat
+	_node_dot_batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_node_dot_batch.visible = false
+	add_child(_node_dot_batch)
+	return _node_dot_batch
+
+
+# @AI:FN <=_sync_node_dots early-outs ; hidden root and zero instances keep the batch out of draws
+func _hide_node_dots() -> void:
+	if _node_dot_batch == null:
+		return
+	_node_dot_batch.visible = false
+	if _node_dot_batch.multimesh.instance_count != 0:
+		_node_dot_batch.multimesh.instance_count = 0
 
 
 # @AI:FN <=_update_markers ; shows 4 Bezier markers only in select mode on a valid edge

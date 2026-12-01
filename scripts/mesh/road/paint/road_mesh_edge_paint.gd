@@ -602,12 +602,14 @@ func _arrow_segment(painter: SurfaceBuilder, curve: CurveSample, center: float, 
 # @AI:BLOCK tags=direction.arrow,sticker,texture,decal
 # @AI:FN <=_step_rebuild CUSTOM phase ; rebuild every sticker decal on the main thread
 # @AI:INVARIANT decals read live edge lane data, so arrow type / width edits need no worker pass
+# @AI:WHY cell buckets: a decal set spans the whole map, one mesh per cell lets the sector plan cull it
 func _rebuild_arrow_stickers() -> void:
 	if _arrow_sticker_layers.is_empty():
 		return
-	var builders: Dictionary[int, SurfaceBuilder] = {}
-	for key in _arrow_sticker_layers:
-		builders[key] = SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	var builders: Dictionary[int, Dictionary] = {}
+	for key: int in _arrow_sticker_layers:
+		var buckets: Dictionary[Vector2i, SurfaceBuilder] = {}
+		builders[key] = buckets
 	for key in graph.edges.keys():
 		var eid := int(key)
 		var curve: CurveSample = _edge_curves.get(eid)
@@ -617,12 +619,12 @@ func _rebuild_arrow_stickers() -> void:
 		if edge == null:
 			continue
 		_build_edge_arrow_stickers(curve, edge, builders)
-	for key in _arrow_sticker_layers:
-		_arrow_sticker_layers[key].upload(builders[key])
+	for key: int in builders:
+		_commit_overlay(_overlay_id_arrow(key), builders[key])
 
 
 # @AI:FN <=_rebuild_arrow_stickers ; one decal group per sticker-backed lane
-func _build_edge_arrow_stickers(curve: CurveSample, edge: RoadEdge, builders: Dictionary[int, SurfaceBuilder]) -> void:
+func _build_edge_arrow_stickers(curve: CurveSample, edge: RoadEdge, builders: Dictionary) -> void:
 	var a_deg := _snap_degree(curve.a)
 	var b_deg := _snap_degree(curve.b)
 	var span := _marking_span(curve, edge)
@@ -668,7 +670,8 @@ func _build_edge_arrow_stickers(curve: CurveSample, edge: RoadEdge, builders: Di
 
 
 # @AI:FN <=_build_edge_arrow_stickers ; curve-conforming decal strips, texture v=0 at the tip
-func _paint_arrow_sticker(builder: SurfaceBuilder, curve: CurveSample, center: float, tail_s: float, length: float, half_span: float, at_a: bool) -> void:
+# @AI:INVARIANT one quad per strip segment, routed to the sector cell holding its centre
+func _paint_arrow_sticker(buckets: Dictionary, curve: CurveSample, center: float, tail_s: float, length: float, half_span: float, at_a: bool) -> void:
 	var segments := maxi(1, int(ceil(length / ARROW_STICKER_SEGMENT)))
 	var lift := MARK_Y + ARROW_STICKER_LIFT
 	for segment in segments:
@@ -680,9 +683,12 @@ func _paint_arrow_sticker(builder: SurfaceBuilder, curve: CurveSample, center: f
 		var a1 := _arrow_world_point(curve, center, tail_s, at_a, Vector2(half_span, y0))
 		var b0 := _arrow_world_point(curve, center, tail_s, at_a, Vector2(-half_span, y1))
 		var b1 := _arrow_world_point(curve, center, tail_s, at_a, Vector2(half_span, y1))
-		builder.add_band_quad(
-			RoadGeometry.at_height(a0, lift), RoadGeometry.at_height(b0, lift),
-			RoadGeometry.at_height(b1, lift), RoadGeometry.at_height(a1, lift), UP,
+		var p0 := RoadGeometry.at_height(a0, lift)
+		var p1 := RoadGeometry.at_height(b0, lift)
+		var p2 := RoadGeometry.at_height(b1, lift)
+		var p3 := RoadGeometry.at_height(a1, lift)
+		_overlay_bucket(buckets, (p0 + p1 + p2 + p3) * 0.25).add_band_quad(
+			p0, p1, p2, p3, UP,
 			Vector2(0.0, v0), Vector2(0.0, v1), Vector2(1.0, v1), Vector2(1.0, v0))
 
 

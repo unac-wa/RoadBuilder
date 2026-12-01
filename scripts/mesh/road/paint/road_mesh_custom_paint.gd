@@ -8,16 +8,17 @@ extends RoadMeshCrosswalk
 
 # @AI:BLOCK tags=custom.line,bezier,tool
 # @AI:FN <=rebuild, set_custom_line_curve_ratio ; repaint links only
+# @AI:WHY one bucket map per colour: every quad lands in the sector cell that owns it
 func _rebuild_custom_layer() -> void:
 	if _custom_white == null:
 		return
-	var white := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
-	var yellow := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
-	var orange := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	var white: Dictionary[Vector2i, SurfaceBuilder] = {}
+	var yellow: Dictionary[Vector2i, SurfaceBuilder] = {}
+	var orange: Dictionary[Vector2i, SurfaceBuilder] = {}
 	_build_custom_lines(white, yellow, orange)
-	_custom_white.upload(white)
-	_custom_yellow.upload(yellow)
-	_custom_orange.upload(orange)
+	_commit_overlay(OVERLAY_CUSTOM_WHITE, white)
+	_commit_overlay(OVERLAY_CUSTOM_YELLOW, yellow)
+	_commit_overlay(OVERLAY_CUSTOM_ORANGE, orange)
 
 
 # @AI:FN <=main.gd line curve slider ; handle length as a chord fraction, 0 = straight
@@ -31,9 +32,9 @@ func set_custom_line_curve_ratio(ratio: float) -> void:
 
 # @AI:FN <=_rebuild_custom_layer ; draw every stored link, dropping those whose vertices vanished
 # @AI:INVARIANT graph.clear reuses node ids: dead links must not rebind to the new network
-func _build_custom_lines(white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder) -> void:
+func _build_custom_lines(white: Dictionary, yellow: Dictionary, orange: Dictionary) -> void:
 	_custom_paints.clear()
-	var painters: Dictionary[String, SurfaceBuilder] = {"white": white, "yellow": yellow, "orange": orange}
+	var painters: Dictionary[String, Dictionary] = {"white": white, "yellow": yellow, "orange": orange}
 	var kept: Array[Dictionary] = []
 	for link in graph.custom_markings:
 		var a := _resolve_anchor(link["a"])
@@ -56,17 +57,28 @@ func _build_custom_lines(white: SurfaceBuilder, yellow: SurfaceBuilder, orange: 
 		if color == RoadEdge.MarkingColor.AUTO:
 			color = RoadEdge.MarkingColor.YELLOW if (bool(a["yellow"]) or bool(b["yellow"])) else RoadEdge.MarkingColor.WHITE
 		for row in _form_rows(form, 0.0, CUSTOM_LINE_WIDTH, RoadEdge.MarkingForm.SOLID, color, int(link.get("pattern", RoadEdge.MarkingPattern.AUTO))):
-			var target := _paint_builder(painters, row.color)
+			var target := _paint_buckets(painters, row.color)
 			var row_points := _offset_polyline(points, row.offset)
 			if row_points.size() < 2:
 				continue
 			if row.dash_len > 0.0:
-				_draw_dashed_polyline(target, row_points, row.width, row.dash_len, row.dash_period, MARK_Y + CUSTOM_LINE_LIFT)
+				_draw_dashed_polyline_cells(target, row_points, row.width, row.dash_len, row.dash_period, MARK_Y + CUSTOM_LINE_LIFT)
 			else:
-				_draw_solid_polyline(target, row_points, row.width, MARK_Y + CUSTOM_LINE_LIFT)
+				_draw_solid_polyline_cells(target, row_points, row.width, MARK_Y + CUSTOM_LINE_LIFT)
 	# @AI:WHY silent filter: rebuild is already running, emitting changed would recurse
 	if kept.size() != graph.custom_markings.size():
 		graph.custom_markings = kept
+
+
+# @AI:FN <=_build_custom_lines ; colour -> cell bucket map of that colour
+# @AI:SYNC road_mesh_base.gd:_paint_builder ; same colour routing, bucket map instead of a builder
+func _paint_buckets(painters: Dictionary, color: int) -> Dictionary:
+	match color:
+		RoadEdge.MarkingColor.YELLOW:
+			return painters["yellow"]
+		RoadEdge.MarkingColor.ORANGE:
+			return painters["orange"]
+	return painters["white"]
 
 
 # @AI:FN <=_build_custom_lines ; cubic bezier leaving each face along its inward dir

@@ -3,7 +3,7 @@ extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=traffic_signals|deps=signal_spec.gd,signal_unit.gd|callers=road_mesh_builder.gd|risk=2
-#@ai:tags=traffic,signal,light,node,reuse
+#@ai:tags=traffic,signal,light,node,reuse,view.range,cull
 # @AI:INVARIANT reuse units by key+phase to avoid rebuild churn
 # @AI:INVARIANT phase 0 and 1 alternate opposing arms; no all-green overlap
 # @AI:HAZARD _process runs even when hidden; early-out relies on _units emptiness
@@ -25,6 +25,10 @@ const PHASE_B_YELLOW_END := 16.0
 const TRIM_CLEARANCE := 1.2
 const SIDEWALK_OFFSET_RATIO := 0.45
 const SIDEWALK_OFFSET_MAX := 1.3
+# @AI:VAR view culling: a whole light drops out by distance, well inside the 1500m road LOD radius
+# @AI:WHY margin: range test uses the instance AABB centre, a near pole must not pop at the screen edge
+const SIGNAL_VIEW_END := 900.0
+const SIGNAL_VIEW_END_MARGIN := 64.0
 
 # @AI:VAR pole/arm/housing dimensions
 const POLE_HEIGHT := 3.85
@@ -155,6 +159,7 @@ func _build_signal(spec: SignalSpec) -> void:
 	top_lamp.material_override = top_material
 	top_lamp.position = Vector3(HOUSING_LATERAL, TOP_LIFT, 0.0)
 	top_lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_apply_view_range(top_lamp)
 	root.add_child(top_lamp)
 
 	var unit := SignalUnit.new(spec.node_id, spec.edge_id, spec.phase)
@@ -173,8 +178,16 @@ func _make_box(root: Node3D, size: Vector3, local_pos: Vector3, material: Materi
 	box.material_override = material
 	box.position = local_pos
 	box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_apply_view_range(box)
 	root.add_child(box)
 	return box
+
+
+# @AI:FN <=_make_box, _make_lamp, _build_signal top repeater ; engine skips the part beyond range
+# @AI:WHY per instance not per root: visibility range lives on GeometryInstance3D, a Node3D cannot hold it
+func _apply_view_range(inst: GeometryInstance3D) -> void:
+	inst.visibility_range_end = SIGNAL_VIEW_END
+	inst.visibility_range_end_margin = SIGNAL_VIEW_END_MARGIN
 
 
 # @AI:FN reuse path only; keeps existing nodes, moves with edited geometry
@@ -203,6 +216,7 @@ func _make_lamp(root: Node3D, local_pos: Vector3, state: int) -> StandardMateria
 	lamp.rotation.x = PI * 0.5
 	lamp.position = local_pos
 	lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_apply_view_range(lamp)
 	root.add_child(lamp)
 	return mat
 

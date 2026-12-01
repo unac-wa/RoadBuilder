@@ -44,8 +44,13 @@ const AMBIENT_SKY_CONTRIBUTION := 0.9
 const TONEMAP_EXPOSURE := 1.0
 const TONEMAP_WHITE := 6.0
 # @AI:VAR sun shadows: near splits stay tight so curb and median shadows keep their contact
+# @AI:INVARIANT shadow range follows the orbit radius, so a wide overview keeps shadows instead of clipping them at a fixed 850 m
 const SUN_ANGULAR_DIAMETER := 0.6
 const SUN_SHADOW_DISTANCE := 850.0
+const SUN_SHADOW_DISTANCE_PER_ZOOM := 1.5
+const SUN_SHADOW_DISTANCE_MAX := 2200.0
+# @AI:WHY hysteresis: refitting the splits on every millimetre of wheel zoom would flicker for no visible gain
+const SUN_SHADOW_DISTANCE_STEP := 40.0
 const SUN_SHADOW_SPLIT_1 := 0.04
 const SUN_SHADOW_SPLIT_2 := 0.13
 const SUN_SHADOW_SPLIT_3 := 0.30
@@ -91,6 +96,9 @@ var graph: RoadGraph
 var builder: RoadMeshBuilder
 var camera_rig: CameraRig
 var hud: RoadHUD
+
+# @AI:VAR sun light: kept for the zoom adaptive shadow range in _sync_shadow_range
+var _sun: DirectionalLight3D
 
 # @AI:VAR road footprint: one curved Area3D + static prism per edge, follows curve and edge width
 var _area_builder: RoadAreaBuilder
@@ -262,6 +270,7 @@ func _setup_world() -> void:
 	add_child(world)
 
 	var sun := DirectionalLight3D.new()
+	_sun = sun
 	sun.name = "Sun"
 	sun.rotation_degrees = SUN_ROTATION
 	sun.light_color = SUN_COLOR
@@ -298,6 +307,17 @@ func _setup_world() -> void:
 	camera_rig.target = CAMERA_START_TARGET
 	camera_rig.distance = CAMERA_START_DISTANCE
 	add_child(camera_rig)
+
+
+# @AI:FN <=main.gd:_process ; widen the shadow range with the orbit radius
+# @AI:WHY a frozen SUN_SHADOW_DISTANCE would clip the casters away as soon as the camera zooms past it, which pops every shadow at once
+func _sync_shadow_range() -> void:
+	if _sun == null or camera_rig == null:
+		return
+	var want := clampf(camera_rig.distance * SUN_SHADOW_DISTANCE_PER_ZOOM, SUN_SHADOW_DISTANCE, SUN_SHADOW_DISTANCE_MAX)
+	if absf(want - _sun.directional_shadow_max_distance) < SUN_SHADOW_DISTANCE_STEP:
+		return
+	_sun.directional_shadow_max_distance = want
 
 
 

@@ -194,6 +194,8 @@ func _process(_delta: float) -> void:
 		return
 	# @AI:WHY first: autosave keeps ticking even while the cursor is over the HUD
 	_tick_autosave()
+	# @AI:WHY before the hover gate: wheel zoom must refit the shadow range while the cursor stands still
+	_sync_shadow_range()
 	# @AI:WHY idle gate: a still cursor over a still camera must not sweep every polyline each frame
 	if not _hover_stale():
 		return

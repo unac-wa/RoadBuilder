@@ -3,9 +3,9 @@ extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=camera_rig|deps=project.input_map|callers=main.gd|risk=2
-#@ai:tags=camera,orbit,input,zoom,focus,tween,jump,home
+#@ai:tags=camera,orbit,input,zoom,focus,tween,jump,home,pan.limit,far.plane,map.extent
 # @AI:INVARIANT orbit space is XZ only; pitch clamped so eye never dips below target
-# @AI:INVARIANT zoom clamps 5..260 ; pan clamps +-240 world units
+# @AI:INVARIANT zoom clamps ZOOM_MIN..ZOOM_MAX ; pan clamps +-PAN_LIMIT, which is the ground half extent
 
 # @AI:VAR pose defaults and clamps
 const DEFAULT_DISTANCE := 65.0
@@ -14,8 +14,11 @@ const PITCH_DEFAULT := -55.0
 const PITCH_MIN := -85.0
 const PITCH_MAX := -6.0
 const ZOOM_MIN := 5.0
-const ZOOM_MAX := 260.0
-const PAN_LIMIT := 240.0
+# @AI:WHY 1200 frames the whole 900 m ground plane edge to edge at the default pitch
+const ZOOM_MAX := 1200.0
+# @AI:WHY 450: the orbit centre must stay on the ground plane, otherwise the far side of the frame shows empty sky under the ground edge
+# @AI:CONSTRAINT mirrors MainBase.GROUND_SIZE * 0.5 ; re-derive it whenever the ground plane is resized
+const PAN_LIMIT := 450.0
 const ZOOM_IN_FACTOR := 0.88
 const ZOOM_OUT_FACTOR := 1.14
 const PAN_SPEED := 0.85
@@ -23,7 +26,12 @@ const ORBIT_YAW_SPEED := 0.006
 const ORBIT_PITCH_SPEED := 0.004
 const FOV := 50.0
 const NEAR := 0.5
-const FAR := 2000.0
+
+# @AI:VAR far plane: must clear the orbit radius plus the LOD ring the camera is allowed to look at
+# @AI:CONSTRAINT mirrors RoadMeshBuilder.LOD_VIEW_RADIUS and SidewalkPropBuilder.PROP_VIEW_RADIUS
+const LOD_VIEW_RADIUS := 1500.0
+const FAR_MARGIN := 400.0
+const FAR := ZOOM_MAX + LOD_VIEW_RADIUS + FAR_MARGIN
 
 # @AI:VAR focus tween: exponential approach, arrival epsilon stops the per-frame writes
 const FOCUS_LERP_SPEED := 6.0

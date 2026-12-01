@@ -94,6 +94,14 @@ const ARROW_STICKER_SPLIT_S9 := 7.5
 const ARROW_STICKER_SPLIT_S6 := 5.25
 const ARROW_STICKER_SPLIT_S4_5 := 3.75
 
+# @AI:VAR overlay chunk ids: one sector layer per overlay material, ids are the dictionary keys
+# @AI:WHY 100 gap: an arrow sticker id is the sticker key plus OVERLAY_ARROW_BASE
+# @AI:INVARIANT overlay ids never enter MeshChunkMath.LAYER_ORDER, the plan holds them per base cell
+const OVERLAY_CUSTOM_WHITE := 1
+const OVERLAY_CUSTOM_YELLOW := 2
+const OVERLAY_CUSTOM_ORANGE := 3
+const OVERLAY_ARROW_BASE := 100
+
 # @AI:VAR median strips: heights per kind, rail band span, minimum visible width
 const MEDIAN_GREEN_HEIGHT := 0.35
 const MEDIAN_RAIL_HEIGHT := 0.75
@@ -190,7 +198,7 @@ var show_crosswalks := true
 var show_traffic_lights := true
 var selected_edge := -1
 
-# @AI:VAR mesh layers: nine base layers are sector pooled, overlays stay one mesh each
+# @AI:VAR mesh layers: nine base layers and the overlays are sector pooled, pick ribbons stay one mesh
 var _asphalt: SectorLayer
 var _sidewalk: SectorLayer
 var _markings_white: SectorLayer
@@ -202,9 +210,9 @@ var _median_green: SectorLayer
 var _median_rail: SectorLayer
 var _selection: MeshLayer
 var _highlight: MeshLayer
-var _custom_white: MeshLayer
-var _custom_yellow: MeshLayer
-var _custom_orange: MeshLayer
+var _custom_white: SectorLayer
+var _custom_yellow: SectorLayer
+var _custom_orange: SectorLayer
 var _traffic: TrafficLightSystem
 
 # @AI:VAR per-node reload table: manual edge wins, auto neighbour mirrors it (nid -> edge -> outward)
@@ -224,7 +232,15 @@ var _hover_lane := -1
 var _selected_lane_highlight := -1
 # @AI:VAR arrow sticker table: key = arrow * ARROW_STICKER_STRIDE + suffix, one layer per file
 var _arrow_stickers: Dictionary[int, Texture2D] = {}
-var _arrow_sticker_layers: Dictionary[int, MeshLayer] = {}
+var _arrow_sticker_layers: Dictionary[int, SectorLayer] = {}
+
+# @AI:VAR overlay chunk plan: custom lines + arrow stickers on the sector base cell grid
+# @AI:SCHEMA _overlay_layers: id:int -> SectorLayer ; _overlay_cells: id:int -> (cell:Vector2i -> SurfaceBuilder)
+# @AI:WHY declared here: the paint scripts publish overlays, only the builder drains the queue
+var _overlay_layers: Dictionary[int, SectorLayer] = {}
+var _overlay_cells: Dictionary[int, Dictionary] = {}
+var _overlay_queue: Array[Vector2i] = []
+var _overlay_queued: Dictionary[Vector2i, bool] = {}
 var _hover_marking := 0
 
 # @AI:VAR line tool state: exposed face vertices, hovered/pending vertex, painted links
@@ -284,6 +300,11 @@ func _arrow_sticker_key(arrow: int, length: float) -> int:
 		return key
 	key = arrow * ARROW_STICKER_STRIDE + ARROW_STICKER_DEFAULT
 	return key if _arrow_sticker_layers.has(key) else -1
+
+
+# @AI:FN <=_rebuild_arrow_stickers, road_mesh_builder._setup_arrow_stickers ; sticker key -> overlay id
+func _overlay_id_arrow(key: int) -> int:
+	return OVERLAY_ARROW_BASE + key
 
 
 # @AI:FN <=_sample_edge, _raw_outward, _handle_length
@@ -804,6 +825,96 @@ func _offset_polyline(points: PackedVector3Array, offset: float) -> PackedVector
 		result.append(points[i] + RoadGeometry.lateral(dir.normalized()) * offset)
 	return result
 
+
+# @AI:BLOCK tags=overlay,bucket,cell,chunk
+# @AI:FN <=_marking_quad_cells, _paint_arrow_sticker ; bucket holding one world point
+# @AI:SYNC SectorGrid.BASE_CELL ; the overlay chunk grid is the sector base cell
+# @AI:INVARIANT overlay paint carries band-local uv, so the bucket uv_scale is inert
+func _overlay_bucket(buckets: Dictionary, at: Vector3) -> SurfaceBuilder:
+	var key := Vector2i(floori(at.x / SectorGrid.BASE_CELL), floori(at.z / SectorGrid.BASE_CELL))
+	var builder: SurfaceBuilder = buckets.get(key)
+	if builder == null:
+		builder = SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+		buckets[key] = builder
+	return builder
+
+
+# @AI:FN <=_draw_solid_polyline_cells, _draw_dashed_polyline_cells ; one quad into the cell of its midpoint
+# @AI:INVARIANT the quad is never clipped, a straddling quad belongs to the cell of its centre
+func _marking_quad_cells(buckets: Dictionary, a: Vector3, b: Vector3, width: float, y: float = MARK_Y) -> void:
+	_marking_quad(_overlay_bucket(buckets, (a + b) * 0.5), a, b, width, y)
+
+
+# @AI:FN <=_build_custom_lines ; solid paint, same quads as _draw_solid_polyline over cell buckets
+func _draw_solid_polyline_cells(buckets: Dictionary, points: PackedVector3Array, width: float, y: float = MARK_Y) -> void:
+	for i in range(points.size() - 1):
+		_marking_quad_cells(buckets, points[i], points[i + 1], width, y)
+
+
+# @AI:FN <=_build_custom_lines ; dashed paint, identical dash walk, only the target bucket changes
+# @AI:WHY same phase walk: splitting the polyline per cell would restart the dash at every border
+func _draw_dashed_polyline_cells(buckets: Dictionary, points: PackedVector3Array, width: float, dash_len: float, dash_period: float, y: float = MARK_Y, phase_start := 0.0) -> void:
+	if not is_finite(dash_len) or not is_finite(dash_period) or dash_len <= 0.0 or dash_period <= dash_len:
+		_draw_solid_polyline_cells(buckets, points, width, y)
+		return
+	var distance := 0.0
+	for i in range(points.size() - 1):
+		var a := points[i]
+		var b := points[i + 1]
+		var seg_len := a.distance_to(b)
+		if not is_finite(seg_len) or seg_len < RoadGeometry.MIN_LENGTH:
+			continue
+		var t := 0.0
+		var guard := 0
+		while t < seg_len - RoadGeometry.MIN_LENGTH and guard < DASH_LOOP_LIMIT:
+			guard += 1
+			var phase := fposmod(phase_start + distance, dash_period)
+			if phase < dash_len:
+				var run := minf(dash_len - phase, seg_len - t)
+				if run <= RoadGeometry.MIN_LENGTH:
+					break
+				var p0 := a.lerp(b, t / seg_len)
+				var p1 := a.lerp(b, (t + run) / seg_len)
+				_marking_quad_cells(buckets, p0, p1, width, y)
+				t += run
+				distance += run
+			else:
+				var skip := minf(dash_period - phase, seg_len - t)
+				if skip <= RoadGeometry.MIN_LENGTH:
+					break
+				t += skip
+				distance += skip
+
+
+# @AI:FN <=_rebuild_custom_layer, _rebuild_arrow_stickers ; publish the per-cell buckets of one overlay
+# @AI:WHY clear first: a repainted cell must swap its mesh even when the plan still shows it
+# @AI:INVARIANT only the cells of the new or the previous bucket set change, every other cell is untouched
+func _commit_overlay(id: int, buckets: Dictionary) -> void:
+	var sector: SectorLayer = _overlay_layers.get(id)
+	var previous: Dictionary = _overlay_cells.get(id, {})
+	_overlay_cells[id] = buckets
+	for cell: Vector2i in previous:
+		if sector != null:
+			sector.clear_cell(SectorGrid.BASE_CELL, cell)
+		_enqueue_overlay(cell)
+	for cell: Vector2i in buckets:
+		_enqueue_overlay(cell)
+
+
+# @AI:FN <=_commit_overlay, _queue_overlay_visibility ; one base cell joins the queue once
+func _enqueue_overlay(cell: Vector2i) -> void:
+	if _overlay_queued.has(cell):
+		return
+	_overlay_queued[cell] = true
+	_overlay_queue.append(cell)
+
+
+# @AI:FN <=road_mesh_builder._apply_visibility ; show or hide every overlay cell after a plan change
+func _queue_overlay_visibility() -> void:
+	for id: int in _overlay_cells:
+		var buckets: Dictionary = _overlay_cells[id]
+		for cell: Vector2i in buckets:
+			_enqueue_overlay(cell)
 
 
 # @AI:BLOCK tags=slot,highlight

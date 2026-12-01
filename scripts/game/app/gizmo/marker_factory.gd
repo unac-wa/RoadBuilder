@@ -82,8 +82,7 @@ const COLOR_NODE_DOT := Color(0.3, 0.85, 1.0, 0.75)
 # @AI:VAR hover/preview/selection markers (created in _setup_markers, never freed)
 var _hover_marker: Node3D
 var _node_marker: Node3D
-# @AI:VAR node dots: pooled instances reused across rebuilds, mesh+material shared
-var _node_dots: Array[MeshInstance3D] = []
+# @AI:VAR node dots: mesh+material shared by the single MultiMesh batch built in selection_presenter.gd
 var _node_dot_mesh: TorusMesh
 var _node_dot_mat: Material
 var _preview: MeshInstance3D
@@ -146,7 +145,7 @@ func _setup_markers() -> void:
 	_node_marker.visible = false
 	add_child(_node_marker)
 
-	# @AI:VAR dot mesh shared by every pooled node marker, instances are grown on demand
+	# @AI:VAR dot mesh shared by every MultiMesh instance, count is owned by selection_presenter.gd
 	_node_dot_mesh = TorusMesh.new()
 	_node_dot_mesh.outer_radius = NODE_DOT_OUTER
 	_node_dot_mesh.inner_radius = NODE_DOT_INNER

@@ -74,6 +74,19 @@ func has_cell(cell_size: float, key: Vector2i) -> bool:
 	return _active.has(_cell_id(cell_size, key))
 
 
+# @AI:FN <=road_mesh_builder._setup_arrow_stickers ; teardown of a replaced layer, nodes are freed
+# @AI:WHY discard: a rebuilt sticker table creates new layers, the old chunk nodes must not linger
+func discard() -> void:
+	for instance: MeshInstance3D in _active.values():
+		if is_instance_valid(instance):
+			instance.queue_free()
+	for instance: MeshInstance3D in _pool:
+		if is_instance_valid(instance):
+			instance.queue_free()
+	_active.clear()
+	_pool.clear()
+
+
 # @AI:FN <=upload_cell, clear_cell, has_cell ; one namespace: cell size + key
 func _cell_id(cell_size: float, key: Vector2i) -> Vector3i:
 	return Vector3i(int(cell_size), key.x, key.y)
