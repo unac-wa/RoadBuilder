@@ -21,8 +21,9 @@ const ENTER_SCALE := 0.9
 const EXIT_SCALE := 1.1
 
 # @AI:VAR layer masks per tier; tier 0 keeps the full nine-layer parity with LOD0 today
+# @AI:WHY mid keeps bus/bike/median: dropping the medians at 300m read as too close, only the far tier sheds detail
 const LAYER_FULL: PackedStringArray = ["asphalt", "sidewalk", "white", "yellow", "orange", "bus", "bike", "median_green", "median_rail"]
-const LAYER_MID: PackedStringArray = ["asphalt", "sidewalk", "white", "yellow", "orange"]
+const LAYER_MID: PackedStringArray = ["asphalt", "sidewalk", "white", "yellow", "orange", "bus", "bike", "median_green", "median_rail"]
 const LAYER_FAR: PackedStringArray = ["asphalt"]
 
 # @AI:VAR tier memory per base cell: sticky until the hysteresis band is crossed

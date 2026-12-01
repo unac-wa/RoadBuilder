@@ -4,7 +4,7 @@ extends RoadMeshJunction
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_orchestrator|extends=road_mesh_junction.gd|deps=road_mesh_junction.gd,paint/road_mesh_edge_paint.gd,road_mesh_base.gd,mesh_snapshot.gd,mesh_task.gd,paint_sink.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,marking_row.gd,paint_mark.gd|callers=main.gd,main_base.gd|risk=5
 #@ai:chain=road_mesh_base.gd,paint/road_mesh_edge_paint.gd,paint/road_mesh_median.gd,paint/road_mesh_transition_paint.gd,paint/road_mesh_anchor_store.gd,paint/road_mesh_crosswalk.gd,paint/road_mesh_custom_paint.gd,road_mesh_junction.gd,road_mesh_builder.gd
-#@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb,sector,lod,chunk,worker.thread,parallel,snapshot,junction.prop,node.band
+#@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb,sector,lod,chunk,worker.thread,parallel,snapshot,junction.prop,node.band,frustum.cull
 # @AI:INVARIANT full mesh invariant list + layer heights live in road_mesh_base.gd
 # @AI:INVARIANT every upload composes cached clean parts + this job parts; no part is dropped
 # @AI:INVARIANT geometry of MESH phase runs on worker threads against a frozen MeshSnapshot
@@ -14,6 +14,7 @@ extends RoadMeshJunction
 # @AI:INVARIANT part cache and anchor tables are cleared only on an all=true job
 # @AI:INVARIANT one chunk area is drawn by one tier: a coarse chunk needs a uniform cell tier
 # @AI:INVARIANT every composed chunk rebases planar uv on its own origin, paint stays band-local
+# @AI:INVARIANT a cell outside the padded camera frustum is dropped only after FRUSTUM_CULL_PLANS plans
 # @AI:SYNC road_graph.gd:take_dirty
 # @AI:SYNC sector_lod.gd:LAYER_FULL ; layer names must match LAYER_ORDER below
 
@@ -205,6 +206,13 @@ const PART_KIND_SHIFT := MeshChunkMath.PART_KIND_SHIFT
 const LOD_VIEW_RADIUS := 1500.0
 const LOD_MOVE_STEP := 8.0
 const LOD_REFRESH_MS := 100
+# @AI:VAR view direction gate: frustum culling must follow a rotation that keeps the camera in place
+const LOD_TURN_DOT := 0.999
+
+# @AI:VAR frustum cull: pad the cell box, drop a cell only after it stays hidden for N plans
+# @AI:WHY hysteresis: dropping a chunk frees its mesh, a fast camera turn would recompose every frame
+const FRUSTUM_PAD := 64.0
+const FRUSTUM_CULL_PLANS := 2
 
 var _phase := RebuildPhase.IDLE
 var _pending_delay := -1.0
@@ -262,6 +270,10 @@ var _part_aabb: Dictionary[int, AABB] = {}
 var _visible_chunks: Dictionary[Vector3i, int] = {}
 var _cell_tier: Dictionary[Vector2i, int] = {}
 
+# @AI:VAR frustum cull state: world planes of the viewport camera + hidden streak per base cell
+var _frustum_planes: Array[Plane] = []
+var _cull_misses: Dictionary[Vector2i, int] = {}
+
 # @AI:VAR chunk upload state: dirty chunks + the compose queue of chunks that lost their mesh
 var _dirty_chunks: Dictionary[Vector3i, bool] = {}
 var _dirty_all_cells := false
@@ -275,8 +287,9 @@ var _upload_cursor := 0
 var _upload_base_cursor := 0
 var _budget_deadline := 0
 
-# @AI:VAR LOD refresh throttle: camera step or timeout only, never per frame
+# @AI:VAR LOD refresh throttle: camera step, view turn or timeout only, never per frame
 var _lod_cam := Vector3(INF, INF, INF)
+var _lod_dir := Vector3.ZERO
 var _lod_last_ms := -1000
 var _lod_force := true
 
@@ -791,7 +804,28 @@ func _mark_dirty(layers: PackedStringArray) -> void:
 		_dirty_layers[layer] = true
 
 
-# @AI:BLOCK tags=sector,chunk,index,lod,upload
+# @AI:BLOCK tags=sector,chunk,index,lod,upload,prop.bridge
+# @AI:FN <=sidewalk_prop_builder._refresh_visibility ; one name for the shared 128m cell grid
+# @AI:WHY query per cell: props bucket on the same grid, two independent cull paths would disagree
+func is_cell_visible(cell: Vector2i) -> bool:
+	return _cell_tier.has(cell)
+
+
+# @AI:FN <=sidewalk_prop_builder._refresh_visibility ; false until the first plan exists
+# @AI:WHY guard: without a plan every cell would read as hidden and every tree would vanish
+func has_visible_plan() -> bool:
+	return not _cell_tier.is_empty()
+
+
+# @AI:FN <=sidewalk_prop_builder._refresh_visibility ; plan keys as a list, caller must not mutate
+# @AI:WHY list: the prop builder walks visible cells once per refresh instead of probing per cache entry
+func visible_cells() -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	for cell: Vector2i in _cell_tier:
+		cells.append(cell)
+	return cells
+
+
 # @AI:FN <=_merge_task, _unindex_part, _prune_dead_parts
 # @AI:INVARIANT the parts dictionary is shared with _edge_parts/_node_parts/_crosswalk_parts: no copy lives here
 # @AI:CONSTRAINT every *_parts write point must call _index_part right after the store: an unindexed
@@ -871,6 +905,7 @@ func _clear_sector_index() -> void:
 	_compose_cursor = 0
 	_visible_chunks.clear()
 	_cell_tier.clear()
+	_cull_misses.clear()
 	_dirty_all_cells = true
 
 
@@ -989,16 +1024,19 @@ func _layer_uv_scale(layer: String) -> float:
 
 # @AI:BLOCK tags=lod,visibility,plan
 # @AI:FN <=_process, DETAIL ; throttled visible chunk plan, never a geometry pass
-# @AI:WHY camera step + 100ms gate: the plan walks every non-empty cell and must not run per frame
+# @AI:WHY camera step, view turn + 100ms gate: the plan walks every non-empty cell and must not run per frame
+# @AI:WHY track the view direction: a pure rotation keeps the camera in place yet changes the frustum
 func _tick_lod() -> void:
 	var now := Time.get_ticks_msec()
 	var cam := _camera_position()
+	var forward := _camera_forward()
 	if not _lod_force:
-		if now - _lod_last_ms < LOD_REFRESH_MS and cam.distance_to(_lod_cam) < LOD_MOVE_STEP:
+		if now - _lod_last_ms < LOD_REFRESH_MS and cam.distance_to(_lod_cam) < LOD_MOVE_STEP and forward.dot(_lod_dir) > LOD_TURN_DOT:
 			return
 	_lod_force = false
 	_lod_last_ms = now
 	_lod_cam = cam
+	_lod_dir = forward
 	_rebuild_visible_plan(cam)
 
 
@@ -1012,14 +1050,29 @@ func _camera_position() -> Vector3:
 	return Vector3.ZERO
 
 
+# @AI:FN <=_tick_lod ; camera look direction, the last one when no camera exists yet
+func _camera_forward() -> Vector3:
+	var cam := get_viewport().get_camera_3d()
+	if cam != null:
+		return -cam.global_transform.basis.z
+	if _lod_dir != Vector3.ZERO:
+		return _lod_dir
+	return Vector3.FORWARD
+
+
 # @AI:FN <=_tick_lod ; tier per base cell, then one tier per drawn chunk area
 # @AI:INVARIANT a coarse chunk is planned only when every covered cell shares its tier
 # @AI:WHY merge neighbours: 9 layers times 128m chunks would triple the draw call count
 func _rebuild_visible_plan(cam: Vector3) -> void:
 	_cell_tier.clear()
+	var cull := _update_frustum()
 	for base_key in _grid.cells():
-		var distance := _horizontal_distance(cam, _grid.cell_aabb(base_key))
+		var box := _grid.cell_aabb(base_key)
+		var distance := _horizontal_distance(cam, box)
 		if distance > LOD_VIEW_RADIUS:
+			_cull_misses.erase(base_key)
+			continue
+		if cull and not _cell_survives_cull(base_key, box):
 			continue
 		_cell_tier[base_key] = _lod.tier_for_cell(base_key, distance)
 	var plan: Dictionary[Vector3i, int] = {}
@@ -1140,6 +1193,50 @@ func _horizontal_distance(point: Vector3, box: AABB) -> float:
 	var dx := maxf(maxf(box.position.x - point.x, 0.0), point.x - box.end.x)
 	var dz := maxf(maxf(box.position.z - point.z, 0.0), point.z - box.end.z)
 	return sqrt(dx * dx + dz * dz)
+
+
+# @AI:FN <=_rebuild_visible_plan ; world planes of the active camera, empty array means cull off
+# @AI:WHY engine planes: Godot derives them from projection * inverse view, no manual math to drift
+# @AI:WHY flip: Godot returns outward normals, the box test below expects the inside as positive
+func _update_frustum() -> bool:
+	_frustum_planes.clear()
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return false
+	var planes := cam.get_frustum()
+	if planes.is_empty():
+		return false
+	var probe := cam.global_position - cam.global_transform.basis.z * 2.0
+	for index in planes.size():
+		var plane: Plane = planes[index]
+		if plane.distance_to(probe) < 0.0:
+			plane = Plane(-plane.normal, -plane.d)
+		_frustum_planes.append(plane)
+	return true
+
+
+# @AI:FN <=_rebuild_visible_plan ; padded box test plus a hidden streak so a turn cannot thrash
+# @AI:WHY streak: hide_others drops the mesh, so a cell re-entering the view would recompose
+func _cell_survives_cull(base_key: Vector2i, box: AABB) -> bool:
+	if _box_overlaps_frustum(box.grow(FRUSTUM_PAD)):
+		_cull_misses.erase(base_key)
+		return true
+	var misses := int(_cull_misses.get(base_key, 0)) + 1
+	_cull_misses[base_key] = misses
+	return misses < FRUSTUM_CULL_PLANS
+
+
+# @AI:FN <=_cell_survives_cull ; positive vertex test: six dot products per cell, no corner loop
+func _box_overlaps_frustum(box: AABB) -> bool:
+	for plane in _frustum_planes:
+		var normal := plane.normal
+		var support := Vector3(
+			box.end.x if normal.x >= 0.0 else box.position.x,
+			box.end.y if normal.y >= 0.0 else box.position.y,
+			box.end.z if normal.z >= 0.0 else box.position.z)
+		if plane.distance_to(support) < 0.0:
+			return false
+	return true
 
 
 

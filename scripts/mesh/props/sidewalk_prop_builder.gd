@@ -3,11 +3,13 @@ extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=sidewalk_prop_builder|deps=road_graph.gd,road_edge.gd,curve_sample.gd,sidewalk_prop_settings.gd,prop_side_settings.gd,prop_context.gd,prop_generator.gd,prop_bucket.gd,sidewalk_prop.gd,tree_prop_generator.gd,road_mesh_builder.gd|callers=main.gd|risk=4
-#@ai:tags=prop,sidewalk,tree,multimesh,cell,batch,rebuild,throttle,pool,node.band,junction.prop,node.props
+#@ai:tags=prop,sidewalk,tree,multimesh,cell,batch,rebuild,throttle,pool,node.band,junction.prop,node.props,frustum.cull,visibility.range
 # @AI:INVARIANT one MultiMeshInstance3D per (cell, kind, species); instances are reused, never freed by a rebuild
 # @AI:INVARIANT a rebuild only reads the graph: trees are regenerated from the seeded generators
 # @AI:INVARIANT every instance transform is world space: this node never moves from the origin
 # @AI:INVARIANT node bands come from the mesh builder cache: this builder never samples geometry itself
+# @AI:INVARIANT the per cell cache survives camera moves; a pan re-selects, it does not regenerate
+# @AI:INVARIANT only cells of the road plan are generated and uploaded, plus a 1500m engine range test
 # @AI:SYNC road_mesh_builder.gd:get_edge_curve ; scatters along the same curve the sidewalk mesh used
 # @AI:SYNC road_mesh_junction.gd:get_node_prop_band_map ; junction and transition seam bands
 # @AI:SYNC road_mesh_builder.gd:mesh_rebuilt ; one throttled rebuild per settled mesh pass
@@ -19,6 +21,12 @@ const CELL_SIZE := 128.0
 const REBUILD_MIN_INTERVAL_MSEC := 80
 # @AI:VAR hard cap on uploaded props: guards a pathological spacing value
 const MAX_PROPS := 20000
+# @AI:VAR culling: props follow the road plan (frustum + 1500m) and the engine range test
+const PROP_VIEW_RADIUS := 1500.0
+const VISIBILITY_REFRESH_MSEC := 150
+const REFILL_INTERVAL_MSEC := 500
+const CAM_STEP := 8.0
+const CAM_TURN_DOT := 0.999
 
 # @AI:VAR source graph + settings; settings is the global record, edges may override it
 var graph: RoadGraph
@@ -36,8 +44,17 @@ var _mesh_builder: RoadMeshBuilder
 var _active: Dictionary[Vector3i, MultiMeshInstance3D] = {}
 var _pool: Array[MultiMeshInstance3D] = []
 
+# @AI:VAR generated batches per 128m cell: the cache survives camera moves, so panning never regenerates
+# @AI:SCHEMA _cell_buckets: cell:Vector2i -> Array[PropBucket]
+var _cell_buckets: Dictionary[Vector2i, Array] = {}
+
 # @AI:VAR throttle state: dirty flag set by signals, flushed in _process
 var _dirty := false
+var _refill_only := false
+var _last_visibility_msec := 0
+var _last_refill_msec := 0
+var _cam_pos := Vector3(INF, INF, INF)
+var _cam_dir := Vector3.ZERO
 var _last_rebuild_msec := 0
 
 
@@ -74,22 +91,38 @@ func request_rebuild() -> void:
 	_dirty = true
 
 
-# @AI:FN <=request_rebuild ; rebuild at most once per REBUILD_MIN_INTERVAL_MSEC
+# @AI:FN <=request_rebuild, camera move ; rebuild at most once per REBUILD_MIN_INTERVAL_MSEC
+# @AI:WHY two paths: a graph edit regenerates, a camera move only re-selects cached cells
 func _process(_delta: float) -> void:
-	if not _dirty:
+	var now := Time.get_ticks_msec()
+	if _dirty:
+		if now - _last_rebuild_msec < REBUILD_MIN_INTERVAL_MSEC:
+			return
+		rebuild()
 		return
-	if Time.get_ticks_msec() - _last_rebuild_msec < REBUILD_MIN_INTERVAL_MSEC:
+	if now - _last_visibility_msec < VISIBILITY_REFRESH_MSEC:
 		return
-	rebuild()
+	if not _camera_changed():
+		return
+	_last_visibility_msec = now
+	# @AI:WHY refill: a pan reveals cells that were skipped, their batches exist nowhere yet
+	if _refresh_visibility() and now - _last_refill_msec >= REFILL_INTERVAL_MSEC:
+		_last_refill_msec = now
+		rebuild(true)
 
 
-# @AI:BLOCK tags=rebuild,bucket,upload,recycle
-# @AI:FN <=_process ; full pass: resolve settings per edge, bucket the props, upload the batches
+# @AI:BLOCK tags=rebuild,bucket,upload,recycle,cull
+# @AI:FN <=_process ; full pass: resolve settings per edge, bucket the props, cache per cell
 # @AI:INVARIANT a bucket is created only when at least one prop landed in it
-func rebuild() -> void:
+# @AI:WHY refill_only: a camera reveal keeps the existing cache and only generates the missing cells
+func rebuild(refill_only := false) -> void:
 	_dirty = false
+	_refill_only = refill_only
 	_last_rebuild_msec = Time.get_ticks_msec()
+	if not refill_only:
+		_cell_buckets.clear()
 	if graph == null or not _curve_source.is_valid():
+		_cell_buckets.clear()
 		_clear_visible()
 		return
 	var buckets: Array[PropBucket] = []
@@ -120,15 +153,66 @@ func rebuild() -> void:
 			break
 	if _mesh_builder != null and placed < MAX_PROPS:
 		placed = _collect_node_props(buckets, bucket_index, placed)
-	var seen: Dictionary[Vector3i, bool] = {}
+	_cache_buckets(buckets)
+	_refresh_visibility()
+	_refill_only = false
+
+
+# @AI:FN <=rebuild ; split the generated batches into the per cell cache
+func _cache_buckets(buckets: Array[PropBucket]) -> void:
 	for bucket: PropBucket in buckets:
-		seen[_bucket_key(bucket.cell, bucket.kind, bucket.species)] = true
-		_upload_bucket(bucket)
-	# @AI:WHY iterate the registry: a batch that lost every prop must disappear
+		if not _cell_buckets.has(bucket.cell):
+			_cell_buckets[bucket.cell] = []
+		(_cell_buckets[bucket.cell] as Array).append(bucket)
+
+
+# @AI:FN <=rebuild, _process ; upload cached cells the road plan keeps, recycle the rest
+# @AI:WHY cached: a camera move must not regenerate, only re-select
+# @AI:RETURN true when a visible cell has no cached batches yet, the caller may refill
+func _refresh_visibility() -> bool:
+	var cull := _mesh_builder != null and _mesh_builder.has_visible_plan()
+	var seen: Dictionary[Vector3i, bool] = {}
+	var missing := false
+	if cull:
+		for cell: Vector2i in _mesh_builder.visible_cells():
+			if not _cell_buckets.has(cell):
+				missing = true
+				continue
+			_upload_cell(cell, seen)
+	else:
+		for cell: Vector2i in _cell_buckets:
+			_upload_cell(cell, seen)
+	# @AI:WHY iterate the registry: a batch whose cell left the plan must disappear
 	for key: Vector3i in _active.keys():
 		if seen.has(key):
 			continue
 		_recycle(key)
+	return missing
+
+
+# @AI:FN <=_refresh_visibility ; one cell, every cached batch, refill keeps the live buffer
+func _upload_cell(cell: Vector2i, seen: Dictionary[Vector3i, bool]) -> void:
+	for bucket: PropBucket in _cell_buckets[cell]:
+		var key := _bucket_key(bucket.cell, bucket.kind, bucket.species)
+		seen[key] = true
+		# @AI:WHY skip: a refill keeps the same transforms, re-uploading the buffer would cost each pan step
+		if _refill_only and _active.has(key):
+			continue
+		_upload_bucket(bucket)
+
+
+# @AI:FN <=_process ; camera step or view turn, the same gate the road LOD uses
+func _camera_changed() -> bool:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return false
+	var pos := cam.global_position
+	var dir := -cam.global_transform.basis.z
+	if pos.distance_to(_cam_pos) < CAM_STEP and dir.dot(_cam_dir) > CAM_TURN_DOT:
+		return false
+	_cam_pos = pos
+	_cam_dir = dir
+	return true
 
 
 # @AI:FN <=rebuild ; node pass: junction corner bands and deg-2 transition seam bands
@@ -173,15 +257,31 @@ func _collect_props(context: PropContext, buckets: Array[PropBucket], bucket_ind
 			# @AI:INVARIANT species stays below SPECIES_COUNT: _bucket_key packs kind and species
 			if prop.species < 0 or prop.species >= PropSideSettings.SPECIES_COUNT:
 				continue
-			_bucket_for(buckets, bucket_index, prop).transforms.append(prop.transform)
+			var cell := _cell_of(prop.transform.origin)
+			# @AI:WHY generation filter: per prop placement is the dominant cost, an off-screen tree is skipped
+			if not _cell_wanted(cell):
+				continue
+			_bucket_for(buckets, bucket_index, prop, cell).transforms.append(prop.transform)
 			placed += 1
 	return placed
 
 
+# @AI:FN <=_collect_props ; true when a cell still needs batches: uncached and inside the road plan
+func _cell_wanted(cell: Vector2i) -> bool:
+	if _cell_buckets.has(cell):
+		return false
+	if _mesh_builder == null or not _mesh_builder.has_visible_plan():
+		return true
+	return _mesh_builder.is_cell_visible(cell)
+
+
+# @AI:FN <=_collect_props, _bucket_for ; floor the world position onto the 128m grid
+func _cell_of(origin: Vector3) -> Vector2i:
+	return Vector2i(int(floorf(origin.x / CELL_SIZE)), int(floorf(origin.z / CELL_SIZE)))
+
+
 # @AI:FN <=_collect_props ; one bucket per (cell, kind, species), appended in first-seen order
-func _bucket_for(buckets: Array[PropBucket], bucket_index: Dictionary[Vector3i, int], prop: SidewalkProp) -> PropBucket:
-	var origin := prop.transform.origin
-	var cell := Vector2i(int(floorf(origin.x / CELL_SIZE)), int(floorf(origin.z / CELL_SIZE)))
+func _bucket_for(buckets: Array[PropBucket], bucket_index: Dictionary[Vector3i, int], prop: SidewalkProp, cell: Vector2i) -> PropBucket:
 	var key := _bucket_key(cell, prop.kind, prop.species)
 	if bucket_index.has(key):
 		return buckets[bucket_index[key]]
@@ -226,12 +326,13 @@ func _upload_bucket(bucket: PropBucket) -> void:
 	multimesh.instance_count = bucket.transforms.size()
 	for i in bucket.transforms.size():
 		multimesh.set_instance_transform(i, bucket.transforms[i])
-	instance.material_override = generator.material_for()
+	instance.material_override = generator.material_for(bucket.species)
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	instance.visible = true
 
 
 # @AI:FN <=_upload_bucket ; recycle a hidden instance or create one under this node
+# @AI:WHY range: the engine drops a whole cell batch by distance before any draw is submitted
 func _take_instance() -> MultiMeshInstance3D:
 	if not _pool.is_empty():
 		return _pool.pop_back()
@@ -239,6 +340,8 @@ func _take_instance() -> MultiMeshInstance3D:
 	var multimesh := MultiMesh.new()
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	created.multimesh = multimesh
+	created.visibility_range_end = PROP_VIEW_RADIUS
+	created.visibility_range_end_margin = CELL_SIZE * 0.5
 	add_child(created)
 	return created
 
@@ -285,6 +388,7 @@ func clear() -> void:
 	for key: Vector3i in _active.keys():
 		_recycle(key)
 	_active.clear()
+	_cell_buckets.clear()
 	for instance: MultiMeshInstance3D in _pool:
 		if is_instance_valid(instance):
 			instance.queue_free()
