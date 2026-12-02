@@ -6,6 +6,7 @@ extends EntitySlotStore
 #@ai:tags=sim,vehicle,column,store,slot,time.headway,accel.max,noise,eta
 # @AI:SKELETON empty implementation, signature change must sync docs/PLAN_P0_P2.md 4.3
 # @AI:INVARIANT row index is the entity id; released ids are reused via the free slot stack
+# @AI:INVARIANT release() resets lane to -1, so lane >= 0 alone means live and simulated
 # @AI:INVARIANT one column per attribute; a new column only touches _push_row and columns()
 # @AI:CONSTRAINT no mesh, no Node, no per-entity RefCounted
 
@@ -39,6 +40,16 @@ func columns() -> Dictionary:
 		"accel_max": accel_max,
 		"noise": noise,
 	}
+
+
+# @AI:FN <=FollowSystem,CrossingSystem ; clears the lane and residual so a freed row stops simulating
+# @AI:WHY override instead of a base hook: only this store knows which columns carry liveness
+func release(id: int) -> void:
+	if id < 0 or id >= _alive.size() or _alive[id] == 0:
+		return
+	super.release(id)
+	lane[id] = -1
+	noise[id] = 0.0
 
 
 # @AI:FN <=EntitySlotStore.alloc ; appends one default row to every column

@@ -23,6 +23,8 @@ func _initialize() -> void:
 	_test_guards()
 	_test_lane_isolation()
 	_test_stochastic()
+	_test_lane_index()
+	_test_release_stops()
 	print("follow system: %s" % ("ALL PASS" if _failures == 0 else "FAIL(%d)" % _failures))
 	quit(0 if _failures == 0 else 1)
 
@@ -183,6 +185,52 @@ func _test_stochastic() -> void:
 	var drawn := absf(first.time_headway[first_id] - FollowSystem.HIER_T_MEDIAN)
 	drawn = maxf(drawn, absf(first.accel_max[first_id] - FollowSystem.HIER_A_MEDIAN))
 	_assert(drawn > 0.0001, "noise: driver draw leaves the pooled mean, delta=%.5f" % drawn)
+
+
+# @AI:FN <=_initialize ; row ids are created out of s order, the lane index must still find the leader
+func _test_lane_index() -> void:
+	var store := VehicleStore.new()
+	var tail := store.alloc()
+	var head := store.alloc()
+	var middle := store.alloc()
+	store.lane[tail] = 0
+	store.s[tail] = 0.0
+	store.speed[tail] = 12.0
+	store.desired_speed[tail] = 15.0
+	store.lane[head] = 0
+	store.s[head] = 60.0
+	store.speed[head] = 0.0
+	store.desired_speed[head] = 0.0
+	store.lane[middle] = 0
+	store.s[middle] = 30.0
+	store.speed[middle] = 12.0
+	store.desired_speed[middle] = 15.0
+
+	for _tick in 40:
+		FollowSystem.tick(store, null, DT, 0.0)
+
+	_assert(store.s[tail] < store.s[middle], "lane index: tail stays behind the middle car")
+	_assert(store.s[middle] < store.s[head], "lane index: middle stays behind the parked head")
+	_assert(store.speed[middle] < 12.0, "lane index: middle brakes for the head, got %.3f" % store.speed[middle])
+	_assert(store.speed[head] <= 1.05, "lane index: parked head only creeps, got %.3f" % store.speed[head])
+
+
+# @AI:FN <=_initialize ; a released row leaves the lane index and stops moving
+func _test_release_stops() -> void:
+	var store := VehicleStore.new()
+	var id := store.alloc()
+	store.lane[id] = 0
+	store.s[id] = 10.0
+	store.speed[id] = 10.0
+	store.desired_speed[id] = 20.0
+	FollowSystem.tick(store, null, DT, 0.0)
+
+	var moved := store.s[id]
+	store.release(id)
+	FollowSystem.tick(store, null, DT, 0.0)
+
+	_assert(store.lane[id] == -1, "release: lane cleared on the freed row")
+	_assert(store.s[id] == moved, "release: freed row keeps its s, got %.3f" % store.s[id])
 
 
 # @AI:FN <=tests ; assertion sink

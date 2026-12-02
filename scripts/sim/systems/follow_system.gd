@@ -4,10 +4,12 @@ extends RefCounted
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=sim.follow_system|deps=vehicle_store.gd|callers=main.gd|risk=3
 #@ai:tags=sim,follow,vehicle,idm,lane,car_following,gap,leader,bucket,semi_implicit,noise,eta,ou,ma.idm,bayesian,calibration,hierarchy
-# @AI:IMPL IDM car following: bucket rows per lane, sort each lane by s, give every car an
-# @AI:IMPL acceleration (free term + leader interaction term) and integrate it in substeps.
+# @AI:IMPL IDM car following: keep one s-sorted id list per lane, compute every acceleration,
+# @AI:IMPL then integrate, so a leader is always read from the pre-integration state.
 # @AI:IMPL stochastic term: MA-IDM residual eta on top of IDM, Ornstein-Uhlenbeck state per car.
-# @AI:INVARIANT stateless static entry, safe to call headless
+# @AI:INVARIANT two-phase update: the result never depends on row id order
+# @AI:INVARIANT the per-lane id list is cached per store, compacted and insertion-sorted, never rebuilt
+# @AI:INVARIANT static entry with an internal per-store index, safe to call headless
 # @AI:INVARIANT only the s, speed and noise columns are written; lane, route, T, a, v0 are inputs
 # @AI:CONSTRAINT no mesh, no Node, no file access, no Log dependency (must run under --script)
 
@@ -50,21 +52,31 @@ const HIER_A_MEDIAN := 1.5
 # @AI:VAR noise step counter: salt for the hash gaussian, keeps a replay bit-exact without an RNG
 static var _step := 0
 
+# @AI:VAR frame scratch buffers, reused across stores; both are resized to the row count per tick
+static var _active := PackedByteArray()
+static var _accel := PackedFloat32Array()
+
+# @AI:VAR per-store lane index: instance id -> {owner, order, member}; weakref drops recycled stores
+static var _caches: Dictionary[int, Dictionary] = {}
+
 # @AI:VAR cached OU coefficients: exp and sqrt are recomputed only when dt or sigma changes
 static var _cached_dt := -1.0
 static var _cached_std := -1.0
 static var _phi := 0.0
 static var _sigma_step := 0.0
 
+# @AI:VAR standard normal table: log plus cos costs ~1 us per car, a table lookup costs ~60 ns
+const GAUSS_TABLE_SIZE := 1024
+static var _gauss_table := PackedFloat32Array()
 
 
-# @AI:FN <=main.gd per-frame ; one IDM pass over every vehicle that sits on a lane
+
+# @AI:FN <=main.gd per-frame ; two-phase IDM pass, phase 1 writes accel, phase 2 integrates
 # @AI:FN noise_std = 0 falls back to the deterministic IDM, which is the ablation baseline
 static func tick(store: VehicleStore, lane_graph: RefCounted, dt: float, noise_std: float = NOISE_STD) -> void:
 	if store == null or dt <= 0.0:
 		return
 
-	# @AI:BLOCK tags=idm,lane_bucket ; every column grows together, so the lane row count bounds all ids
 	var rows := store.lane.size()
 	if rows == 0:
 		return
@@ -73,43 +85,96 @@ static func tick(store: VehicleStore, lane_graph: RefCounted, dt: float, noise_s
 	if has_noise:
 		_prepare_noise(dt, noise_std)
 
-	# @AI:VAR bucket: lane id -> row ids. The key stays an int, no string key travels through the sim
-	var groups: Dictionary[int, Array] = {}
+	# @AI:BLOCK tags=lane_index,bucket,leader ; keep the previous order, so sorting costs only the new rows
+	var cache := _lane_cache(store)
+	var order: Dictionary = cache["order"]
+	var member: PackedInt32Array = cache["member"]
+	if member.size() != rows:
+		member.resize(rows)
+
+	_active.resize(rows)
+	_active.fill(0)
 	for id in rows:
-		var row_lane := store.lane[id]
-		# @AI:INVARIANT release() leaves the old lane value behind, so lane >= 0 is the only
-		# @AI:INVARIANT liveness test available here; released rows simply are not simulated
-		if row_lane < 0:
+		if store.lane[id] >= 0:
+			_active[id] = 1
+
+	for lane in order.keys():
+		var arr: PackedInt32Array = order[lane]
+		var write := 0
+		for read in arr.size():
+			var id := arr[read]
+			# @AI:WHY check the lane too: an id may be recycled by another store in the same frame slot
+			if _active[id] == 1 and store.lane[id] == lane:
+				arr[write] = id
+				member[id] = lane + 1
+				write += 1
+			elif member[id] == lane + 1:
+				member[id] = 0
+		arr.resize(write)
+		if write == 0:
+			order.erase(lane)
+		else:
+			order[lane] = arr
+
+	for id in rows:
+		if _active[id] == 0:
 			continue
-		var bucket: Array = groups.get(row_lane, [])
-		bucket.append(id)
-		groups[row_lane] = bucket
+		var lane := store.lane[id]
+		if member[id] == lane + 1:
+			continue
+		# @AI:INVARIANT ascending s inside a lane, so index k+1 is the nearest car ahead
+		var arr: PackedInt32Array = order.get(lane, PackedInt32Array())
+		var pos := arr.size()
+		while pos > 0 and store.s[arr[pos - 1]] > store.s[id]:
+			pos -= 1
+		arr.insert(pos, id)
+		order[lane] = arr
+		member[id] = lane + 1
+	cache["member"] = member
 
-	# @AI:BLOCK tags=idm,sort,leader ; sort inside a lane only, so index k+1 is the current leader
-	var by_s := func(a: int, b: int) -> bool:
-		var s_a := store.s[a]
-		var s_b := store.s[b]
-		if s_a == s_b:
-			return a < b
-		return s_a < s_b
-
-	for lane_key in groups:
-		var lane_rows: Array = groups[lane_key]
-		lane_rows.sort_custom(by_s)
-		var last := lane_rows.size() - 1
-		for k in lane_rows.size():
-			var id: int = lane_rows[k]
+	# @AI:BLOCK tags=idm,accel_pass ; every leader reads the state before any integration
+	_accel.resize(rows)
+	for lane in order:
+		var arr: PackedInt32Array = order[lane]
+		var last := arr.size() - 1
+		for k in arr.size():
+			var id := arr[k]
 			var leader := -1
 			if k < last:
-				# @AI:INVARIANT ascending s: the next entry is the nearest car ahead in this lane
-				leader = lane_rows[k + 1]
+				leader = arr[k + 1]
 			var accel := _accel_for(store, id, leader)
 			# @AI:WHY residual on top of IDM: a deterministic chain never seeds a stop-and-go wave
 			if has_noise:
 				accel = clampf(accel + _advance_noise(store, id), -BRAKE_MAX, maxf(store.accel_max[id], ACCEL_MAX) + NOISE_STD)
-			_integrate(store, id, accel, dt, lane_graph, lane_key)
+			_accel[id] = accel
+
+	for lane in order:
+		var arr: PackedInt32Array = order[lane]
+		for id in arr:
+			_integrate(store, id, _accel[id], dt, lane_graph, lane)
 
 	_step += 1
+
+
+# @AI:FN <=tick ; per-store index, a weakref tells a live store from a recycled instance id
+static func _lane_cache(store: VehicleStore) -> Dictionary:
+	var key := int(store.get_instance_id())
+	var cache: Dictionary = _caches.get(key, {})
+	var owner: WeakRef = cache.get("owner", null)
+	if owner != null and owner.get_ref() == store:
+		return cache
+	cache = {"owner": weakref(store), "order": {}, "member": PackedInt32Array()}
+	_caches[key] = cache
+	_prune_caches()
+	return cache
+
+
+# @AI:FN <=_lane_cache ; dead stores are dropped so the cache cannot grow without bound
+static func _prune_caches() -> void:
+	for key in _caches.keys():
+		var owner: WeakRef = _caches[key]["owner"]
+		if owner.get_ref() == null:
+			_caches.erase(key)
 
 
 # @AI:FN <=tick ; IDM acceleration, leader < 0 means free road
@@ -199,11 +264,20 @@ static func _positive_or(column: PackedFloat32Array, id: int, fallback: float) -
 	return value
 
 
-# @AI:FN <=_advance_noise,sample_driver ; Box-Muller on an integer hash, no global RNG state
+# @AI:FN <=_advance_noise,sample_driver ; table lookup, so the per-frame path has no transcendental call
 static func _gauss(a: int, b: int) -> float:
-	var u1 := maxf(_hash_unit(a, b), 0.000001)
-	var u2 := _hash_unit(a, b + 15551)
-	return sqrt(-2.0 * log(u1)) * cos(TAU * u2)
+	if _gauss_table.is_empty():
+		_build_gauss_table()
+	return _gauss_table[int(_hash_unit(a, b) * float(GAUSS_TABLE_SIZE))]
+
+
+# @AI:FN <=_gauss ; one shot table, unit variance up to the sampling noise of GAUSS_TABLE_SIZE draws
+static func _build_gauss_table() -> void:
+	_gauss_table.resize(GAUSS_TABLE_SIZE)
+	for k in GAUSS_TABLE_SIZE:
+		var u1 := maxf(_hash_unit(k, 7919), 0.000001)
+		var u2 := _hash_unit(k, 104729)
+		_gauss_table[k] = sqrt(-2.0 * log(u1)) * cos(TAU * u2)
 
 
 # @AI:FN <=_gauss ; uniform in [0,1) from a 32-bit mix, masking keeps every product in int64 range
