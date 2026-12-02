@@ -424,8 +424,8 @@ func _ensure_transition_pair_rows(count: int) -> void:
 		option.clip_text = true
 		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(option)
-		# @AI:WHY id_pressed: item_selected 在同一项再次选中时不触发, "已连接则删除"会失效
-		option.id_pressed.connect(_on_transition_pair_selected.bind(_transition_pair_rows.size()))
+		# @AI:WHY get_popup().id_pressed: OptionButton has no id_pressed signal; item_selected never fires on re-selecting the same item, so "unlink when already joined" would break
+		option.get_popup().id_pressed.connect(_on_transition_pair_selected.bind(_transition_pair_rows.size()))
 		_transition_pair_rows.append(option)
 
 
