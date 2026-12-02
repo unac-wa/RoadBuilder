@@ -34,6 +34,14 @@ const MIN_ACCEL := 0.1
 # @AI:VAR hard brake limit keeps one frame from producing a teleporting stop
 const BRAKE_MAX := 9.0
 
+# @AI:VAR stop line barrier: a standing wall at the light, only worth checking inside this range
+# @AI:VAR yellow dilemma: a car that cannot stop at this decel keeps going instead of locking up
+# @AI:VAR settle window: close and slow enough, brake fully so the creep stops inside the band
+const BARRIER_RANGE := 80.0
+const BARRIER_YELLOW_DECEL := 2.0
+const BARRIER_SETTLE_GAP := 0.2
+const BARRIER_SETTLE_SPEED := 0.3
+
 # @AI:VAR MA-IDM residual: HighD posterior sigma_k m/s^2 and GP lengthscale s (Zhang & Sun 2024)
 # @AI:SOURCE arxiv:2210.03571 Table posterior mean, sigma_k ~ 0.202, ell ~ 1.435
 const NOISE_STD := 0.202
@@ -73,7 +81,8 @@ static var _gauss_table := PackedFloat32Array()
 
 # @AI:FN <=main.gd per-frame ; two-phase IDM pass, phase 1 writes accel, phase 2 integrates
 # @AI:FN noise_std = 0 falls back to the deterministic IDM, which is the ablation baseline
-static func tick(store: VehicleStore, lane_graph: RefCounted, dt: float, noise_std: float = NOISE_STD) -> void:
+# @AI:FN barriers: optional stop line provider, needs barrier_for(lane) and is_hard(lane)
+static func tick(store: VehicleStore, lane_graph: RefCounted, dt: float, noise_std: float = NOISE_STD, barriers: RefCounted = null) -> void:
 	if store == null or dt <= 0.0:
 		return
 
@@ -142,7 +151,7 @@ static func tick(store: VehicleStore, lane_graph: RefCounted, dt: float, noise_s
 			var leader := -1
 			if k < last:
 				leader = arr[k + 1]
-			var accel := _accel_for(store, id, leader)
+			var accel := _accel_for(store, id, leader, barriers, lane)
 			# @AI:WHY residual on top of IDM: a deterministic chain never seeds a stop-and-go wave
 			if has_noise:
 				accel = clampf(accel + _advance_noise(store, id), -BRAKE_MAX, maxf(store.accel_max[id], ACCEL_MAX) + NOISE_STD)
@@ -177,24 +186,93 @@ static func _prune_caches() -> void:
 			_caches.erase(key)
 
 
-# @AI:FN <=tick ; IDM acceleration, leader < 0 means free road
+# @AI:FN <=tick, change_system ; IDM acceleration, leader < 0 means free road
 # @AI:INVARIANT T_n and a_n come from the row, so heterogeneous drivers need no extra pass
-static func _accel_for(store: VehicleStore, id: int, leader: int) -> float:
+static func _accel_for(store: VehicleStore, id: int, leader: int, barriers: RefCounted, lane_id: int) -> float:
 	var v := store.speed[id]
 	var v0 := maxf(store.desired_speed[id], MIN_DESIRED_SPEED)
 	var a_max := maxf(store.accel_max[id], MIN_ACCEL)
 	var free_term := 1.0 - pow(v / v0, ACCEL_EXPONENT)
-	if leader < 0:
-		return clampf(a_max * free_term, -BRAKE_MAX, a_max)
+	var accel := a_max * free_term
+	if leader >= 0:
+		var gap := store.s[leader] - store.s[id] - VEHICLE_LENGTH
+		accel = _idm_pair(store, id, gap, store.speed[leader], a_max, free_term)
+	accel = _apply_barrier(store, id, lane_id, barriers, accel)
+	return clampf(accel, -BRAKE_MAX, a_max)
 
-	# @AI:INVARIANT gap is free space between bumpers, dv positive means closing in
-	var gap := store.s[leader] - store.s[id] - VEHICLE_LENGTH
-	var dv := v - store.speed[leader]
+
+# @AI:FN <=change_system, integration tests ; acceleration with a hypothetical gap and leader speed
+static func accel_gap(store: VehicleStore, id: int, gap: float, leader_speed: float) -> float:
+	var v0 := maxf(store.desired_speed[id], MIN_DESIRED_SPEED)
+	var a_max := maxf(store.accel_max[id], MIN_ACCEL)
+	var free_term := 1.0 - pow(store.speed[id] / v0, ACCEL_EXPONENT)
+	return clampf(_idm_pair(store, id, gap, leader_speed, a_max, free_term), -BRAKE_MAX, a_max)
+
+
+# @AI:FN <=change_system ; acceleration of a live car against its current leader
+static func accel_for(store: VehicleStore, id: int, leader: int) -> float:
+	return _accel_for(store, id, leader, null, -1)
+
+
+# @AI:FN <=_accel_for, accel_gap ; IDM pair term, gap is free space between bumpers
+static func _idm_pair(store: VehicleStore, id: int, gap: float, leader_speed: float, a_max: float, free_term: float) -> float:
+	var v := store.speed[id]
+	var dv := v - leader_speed
 	var headway := maxf(store.time_headway[id], 0.0)
 	var closing := v * headway + v * dv / (2.0 * sqrt(a_max * BRAKE_COMFORT))
 	var s_star := STANDSTILL_GAP + maxf(0.0, closing)
-	var accel := a_max * (free_term - pow(s_star / maxf(gap, MIN_GAP), 2.0))
-	return clampf(accel, -BRAKE_MAX, a_max)
+	return a_max * (free_term - pow(s_star / maxf(gap, MIN_GAP), 2.0))
+
+
+# @AI:FN <=_accel_for ; a red or yellow stop line is a wall in front of the bumper
+# @AI:WHY nose distance: s is the body centre, so the painted line blocks s + half length
+# @AI:WHY v^2 / 2g instead of an IDM pair: the pair term always leaves a 2 m standstill gap
+# @AI:WHY past the line means already inside the junction, so the car must clear it
+static func _apply_barrier(store: VehicleStore, id: int, lane_id: int, barriers: RefCounted, accel: float) -> float:
+	if barriers == null:
+		return accel
+	var line: float = barriers.barrier_for(lane_id)
+	if line < 0.0:
+		return accel
+	var v := store.speed[id]
+	var nose := line - store.s[id] - VEHICLE_LENGTH * 0.5
+	if nose < 0.0 or nose > BARRIER_RANGE:
+		return accel
+	if not barriers.is_hard(lane_id) and nose < v * v / (2.0 * BARRIER_YELLOW_DECEL):
+		return accel
+	var hold: float = barriers.hold_gap(lane_id)
+	var gap := nose - hold
+	if gap <= BARRIER_SETTLE_GAP and v <= BARRIER_SETTLE_SPEED:
+		return minf(accel, -BRAKE_MAX)
+	# @AI:INVARIANT v^2 / 2g touches zero exactly at the hold point, so the car never crosses it
+	return minf(accel, maxf(-v * v / (2.0 * maxf(gap, MIN_GAP)), -BRAKE_MAX))
+
+
+# @AI:FN <=change_system ; leader and follower around a station, self excluded
+static func neighbors(store: VehicleStore, lane_id: int, s: float, skip_id: int = -1) -> Vector2i:
+	var cache: Dictionary = _caches.get(int(store.get_instance_id()), {})
+	if cache.is_empty():
+		return Vector2i(-1, -1)
+	var order: Dictionary = cache["order"]
+	var arr: PackedInt32Array = order.get(lane_id, PackedInt32Array())
+	var count := arr.size()
+	if count == 0:
+		return Vector2i(-1, -1)
+	var lo := 0
+	var hi := count
+	while lo < hi:
+		var mid := (lo + hi) >> 1
+		if store.s[arr[mid]] <= s:
+			lo = mid + 1
+		else:
+			hi = mid
+	var leader := arr[lo] if lo < count else -1
+	var follower := arr[lo - 1] if lo > 0 else -1
+	if leader == skip_id:
+		leader = arr[lo + 1] if lo + 1 < count else -1
+	if follower == skip_id:
+		follower = arr[lo - 2] if lo > 1 else -1
+	return Vector2i(leader, follower)
 
 
 # @AI:FN <=tick ; semi-implicit substeps with a frozen accel, so a large dt stays stable

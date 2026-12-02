@@ -2,15 +2,17 @@ class_name SimWorld
 extends Node
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=sim_controller|deps=lane_graph.gd,vehicle_store.gd,pedestrian_store.gd,entity_bus.gd,signal_controller.gd,follow_system.gd|callers=main.gd|risk=3
-#@ai:tags=sim,world,controller,lane_graph,rebuild,dirty,curve,accumulator,stats,orphan
+#@ai:role=sim_controller|deps=lane_graph.gd,route_planner.gd,vehicle_store.gd,pedestrian_store.gd,entity_bus.gd,signal_controller.gd,signal_plan.gd,follow_system.gd,change_system.gd,crossing_system.gd|callers=main.gd|risk=3
+#@ai:tags=sim,world,controller,lane_graph,route,rebuild,dirty,accumulator,stats,orphan,signal,congestion,spawn
 # @AI:IMPL owns the sim state and the rebuild loop: dirty graph -> lane table -> fixed-step systems
 # @AI:INVARIANT the lane table is rebuilt only between two steps, never inside one
 # @AI:INVARIANT a car whose lane vanished is released, never silently moved to another lane
+# @AI:INVARIANT step order: dirty, signals, barriers, IDM, orphans, lane change, lane advance, spawn
 # @AI:CONSTRAINT no rendering, no input: the view and the HUD only read this object
 
 # @AI:VAR fixed step: the trajectory must not change with the frame rate
 const SIM_STEP := 0.05
+
 # @AI:VAR catch-up guard: a long stall drops time instead of replaying a burst
 const MAX_STEPS_PER_FRAME := 8
 
@@ -22,12 +24,22 @@ const SPAWN_INTERVAL := 0.7
 const DEFAULT_MAX_VEHICLES := 300
 const SPAWN_S_MAX := 6.0
 
-# @AI:VAR lane change: attempted near the junction only, onto a crossable neighbour with an onward link
-const CHANGE_LOOKAHEAD := 45.0
-const CHANGE_SAFE_GAP := 10.0
-const CHANGE_INTERVAL := 0.8
+# @AI:VAR lane change cadence: ChangeSystem owns the policy, this only paces the sweep
+const CHANGE_INTERVAL := 0.6
 
-# @AI:VAR duck typed road source: edges, incident_edges(node), take_sim_dirty()
+# @AI:VAR congestion sampling: one sample per second, capacity assumes this bumper spacing
+const CONGESTION_INTERVAL := 1.0
+const VEHICLE_SPACING := 7.5
+
+# @AI:VAR default junction signal: two geometric phases, short enough for a city block
+const SIGNAL_GREEN := 7.0
+const SIGNAL_YELLOW := 2.0
+const SIGNAL_ALL_RED := 0.5
+
+# @AI:VAR a node needs at least this many arms to receive a default plan
+const SIGNAL_MIN_ARMS := 3
+
+# @AI:VAR duck typed road source: edges, degree(node), take_sim_dirty()
 # @AI:WHY no RoadGraph type: it logs through the Log autoload, which is absent under --script
 var graph = null
 
@@ -40,6 +52,8 @@ var vehicles := VehicleStore.new()
 var pedestrians := PedestrianStore.new()
 var bus := EntityBus.new()
 var signals := SignalController.new()
+var routes := RoutePlanner.new()
+var crossing := CrossingSystem.new()
 
 # @AI:VAR wall clock accumulator and time scale
 var _accumulator := 0.0
@@ -51,10 +65,16 @@ var _needs_build := true
 # @AI:VAR inflow state: lanes whose entry node has degree 1, plus the spawn clock
 var max_vehicles := DEFAULT_MAX_VEHICLES
 var _spawn_lanes := PackedInt32Array()
+var _spawn_through := PackedInt32Array()
+var _sinks := PackedInt32Array()
 var _spawn_timer := 0.0
 var _spawn_seq := 0
-var _spawn_through := PackedInt32Array()
 var _change_timer := 0.0
+var _congestion_timer := 0.0
+
+# @AI:VAR signal switch: false releases every lane and removes the auto plans
+var _signals_enabled := true
+var _signal_nodes := PackedInt32Array()
 
 
 # @AI:FN <=main._ready ; store the road source, the first build waits for the first step
@@ -72,6 +92,18 @@ func set_speed_scale(value: float) -> void:
 # @AI:FN <=main HUD ; 1.0 is real time
 func speed_scale() -> float:
 	return _speed_scale
+
+
+# @AI:FN <=main HUD ; false removes every plan and releases the stop lines
+func set_signals_enabled(value: bool) -> void:
+	_signals_enabled = value
+	crossing.enabled = value
+	_rebuild_signals()
+
+
+# @AI:FN <=main HUD ; current signal switch
+func signals_enabled() -> bool:
+	return _signals_enabled
 
 
 # @AI:FN <=tests, main ; false until the first successful build
@@ -93,20 +125,26 @@ func advance(delta: float) -> void:
 		_accumulator = 0.0
 
 
-# @AI:FN <=advance, tests ; one fixed step: rebuild if needed, then signal, then car following
+# @AI:FN <=advance, tests ; one fixed step: rebuild if needed, then the systems in order
 func step(dt: float) -> void:
 	_consume_dirty()
 	signals.tick(dt)
 	if lanes == null:
 		return
-	FollowSystem.tick(vehicles, lanes, dt)
+	crossing.tick(lanes, signals)
+	FollowSystem.tick(vehicles, lanes, dt, FollowSystem.NOISE_STD, crossing)
 	_retire_orphans()
 	_change_timer += dt
 	if _change_timer >= CHANGE_INTERVAL:
 		_change_timer = 0.0
-		_try_lane_changes()
+		ChangeSystem.tick(vehicles, lanes, routes, CHANGE_INTERVAL)
 	_advance_lanes()
 	_spawn_tick(dt)
+	_congestion_timer += dt
+	if _congestion_timer >= CONGESTION_INTERVAL:
+		_congestion_timer = 0.0
+		_sample_congestion()
+	routes.decay(dt)
 
 
 # @AI:FN <=_consume_dirty ; full rebuild, incremental per edge is a later optimisation
@@ -116,7 +154,13 @@ func rebuild() -> void:
 		return
 	lanes = LaneGraph.build(graph, curves)
 	_needs_build = false
+	crossing.setup(lanes)
+	_rebuild_signals()
 	_rebuild_spawn_lanes()
+	_rebuild_sinks()
+	# @AI:WHY drop routes on rebuild: an edge may be gone, replanning at the next lane end is cheap
+	routes.clear()
+	_clear_routes()
 
 
 # @AI:FN <=step ; consume the sim side of the graph dirty set, never the mesh side
@@ -132,6 +176,52 @@ func _consume_dirty() -> void:
 		rebuild()
 
 
+# @AI:FN <=rebuild ; one default plan per junction, timing normalised to the city constants
+func _rebuild_signals() -> void:
+	for node in _signal_nodes:
+		signals.remove_plan(node)
+	_signal_nodes = PackedInt32Array()
+	if not _signals_enabled or lanes == null:
+		return
+	for node in lanes.ports:
+		if lanes.arm_count(node) < SIGNAL_MIN_ARMS:
+			continue
+		var angles := PackedFloat32Array()
+		for angle in lanes.arm_angles(node):
+			angles.append(rad_to_deg(angle))
+		var plan := SignalPlan.make_default(node, angles)
+		for phase in plan.phases:
+			phase["green"] = SIGNAL_GREEN
+			phase["yellow"] = SIGNAL_YELLOW
+			phase["all_red"] = SIGNAL_ALL_RED
+		signals.set_plan(plan)
+		_signal_nodes.append(node)
+
+
+# @AI:FN <=rebuild ; a lane with no continuation is a destination for the route planner
+func _rebuild_sinks() -> void:
+	_sinks = PackedInt32Array()
+	if lanes == null:
+		return
+	var seen := {}
+	for lane_id in lanes.total_lanes:
+		if not lanes.is_valid(lane_id) or lanes.next_of(lane_id) >= 0:
+			continue
+		var edge_id: int = lanes.edge_id_of[lane_id]
+		if seen.has(edge_id):
+			continue
+		seen[edge_id] = true
+		_sinks.append(edge_id)
+
+
+# @AI:FN <=rebuild ; a rebuilt table invalidates every cached route id
+func _clear_routes() -> void:
+	var rows := vehicles.lane.size()
+	for id in rows:
+		vehicles.route[id] = -1
+		vehicles.route_pos[id] = -1
+
+
 # @AI:FN <=step ; a released edge leaves its cars without a lane, those cars leave the sim
 func _retire_orphans() -> void:
 	var rows := vehicles.lane.size()
@@ -143,51 +233,8 @@ func _retire_orphans() -> void:
 		bus.push(EntityBus.Kind.VEHICLE_DESPAWN, {"id": id})
 
 
-# @AI:BLOCK tags=spawn,despawn,dead.end,continuation ; inflow at degree 1 nodes, outflow at the far dead end
-# @AI:BLOCK tags=lane.change,occupancy,gap ; a car without an onward link shifts to a crossable neighbour
-# @AI:FN <=step ; runs every CHANGE_INTERVAL, only near the lane end
-func _try_lane_changes() -> void:
-	if lanes == null:
-		return
-	var occupancy := _lane_occupancy()
-	var rows := vehicles.lane.size()
-	for id in rows:
-		var lane := vehicles.lane[id]
-		if lane < 0 or lanes.next_of(lane) >= 0:
-			continue
-		var total := lanes.lane_length(lane)
-		if vehicles.s[id] < total - CHANGE_LOOKAHEAD:
-			continue
-		var target := lanes.change_target(lane)
-		if target < 0 or not _gap_free(occupancy, target, vehicles.s[id]):
-			continue
-		vehicles.lane[id] = target
-
-
-# @AI:FN <=_try_lane_changes ; lane -> car stations, rebuilt once per change tick
-func _lane_occupancy() -> Dictionary:
-	var result := {}
-	var rows := vehicles.lane.size()
-	for id in rows:
-		var lane := vehicles.lane[id]
-		if lane < 0:
-			continue
-		var arr: PackedFloat32Array = result.get(lane, PackedFloat32Array())
-		arr.append(vehicles.s[id])
-		result[lane] = arr
-	return result
-
-
-# @AI:FN <=_try_lane_changes ; refuse a target that already holds a car around the same station
-func _gap_free(occupancy: Dictionary, lane: int, s: float) -> bool:
-	var arr: PackedFloat32Array = occupancy.get(lane, PackedFloat32Array())
-	for other in arr:
-		if absf(other - s) < CHANGE_SAFE_GAP:
-			return false
-	return true
-
-
-# @AI:FN <=step ; a car past the lane end continues to the next lane, or leaves at a dead end
+# @AI:BLOCK tags=route,continuation,dead.end ; route aware lane end handling
+# @AI:FN <=step ; a car past the lane end continues on the route, or leaves at a dead end
 func _advance_lanes() -> void:
 	var rows := vehicles.lane.size()
 	for id in rows:
@@ -197,7 +244,7 @@ func _advance_lanes() -> void:
 		var total := lanes.lane_length(lane)
 		if vehicles.s[id] < total - LANE_EPS:
 			continue
-		var next := lanes.next_of(lane)
+		var next := _next_lane(id, lane)
 		if next < 0:
 			vehicles.release(id)
 			bus.push(EntityBus.Kind.VEHICLE_DESPAWN, {"id": id})
@@ -206,6 +253,51 @@ func _advance_lanes() -> void:
 		vehicles.lane[id] = next
 
 
+# @AI:FN <=_advance_lanes ; guide pair first, route hop second, greedy continuation last, -1 at a real dead end
+func _next_lane(id: int, lane: int) -> int:
+	# @AI:WHY guide wins: a user drawn pair owns this turn, the planned route must not override it
+	if lanes.manual_next_of(lane):
+		vehicles.route[id] = -1
+		vehicles.route_pos[id] = -1
+		return lanes.next_of(lane)
+	var route := _ensure_route(id, lane)
+	if route >= 0:
+		var edges := routes.edges(route)
+		var pos := vehicles.route_pos[id]
+		if pos >= 0 and pos + 1 < edges.size():
+			var entry := lanes.entry_lane(lanes.exit_node[lane], edges[pos + 1], lanes.slot_of[lane])
+			if entry >= 0:
+				vehicles.route_pos[id] = pos + 1
+				return entry
+		vehicles.route[id] = -1
+		vehicles.route_pos[id] = -1
+	return lanes.next_of(lane)
+
+
+# @AI:FN <=_next_lane, spawn_one ; plan a route once, reuse the cached id afterwards
+# @AI:WHY lazy replan: a route only matters at a junction, so the search is paid when it is needed
+func _ensure_route(id: int, lane: int) -> int:
+	var route := vehicles.route[id]
+	if route >= 0 and routes.is_valid(route):
+		return route
+	if _sinks.is_empty():
+		return -1
+	var from_edge: int = lanes.edge_id_of[lane]
+	var seed := id * 2654435761 + _spawn_seq
+	var pick := mini(int(_unit(seed, 5) * float(_sinks.size())), _sinks.size() - 1)
+	if _sinks[pick] == from_edge:
+		pick = (pick + 1) % _sinks.size()
+	if _sinks[pick] == from_edge:
+		return -1
+	var planned := routes.plan(lanes, lane, _sinks[pick])
+	if planned < 0:
+		return -1
+	vehicles.route[id] = planned
+	vehicles.route_pos[id] = 0
+	return planned
+
+
+# @AI:BLOCK tags=spawn,despawn,dead.end ; inflow at degree 1 nodes
 # @AI:FN <=step ; paced inflow, capped so a long session cannot flood the store
 func _spawn_tick(dt: float) -> void:
 	if _spawn_lanes.is_empty() or vehicles.count() >= max_vehicles:
@@ -233,6 +325,7 @@ func spawn_one() -> int:
 	vehicles.speed[id] = lanes.speed_limit[lane_id] * 0.8
 	vehicles.desired_speed[id] = lanes.speed_limit[lane_id]
 	FollowSystem.sample_driver(vehicles, id, seed)
+	_ensure_route(id, lane_id)
 	bus.push(EntityBus.Kind.VEHICLE_SPAWN, {"id": id, "lane": lane_id})
 	return id
 
@@ -262,7 +355,23 @@ func _degree(node: int) -> int:
 	return 0
 
 
-# @AI:FN <=spawn_one ; uniform [0,1) from an integer hash, no global RNG so replays match
+# @AI:BLOCK tags=congestion,ema,sample ; one density sample per edge, folded into the planner
+# @AI:FN <=step ; cars per edge over the road capacity, sampled once per second
+func _sample_congestion() -> void:
+	var counts := {}
+	var rows := vehicles.lane.size()
+	for id in rows:
+		var lane := vehicles.lane[id]
+		if lane < 0:
+			continue
+		var edge_id: int = lanes.edge_id_of[lane]
+		counts[edge_id] = int(counts.get(edge_id, 0)) + 1
+	for edge_id in counts:
+		var capacity := maxf(1.0, lanes.edge_length(edge_id) / VEHICLE_SPACING)
+		routes.observe(edge_id, float(counts[edge_id]) / capacity)
+
+
+# @AI:FN <=spawn_one, _ensure_route ; uniform [0,1) from an integer hash, no global RNG so replays match
 static func _unit(a: int, b: int) -> float:
 	var h := (a * 374761393 + b * 668265263 + 1442695041) & 0xFFFFFFFF
 	h = (h ^ (h >> 13)) & 0xFFFFFFFF
@@ -275,13 +384,16 @@ static func _unit(a: int, b: int) -> float:
 func stats() -> Dictionary:
 	var count := vehicles.count()
 	var speed_sum := 0.0
+	var delay_sum := 0.0
 	var stopped := 0
 	var rows := vehicles.lane.size()
 	for id in rows:
 		if vehicles.lane[id] < 0:
 			continue
 		var speed := vehicles.speed[id]
+		var desired := maxf(vehicles.desired_speed[id], 1.0)
 		speed_sum += speed
+		delay_sum += maxf(0.0, 1.0 - speed / desired)
 		if speed < 0.1:
 			stopped += 1
 	var mean := speed_sum / float(count) if count > 0 else 0.0
@@ -289,5 +401,6 @@ func stats() -> Dictionary:
 		"count": count,
 		"mean_speed_kmh": mean * 3.6,
 		"stopped": stopped,
-		"mean_delay": 1.0 - mean / LaneGraph.DEFAULT_SPEED if count > 0 else 0.0,
+		"mean_delay": delay_sum / float(count) if count > 0 else 0.0,
+		"signals": _signal_nodes.size(),
 	}

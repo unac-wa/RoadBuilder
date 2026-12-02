@@ -121,30 +121,39 @@ func _test_speed_limit() -> void:
 
 
 # @AI:FN <=_initialize ; straight continuation links to the same slot of the next edge
+# @AI:INVARIANT forward lanes run b->a, so an a->b lane is the reverse slot
 func _test_next_lane() -> void:
 	var lanes := LaneGraph.build(_graph, Callable(self, "_curve_for"))
-	var slot := 1
+	var slot := 2
 	var lane_id := LaneGraph.encode(1, slot)
+	_assert(lanes.exit_node[lane_id] == 2, "next: the reverse lane leaves at the b end")
 	_assert(lanes.next_of(lane_id) == LaneGraph.encode(2, slot), "next: straight lane continues on slot %d" % slot)
 	_assert(lanes.next_of(LaneGraph.encode(2, slot)) == -1, "next: the last edge is a dead end")
-	_assert(lanes.stop_line_of(lane_id) > 0.0, "stop line: forward lane sits before the b face")
+	# @AI:WHY no band: the paint layer only draws a stop line when the end has three or more arms
+	_assert(lanes.stop_line_of(lane_id) < 0.0, "stop line: a degree 2 node carries none")
 
 
 # @AI:FN <=_initialize ; side neighbours stay inside one direction, the boundary style gates them
+# @AI:INVARIANT the smaller slot is the rightmost lane of its direction
 func _test_neighbors() -> void:
 	var lanes := LaneGraph.build(_graph, Callable(self, "_curve_for"))
 	var lower := LaneGraph.encode(1, 0)
 	var upper := LaneGraph.encode(1, 1)
-	_assert(lanes.left_lane[upper] == lower, "neighbor: the larger slot sees the smaller one on its left")
-	_assert(lanes.right_lane[lower] == upper, "neighbor: the smaller slot sees the larger one on its right")
-	_assert(lanes.right_lane[upper] < 0, "neighbor: no crossing into the opposite direction")
-	_assert(lanes.cross_right[lower] == 1, "neighbor: AUTO boundary is crossable")
-	_assert(lanes.change_target(lower) == upper, "neighbor: a crossable neighbour with an onward link wins")
+	_assert(lanes.right_lane[upper] == lower, "neighbor: the larger slot sees the smaller one on its right")
+	_assert(lanes.left_lane[lower] == upper, "neighbor: the smaller slot sees the larger one on its left")
+	_assert(lanes.left_lane[upper] < 0, "neighbor: no crossing into the opposite direction")
+	_assert(lanes.cross_right[upper] == 1, "neighbor: the boundary before a slot is its right boundary")
+	_assert(lanes.cross_left[lower] == 1, "neighbor: AUTO boundary is crossable")
+
+	# @AI:WHY the reverse pair: only a->b lanes reach the next edge in this fixture
+	var inner := LaneGraph.encode(1, 2)
+	var outer := LaneGraph.encode(1, 3)
+	_assert(lanes.change_target(inner) == outer, "neighbor: a crossable neighbour with an onward link wins")
 
 	_graph.edges[1].marking_form = 2
 	lanes = LaneGraph.build(_graph, Callable(self, "_curve_for"))
-	_assert(lanes.cross_right[lower] == 0, "neighbor: a solid boundary blocks the change")
-	_assert(lanes.change_target(lower) < 0, "neighbor: solid line yields no target")
+	_assert(lanes.cross_left[inner] == 0, "neighbor: a solid boundary blocks the change")
+	_assert(lanes.change_target(inner) < 0, "neighbor: solid line yields no target")
 	_graph.edges[1].marking_form = 0
 
 

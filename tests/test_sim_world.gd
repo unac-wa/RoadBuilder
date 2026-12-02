@@ -120,12 +120,12 @@ func _test_spawn() -> void:
 # @AI:FN <=_initialize ; a car rolls onto the next lane, and leaves the sim at the far dead end
 func _test_travel() -> void:
 	var id := _sim.vehicles.alloc()
-	_sim.vehicles.lane[id] = LaneGraph.encode(1, 0)
+	_sim.vehicles.lane[id] = LaneGraph.encode(1, 2)
 	_sim.vehicles.s[id] = 99.99
 	_sim.vehicles.speed[id] = 10.0
 	_sim.vehicles.desired_speed[id] = 10.0
 	_sim.step(0.05)
-	_assert(_sim.vehicles.lane[id] == LaneGraph.encode(2, 0), "travel: the car continues on the next edge")
+	_assert(_sim.vehicles.lane[id] == LaneGraph.encode(2, 2), "travel: the car continues on the next edge")
 	_assert(_sim.vehicles.s[id] < 1.0, "travel: the station wraps onto the new lane, got %.3f" % _sim.vehicles.s[id])
 
 	_sim.vehicles.s[id] = 99.99
@@ -138,28 +138,41 @@ func _test_lane_change() -> void:
 	var rows := _sim.vehicles.lane.size()
 	for old in rows:
 		_sim.vehicles.release(old)
-	var from := LaneGraph.encode(1, 0)
-	var to := LaneGraph.encode(1, 1)
+	var from := LaneGraph.encode(1, 1)
+	var to := LaneGraph.encode(1, 0)
 	_sim.lanes.next_lane[from] = -1
-	_sim.lanes.right_lane[from] = to
-	_sim.lanes.cross_right[from] = 1
+	_sim.lanes.next_lane[to] = LaneGraph.encode(2, 2)
 
 	var id := _sim.vehicles.alloc()
 	_sim.vehicles.lane[id] = from
 	_sim.vehicles.s[id] = 80.0
-	_sim._try_lane_changes()
-	_assert(_sim.vehicles.lane[id] == to, "change: the car moves to the lane with an onward link")
+	_sim.vehicles.speed[id] = 8.0
+	_sim.vehicles.desired_speed[id] = 13.9
+	_sim.vehicles.change_cool[id] = 0.0
+	_refresh_index(id, from, 80.0)
+	ChangeSystem.tick(_sim.vehicles, _sim.lanes, null, 0.05)
+	_assert(_sim.vehicles.lane[id] == to, "change: the car moves to the lane with a downstream")
 
 	_sim.vehicles.lane[id] = from
-	_sim.vehicles.s[id] = 80.0
+	_sim.vehicles.change_cool[id] = 0.0
 	_sim.lanes.cross_right[from] = 0
-	_sim._try_lane_changes()
+	_refresh_index(id, from, 80.0)
+	ChangeSystem.tick(_sim.vehicles, _sim.lanes, null, 0.05)
 	_assert(_sim.vehicles.lane[id] == from, "change: a solid boundary keeps the car in place")
 
 	_sim.lanes.cross_right[from] = 1
-	_sim.vehicles.s[id] = 20.0
-	_sim._try_lane_changes()
+	_sim.vehicles.change_cool[id] = 0.0
+	_refresh_index(id, from, 20.0)
+	ChangeSystem.tick(_sim.vehicles, _sim.lanes, null, 0.05)
 	_assert(_sim.vehicles.lane[id] == from, "change: no change far from the junction")
+
+
+# @AI:FN <=_test_lane_change ; rebuild the follow index, then restore the probe station
+func _refresh_index(id: int, lane: int, station: float) -> void:
+	FollowSystem.tick(_sim.vehicles, _sim.lanes, 0.05, 0.0)
+	_sim.vehicles.lane[id] = lane
+	_sim.vehicles.s[id] = station
+	_sim.vehicles.speed[id] = 8.0
 
 
 # @AI:FN <=_initialize ; a marked edge rebuilds the table with the new geometry

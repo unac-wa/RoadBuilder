@@ -216,7 +216,7 @@ func _process(_delta: float) -> void:
 	# @AI:WHY before the hover gate: the sim clock must keep running while the cursor rests
 	if sim_world != null:
 		sim_world.advance(_delta)
-		sim_view.sync()
+		sim_view.sync(_delta)
 	# @AI:WHY before the hover gate: wheel zoom must refit the shadow range while the cursor stands still
 	_sync_shadow_range()
 	# @AI:WHY idle gate: a still cursor over a still camera must not sweep every polyline each frame

@@ -11,8 +11,25 @@ const DT := 0.1
 const FREE_FLOW_TICKS := 50
 const CAR_FOLLOW_TICKS := 30
 const NOISE_TICKS := 600
+const BARRIER_TICKS := 250
 
 var _failures := 0
+
+
+# @AI:INNER fixed stop line provider, mirrors CrossingSystem without a lane table
+class FakeBarrier extends RefCounted:
+	var line := 100.0
+	var hold := 0.5
+	var hard_stop := true
+
+	func barrier_for(_lane_id: int) -> float:
+		return line
+
+	func hold_gap(_lane_id: int) -> float:
+		return hold
+
+	func is_hard(_lane_id: int) -> bool:
+		return hard_stop
 
 
 
@@ -25,6 +42,7 @@ func _initialize() -> void:
 	_test_stochastic()
 	_test_lane_index()
 	_test_release_stops()
+	_test_stop_barrier()
 	print("follow system: %s" % ("ALL PASS" if _failures == 0 else "FAIL(%d)" % _failures))
 	quit(0 if _failures == 0 else 1)
 
@@ -231,6 +249,36 @@ func _test_release_stops() -> void:
 
 	_assert(store.lane[id] == -1, "release: lane cleared on the freed row")
 	_assert(store.s[id] == moved, "release: freed row keeps its s, got %.3f" % store.s[id])
+
+
+# @AI:FN <=_initialize ; a red light parks the nose in the random band behind the painted line
+func _test_stop_barrier() -> void:
+	var store := VehicleStore.new()
+	var id := store.alloc()
+	store.lane[id] = 0
+	store.s[id] = 0.0
+	store.speed[id] = 15.0
+	store.desired_speed[id] = 20.0
+	var barrier := FakeBarrier.new()
+	var crossed := false
+	for _tick in BARRIER_TICKS:
+		FollowSystem.tick(store, null, DT, 0.0, barrier)
+		if store.s[id] + FollowSystem.VEHICLE_LENGTH * 0.5 > barrier.line:
+			crossed = true
+	var nose := barrier.line - (store.s[id] + FollowSystem.VEHICLE_LENGTH * 0.5)
+	_assert(not crossed, "barrier: the nose never crosses the stop line")
+	_assert(nose >= 0.1 and nose <= 1.0, "barrier: parks in the random band, nose gap=%.2f" % nose)
+	_assert(store.speed[id] < 0.1, "barrier: the car comes to rest, v=%.3f" % store.speed[id])
+
+	# @AI:VAR a car past the line is already inside the junction, so it must clear it
+	var inside := VehicleStore.new()
+	var clear_id := inside.alloc()
+	inside.lane[clear_id] = 0
+	inside.s[clear_id] = barrier.line + 1.0
+	inside.speed[clear_id] = 10.0
+	inside.desired_speed[clear_id] = 20.0
+	FollowSystem.tick(inside, null, DT, 0.0, barrier)
+	_assert(inside.speed[clear_id] > 10.0, "barrier: a car past the line keeps going, v=%.3f" % inside.speed[clear_id])
 
 
 # @AI:FN <=tests ; assertion sink
