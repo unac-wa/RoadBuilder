@@ -67,6 +67,7 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 	for id in rows:
 		store.change_cool[id] = maxf(0.0, store.change_cool[id] - dt)
 		store.stay_bias[id] = maxf(0.0, store.stay_bias[id] - STAY_RATE * dt)
+		store.manoeuvre[id] = maxf(0.0, store.manoeuvre[id] - dt)
 
 	# @AI:BLOCK tags=decision,gap,solid.zone,manoeuvre ; one candidate list per car, rebuilt only when the car is eligible
 	for id in rows:
@@ -107,6 +108,8 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 		if _try_candidates(store, lanes, id, lane, s, a_now, goal, threshold):
 			store.change_cool[id] = COOLDOWN
 			store.stay_bias[id] = STAY_BIAS
+			# @AI:WHY manoeuvre: FollowSystem lowers the speed ceiling while the lateral blend runs
+			store.manoeuvre[id] = CHANGE_TIME
 
 
 # @AI:FN <=tick ; right candidate first, first accepted target wins and ends the car

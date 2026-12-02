@@ -3,7 +3,7 @@ extends Node
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=sim_controller|deps=lane_graph.gd,route_planner.gd,vehicle_store.gd,pedestrian_store.gd,entity_bus.gd,signal_controller.gd,signal_plan.gd,follow_system.gd,change_system.gd,crossing_system.gd|callers=main.gd|risk=3
-#@ai:tags=sim,world,controller,lane_graph,route,rebuild,dirty,accumulator,stats,orphan,signal,congestion,spawn
+#@ai:tags=sim,world,controller,lane_graph,route,rebuild,dirty,accumulator,stats,orphan,signal,congestion,spawn,collision,separation,junction.gate
 # @AI:IMPL owns the sim state and the rebuild loop: dirty graph -> lane table -> fixed-step systems
 # @AI:INVARIANT the lane table is rebuilt only between two steps, never inside one
 # @AI:INVARIANT a car whose lane vanished is released, never silently moved to another lane
@@ -20,9 +20,15 @@ const MAX_STEPS_PER_FRAME := 8
 const LANE_EPS := 0.05
 
 # @AI:VAR traffic inflow: one car every SPAWN_INTERVAL seconds from a dead end, up to the cap
+# @AI:VAR spawn clearance: a lane entry must be this free before a new car may appear on it
 const SPAWN_INTERVAL := 0.7
 const DEFAULT_MAX_VEHICLES := 300
 const SPAWN_S_MAX := 6.0
+const SPAWN_CLEAR := 12.0
+const SPAWN_TRIES := 8
+
+# @AI:VAR free flow: the fleet aims this factor above the painted limit, so top speed rises without repainting roads
+const TOP_SPEED_SCALE := 1.5
 
 # @AI:VAR lane change cadence: ChangeSystem owns the policy, this only paces the sweep
 const CHANGE_INTERVAL := 0.6
@@ -133,6 +139,8 @@ func step(dt: float) -> void:
 		return
 	crossing.tick(lanes, signals)
 	FollowSystem.tick(vehicles, lanes, dt, FollowSystem.NOISE_STD, crossing)
+	# @AI:WHY after IDM: overlap is corrected on the integrated result, never fed back into the model
+	CollisionSystem.tick(vehicles, lanes)
 	_retire_orphans()
 	_change_timer += dt
 	if _change_timer >= CHANGE_INTERVAL:
@@ -249,6 +257,12 @@ func _advance_lanes() -> void:
 			vehicles.release(id)
 			bus.push(EntityBus.Kind.VEHICLE_DESPAWN, {"id": id})
 			continue
+		# @AI:WHY hold instead of dumping: a transfer onto an occupied entry stacks two cars on one point
+		var front := FollowSystem.front_on(vehicles, next)
+		if front >= 0 and vehicles.s[front] < FollowSystem.VEHICLE_LENGTH + CollisionSystem.MIN_BUMPER_GAP:
+			vehicles.s[id] = maxf(total - LANE_EPS, 0.0)
+			vehicles.speed[id] = 0.0
+			continue
 		vehicles.s[id] = maxf(vehicles.s[id] - total, 0.0)
 		vehicles.lane[id] = next
 
@@ -320,18 +334,35 @@ func spawn_one() -> int:
 	var seed := _spawn_seq * 7919 + 13
 	var pool: PackedInt32Array = _spawn_through if not _spawn_through.is_empty() else _spawn_lanes
 	var pick := mini(int(_unit(seed, 0) * float(pool.size())), pool.size() - 1)
-	var lane_id := pool[pick]
+	var lane_id := -1
+	for attempt in SPAWN_TRIES:
+		var candidate := pool[(pick + attempt) % pool.size()]
+		if _entry_clear(candidate):
+			lane_id = candidate
+			break
+	if lane_id < 0:
+		return -1
 	var id := vehicles.alloc()
 	if id < 0:
 		return -1
 	vehicles.lane[id] = lane_id
 	vehicles.s[id] = _unit(seed, 1) * SPAWN_S_MAX
 	vehicles.speed[id] = lanes.speed_limit[lane_id] * 0.8
-	vehicles.desired_speed[id] = lanes.speed_limit[lane_id]
+	# @AI:WHY scaled limit: the desired speed is the free flow target, the painted limit stays the road data
+	vehicles.desired_speed[id] = lanes.speed_limit[lane_id] * TOP_SPEED_SCALE
 	FollowSystem.sample_driver(vehicles, id, seed)
 	_ensure_route(id, lane_id)
 	bus.push(EntityBus.Kind.VEHICLE_SPAWN, {"id": id, "lane": lane_id})
 	return id
+
+
+# @AI:FN <=spawn_one ; true when no car sits inside the entry zone of that lane
+# @AI:WHY check the front car: the lane index is ascending, so the smallest s is the entry blocker
+func _entry_clear(lane_id: int) -> bool:
+	var front := FollowSystem.front_on(vehicles, lane_id)
+	if front < 0:
+		return true
+	return vehicles.s[front] >= SPAWN_CLEAR
 
 
 # @AI:FN <=rebuild ; entry lanes of degree 1 nodes are the only sources of traffic

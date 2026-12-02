@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=sim.follow_system|deps=vehicle_store.gd|callers=main.gd|risk=3
-#@ai:tags=sim,follow,vehicle,idm,lane,car_following,gap,leader,bucket,semi_implicit,noise,eta,ou,ma.idm,bayesian,calibration,hierarchy
+#@ai:tags=sim,follow,vehicle,idm,lane,car_following,gap,leader,bucket,semi_implicit,noise,eta,ou,ma.idm,bayesian,calibration,hierarchy,safe.gap,ttc,emergency,spill,junction.gate,turn.cap,manoeuvre
 # @AI:IMPL IDM car following: keep one s-sorted id list per lane, compute every acceleration,
 # @AI:IMPL then integrate, so a leader is always read from the pre-integration state.
 # @AI:IMPL stochastic term: MA-IDM residual eta on top of IDM, Ornstein-Uhlenbeck state per car.
@@ -14,7 +14,7 @@ extends RefCounted
 # @AI:CONSTRAINT no mesh, no Node, no file access, no Log dependency (must run under --script)
 
 # @AI:VAR IDM parameters: comfortable accel/brake, safe time headway, standstill gap, accel exponent
-const ACCEL_MAX := 1.5
+const ACCEL_MAX := 2.5
 const BRAKE_COMFORT := 2.0
 const TIME_HEADWAY := 1.2
 const STANDSTILL_GAP := 2.0
@@ -33,6 +33,43 @@ const MIN_ACCEL := 0.1
 
 # @AI:VAR hard brake limit keeps one frame from producing a teleporting stop
 const BRAKE_MAX := 9.0
+
+# @AI:VAR graded avoidance: three braking levels on top of IDM, warning -> hard -> emergency
+# @AI:WHY graded: one fixed emergency level would either brake for nothing or never brake enough
+const BRAKE_WARN := 3.0
+const BRAKE_HARD := 5.0
+
+# @AI:VAR time to collision gates, seconds, small enough that IDM keeps the comfortable regime
+const TTC_WARN := 2.4
+const TTC_HARD := 1.2
+const TTC_EMERGENCY := 0.6
+
+# @AI:VAR bumper gap below which contact is already happening, metres
+const GAP_EMERGENCY := 1.0
+
+# @AI:VAR adaptive safe gap: share of v*T_n kept at low / high speed relative to the desired speed
+# @AI:WHY ratio scaling: the same driver keeps a longer gap at speed than while creeping
+const SAFE_GAP_LOW := 0.65
+const SAFE_GAP_HIGH := 1.0
+
+# @AI:VAR share of the adaptive safe gap that trips each braking level
+const WARN_RATIO := 0.8
+const HARD_RATIO := 0.55
+const EMERGENCY_RATIO := 0.35
+
+# @AI:VAR junction spill: the queue on the downstream lane is a leader across the junction mouth
+const SPILL_RANGE := 40.0
+
+# @AI:VAR box gate: a slow car this close to the downstream entry blocks the junction for newcomers
+const EXIT_CLEAR := 8.0
+const EXIT_CLEAR_SPEED := 1.0
+
+# @AI:VAR turn profile: deceleration used to fade the turn ceiling in over the approach
+# @AI:VAR release: after this share of the junction arc the ceiling rises back to the free speed
+# @AI:VAR manoeuvre: speed ceiling share kept while a lane change is in progress
+const TURN_DECEL := 2.5
+const TURN_RELEASE_START := 0.5
+const MANOEUVRE_SCALE := 0.8
 
 # @AI:VAR stop line barrier: a standing wall at the light, only worth checking inside this range
 # @AI:VAR yellow dilemma: a car that cannot stop at this decel keeps going instead of locking up
@@ -55,7 +92,7 @@ const HIER_A_SPREAD := 0.15
 # @AI:VAR hierarchical medians, only used when the caller left the matching column unset
 const HIER_V0_MEDIAN := 15.0
 const HIER_T_MEDIAN := 1.2
-const HIER_A_MEDIAN := 1.5
+const HIER_A_MEDIAN := 2.5
 
 # @AI:VAR noise step counter: salt for the hash gaussian, keeps a replay bit-exact without an RNG
 static var _step := 0
@@ -82,7 +119,7 @@ static var _gauss_table := PackedFloat32Array()
 # @AI:FN <=main.gd per-frame ; two-phase IDM pass, phase 1 writes accel, phase 2 integrates
 # @AI:FN noise_std = 0 falls back to the deterministic IDM, which is the ablation baseline
 # @AI:FN barriers: optional stop line provider, needs barrier_for(lane) and is_hard(lane)
-static func tick(store: VehicleStore, lane_graph: RefCounted, dt: float, noise_std: float = NOISE_STD, barriers: RefCounted = null) -> void:
+static func tick(store: VehicleStore, lane_graph: LaneGraph, dt: float, noise_std: float = NOISE_STD, barriers: RefCounted = null) -> void:
 	if store == null or dt <= 0.0:
 		return
 
@@ -151,7 +188,7 @@ static func tick(store: VehicleStore, lane_graph: RefCounted, dt: float, noise_s
 			var leader := -1
 			if k < last:
 				leader = arr[k + 1]
-			var accel := _accel_for(store, id, leader, barriers, lane)
+			var accel := _accel_for(store, id, leader, barriers, lane, lane_graph)
 			# @AI:WHY residual on top of IDM: a deterministic chain never seeds a stop-and-go wave
 			if has_noise:
 				accel = clampf(accel + _advance_noise(store, id), -BRAKE_MAX, maxf(store.accel_max[id], ACCEL_MAX) + NOISE_STD)
@@ -188,16 +225,30 @@ static func _prune_caches() -> void:
 
 # @AI:FN <=tick, change_system ; IDM acceleration, leader < 0 means free road
 # @AI:INVARIANT T_n and a_n come from the row, so heterogeneous drivers need no extra pass
-static func _accel_for(store: VehicleStore, id: int, leader: int, barriers: RefCounted, lane_id: int) -> float:
+# @AI:WHY lanes needed: the speed ceiling of the turn ahead and the downstream queue live there
+static func _accel_for(store: VehicleStore, id: int, leader: int, barriers: RefCounted, lane_id: int, lanes: LaneGraph = null) -> float:
 	var v := store.speed[id]
 	var v0 := maxf(store.desired_speed[id], MIN_DESIRED_SPEED)
+	v0 = minf(v0, _turn_limit(store, id, lanes, lane_id, v0))
+	if store.manoeuvre[id] > 0.0:
+		v0 = maxf(v0 * MANOEUVRE_SCALE, MIN_DESIRED_SPEED)
 	var a_max := maxf(store.accel_max[id], MIN_ACCEL)
 	var free_term := 1.0 - pow(v / v0, ACCEL_EXPONENT)
 	var accel := a_max * free_term
 	if leader >= 0:
 		var gap := store.s[leader] - store.s[id] - VEHICLE_LENGTH
 		accel = _idm_pair(store, id, gap, store.speed[leader], a_max, free_term)
-	accel = _apply_barrier(store, id, lane_id, barriers, accel)
+		accel = _avoid(store, id, gap, store.speed[leader], accel)
+		accel = _apply_barrier(store, id, lane_id, barriers, accel)
+		accel = _apply_exit_gate(store, id, lanes, lane_id, accel)
+	else:
+		# @AI:BLOCK tags=spill,junction.gate ; no leader in this lane: look across the junction mouth
+		var spill := _spill_pair(store, lanes, lane_id, store.s[id])
+		if spill.x >= 0.0:
+			accel = _idm_pair(store, id, spill.x, spill.y, a_max, free_term)
+			accel = _avoid(store, id, spill.x, spill.y, accel)
+		accel = _apply_barrier(store, id, lane_id, barriers, accel)
+		accel = _apply_exit_gate(store, id, lanes, lane_id, accel)
 	return clampf(accel, -BRAKE_MAX, a_max)
 
 
@@ -206,7 +257,8 @@ static func accel_gap(store: VehicleStore, id: int, gap: float, leader_speed: fl
 	var v0 := maxf(store.desired_speed[id], MIN_DESIRED_SPEED)
 	var a_max := maxf(store.accel_max[id], MIN_ACCEL)
 	var free_term := 1.0 - pow(store.speed[id] / v0, ACCEL_EXPONENT)
-	return clampf(_idm_pair(store, id, gap, leader_speed, a_max, free_term), -BRAKE_MAX, a_max)
+	var accel := _idm_pair(store, id, gap, leader_speed, a_max, free_term)
+	return clampf(_avoid(store, id, gap, leader_speed, accel), -BRAKE_MAX, a_max)
 
 
 # @AI:FN <=change_system ; acceleration of a live car against its current leader
@@ -240,12 +292,138 @@ static func _apply_barrier(store: VehicleStore, id: int, lane_id: int, barriers:
 		return accel
 	if not barriers.is_hard(lane_id) and nose < v * v / (2.0 * BARRIER_YELLOW_DECEL):
 		return accel
-	var hold: float = barriers.hold_gap(lane_id)
-	var gap := nose - hold
-	if gap <= BARRIER_SETTLE_GAP and v <= BARRIER_SETTLE_SPEED:
+	return minf(accel, _brake_for_wall(v, nose - float(barriers.hold_gap(lane_id))))
+
+
+# @AI:FN <=_apply_barrier, _apply_exit_gate ; deceleration that parks the nose on a wall
+# @AI:INVARIANT v^2 / 2g touches zero exactly at the wall, so the bumper never crosses it
+static func _brake_for_wall(v: float, nose: float) -> float:
+	if nose <= BARRIER_SETTLE_GAP and v <= BARRIER_SETTLE_SPEED:
+		return -BRAKE_MAX
+	return maxf(-v * v / (2.0 * maxf(nose, MIN_GAP)), -BRAKE_MAX)
+
+
+# @AI:BLOCK tags=safe.gap,ttc,emergency ; three level filter, only while actually closing on a leader
+# @AI:FN <=_accel_for, accel_gap ; never relaxes IDM, it only caps the output downward
+# @AI:WHY closing only: a leader that pulls away must not trigger a phantom brake
+static func _avoid(store: VehicleStore, id: int, gap: float, leader_speed: float, accel: float) -> float:
+	if gap <= GAP_EMERGENCY:
 		return minf(accel, -BRAKE_MAX)
-	# @AI:INVARIANT v^2 / 2g touches zero exactly at the hold point, so the car never crosses it
-	return minf(accel, maxf(-v * v / (2.0 * maxf(gap, MIN_GAP)), -BRAKE_MAX))
+	var v := store.speed[id]
+	var closing := v - leader_speed
+	if closing <= 0.0:
+		return accel
+	var safe := safe_gap(store, id, v)
+	var ttc := gap / closing
+	if gap < safe * EMERGENCY_RATIO or ttc <= TTC_EMERGENCY:
+		return minf(accel, -BRAKE_MAX)
+	if gap < safe * HARD_RATIO or ttc <= TTC_HARD:
+		return minf(accel, -BRAKE_HARD)
+	if gap < safe * WARN_RATIO or ttc <= TTC_WARN:
+		return minf(accel, -BRAKE_WARN)
+	return accel
+
+
+# @AI:FN <=_avoid, tests ; adaptive safe gap: grows with speed and with the share of the desired speed
+# @AI:WHY T_n per driver: an aggressive driver keeps a shorter gap than a timid one at the same speed
+static func safe_gap(store: VehicleStore, id: int, v: float) -> float:
+	var limit := maxf(store.desired_speed[id], MIN_DESIRED_SPEED)
+	var ratio := clampf(v / limit, 0.0, 1.0)
+	var headway := maxf(store.time_headway[id], 0.0) * lerpf(SAFE_GAP_LOW, SAFE_GAP_HIGH, ratio)
+	return STANDSTILL_GAP + v * headway
+
+
+# @AI:FN <=_accel_for ; speed ceiling of the turn ahead, faded in over the approach
+# @AI:WHY v^2 = cap^2 + 2 a d: the car brakes early instead of crawling the whole approach
+# @AI:WHY release: the last part of the arc already accelerates out, a full stop after the turn is waste
+static func _turn_limit(store: VehicleStore, id: int, lanes: LaneGraph, lane_id: int, v0: float) -> float:
+	if lanes == null or lane_id < 0:
+		return INF
+	var cap: float = lanes.turn_cap_of(lane_id)
+	if cap <= 0.0:
+		return INF
+	var s := store.s[id]
+	var run: float = lanes.run_of(lane_id)
+	if s <= run:
+		return sqrt(cap * cap + 2.0 * TURN_DECEL * (run - s))
+	# @AI:BLOCK tags=turn,release ; inside the junction arc: raise the ceiling back to v0
+	var span := maxf(lanes.gap_of(lane_id), MIN_GAP)
+	var progress := clampf((s - run) / span, 0.0, 1.0)
+	if progress <= TURN_RELEASE_START:
+		return cap
+	var eased := (progress - TURN_RELEASE_START) / (1.0 - TURN_RELEASE_START)
+	return lerpf(cap, v0, eased * eased)
+
+
+# @AI:BLOCK tags=spill,junction.gate ; the downstream queue seen through the junction mouth
+# @AI:FN <=_accel_for ; nearest car on the next lane as (bumper gap, speed), x < 0 when none
+# @AI:WHY folded gap: length already includes the junction interior, so it is the true remaining distance
+static func _spill_pair(store: VehicleStore, lanes: LaneGraph, lane_id: int, s: float) -> Vector2:
+	if lanes == null or lane_id < 0:
+		return Vector2(-1.0, 0.0)
+	var next: int = lanes.next_of(lane_id)
+	if next < 0:
+		return Vector2(-1.0, 0.0)
+	var front := front_on(store, next)
+	if front < 0:
+		return Vector2(-1.0, 0.0)
+	var ahead := store.s[front]
+	if ahead > SPILL_RANGE:
+		return Vector2(-1.0, 0.0)
+	var gap: float = lanes.lane_length(lane_id) - s + ahead - VEHICLE_LENGTH
+	return Vector2(gap, store.speed[front])
+
+
+# @AI:BLOCK tags=junction.gate,box ; do not enter the box while the exit lane is backed up
+# @AI:FN <=_accel_for ; a wall on the exit face when the downstream entry is occupied and slow
+# @AI:WHY committed cars are exempt: a car already in the junction must clear it, not stop inside
+static func _apply_exit_gate(store: VehicleStore, id: int, lanes: LaneGraph, lane_id: int, accel: float) -> float:
+	if lanes == null or lane_id < 0:
+		return accel
+	var next: int = lanes.next_of(lane_id)
+	if next < 0:
+		return accel
+	var s := store.s[id]
+	var run: float = lanes.run_of(lane_id)
+	# @AI:WHY past the face, not past run - length: a nose on the face is still blockable, only a car
+	# @AI:WHY already inside the junction must be allowed to clear it instead of freezing in the box
+	if s >= run:
+		return accel
+	var front := front_on(store, next)
+	if front < 0:
+		return accel
+	if store.s[front] >= EXIT_CLEAR or store.speed[front] > EXIT_CLEAR_SPEED:
+		return accel
+	var nose := run - s - VEHICLE_LENGTH * 0.5
+	if nose > BARRIER_RANGE:
+		return accel
+	return minf(accel, _brake_for_wall(store.speed[id], nose))
+
+
+# @AI:FN <=collision_system ; lanes holding at least one car in the cached index, empty before the first tick
+static func occupied_lanes(store: VehicleStore) -> Array:
+	var cache: Dictionary = _caches.get(int(store.get_instance_id()), {})
+	if cache.is_empty():
+		return []
+	return cache["order"].keys()
+
+
+# @AI:FN <=collision_system ; ascending s ids of one lane, the same list the leader pass uses
+static func lane_slice(store: VehicleStore, lane_id: int) -> PackedInt32Array:
+	var cache: Dictionary = _caches.get(int(store.get_instance_id()), {})
+	if cache.is_empty():
+		return PackedInt32Array()
+	return cache["order"].get(lane_id, PackedInt32Array())
+
+
+# @AI:FN <=_spill_pair, _apply_exit_gate, sim_world ; smallest s car of a lane, -1 when empty
+static func front_on(store: VehicleStore, lane_id: int) -> int:
+	if lane_id < 0:
+		return -1
+	var arr := lane_slice(store, lane_id)
+	if arr.is_empty():
+		return -1
+	return arr[0]
 
 
 # @AI:FN <=change_system ; leader and follower around a station, self excluded

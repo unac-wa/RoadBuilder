@@ -12,7 +12,7 @@ const DT := 0.1
 const PRIME_DT := 0.05
 
 # @AI:VAR mild leader: gap wide enough that the free gain lands between THRESHOLD and THRESHOLD + STAY_BIAS
-const MILD_GAP := 29.0
+const MILD_GAP := 38.0
 const MILD_STATION := 50.0
 
 var _failures := 0

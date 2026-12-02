@@ -47,6 +47,14 @@ const STOP_PAD := 0.8
 const STOP_GAP := 0.7
 const STOP_WIDTH := 0.35
 
+# @AI:VAR turn comfort: lateral accel ceiling and the travel dot above which a link counts as straight
+# @AI:WHY lateral first: a turn is limited by comfort, not by the painted limit, so v = sqrt(a * R)
+# @AI:WHY a floor: a narrow junction would otherwise crawl, the minimum is share * limit clamped to TURN_MIN_SPEED
+const TURN_LAT_ACCEL := 4.0
+const TURN_STRAIGHT_DOT := 0.94
+const TURN_SPEED_SHARE := 0.55
+const TURN_MIN_SPEED := 6.0
+
 # @AI:VAR table size: max lane id + 1, unused ids keep length 0
 var total_lanes := 0
 
@@ -91,6 +99,10 @@ var solid_s := PackedFloat32Array()
 
 # @AI:VAR per lane: arm index of this edge at the exit node, -1 when the node is unknown
 var arm_index := PackedInt32Array()
+
+# @AI:VAR per lane: speed ceiling for the turn ahead in m/s, 0 means the link is straight
+# @AI:WHY stored, not recomputed: FollowSystem reads it every tick, acos per car per frame is waste
+var turn_cap := PackedFloat32Array()
 
 # @AI:VAR edge columns: curve length, conservative speed, end nodes, drivable slots
 var edge_len: Dictionary[int, float] = {}
@@ -165,6 +177,7 @@ static func build(graph, curve_of: Callable) -> LaneGraph:
 	result._fill_lanes(graph, curves)
 	result._link_next(graph)
 	result._link_gaps(curves)
+	result._compute_turn_caps()
 	result._link_neighbors()
 	return result
 
@@ -207,6 +220,7 @@ func _allocate(graph) -> void:
 	stop_line.resize(total_lanes)
 	solid_s.resize(total_lanes)
 	arm_index.resize(total_lanes)
+	turn_cap.resize(total_lanes)
 	speed_limit.fill(DEFAULT_SPEED)
 	forward.fill(1)
 	edge_id_of.fill(-1)
@@ -626,6 +640,33 @@ func gap_of(lane_id: int) -> float:
 	if lane_id < 0 or lane_id >= total_lanes:
 		return 0.0
 	return next_gap[lane_id]
+
+
+# @AI:FN <=build, FollowSystem ; comfort speed ceiling of the turn this lane feeds, 0 = straight
+# @AI:WHY radius = gap / angle: a wide junction lets the same turn be taken faster
+# @AI:WHY floor: a short junction gap must not drag the whole turn down to a crawl
+func _compute_turn_caps() -> void:
+	for lane_id in total_lanes:
+		turn_cap[lane_id] = 0.0
+		if length[lane_id] <= 0.0:
+			continue
+		var next := next_lane[lane_id]
+		if next < 0:
+			continue
+		var dot := turn_dot(edge_id_of[lane_id], edge_id_of[next])
+		if dot >= TURN_STRAIGHT_DOT:
+			continue
+		var angle := acos(clampf(dot, -1.0, 1.0))
+		var radius := maxf(next_gap[lane_id], MIN_LANE_LEN) / maxf(angle, MIN_LANE_LEN)
+		var floor := maxf(speed_limit[lane_id] * TURN_SPEED_SHARE, TURN_MIN_SPEED)
+		turn_cap[lane_id] = minf(speed_limit[lane_id], maxf(sqrt(TURN_LAT_ACCEL * radius), floor))
+
+
+# @AI:FN <=change_system ; turn ceiling in m/s, 0 when the lane continues straight
+func turn_cap_of(lane_id: int) -> float:
+	if lane_id < 0 or lane_id >= total_lanes:
+		return 0.0
+	return turn_cap[lane_id]
 
 
 # @AI:FN <=_link_gaps, sim_view ; curve station of the entry face, s = 0 sits on it
