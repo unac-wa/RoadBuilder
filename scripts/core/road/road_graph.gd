@@ -111,6 +111,12 @@ var _dirty_edges: PackedInt32Array = PackedInt32Array()
 var _dirty_nodes: PackedInt32Array = PackedInt32Array()
 var _dirty_all := true
 
+# @AI:VAR sim dirty set: a parallel copy, so the sim never steals a mesh rebuild scope
+# @AI:INVARIANT the sim set starts dirty: the first consumer builds the whole lane table
+var _sim_dirty_edges: PackedInt32Array = PackedInt32Array()
+var _sim_dirty_nodes: PackedInt32Array = PackedInt32Array()
+var _sim_dirty_all := true
+
 
 # @AI:BLOCK tags=graph.reset,custom.line.crud,anchor.identity
 # @AI:FN <=main_ui.gd:_on_clear_requested ; resets ids so redo starts at 1
@@ -1032,23 +1038,30 @@ func _lane_at(edge_id: int, lane_index: int) -> Lane:
 
 
 # @AI:BLOCK tags=dirty.set,runtime,rebuild.scope
-# @AI:FN <=mesh builder ; dedup append, never emits changed
+# @AI:FN <=mesh builder, sim world ; dedup append to both sets, never emits changed
 func mark_edge(eid: int) -> void:
-	if eid < 0 or _dirty_edges.has(eid):
+	if eid < 0:
 		return
-	_dirty_edges.append(eid)
+	if not _dirty_edges.has(eid):
+		_dirty_edges.append(eid)
+	if not _sim_dirty_edges.has(eid):
+		_sim_dirty_edges.append(eid)
 
 
-# @AI:FN <=mesh builder ; dedup append, never emits changed
+# @AI:FN <=mesh builder, sim world ; dedup append to both sets, never emits changed
 func mark_node(nid: int) -> void:
-	if nid < 0 or _dirty_nodes.has(nid):
+	if nid < 0:
 		return
-	_dirty_nodes.append(nid)
+	if not _dirty_nodes.has(nid):
+		_dirty_nodes.append(nid)
+	if not _sim_dirty_nodes.has(nid):
+		_sim_dirty_nodes.append(nid)
 
 
 # @AI:FN <=any unmigrated writer ; full rebuild, keeps legacy behaviour
 func mark_all() -> void:
 	_dirty_all = true
+	_sim_dirty_all = true
 
 
 # @AI:FN <=set_edge_curve, reset_edge_curve, set_edge_tangents ; edge + its ends + deg-2 partners
@@ -1081,4 +1094,18 @@ func take_dirty() -> Dictionary:
 	_dirty_edges = PackedInt32Array()
 	_dirty_nodes = PackedInt32Array()
 	_dirty_all = false
+	return result
+
+
+# @AI:FN =>sim_world:_consume_dirty ; take-and-clear, the mesh keeps its own scope
+# @AI:WHY no empty-escalates-to-all: a quiet frame must not rebuild the lane table
+func take_sim_dirty() -> Dictionary:
+	var result := {
+		"all": _sim_dirty_all,
+		"edges": _sim_dirty_edges,
+		"nodes": _sim_dirty_nodes,
+	}
+	_sim_dirty_edges = PackedInt32Array()
+	_sim_dirty_nodes = PackedInt32Array()
+	_sim_dirty_all = false
 	return result

@@ -6,6 +6,12 @@ extends RoadBuilderUI
 #@ai:tags=input,tool.fsm,build,select,preview,measure,history,radial.wheel,junction.design,guide.line,guide.edit,channelization,wait.area
 # @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 2)
 
+# @AI:VAR sim controller: owns the lane table and the fixed-step systems
+var sim_world: SimWorld = null
+
+# @AI:VAR sim view: one MultiMesh of placeholder boxes, read only over the store
+var sim_view: SimView = null
+
 # @AI:VAR lane link click: first click picks the source endpoint, the second one connects or deletes
 # @AI:SCHEMA _guide_click_row: edge:int ; lane:int ; pos:Vector3 ; dir:Vector3 ; in:bool ; 状态在 SelectionPresenter 里, 与视图共用一份
 
@@ -34,6 +40,15 @@ func _ready() -> void:
 	_prop_builder.name = "SidewalkPropBuilder"
 	add_child(_prop_builder)
 	_prop_builder.setup(graph, builder)
+	# @AI:WHY after builder.setup: the curve cache must exist before the lane table is built
+	sim_world = SimWorld.new()
+	sim_world.name = "SimWorld"
+	add_child(sim_world)
+	sim_world.setup(graph, Callable(builder, "get_edge_curve"))
+	sim_view = SimView.new()
+	sim_view.name = "SimView"
+	add_child(sim_view)
+	sim_view.setup(sim_world)
 	# @AI:WHY topology reads the builder curve cache: one split path for auto junction and tools
 	_topology = RoadTopology.new(graph, Callable(builder, "get_edge_curve"), Callable(builder, "query_edges_near_segment"))
 	# @AI:VAR eyedropper: road only registry today, other object types just register_target
@@ -198,6 +213,10 @@ func _process(_delta: float) -> void:
 		return
 	# @AI:WHY first: autosave keeps ticking even while the cursor is over the HUD
 	_tick_autosave()
+	# @AI:WHY before the hover gate: the sim clock must keep running while the cursor rests
+	if sim_world != null:
+		sim_world.advance(_delta)
+		sim_view.sync()
 	# @AI:WHY before the hover gate: wheel zoom must refit the shadow range while the cursor stands still
 	_sync_shadow_range()
 	# @AI:WHY idle gate: a still cursor over a still camera must not sweep every polyline each frame
