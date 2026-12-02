@@ -970,6 +970,8 @@ func _guide_pick_click(row: Dictionary) -> void:
 	# @AI:WHY 只写对接表: 车道导向不再绘制路面标线, 车流模拟读 design.guide_overrides
 	var created := graph.toggle_junction_guide_override(_selected_node, pair.x, pair.y, pair.z, pair.w)
 	_refresh_guide_lane_arrow(_selected_node, pair.x, pair.y)
+	# @AI:WHY 链式刷新: A -> 过渡段 -> B 时 B 的箭头变化必须回到 A
+	_propagate_guide_arrows_upstream([Vector2i(pair.x, pair.y)])
 	# @AI:WHY 保持源选中: 同一进口车道要能连续接多条出口
 	set_guide_click_source(_guide_click_row)
 	# @AI:WHY 前后各设一次: _update_info 可能触发标记重建, 重建后仍需恢复源高亮
@@ -978,17 +980,37 @@ func _guide_pick_click(row: Dictionary) -> void:
 	hud.set_info("已%s对接: 可继续点击其他目标\n右键或 Esc 取消当前源" % ["建立" if created else "删除"])
 
 
+# @AI:FN <=_guide_arrow ; arm face outward, graph fallback for a deg-2 transition node
+# @AI:WHY 过渡段没有 hull 手臂面时, 用边的另一端节点方向代替 outward
+func _arm_outward(nid: int, edge_id: int) -> Vector3:
+	if builder != null:
+		var face := builder.get_arm_face(nid, edge_id)
+		if face != null:
+			return face.outward
+	if graph == null or not graph.nodes.has(nid) or not graph.edges.has(edge_id):
+		return Vector3.ZERO
+	var edge: RoadEdge = graph.edges[edge_id]
+	var other := edge.b if edge.a == nid else edge.a
+	if not graph.nodes.has(other):
+		return Vector3.ZERO
+	var dir := graph.nodes[nid] - graph.nodes[other]
+	dir.y = 0.0
+	if dir.length_squared() < 0.0001:
+		return Vector3.ZERO
+	return dir.normalized()
+
+
 # @AI:FN <=_guide_pick_click ; turn class of both arm faces, same 45/135 deg windows as the mesh
 # @AI:INVARIANT travel points into the node, out points out of it: cross.y > 0 means left
 func _guide_arrow(nid: int, from_edge: int, to_edge: int) -> int:
 	if builder == null:
 		return Lane.Arrow.STRAIGHT
-	var face_in := builder.get_arm_face(nid, from_edge)
-	var face_out := builder.get_arm_face(nid, to_edge)
-	if face_in == null or face_out == null:
+	var outward_in := _arm_outward(nid, from_edge)
+	var outward_out := _arm_outward(nid, to_edge)
+	if outward_in == Vector3.ZERO or outward_out == Vector3.ZERO:
 		return Lane.Arrow.STRAIGHT
-	var travel := -face_in.outward
-	var out_dir := face_out.outward
+	var travel := -outward_in
+	var out_dir := outward_out
 	var angle := absf(travel.angle_to(out_dir))
 	if angle < PI * 0.25:
 		return Lane.Arrow.STRAIGHT
@@ -1016,8 +1038,13 @@ func _guide_arrow_mask(nid: int, in_edge: int, in_lane: int) -> int:
 	if design == null:
 		return 0
 	var mask := 0
+	var transition := graph.degree(nid) == 2
 	for row in design.guide_overrides:
 		if int(row.x) != in_edge or int(row.y) != in_lane:
+			continue
+		# @AI:WHY 过渡段按目标车道箭头聚合: A->过渡段->B 的几何夹角恒为直行, 只有 B 的箭头带语义
+		if transition:
+			mask |= _lane_arrow_mask(int(row.z), int(row.w))
 			continue
 		var direction := _guide_arrow(nid, in_edge, int(row.z))
 		if direction == Lane.Arrow.STRAIGHT:
@@ -1029,6 +1056,43 @@ func _guide_arrow_mask(nid: int, in_edge: int, in_lane: int) -> int:
 		elif direction == Lane.Arrow.U_TURN:
 			mask |= ARROW_MASK_U_TURN
 	return mask
+
+
+# @AI:FN <=_guide_arrow_mask ; 出口车道的箭头 -> 方向位, 仅供过渡段使用
+func _lane_arrow_mask(edge_id: int, lane_index: int) -> int:
+	if not graph.edges.has(edge_id):
+		return 0
+	var edge: RoadEdge = graph.edges[edge_id]
+	if lane_index < 0 or lane_index >= edge.lane_group.lanes.size():
+		return 0
+	return _arrow_to_mask(Lane.resolve_arrow(edge.lane_group.lanes[lane_index]))
+
+
+# @AI:FN <=_lane_arrow_mask ; one arrow enum -> direction bits, 0 = no direction
+func _arrow_to_mask(arrow: int) -> int:
+	match arrow:
+		Lane.Arrow.STRAIGHT:
+			return ARROW_MASK_STRAIGHT
+		Lane.Arrow.LEFT, Lane.Arrow.SLIGHT_LEFT:
+			return ARROW_MASK_LEFT
+		Lane.Arrow.RIGHT, Lane.Arrow.SLIGHT_RIGHT:
+			return ARROW_MASK_RIGHT
+		Lane.Arrow.U_TURN:
+			return ARROW_MASK_U_TURN
+		Lane.Arrow.LEFT_RIGHT:
+			return ARROW_MASK_LEFT | ARROW_MASK_RIGHT
+		Lane.Arrow.LEFT_STRAIGHT:
+			return ARROW_MASK_LEFT | ARROW_MASK_STRAIGHT
+		Lane.Arrow.RIGHT_STRAIGHT:
+			return ARROW_MASK_RIGHT | ARROW_MASK_STRAIGHT
+		Lane.Arrow.LEFT_U_TURN:
+			return ARROW_MASK_LEFT | ARROW_MASK_U_TURN
+		Lane.Arrow.RIGHT_U_TURN:
+			return ARROW_MASK_RIGHT | ARROW_MASK_U_TURN
+		Lane.Arrow.STRAIGHT_U_TURN:
+			return ARROW_MASK_STRAIGHT | ARROW_MASK_U_TURN
+		_:
+			return 0
 
 
 # @AI:FN <=_refresh_guide_lane_arrow ; 位掩码 -> Lane.Arrow
@@ -1444,6 +1508,8 @@ func _on_junction_guide_clear_requested() -> void:
 	graph.set_junction_design(_selected_node, design)
 	for lane in lanes:
 		graph.set_lane_arrow(lane.x, lane.y, Lane.Arrow.AUTO)
+	# @AI:WHY 清空同样要回传: 下游已无对接, 上游必须回到 AUTO
+	_propagate_guide_arrows_upstream(lanes)
 	_history.commit(graph, "junction.guide.clear")
 	_cancel_guide_click()
 	_update_info()

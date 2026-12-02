@@ -27,14 +27,17 @@ const WAIT_MAX_LANES := 2
 
 # @AI:FN <=road_mesh_junction._build_intersection_surface ; design paint after hull, bands and anchors
 func _build_junction_design(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, sink: PaintSink) -> void:
-	if not node.is_junction():
+	# @AI:WHY 只排除死胡同: deg-2 过渡段同样需要导向端点做车道变更
+	if node.arms.size() < 2:
 		return
-	var design: JunctionDesign = _junction_design(nid)
-	# @AI:WHY 没有设计数据也要采集端点: 编辑模式必须先有点可拖
-	var safe: JunctionDesign = design if design != null else JunctionDesign.new()
+	var safe: JunctionDesign = _junction_design(nid)
+	if safe == null:
+		safe = JunctionDesign.new()
 	_collect_guide_points(nid, node, sink)
-	_build_channelization(node, safe, asphalt, sidewalk, white)
-	_build_wait_areas(node, safe, white)
+	# @AI:WHY 渠化与待行区只属于真交口: 过渡段只采集端点
+	if node.is_junction():
+		_build_channelization(node, safe, asphalt, sidewalk, white)
+		_build_wait_areas(node, safe, white)
 
 
 # @AI:FN <=_build_junction_design ; frozen row on a worker, live row on the main thread

@@ -480,6 +480,54 @@ func _on_lane_arrow_changed(index: int, arrow: int) -> void:
 		return
 	graph.set_lane_arrow(_selected_edge, index, arrow)
 	_history.commit(graph, "lane.arrow")
+	# @AI:WHY 前一段的导向箭头来自后一段: 手动改箭头必须沿过渡段反向刷新
+	_propagate_guide_arrows_upstream([Vector2i(_selected_edge, index)])
+
+
+# @AI:BLOCK tags=guide.propagation,lane.arrow,transition
+# @AI:VAR 逆向传播重入锁: 传播期间写箭头不会再触发一次传播
+var _guide_propagating := false
+
+
+# @AI:FN <=_on_lane_arrow_changed, main.gd:_guide_pick_click, main.gd:_on_junction_guide_clear_requested
+# @AI:INVARIANT 只在 deg-2 过渡段回溯, 遇到度数大于 2 的交口立即停止
+# @AI:WHY visited 以 (节点, 进口边, 进口车道) 为键: 同一车道在两端各出现一次也不会回头
+func _propagate_guide_arrows_upstream(seeds: Array[Vector2i]) -> void:
+	if _guide_propagating or seeds.is_empty() or graph == null:
+		return
+	_guide_propagating = true
+	var visited: Dictionary[Vector3i, bool] = {}
+	var frontier: Array[Vector2i] = []
+	for seed in seeds:
+		frontier.append(seed)
+	var guard := 0
+	while not frontier.is_empty() and guard < 512:
+		guard += 1
+		var current: Vector2i = frontier.pop_back()
+		if not graph.edges.has(current.x):
+			continue
+		var edge: RoadEdge = graph.edges[current.x]
+		for nid in [edge.a, edge.b]:
+			if not graph.nodes.has(nid) or graph.degree(nid) != 2:
+				continue
+			var design: JunctionDesign = graph.get_junction_design(nid)
+			if design == null:
+				continue
+			for row in design.guide_overrides:
+				if int(row.z) != current.x or int(row.w) != current.y:
+					continue
+				var key := Vector3i(nid, int(row.x), int(row.y))
+				if visited.has(key):
+					continue
+				visited[key] = true
+				_refresh_guide_lane_arrow(nid, int(row.x), int(row.y))
+				frontier.append(Vector2i(int(row.x), int(row.y)))
+	_guide_propagating = false
+
+
+# @AI:FN <=_propagate_guide_arrows_upstream ; 空实现, main.gd 按目标车道箭头重算
+func _refresh_guide_lane_arrow(_nid: int, _in_edge: int, _in_lane: int) -> void:
+	pass
 
 
 # @AI:FN <=hud.lane_arrow_size_changed -> RoadGraph.set_lane_arrow_size ; manual size class

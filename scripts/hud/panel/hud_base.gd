@@ -585,6 +585,7 @@ var _junction_design_box: VBoxContainer
 var _junction_guide_edit_button: Button
 
 # @AI:VAR right-turn channelization rows: one int-keyed row per incident edge
+var _channel_section: VBoxContainer
 var _channel_box: VBoxContainer
 var _channel_rows: Dictionary[int, Control] = {}
 var _channel_checks: Dictionary[int, CheckBox] = {}
@@ -593,6 +594,7 @@ var _channel_taper_rows: Dictionary[int, SpinBox] = {}
 var _channel_island_rows: Dictionary[int, SpinBox] = {}
 
 # @AI:VAR wait area rows: one int-keyed row per incident edge
+var _wait_section: VBoxContainer
 var _wait_box: VBoxContainer
 var _wait_rows: Dictionary[int, Control] = {}
 var _wait_options: Dictionary[int, OptionButton] = {}

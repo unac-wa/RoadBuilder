@@ -122,7 +122,7 @@ func _build_junction_design_panel(junction_page: VBoxContainer) -> void:
 	# @AI:VAR lane links: only the 3D drag wires remain, no road paint setting and no dropdown
 	var guide_body := _collapsible_section(_junction_design_box, "车道导向")
 	# @AI:WHY hint row: 车道导向是纯数据对接, 只在编辑模式画辅助提示线
-	var guide_hint := HudUiFactory.label("点击端点小球选中进口车道,可连接目标变绿、已连接目标变橙;再点一次建立或删除对接,仅供车流模拟使用", FONT_SMALL, COLOR_MUTED)
+	var guide_hint := HudUiFactory.label("点击端点小球选中进口车道,可连接目标变绿、已连接目标变橙;再点一次建立或删除对接;交口与过渡段均可用,仅供车流模拟使用", FONT_SMALL, COLOR_MUTED)
 	guide_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	guide_body.add_child(guide_hint)
 	# @AI:VAR guide edit toggle: pressed state arms the drag-to-connect endpoint gizmos in 3D
@@ -145,7 +145,11 @@ func _build_junction_design_panel(junction_page: VBoxContainer) -> void:
 	clear_guide_button.pressed.connect(_on_junction_guide_clear_requested)
 
 	# @AI:VAR right-turn channelization: one row per incident edge
-	var channel_body := _collapsible_section(_junction_design_box, "右转渠化")
+	# @AI:WHY 外层容器保存: 过渡段没有手臂行时整块(标题+内容)一起隐藏
+	_channel_section = VBoxContainer.new()
+	_channel_section.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	_junction_design_box.add_child(_channel_section)
+	var channel_body := _collapsible_section(_channel_section, "右转渠化")
 	var channel_hint := HudUiFactory.label("启用后展宽一条右转专用道,渐变段在路口前收拢", FONT_SMALL, COLOR_MUTED)
 	channel_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	channel_body.add_child(channel_hint)
@@ -154,7 +158,10 @@ func _build_junction_design_panel(junction_page: VBoxContainer) -> void:
 	channel_body.add_child(_channel_box)
 
 	# @AI:VAR wait areas: one row per incident edge
-	var wait_body := _collapsible_section(_junction_design_box, "待行区")
+	_wait_section = VBoxContainer.new()
+	_wait_section.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	_junction_design_box.add_child(_wait_section)
+	var wait_body := _collapsible_section(_wait_section, "待行区")
 	var wait_hint := HudUiFactory.label("直行或左转待行区,退让量以停止线为基准", FONT_SMALL, COLOR_MUTED)
 	wait_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	wait_body.add_child(wait_hint)
@@ -173,6 +180,12 @@ func set_junction_design(design: JunctionDesign) -> void:
 	var safe: JunctionDesign = design if design != null else JunctionDesign.new()
 	_is_syncing = true
 	_junction_design_box.visible = true
+	# @AI:WHY 过渡段(deg-2 只有 2 条手臂)没有渠化与待行区网格: 只保留车道导向
+	var has_arms := ids.size() >= 3
+	if _channel_section != null:
+		_channel_section.visible = has_arms
+	if _wait_section != null:
+		_wait_section.visible = has_arms
 	if not _design_edges_match(ids):
 		_design_edges = ids
 		_rebuild_design_rows()
@@ -189,6 +202,11 @@ func clear_junction_design() -> void:
 	_is_syncing = true
 	_design_edges.clear()
 	_clear_design_rows()
+	# @AI:WHY 恢复两区显示: 上一次选中的过渡段不应影响下一个交口
+	if _channel_section != null:
+		_channel_section.visible = true
+	if _wait_section != null:
+		_wait_section.visible = true
 	# @AI:WHY reset edit mode with the block: a hidden panel must not keep the 3D wire armed
 	if _junction_guide_edit_button != null:
 		_junction_guide_edit_button.set_pressed_no_signal(false)

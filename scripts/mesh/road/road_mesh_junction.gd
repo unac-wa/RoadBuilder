@@ -22,6 +22,8 @@ func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asph
 	var node: NodeInfo = info[nid]
 	if node.transition_length > 0.0:
 		_build_transition(nid, node, asphalt, sidewalk, white, yellow, orange, green, rail, sink)
+		# @AI:WHY 过渡段也采集导向端点: 车道变更连线靠 guide_points 拿到小球
+		_build_junction_design(nid, node, asphalt, sidewalk, white, yellow, sink)
 		return
 	if not node.is_junction():
 		return
