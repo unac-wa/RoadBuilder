@@ -95,16 +95,18 @@ func pairs_of(nid: int) -> Array:
 
 # @AI:FN <=road_graph.gd:set_transition_median_link ; a rewrite drops every conflicting row
 # @AI:INVARIANT mode: 0 = auto, 1 = keep unjoined, 2 = join peer
-# @AI:WHY one method for all three: the HUD row is a single dropdown, a split API would rebuild twice
+# @AI:WHY 同一对再次连接即删除: HUD 下拉重复选中同一项不会自己复位
 func set_median_link(nid: int, edge: int, lane: int, mode: int, peer_edge: int, peer_lane: int) -> void:
+	var toggle_off := mode == MedianLink.PAIR and _pair_exists(nid, edge, lane, peer_edge, peer_lane)
 	var kept: Array = []
 	for row in pairs.get(nid, []):
 		if _median_link_touches(row, edge, lane):
 			continue
-		if mode == MedianLink.PAIR and _median_link_touches(row, peer_edge, peer_lane):
+		# @AI:WHY 配对与删除都要摘掉对方那一行: 否则同一对会留下两行
+		if (mode == MedianLink.PAIR or toggle_off) and _median_link_touches(row, peer_edge, peer_lane):
 			continue
 		kept.append(row)
-	if mode == MedianLink.NONE:
+	if toggle_off or mode == MedianLink.NONE:
 		kept.append(PackedInt32Array([edge, lane, -1, -1]))
 	elif mode == MedianLink.PAIR:
 		kept.append(PackedInt32Array([edge, lane, peer_edge, peer_lane]))
@@ -112,6 +114,22 @@ func set_median_link(nid: int, edge: int, lane: int, mode: int, peer_edge: int, 
 		pairs.erase(nid)
 	else:
 		pairs[nid] = kept
+
+
+# @AI:FN <=set_median_link ; true when this pair is already stored in either order
+func _pair_exists(nid: int, edge: int, lane: int, peer_edge: int, peer_lane: int) -> bool:
+	if peer_edge < 0 or peer_lane < 0:
+		return false
+	for row in pairs.get(nid, []):
+		if not row is PackedInt32Array or row.size() < 4:
+			continue
+		if int(row[2]) < 0 or int(row[3]) < 0:
+			continue
+		var forward := int(row[0]) == edge and int(row[1]) == lane and int(row[2]) == peer_edge and int(row[3]) == peer_lane
+		var backward := int(row[0]) == peer_edge and int(row[1]) == peer_lane and int(row[2]) == edge and int(row[3]) == lane
+		if forward or backward:
+			return true
+	return false
 
 
 # @AI:FN <=set_median_link ; true when the row references this edge-lane run

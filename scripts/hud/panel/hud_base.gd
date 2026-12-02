@@ -4,7 +4,7 @@ extends CanvasLayer
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_part1_shell|extends=CanvasLayer|deps=lane.gd,road_edge.gd,road_graph.gd,hud_card.gd,save_confirm_button.gd,sidewalk_prop_settings.gd,prop_side_settings.gd,junction_arm_row.gd,median_pair_entry.gd,hud_build_bar.gd,eyedropper_button.gd,radial_menu.gd,collapse_arrow.gd,ui_factory.gd|callers=main.gd|next=hud_marking_panel.gd|risk=2
 #@ai:split=part1/7|next=hud_marking_panel.gd
-#@ai:tags=hud,theme,layout,widget,drag.panel,responsive,ui.scale,content.scale,resolution,hide,card.header,collapse,status.bar,undo,redo,history,measure,stats,network,mileage,signal,radial.wheel,build.bar,tabs,layout.persist,ui.factory
+#@ai:tags=hud,theme,layout,widget,drag.panel,responsive,ui.scale,content.scale,resolution,hide,card.header,collapse,status.bar,undo,redo,history,measure,stats,network,mileage,signal,radial.wheel,build.bar,tabs,layout.persist,ui.factory,junction.design,guide.line,channelization,wait.area
 # @AI:INVARIANT lane editor hidden unless an edge is selected (has_lane)
 # @AI:INVARIANT _is_syncing guards echo loops: programmatic set_* never re-emits user signals
 # @AI:INVARIANT cards float freely: drag a card background to move it, position persists
@@ -22,6 +22,11 @@ signal vertical_curve_changed(at_b: bool, value: float)  # @AI:SIG emit=_on_ramp
 signal junction_arm_offset_changed(edge_id: int, at_b: bool, lateral: float, slide: float)  # @AI:SIG emit=hud_junction_panel.gd:_on_arm_spin ; connect=main.gd:_connect_hud
 signal junction_arm_selection_changed(edges: PackedInt32Array)  # @AI:SIG emit=hud_junction_panel.gd:set_junction_arms,_on_arm_select_all,_on_arm_toggled ; connect=main.gd:_connect_hud
 signal crosswalks_toggled(on: bool)  # @AI:SIG emit=hud_junction_panel.gd:_on_crosswalks_toggled ; connect=main.gd:_connect_hud
+# @AI:VAR junction design: lane link editing, right-turn channelization and wait areas of one node
+signal junction_guide_edit_toggled(on: bool)  # @AI:SIG emit=hud_junction_panel.gd:_on_junction_guide_edit_toggled ; connect=main.gd:_connect_hud
+signal junction_guide_clear_requested  # @AI:SIG emit=hud_junction_panel.gd:_on_junction_guide_clear_requested ; connect=main.gd:_connect_hud
+signal junction_channel_changed(edge: int, enabled: bool, lane_width: float, taper: float, island_width: float)  # @AI:SIG emit=hud_junction_panel.gd:_on_channel_toggled,_on_channel_spin ; connect=main.gd:_connect_hud
+signal junction_wait_changed(edge: int, kind: int, length: float, offset: float)  # @AI:SIG emit=hud_junction_panel.gd:_on_wait_kind_selected,_on_wait_spin ; connect=main.gd:_connect_hud
 # @AI:VAR crosswalk rows: key = "x:edge:slot"
 signal crosswalk_length_changed(key: String, value: float)  # @AI:SIG emit=hud_junction_panel.gd:_on_crosswalk_length_field_changed ; connect=main.gd:_connect_hud
 signal crosswalk_color_changed(key: String, value: int)  # @AI:SIG emit=hud_junction_panel.gd:_on_crosswalk_color_selected ; connect=main.gd:_connect_hud
@@ -574,6 +579,28 @@ var _crosswalk_keys: PackedStringArray = []
 
 # @AI:VAR junction auto spec: key -> resolved AUTO spec, x=form y=color z=pattern
 var _junction_auto_specs: Dictionary[String, Vector3i] = {}
+
+# @AI:VAR junction design block: lane link edit + per-arm rows, all hidden off a junction
+var _junction_design_box: VBoxContainer
+var _junction_guide_edit_button: Button
+
+# @AI:VAR right-turn channelization rows: one int-keyed row per incident edge
+var _channel_box: VBoxContainer
+var _channel_rows: Dictionary[int, Control] = {}
+var _channel_checks: Dictionary[int, CheckBox] = {}
+var _channel_lane_rows: Dictionary[int, SpinBox] = {}
+var _channel_taper_rows: Dictionary[int, SpinBox] = {}
+var _channel_island_rows: Dictionary[int, SpinBox] = {}
+
+# @AI:VAR wait area rows: one int-keyed row per incident edge
+var _wait_box: VBoxContainer
+var _wait_rows: Dictionary[int, Control] = {}
+var _wait_options: Dictionary[int, OptionButton] = {}
+var _wait_length_rows: Dictionary[int, SpinBox] = {}
+var _wait_offset_rows: Dictionary[int, SpinBox] = {}
+
+# @AI:VAR design rows follow the incident edge set; a changed set rebuilds, a same set refills
+var _design_edges: PackedInt32Array = []
 
 
 # @AI:FN option factories ; one source for labels + spec tooltips, index == MarkingForm

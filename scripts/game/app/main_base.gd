@@ -19,6 +19,7 @@ const NODE_PICK := 2.2
 const EDGE_PICK := 1.2
 const HANDLE_PICK := 2.6
 const CONTROL_HANDLE_PICK := 2.4
+const GUIDE_PICK := 0.9
 const ANCHOR_PICK := 1.2
 const MARK_PICK := 0.7
 const JUNCTION_PAINT_MARGIN := 4.0

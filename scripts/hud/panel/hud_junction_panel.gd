@@ -4,11 +4,17 @@ extends RoadHUDMarkingPanel
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_part3_junction|extends=hud_marking_panel.gd|deps=hud_marking_panel.gd,hud_base.gd,road_graph.gd,junction_arm.gd,junction_arm_row.gd,junction_marking_entry.gd,crosswalk_entry.gd,median_pair_entry.gd,ui_factory.gd|callers=main.gd,main_ui.gd|next=hud_editor.gd|risk=3
 #@ai:split=part3/7|next=hud_editor.gd
-#@ai:tags=hud,junction,junction.arm,junction.marking,crosswalk,median.pair,lights,arm.row
+#@ai:tags=hud,junction,junction.arm,junction.marking,crosswalk,median.pair,lights,arm.row,junction.design,guide.edit,lane.link,channelization,wait.area
 # @AI:INVARIANT arm row index stays parallel to _arm_rows / _arm_edges; signals bind by edge id
 # @AI:INVARIANT junction row key is "edge:slot" for paint and "x:edge:slot" for crosswalks
 # @AI:WHY part 3 owns arms + junction paint + seam toggles, all keyed by the selected node
 # @AI:BLOCK tags=junction,arm,junction.marking,crosswalk,median.pair
+
+# @AI:VAR wait kind labels: index == JunctionDesign.WaitKind
+const DESIGN_WAIT_LABELS: PackedStringArray = ["无", "直行", "左转"]
+
+# @AI:VAR design metrics: the shared 0.25 m step of every design field
+const DESIGN_SPIN_STEP := 0.25
 
 
 func _build_junction_marking_panel(marking_page: VBoxContainer) -> void:
@@ -99,7 +105,211 @@ func _build_junction_panel(junction_page: VBoxContainer) -> void:
 	_transition_pair_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
 	_transition_pair_box.visible = false
 	junction_page.add_child(_transition_pair_box)
+	junction_page.add_child(HSeparator.new())
+	_build_junction_design_panel(junction_page)
 	_prop_card.panel.visible = false
+
+
+# @AI:FN <=_build_junction_panel ; lane link section on top of the three shared design sections
+# @AI:INVARIANT the whole block hides while no junction is selected, clear_junction_design does it
+func _build_junction_design_panel(junction_page: VBoxContainer) -> void:
+	_junction_design_box = VBoxContainer.new()
+	_junction_design_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	_junction_design_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_junction_design_box.visible = false
+	junction_page.add_child(_junction_design_box)
+
+	# @AI:VAR lane links: only the 3D drag wires remain, no road paint setting and no dropdown
+	var guide_body := _collapsible_section(_junction_design_box, "车道导向")
+	# @AI:WHY hint row: 车道导向是纯数据对接, 只在编辑模式画辅助提示线
+	var guide_hint := HudUiFactory.label("点击端点小球选中进口车道,可连接目标变绿、已连接目标变橙;再点一次建立或删除对接,仅供车流模拟使用", FONT_SMALL, COLOR_MUTED)
+	guide_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	guide_body.add_child(guide_hint)
+	# @AI:VAR guide edit toggle: pressed state arms the drag-to-connect endpoint gizmos in 3D
+	_junction_guide_edit_button = Button.new()
+	_junction_guide_edit_button.text = "编辑导向连线"
+	_junction_guide_edit_button.toggle_mode = true
+	_junction_guide_edit_button.focus_mode = Control.FOCUS_NONE
+	_junction_guide_edit_button.tooltip_text = "按下进口车道端点小球,高亮的目标为方向相反的出口车道,松开即建立对接"
+	_junction_guide_edit_button.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
+	guide_body.add_child(_junction_guide_edit_button)
+	_junction_guide_edit_button.toggled.connect(_on_junction_guide_edit_toggled)
+	# @AI:VAR clear guide links: one click wipes every lane link of this junction
+	var clear_guide_button := Button.new()
+	clear_guide_button.text = "清除导向连线"
+	clear_guide_button.theme_type_variation = &"GhostButton"
+	clear_guide_button.focus_mode = Control.FOCUS_NONE
+	clear_guide_button.tooltip_text = "删除本交口全部车道对接,并把相关车道箭头恢复为自动"
+	clear_guide_button.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
+	guide_body.add_child(clear_guide_button)
+	clear_guide_button.pressed.connect(_on_junction_guide_clear_requested)
+
+	# @AI:VAR right-turn channelization: one row per incident edge
+	var channel_body := _collapsible_section(_junction_design_box, "右转渠化")
+	var channel_hint := HudUiFactory.label("启用后展宽一条右转专用道,渐变段在路口前收拢", FONT_SMALL, COLOR_MUTED)
+	channel_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	channel_body.add_child(channel_hint)
+	_channel_box = VBoxContainer.new()
+	_channel_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	channel_body.add_child(_channel_box)
+
+	# @AI:VAR wait areas: one row per incident edge
+	var wait_body := _collapsible_section(_junction_design_box, "待行区")
+	var wait_hint := HudUiFactory.label("直行或左转待行区,退让量以停止线为基准", FONT_SMALL, COLOR_MUTED)
+	wait_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	wait_body.add_child(wait_hint)
+	_wait_box = VBoxContainer.new()
+	_wait_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	wait_body.add_child(_wait_box)
+
+
+# @AI:BLOCK tags=junction.design,api
+# @AI:FN <=selection_presenter.gd:_update_info ; refill in place, rebuild only when edges changed
+# @AI:WHY ids come from _arm_edges: 设计行跟随 set_junction_arms 已写入的臂集合
+func set_junction_design(design: JunctionDesign) -> void:
+	if _junction_design_box == null:
+		return
+	var ids: PackedInt32Array = _arm_edges.duplicate()
+	var safe: JunctionDesign = design if design != null else JunctionDesign.new()
+	_is_syncing = true
+	_junction_design_box.visible = true
+	if not _design_edges_match(ids):
+		_design_edges = ids
+		_rebuild_design_rows()
+	_fill_design_controls(ids, safe)
+	_is_syncing = false
+	# @AI:WHY refresh after the rows exist: the card scroll height is cached per tab switch
+	_update_card_scrolls()
+
+
+# @AI:FN <=selection_presenter.gd:_update_info road/none branch ; drop rows, hide the block
+func clear_junction_design() -> void:
+	if _junction_design_box == null:
+		return
+	_is_syncing = true
+	_design_edges.clear()
+	_clear_design_rows()
+	# @AI:WHY reset edit mode with the block: a hidden panel must not keep the 3D wire armed
+	if _junction_guide_edit_button != null:
+		_junction_guide_edit_button.set_pressed_no_signal(false)
+	_junction_design_box.visible = false
+	_is_syncing = false
+	_update_card_scrolls()
+
+
+# @AI:FN <=set_junction_design ; true when the incident edge set matches the row set
+func _design_edges_match(ids: PackedInt32Array) -> bool:
+	if ids.size() != _design_edges.size():
+		return false
+	for i in ids.size():
+		if ids[i] != _design_edges[i]:
+			return false
+	return true
+
+
+# @AI:FN <=set_junction_design ; refill every per-arm row value without an echo
+func _fill_design_controls(ids: PackedInt32Array, design: JunctionDesign) -> void:
+	for edge_id in ids:
+		var channel: Vector4 = design.channelization.get(edge_id, Vector4.ZERO)
+		var check := _channel_checks.get(edge_id) as CheckBox
+		if check != null:
+			check.set_pressed_no_signal(channel.x > 0.5)
+		_set_spin(_channel_lane_rows, edge_id, channel.y if channel.y > 0.0 else JunctionDesign.CHANNEL_LANE_MIN)
+		_set_spin(_channel_taper_rows, edge_id, channel.z)
+		_set_spin(_channel_island_rows, edge_id, channel.w if channel.w > 0.0 else JunctionDesign.ISLAND_WIDTH_MIN)
+		var wait: Vector3 = design.wait_areas.get(edge_id, Vector3.ZERO)
+		var option := _wait_options.get(edge_id) as OptionButton
+		if option != null:
+			option.select(clampi(int(wait.x), 0, DESIGN_WAIT_LABELS.size() - 1))
+		_set_spin(_wait_length_rows, edge_id, wait.y)
+		_set_spin(_wait_offset_rows, edge_id, wait.z)
+
+
+# @AI:FN <=_fill_design_controls ; one row field, untouched when the row is gone
+func _set_spin(rows: Dictionary[int, SpinBox], edge_id: int, value: float) -> void:
+	var spin := rows.get(edge_id) as SpinBox
+	if spin != null:
+		spin.value = value
+
+
+# @AI:FN <=set_junction_design, clear_junction_design ; free every per-arm row
+func _clear_design_rows() -> void:
+	HudUiFactory.free_children(_channel_box)
+	HudUiFactory.free_children(_wait_box)
+	_channel_rows.clear()
+	_channel_checks.clear()
+	_channel_lane_rows.clear()
+	_channel_taper_rows.clear()
+	_channel_island_rows.clear()
+	_wait_rows.clear()
+	_wait_options.clear()
+	_wait_length_rows.clear()
+	_wait_offset_rows.clear()
+
+
+# @AI:FN <=set_junction_design ; one channelization row + one wait row per incident edge
+func _rebuild_design_rows() -> void:
+	_clear_design_rows()
+	for edge_id in _design_edges:
+		_make_channel_row(edge_id)
+		_make_wait_row(edge_id)
+
+
+# @AI:FN <=_rebuild_design_rows ; 启用 + 道路标签 + 渠化车道宽 + 渐变长 + 导流岛宽
+func _make_channel_row(edge_id: int) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	_channel_box.add_child(row)
+	var check := CheckBox.new()
+	check.custom_minimum_size = Vector2(ARM_CHECK_WIDTH, 0.0)
+	check.tooltip_text = "启用道路 #%d 的右转渠化" % edge_id
+	row.add_child(check)
+	var title := HudUiFactory.label("道路 #%d" % edge_id, FONT_SMALL, COLOR_ROW_LABEL)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.clip_text = true
+	row.add_child(title)
+	var lane := _mini_spin(row, JunctionDesign.CHANNEL_LANE_MIN, JunctionDesign.CHANNEL_LANE_MAX, JunctionDesign.CHANNEL_LANE_MIN, DESIGN_SPIN_STEP)
+	lane.tooltip_text = "渠化车道宽 3~6 m"
+	var taper := _mini_spin(row, JunctionDesign.TAPER_MIN, JunctionDesign.TAPER_MAX, JunctionDesign.TAPER_MIN, DESIGN_SPIN_STEP)
+	taper.tooltip_text = "渐变段长 5~40 m"
+	var island := _mini_spin(row, JunctionDesign.ISLAND_WIDTH_MIN, JunctionDesign.ISLAND_WIDTH_MAX, JunctionDesign.ISLAND_WIDTH_MIN, DESIGN_SPIN_STEP)
+	island.tooltip_text = "导流岛宽 0.5~2 m"
+	check.toggled.connect(_on_channel_toggled.bind(edge_id))
+	lane.value_changed.connect(_on_channel_spin.bind(edge_id))
+	taper.value_changed.connect(_on_channel_spin.bind(edge_id))
+	island.value_changed.connect(_on_channel_spin.bind(edge_id))
+	_channel_rows[edge_id] = row
+	_channel_checks[edge_id] = check
+	_channel_lane_rows[edge_id] = lane
+	_channel_taper_rows[edge_id] = taper
+	_channel_island_rows[edge_id] = island
+
+
+# @AI:FN <=_rebuild_design_rows ; 无/直行/左转 + 待行深度 + 退让量
+func _make_wait_row(edge_id: int) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	_wait_box.add_child(row)
+	var title := HudUiFactory.label("道路 #%d" % edge_id, FONT_SMALL, COLOR_ROW_LABEL)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.clip_text = true
+	row.add_child(title)
+	var option := OptionButton.new()
+	for text in DESIGN_WAIT_LABELS:
+		option.add_item(text)
+	option.custom_minimum_size = Vector2(LANE_KIND_WIDTH, 0.0)
+	row.add_child(option)
+	var length := _mini_spin(row, JunctionDesign.WAIT_LENGTH_MIN, JunctionDesign.WAIT_LENGTH_MAX, JunctionDesign.WAIT_LENGTH_MIN, DESIGN_SPIN_STEP)
+	length.tooltip_text = "待行区深度 3~15 m"
+	var offset := _mini_spin(row, JunctionDesign.WAIT_OFFSET_MIN, JunctionDesign.WAIT_OFFSET_MAX, JunctionDesign.WAIT_OFFSET_MIN, DESIGN_SPIN_STEP)
+	offset.tooltip_text = "距停止线退让 0~6 m"
+	option.item_selected.connect(_on_wait_kind_selected.bind(edge_id))
+	length.value_changed.connect(_on_wait_spin.bind(edge_id))
+	offset.value_changed.connect(_on_wait_spin.bind(edge_id))
+	_wait_rows[edge_id] = row
+	_wait_options[edge_id] = option
+	_wait_length_rows[edge_id] = length
+	_wait_offset_rows[edge_id] = offset
 
 
 # @AI:BLOCK tags=junction.arm,api
@@ -214,7 +424,8 @@ func _ensure_transition_pair_rows(count: int) -> void:
 		option.clip_text = true
 		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(option)
-		option.item_selected.connect(_on_transition_pair_selected.bind(_transition_pair_rows.size()))
+		# @AI:WHY id_pressed: item_selected 在同一项再次选中时不触发, "已连接则删除"会失效
+		option.id_pressed.connect(_on_transition_pair_selected.bind(_transition_pair_rows.size()))
 		_transition_pair_rows.append(option)
 
 
@@ -554,11 +765,11 @@ func _on_arm_select_all(on: bool) -> void:
 
 
 # @AI:FN <=_make_arm_row ; compact spinbox for arm lateral/slide edits
-func _mini_spin(parent: HBoxContainer, min_v: float, max_v: float, value: float) -> SpinBox:
+func _mini_spin(parent: HBoxContainer, min_v: float, max_v: float, value: float, step_v: float = ARM_SPIN_STEP) -> SpinBox:
 	var spin := SpinBox.new()
 	spin.min_value = min_v
 	spin.max_value = max_v
-	spin.step = ARM_SPIN_STEP
+	spin.step = step_v
 	spin.value = value
 	spin.suffix = "m"
 	spin.custom_minimum_size = Vector2(ARM_SPIN_WIDTH, 0.0)
@@ -632,6 +843,7 @@ func _on_transition_median_toggled(on: bool) -> void:
 
 
 # @AI:FN <=median pairing dropdowns ; gated emit, mode values follow RoadGraph.MedianLink
+# @AI:WHY 已连接则删除: 下拉不会自己复位, 同一项再次点选必须由回调比较当前行状态
 func _on_transition_pair_selected(index: int, row: int) -> void:
 	if _is_syncing or row < 0 or row >= _transition_pair_entries.size():
 		return
@@ -646,6 +858,9 @@ func _on_transition_pair_selected(index: int, row: int) -> void:
 	if peer_index < 0 or peer_index >= entry.peers.size():
 		return
 	var peer := entry.peers[peer_index]
+	if entry.mode == RoadGraph.MedianLink.PAIR and peer.x == entry.peer_edge and peer.y == entry.peer_lane:
+		transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.NONE, -1, -1)
+		return
 	transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.PAIR, peer.x, peer.y)
 
 
@@ -654,3 +869,68 @@ func _on_auto_junction_toggled(on: bool) -> void:
 	if _is_syncing:
 		return
 	auto_junction_toggled.emit(on)
+
+
+# @AI:BLOCK tags=junction.design,guide.line,channelization,wait.area
+# @AI:FN <=guide 编辑导向连线 button ; gated emit, pressed state drives the 3D endpoint gizmos
+func _on_junction_guide_edit_toggled(on: bool) -> void:
+	if _is_syncing:
+		return
+	junction_guide_edit_toggled.emit(on)
+
+
+# @AI:FN <=清除导向连线 button ; gated emit, main drops every row of this node
+func _on_junction_guide_clear_requested() -> void:
+	if _is_syncing:
+		return
+	junction_guide_clear_requested.emit()
+
+
+# @AI:FN <=channel checkbox ; gated emit through the row snapshot
+func _on_channel_toggled(_on: bool, edge_id: int) -> void:
+	_emit_channel(edge_id)
+
+
+# @AI:FN <=channel spinboxes ; gated emit through the row snapshot
+func _on_channel_spin(_value: float, edge_id: int) -> void:
+	_emit_channel(edge_id)
+
+
+# @AI:FN <=_on_channel_toggled, _on_channel_spin ; clamped on the UI side before the emit
+func _emit_channel(edge_id: int) -> void:
+	if _is_syncing:
+		return
+	var check := _channel_checks.get(edge_id) as CheckBox
+	var lane := _channel_lane_rows.get(edge_id) as SpinBox
+	var taper := _channel_taper_rows.get(edge_id) as SpinBox
+	var island := _channel_island_rows.get(edge_id) as SpinBox
+	if check == null or lane == null or taper == null or island == null:
+		return
+	junction_channel_changed.emit(edge_id, check.button_pressed,
+		JunctionDesign.clamp_lane_width(lane.value),
+		JunctionDesign.clamp_taper(taper.value),
+		JunctionDesign.clamp_island_width(island.value))
+
+
+# @AI:FN <=wait kind dropdown ; gated emit through the row snapshot
+func _on_wait_kind_selected(_index: int, edge_id: int) -> void:
+	_emit_wait(edge_id)
+
+
+# @AI:FN <=wait spinboxes ; gated emit through the row snapshot
+func _on_wait_spin(_value: float, edge_id: int) -> void:
+	_emit_wait(edge_id)
+
+
+# @AI:FN <=_on_wait_kind_selected, _on_wait_spin ; clamped on the UI side before the emit
+func _emit_wait(edge_id: int) -> void:
+	if _is_syncing:
+		return
+	var option := _wait_options.get(edge_id) as OptionButton
+	var length := _wait_length_rows.get(edge_id) as SpinBox
+	var offset := _wait_offset_rows.get(edge_id) as SpinBox
+	if option == null or length == null or offset == null:
+		return
+	junction_wait_changed.emit(edge_id, JunctionDesign.clamp_wait_kind(option.selected),
+		JunctionDesign.clamp_wait_length(length.value),
+		JunctionDesign.clamp_wait_offset(offset.value))

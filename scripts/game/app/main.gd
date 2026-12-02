@@ -3,8 +3,11 @@ extends RoadBuilderUI
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part6_fsm|extends=main_ui.gd|deps=main_ui.gd,signal_router.gd,paint_mark.gd,build_mode.gd,build_constraint.gd,road_replace.gd,road_preset.gd|callers=none_root_node3d|risk=4
 #@ai:split=part6/6|prev=main_ui.gd|parts=gizmo/marker_factory.gd,main_base.gd,view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd
-#@ai:tags=input,tool.fsm,build,select,preview,measure,history,radial.wheel
+#@ai:tags=input,tool.fsm,build,select,preview,measure,history,radial.wheel,junction.design,guide.line,guide.edit,channelization,wait.area
 # @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 2)
+
+# @AI:VAR lane link click: first click picks the source endpoint, the second one connects or deletes
+# @AI:SCHEMA _guide_click_row: edge:int ; lane:int ; pos:Vector3 ; dir:Vector3 ; in:bool ; 状态在 SelectionPresenter 里, 与视图共用一份
 
 
 
@@ -71,6 +74,7 @@ func _on_tool_changed(tool: int) -> void:
 	_sync_history_buttons()
 	_tool = tool
 	_hover_dirty = true
+	_cancel_guide_click()
 	_chain_anchor = -1
 	_chain_pending_edge = -1
 	_transition_first = {}
@@ -330,6 +334,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_history.begin(graph)
 				_handle_left_click(hit.point)
 			else:
+				# @AI:WHY guide click state dies before the drag state resets: release no longer commits a wire
 				_dragging = false
 				_dragging_handle = HandleId.NONE
 				_dragging_arm.clear()
@@ -373,6 +378,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			var arm_hit := _ground_point_at(motion.position)
 			if arm_hit.is_hit():
 				_apply_arm_drag(arm_hit.point)
+			return
+		# @AI:WHY lane link click owns the motion: only the yellow hint curve follows, no node drag
+		if not _guide_click_row.is_empty():
+			var guide_hit := _ground_point_at(motion.position)
+			if guide_hit.is_hit():
+				set_guide_hover_point(guide_hit.point)
 			return
 		# @AI:VAR handle drag branch: emits set_edge_curve, returns before node drag
 		if _dragging_handle != HandleId.NONE and _selected_edge != -1 and graph.edges.has(_selected_edge):
@@ -424,6 +435,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_radial_pending = false
 				hud.radial_close()
 				return
+			# @AI:WHY before the popup: a half drawn guide wire is the most recent state to drop
+			_cancel_guide_click()
 			# @AI:WHY Esc first closes the paint popup, a second press clears the selection
 			if _popup_mark != null:
 				_popup_mark = null
@@ -485,6 +498,12 @@ func _release_right_click(point: Vector2) -> void:
 	var shown := _radial_shown
 	_radial_pending = false
 	_radial_shown = false
+	# @AI:WHY first: a right click always drops a half drawn guide wire, wheel or not
+	var had_guide_source := not _guide_click_row.is_empty()
+	_cancel_guide_click()
+	# @AI:WHY 只退出小球选择: 右键不应连带清掉选中交口与属性检查器
+	if had_guide_source and not shown:
+		return
 	if shown:
 		# @AI:WHY replay the release point: the wheel FSM only answers to the last cursor sample
 		hud.radial_move(point)
@@ -531,11 +550,11 @@ func _build_click(point: Vector3) -> void:
 		return
 	# @AI:WHY weld first: a junction beside an existing node leaves an untrimmable sliver
 	# @AI:WHY skipped while preserving: collapsing nearby nodes bends the roads they anchor
-	if _auto_junction and not _preserve_curves:
+	if _auto_junction and not _preserve_curves and _chain_anchor != -1:
 		var keep: PackedInt32Array = []
-		if _chain_anchor != -1:
-			keep.append(_chain_anchor)
-		graph.weld_nearby(RoadTopology.AUTO_WELD_RADIUS, keep)
+		keep.append(_chain_anchor)
+		# @AI:WHY 无锚点时全局焊接会误并无关路段的节点: only the chain anchor may pull nodes together
+		graph.weld_nearby(RoadTopology.AUTO_WELD_RADIUS, keep, keep)
 	# @AI:WHY deferred split: the confirming click performs the surgery the preview announced
 	# @AI:WHY the confirming click already shows the leg: it feeds the junction arm reach test
 	if _chain_pending_edge != -1:
@@ -635,8 +654,8 @@ func _attach_fresh_node(node_id: int) -> int:
 	# @AI:WHY skipped while preserving: the fresh node is kept, only the cursor position snaps
 	if not _preserve_curves:
 		var neighbour := _nearest_other_node(node_id, placed, RoadTopology.AUTO_WELD_RADIUS)
-		if neighbour != -1:
-			graph.weld_node(node_id, neighbour)
+		# @AI:WHY only a completed weld returns the neighbour: a refused weld keeps the fresh node alive
+		if neighbour != -1 and graph.weld_node(node_id, neighbour):
 			return neighbour
 	var edge_id := builder.pick_edge_at(placed, EDGE_PICK)
 	if edge_id == -1 or not graph.edges.has(edge_id):
@@ -854,6 +873,18 @@ func _replace_click(point: Vector3) -> void:
 # @AI:FN select tool: handle hit first, then node, then edge
 # @AI:WHY handle radius 2.4m in XZ: forgiving pick without stealing node clicks far away
 func _select_click(point: Vector3) -> void:
+	# @AI:WHY guide edit owns the press first: a ball hit never falls through to node/edge picking
+	if _guide_edit:
+		var picked := pick_guide_point(point, GUIDE_PICK)
+		if not picked.is_empty():
+			_guide_pick_click(picked)
+			return
+		# @AI:WHY 源已选中时点到空处只取消源, 不改当前选中
+		if not _guide_click_row.is_empty():
+			_cancel_guide_click()
+			return
+	# @AI:WHY a fresh press always drops the old pick: a lost release must not keep it alive
+	_cancel_guide_click()
 	var arm := _try_pick_arm_handle(point)
 	if arm != null:
 		_begin_arm_drag(arm)
@@ -896,7 +927,7 @@ func _select_click(point: Vector3) -> void:
 
 
 
-# @AI:BLOCK tags=arm.drag,gizmo
+# @AI:BLOCK tags=arm.drag,gizmo,guide.edit
 # @AI:FN <=_unhandled_input motion ; absolute mapping from the captured anchor
 # @AI:INVARIANT lateral offsets stay untouched: only the slide is user driven
 func _apply_arm_drag(point: Vector3) -> void:
@@ -907,8 +938,134 @@ func _apply_arm_drag(point: Vector3) -> void:
 		hud.set_junction_arms(_build_junction_arms(_selected_node))
 
 
+# @AI:FN <=Esc, 切工具, 切选中节点, 删除节点, 点到空处 ; 只清点击源, 不写图
+func _cancel_guide_click() -> void:
+	if _guide_click_row.is_empty():
+		return
+	_guide_click_row = {}
+	set_guide_click_source({})
+
+
+# @AI:FN <=_select_click, _unhandled_input motion ; 选源后连续点击: 每条目标建立或删除一条对接
+# @AI:INVARIANT 源只在右键/Esc/点同一个球/切节点时清空: 同一进口车道要能连续接多条出口
+func _guide_pick_click(row: Dictionary) -> void:
+	if _selected_node == -1 or not graph.nodes.has(_selected_node):
+		return
+	# @AI:WHY 第一次点击只选源: 源球变蓝, 可连接变绿, 已连接变橙
+	if _guide_click_row.is_empty():
+		_guide_click_row = row.duplicate()
+		set_guide_click_source(_guide_click_row)
+		hud.set_info("已选车道端点: 点击绿色目标建立对接, 点击橙色目标删除对接\n仅供车流模拟使用,不绘制路面标线;右键或 Esc 取消")
+		return
+	# @AI:WHY 再点同一个球 = 取消源
+	if _guide_endpoint_key(row) == _guide_endpoint_key(_guide_click_row):
+		_cancel_guide_click()
+		return
+	var pair := _guide_pair(_guide_click_row, row)
+	# @AI:WHY 同向或同臂不可对接: 该球直接改当新源, 保留高亮
+	if pair.x < 0:
+		_guide_click_row = row.duplicate()
+		set_guide_click_source(_guide_click_row)
+		return
+	# @AI:WHY 只写对接表: 车道导向不再绘制路面标线, 车流模拟读 design.guide_overrides
+	var created := graph.toggle_junction_guide_override(_selected_node, pair.x, pair.y, pair.z, pair.w)
+	_refresh_guide_lane_arrow(_selected_node, pair.x, pair.y)
+	# @AI:WHY 保持源选中: 同一进口车道要能连续接多条出口
+	set_guide_click_source(_guide_click_row)
+	# @AI:WHY 前后各设一次: _update_info 可能触发标记重建, 重建后仍需恢复源高亮
+	_update_info()
+	set_guide_click_source(_guide_click_row)
+	hud.set_info("已%s对接: 可继续点击其他目标\n右键或 Esc 取消当前源" % ["建立" if created else "删除"])
+
+
+# @AI:FN <=_guide_pick_click ; turn class of both arm faces, same 45/135 deg windows as the mesh
+# @AI:INVARIANT travel points into the node, out points out of it: cross.y > 0 means left
+func _guide_arrow(nid: int, from_edge: int, to_edge: int) -> int:
+	if builder == null:
+		return Lane.Arrow.STRAIGHT
+	var face_in := builder.get_arm_face(nid, from_edge)
+	var face_out := builder.get_arm_face(nid, to_edge)
+	if face_in == null or face_out == null:
+		return Lane.Arrow.STRAIGHT
+	var travel := -face_in.outward
+	var out_dir := face_out.outward
+	var angle := absf(travel.angle_to(out_dir))
+	if angle < PI * 0.25:
+		return Lane.Arrow.STRAIGHT
+	if angle > PI * 0.75:
+		return Lane.Arrow.U_TURN
+	return Lane.Arrow.LEFT if travel.cross(out_dir).y > 0.0 else Lane.Arrow.RIGHT
+
+
+# @AI:VAR 箭头位掩码: 一条进口车道可同时对接多个出口, 方向按位聚合
+const ARROW_MASK_STRAIGHT := 1
+const ARROW_MASK_LEFT := 2
+const ARROW_MASK_RIGHT := 4
+const ARROW_MASK_U_TURN := 8
+
+
+# @AI:FN <=_guide_pick_click ; 一条进口车道的箭头 = 它所有对接方向的聚合
+# @AI:WHY 删除对接后剩余行为空, 掩码回到 0 即恢复 AUTO
+func _refresh_guide_lane_arrow(nid: int, in_edge: int, in_lane: int) -> void:
+	graph.set_lane_arrow(in_edge, in_lane, _arrow_for_mask(_guide_arrow_mask(nid, in_edge, in_lane)))
+
+
+# @AI:FN <=_refresh_guide_lane_arrow ; 该进口车道每一行的出口方向都并入掩码
+func _guide_arrow_mask(nid: int, in_edge: int, in_lane: int) -> int:
+	var design: JunctionDesign = graph.get_junction_design(nid)
+	if design == null:
+		return 0
+	var mask := 0
+	for row in design.guide_overrides:
+		if int(row.x) != in_edge or int(row.y) != in_lane:
+			continue
+		var direction := _guide_arrow(nid, in_edge, int(row.z))
+		if direction == Lane.Arrow.STRAIGHT:
+			mask |= ARROW_MASK_STRAIGHT
+		elif direction == Lane.Arrow.LEFT:
+			mask |= ARROW_MASK_LEFT
+		elif direction == Lane.Arrow.RIGHT:
+			mask |= ARROW_MASK_RIGHT
+		elif direction == Lane.Arrow.U_TURN:
+			mask |= ARROW_MASK_U_TURN
+	return mask
+
+
+# @AI:FN <=_refresh_guide_lane_arrow ; 位掩码 -> Lane.Arrow
+# @AI:WHY 三向及以上没有对应图标, 按主流向近似: 先用两向图标表达, 不丢方向语义
+func _arrow_for_mask(mask: int) -> int:
+	if mask == 0:
+		return Lane.Arrow.AUTO
+	if mask == ARROW_MASK_STRAIGHT:
+		return Lane.Arrow.STRAIGHT
+	if mask == ARROW_MASK_LEFT:
+		return Lane.Arrow.LEFT
+	if mask == ARROW_MASK_RIGHT:
+		return Lane.Arrow.RIGHT
+	if mask == ARROW_MASK_U_TURN:
+		return Lane.Arrow.U_TURN
+	var straight := (mask & ARROW_MASK_STRAIGHT) != 0
+	var left := (mask & ARROW_MASK_LEFT) != 0
+	var right := (mask & ARROW_MASK_RIGHT) != 0
+	var u_turn := (mask & ARROW_MASK_U_TURN) != 0
+	if left and right:
+		return Lane.Arrow.LEFT_RIGHT
+	if left and u_turn:
+		return Lane.Arrow.LEFT_U_TURN
+	if right and u_turn:
+		return Lane.Arrow.RIGHT_U_TURN
+	if straight and u_turn:
+		return Lane.Arrow.STRAIGHT_U_TURN
+	if straight and left:
+		return Lane.Arrow.LEFT_STRAIGHT
+	if straight and right:
+		return Lane.Arrow.RIGHT_STRAIGHT
+	return Lane.Arrow.AUTO
+
+
 # @AI:FN delete tool: node first (cascades its edges), then edge
 func _delete_click(point: Vector3) -> void:
+	_cancel_guide_click()
 	var node_id := graph.nearest_node(point, NODE_PICK)
 	if node_id != -1:
 		Log.info("delete node=%d" % node_id, "main", "_delete_click")
@@ -930,6 +1087,8 @@ func _delete_click(point: Vector3) -> void:
 
 # @AI:FN <=delete_selected action ; node branch wins over edge branch
 func _delete_selection() -> void:
+	# @AI:WHY before the removal: a wire pointing at a deleted lane must not survive
+	_cancel_guide_click()
 	_history.begin(graph)
 	if _selected_node != -1 and graph.nodes.has(_selected_node):
 		Log.info("delete selection node=%d" % _selected_node, "main", "_delete_selection")
@@ -1254,6 +1413,71 @@ func _on_replace_preset_selected(preset_id: String) -> void:
 func _on_replace_keep_width_toggled(on: bool) -> void:
 	_replace_keep_width = on
 	hud.set_info("替换时保留原道路宽度" if on else "替换时按目标类型改写宽度")
+
+
+# @AI:BLOCK tags=junction.design,guide.line,channelization,wait.area
+# @AI:FN <=hud.junction_guide_edit_toggled ; arms the 3D lane endpoint dots of this junction
+func _on_junction_guide_edit_toggled(on: bool) -> void:
+	_cancel_guide_click()
+	set_guide_edit(on)
+	if on:
+		hud.set_info("编辑导向连线: 点击进口车道端点小球选中源,再点绿色目标建立对接、点橙色目标删除对接\n仅供车流模拟使用,不绘制路面标线;右键或 Esc 取消")
+	else:
+		_update_info()
+
+
+# @AI:FN <=hud.junction_guide_clear_requested ; drops every lane link of this junction
+# @AI:WHY 一并恢复箭头: 对接删除后箭头必须回到自动, 否则残留上一轮的组合图标
+func _on_junction_guide_clear_requested() -> void:
+	if _selected_node == -1 or not graph.nodes.has(_selected_node):
+		return
+	var design := graph.get_junction_design(_selected_node)
+	if design == null or design.guide_overrides.is_empty():
+		return
+	_history.begin(graph)
+	var lanes: Array[Vector2i] = []
+	for row in design.guide_overrides:
+		var lane := Vector2i(int(row.x), int(row.y))
+		if not lanes.has(lane):
+			lanes.append(lane)
+	design.guide_overrides.clear()
+	graph.set_junction_design(_selected_node, design)
+	for lane in lanes:
+		graph.set_lane_arrow(lane.x, lane.y, Lane.Arrow.AUTO)
+	_history.commit(graph, "junction.guide.clear")
+	_cancel_guide_click()
+	_update_info()
+	hud.set_info("已清除本交口全部导向连线")
+
+
+# @AI:FN <=hud.junction_channel_changed ; right-turn channelization of one arm
+func _on_junction_channel_changed(edge: int, enabled: bool, lane_width: float, taper: float, island_width: float) -> void:
+	if _selected_node == -1 or not graph.nodes.has(_selected_node):
+		return
+	_history.begin(graph)
+	var design := graph.get_or_create_junction_design(_selected_node)
+	if design == null:
+		_history.commit(graph, "junction.design")
+		return
+	design.set_channelization(edge, enabled, lane_width, taper, island_width)
+	graph.set_junction_design(_selected_node, design)
+	_history.commit(graph, "junction.design")
+	_update_info()
+
+
+# @AI:FN <=hud.junction_wait_changed ; wait area kind + depth + offset of one arm
+func _on_junction_wait_changed(edge: int, kind: int, length: float, offset: float) -> void:
+	if _selected_node == -1 or not graph.nodes.has(_selected_node):
+		return
+	_history.begin(graph)
+	var design := graph.get_or_create_junction_design(_selected_node)
+	if design == null:
+		_history.commit(graph, "junction.design")
+		return
+	design.set_wait_area(edge, kind, length, offset)
+	graph.set_junction_design(_selected_node, design)
+	_history.commit(graph, "junction.design")
+	_update_info()
 
 
 # @AI:FN <=_on_tool_changed, _handle_left_click ; stable tool label for log rows

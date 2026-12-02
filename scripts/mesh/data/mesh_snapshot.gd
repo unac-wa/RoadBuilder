@@ -2,8 +2,8 @@ class_name MeshSnapshot
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_job_snapshot|deps=road_graph.gd,road_edge.gd,node_info.gd|callers=road_mesh_base.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=mesh,snapshot,thread,read.only,job.scope
+#@ai:role=mesh_job_snapshot|deps=road_graph.gd,road_edge.gd,node_info.gd,junction_design.gd|callers=road_mesh_base.gd,road_mesh_builder.gd|risk=4
+#@ai:tags=mesh,snapshot,thread,read.only,job.scope,junction.design
 # @AI:INVARIANT frozen by the main thread in _begin_rebuild, read by every worker, never written after
 # @AI:INVARIANT nodes table is complete; edges, incident and transition overrides cover the job scope only
 # @AI:HAZARD an out-of-scope edge falls back to the live RoadEdge: the main thread must not edit it mid-job
@@ -23,6 +23,9 @@ var transition_colors: Dictionary[int, Dictionary] = {}
 var transition_patterns: Dictionary[int, Dictionary] = {}
 var transition_medians: Dictionary[int, bool] = {}
 var transition_median_pairs: Dictionary[int, Array] = {}
+
+# @AI:VAR nid -> junction design copy; a missing key means the node draws a plain junction
+var designs: Dictionary[int, JunctionDesign] = {}
 
 var _live: RoadGraph = null
 
@@ -130,6 +133,11 @@ func transition_median_pair_rows(nid: int) -> Array:
 	return transition_median_pairs.get(nid, [])
 
 
+# @AI:FN <=road_mesh_junction_design._junction_design ; null when this node owns no design
+func design(nid: int) -> JunctionDesign:
+	return designs.get(nid, null)
+
+
 # @AI:BLOCK tags=freeze
 # @AI:FN <=road_mesh_builder._freeze_snapshot ; one node's seam overrides, deep copied
 # @AI:WHY duplicate(true): the HUD may rewrite the nested rows while workers still read them
@@ -144,3 +152,10 @@ func freeze_transition(src: RoadGraph, nid: int) -> void:
 		transition_medians[nid] = bool(src.transition_medians[nid])
 	if src.transition_median_pairs.has(nid):
 		transition_median_pairs[nid] = (src.transition_median_pairs[nid] as Array).duplicate(true)
+
+
+# @AI:FN <=road_mesh_builder._freeze_snapshot ; deep copy so the HUD may rewrite the live row
+func freeze_design(src: RoadGraph, nid: int) -> void:
+	var live: JunctionDesign = src.get_junction_design(nid)
+	if live != null:
+		designs[nid] = live.copy()

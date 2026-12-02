@@ -4,15 +4,44 @@ extends RoadBuilderBase
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part3_view|extends=main_base.gd|deps=main_base.gd,gizmo/marker_factory.gd,junction_arm.gd,junction_marking_entry.gd,crosswalk_entry.gd,median_pair_entry.gd,paint_mark.gd,lane.gd|callers=main_ui.gd,main.gd|next=marking_popup.gd|risk=4
 #@ai:split=part3/6|next=marking_popup.gd
-#@ai:tags=view,markers,info,gizmo.refresh,junction.rows,hud.stats,mileage,median,node.dot,multimesh
+#@ai:tags=view,markers,info,gizmo.refresh,junction.rows,hud.stats,mileage,median,node.dot,multimesh,junction.design,preview.arms,guide.edit,lane.link,hint.wire
 # @AI:INVARIANT presentation only: this part never writes the graph except through inherited helpers
 # @AI:INVARIANT marker nodes and their consts live in marker_factory.gd, never here
 
 # @AI:VAR node dots: one batched MultiMeshInstance3D, transforms refilled per sync
 var _node_dot_batch: MultiMeshInstance3D
 
+# @AI:VAR lane link edit: armed by the HUD toggle, one sphere per lane endpoint of the node
+# @AI:SCHEMA _guide_handle_data: edge:int ; lane:int ; pos:Vector3 ; dir:Vector3 ; in:bool
+var _guide_edit := false
+var _guide_handles: Array[Node3D] = []
+var _guide_handle_data: Array[Dictionary] = []
 
-# @AI:BLOCK tags=markers,gizmo,refresh,node.dot,multimesh
+# @AI:VAR lane link hints: thin ImmediateMesh wires, visible only while lane link edit is armed
+# @AI:SCHEMA _guide_click_row: edge:int ; lane:int ; pos:Vector3 ; dir:Vector3 ; in:bool ; empty = 未选源
+# @AI:SYNC main.gd:_guide_pick_click: 同一份点击源状态, 只在编辑模式下存活
+var _guide_link_mesh: MeshInstance3D
+var _guide_click_row: Dictionary = {}
+var _guide_hover_pos := Vector3.ZERO
+var _guide_hover_valid := false
+
+
+
+# @AI:FN <=hud.junction_guide_edit_toggled ; arms or drops the guide endpoint gizmos at once
+# @AI:SIG connect=builder.mesh_rebuilt -> _rebuild_guide_handles ; emit=road_mesh_builder.gd:_finish_rebuild
+func set_guide_edit(on: bool) -> void:
+	_guide_edit = on
+	# @AI:WHY 退出编辑即清空点击源: 提示线与高亮只在编辑模式存在
+	if not on:
+		_guide_click_row = {}
+		_guide_hover_valid = false
+	# @AI:WHY 端点行由网格重建才写入: 接上 mesh_rebuilt, 重建完成后小球立即补齐
+	if on and builder != null and not builder.mesh_rebuilt.is_connected(_rebuild_guide_handles):
+		builder.mesh_rebuilt.connect(_rebuild_guide_handles)
+	_update_markers()
+
+
+# @AI:BLOCK tags=markers,gizmo,refresh,node.dot,multimesh,guide.edit
 # @AI:FN selection visual sync; also pushes edge selection to builder (ribbon rebuild)
 func _update_markers() -> void:
 	_node_marker.visible = false
@@ -23,6 +52,7 @@ func _update_markers() -> void:
 		builder.set_selected_edge(_selected_edge if graph.edges.has(_selected_edge) else -1)
 	_update_curve_markers()
 	_rebuild_arm_handles()
+	_rebuild_guide_handles()
 	_sync_node_dots()
 
 
@@ -150,6 +180,245 @@ func _rebuild_arm_handles() -> void:
 		_arm_handle_data.append(ArmHandleData.new(edge_id, at_b, slide_pos, face))
 
 
+# @AI:FN <=_update_markers ; one small sphere per lane endpoint while lane link edit is armed
+# @AI:INVARIANT rows come from the last mesh rebuild: every lane of this node has a dot
+# @AI:WHY 重建不能丢源: 连续连线时源球要在重建后继续高亮, 只按 (edge, lane) 迁移到新行
+func _rebuild_guide_handles() -> void:
+	var previous := _guide_click_row
+	# @AI:WHY free() not queue_free(): same rule as the arm handles, no one-frame ghost dot
+	for handle in _guide_handles:
+		handle.free()
+	_guide_handles.clear()
+	_guide_handle_data.clear()
+	var wanted := _guide_edit and _tool == RoadHUD.Tool.SELECT and _selected_node != -1 and builder != null and graph.nodes.has(_selected_node)
+	# @AI:WHY 端点全清时点击源一起清: 悬空的源会高亮不存在的球
+	if not wanted:
+		_guide_click_row = {}
+		_guide_hover_valid = false
+	else:
+		_guide_click_row = {}
+		for row in builder.get_junction_guide_points(_selected_node):
+			var base: Vector3 = row.get("pos", Vector3.ZERO) as Vector3
+			var pos := base + Vector3(0.0, GUIDE_HANDLE_LIFT, 0.0)
+			_guide_handles.append(_make_guide_handle(pos))
+			_guide_handle_data.append({
+				"edge": int(row.get("edge", -1)),
+				"lane": int(row.get("lane", -1)),
+				"pos": pos,
+				"dir": row.get("dir", Vector3.FORWARD) as Vector3,
+				"in": bool(row.get("in", true)),
+			})
+		# @AI:WHY 端点还在就沿用: 新行带着重建后的 pos/dir/in
+		if not previous.is_empty():
+			var key := _guide_endpoint_key(previous)
+			for row in _guide_handle_data:
+				if _guide_endpoint_key(row) == key:
+					_guide_click_row = row.duplicate()
+					break
+	# @AI:WHY 源清空也要重建: 旧连线与预览线必须先被抹掉
+	_apply_guide_materials()
+	_rebuild_guide_links()
+
+
+# @AI:FN <=_rebuild_guide_handles, set_guide_click_source ; 源蓝, 已连接橙, 可连接绿, 其余暗灰
+func _apply_guide_materials() -> void:
+	for i in _guide_handle_data.size():
+		if i >= _guide_handles.size():
+			return
+		var dot := _guide_handles[i] as MeshInstance3D
+		if dot == null:
+			continue
+		dot.material_override = _guide_state_material(_guide_handle_data[i])
+
+
+# @AI:FN <=_apply_guide_materials ; one material per endpoint state
+# @AI:INVARIANT 已连接用橙色: 再次点击该球会删除对接, 颜色必须先说明这一后果
+func _guide_state_material(row: Dictionary) -> Material:
+	if _guide_click_row.is_empty():
+		return _guide_mat
+	if _guide_endpoint_key(row) == _guide_endpoint_key(_guide_click_row):
+		return _guide_mat_source
+	var pair := _guide_pair(_guide_click_row, row)
+	if pair.x < 0:
+		return _guide_mat_bad
+	return _guide_mat_linked if _has_guide_link(pair) else _guide_mat_ok
+
+
+# @AI:FN <=_guide_state_material ; 端点身份 = (edge, lane)
+func _guide_endpoint_key(row: Dictionary) -> Vector2i:
+	return Vector2i(int(row.get("edge", -1)), int(row.get("lane", -1)))
+
+
+# @AI:FN <=_guide_state_material, main.gd:_guide_pick_click ; 归一为 (in_edge, in_lane, out_edge, out_lane)
+# @AI:INVARIANT 目标必须方向相反且不同手臂: 进口只连出口, 出口只连进口; 不合法返回 (-1,-1,-1,-1)
+func _guide_pair(source: Dictionary, target: Dictionary) -> Vector4i:
+	var source_edge := int(source.get("edge", -1))
+	var source_lane := int(source.get("lane", -1))
+	var target_edge := int(target.get("edge", -1))
+	var target_lane := int(target.get("lane", -1))
+	if source_edge < 0 or source_lane < 0 or target_edge < 0 or target_lane < 0:
+		return Vector4i(-1, -1, -1, -1)
+	if source_edge == target_edge:
+		return Vector4i(-1, -1, -1, -1)
+	if bool(source.get("in", true)) == bool(target.get("in", true)):
+		return Vector4i(-1, -1, -1, -1)
+	if bool(source.get("in", true)):
+		return Vector4i(source_edge, source_lane, target_edge, target_lane)
+	return Vector4i(target_edge, target_lane, source_edge, source_lane)
+
+
+# @AI:FN <=_guide_state_material ; 对接表里是否已有这一对
+func _has_guide_link(pair: Vector4i) -> bool:
+	if _selected_node == -1:
+		return false
+	var design: JunctionDesign = graph.get_junction_design(_selected_node)
+	if design == null:
+		return false
+	return design.has_guide_override(pair.x, pair.y, pair.z, pair.w)
+
+
+# @AI:FN <=main.gd:_select_click, _cancel_guide_click ; nearest lane endpoint, {} on a miss
+func pick_guide_point(point: Vector3, max_dist: float) -> Dictionary:
+	var best: Dictionary = {}
+	var best_dist := max_dist
+	for row in _guide_handle_data:
+		var dist := RoadGeometry.flat_distance(point, row.get("pos", Vector3.ZERO) as Vector3)
+		if dist <= best_dist:
+			best_dist = dist
+			best = row
+	if best.is_empty():
+		return {}
+	return best.duplicate()
+
+
+# @AI:FN <=main.gd:_guide_pick_click, _cancel_guide_click ; 空字典 = 取消源, 非空 = 高亮可连/已连目标
+func set_guide_click_source(row: Dictionary) -> void:
+	_guide_click_row = row.duplicate()
+	if _guide_click_row.is_empty():
+		_guide_hover_valid = false
+	_apply_guide_materials()
+	_rebuild_guide_links()
+
+
+# @AI:FN <=main.gd:_unhandled_input motion ; 源非空时更新黄色预览曲线, 命中合法目标则吸附
+# @AI:WHY 命中非法目标就不画: 黄线必须承诺一次可以真正建立的对接
+func set_guide_hover_point(point: Vector3) -> void:
+	_guide_hover_valid = false
+	if not _guide_click_row.is_empty():
+		var target := pick_guide_point(point, GUIDE_PICK)
+		if target.is_empty():
+			_guide_hover_pos = point + Vector3(0.0, GUIDE_HANDLE_LIFT, 0.0)
+			_guide_hover_valid = true
+		elif _guide_pair(_guide_click_row, target).x >= 0:
+			_guide_hover_pos = target.get("pos", Vector3.ZERO) as Vector3
+			_guide_hover_valid = true
+	_rebuild_guide_links()
+
+
+# @AI:BLOCK tags=guide.edit,lane.link,hint.wire
+# @AI:FN <=_rebuild_guide_handles, set_guide_click_source, set_guide_hover_point ; 仅在编辑模式可见
+# @AI:WHY 顶点抬升 0.35 m: 细线与路面同高会被深度裁切
+# @AI:WHY 三次贝塞尔: 直线会在路口中央穿过渠化岛, 曲线贴住实际行驶轨迹
+func _rebuild_guide_links() -> void:
+	var link := _ensure_guide_link()
+	var mesh := link.mesh as ImmediateMesh
+	mesh.clear_surfaces()
+	link.visible = false
+	if not _guide_edit or _tool != RoadHUD.Tool.SELECT or _selected_node == -1 or not graph.nodes.has(_selected_node):
+		return
+	var curves: Array[Array] = []
+	var design: JunctionDesign = graph.get_junction_design(_selected_node)
+	if design != null:
+		for row in design.guide_overrides:
+			var from_row := _guide_handle_row(int(row.x), int(row.y))
+			var to_row := _guide_handle_row(int(row.z), int(row.w))
+			if from_row.is_empty() or to_row.is_empty():
+				continue
+			curves.append([from_row, to_row, COLOR_GUIDE_LINK])
+	if not _guide_click_row.is_empty() and _guide_hover_valid:
+		curves.append([_guide_click_row, _guide_hover_row(), COLOR_GUIDE_WIRE])
+	# @AI:WHY 无数据时直接返回: 空 surface 会留下一次多余的绘制
+	if curves.is_empty():
+		return
+	mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	for curve in curves:
+		_add_guide_curve(mesh, curve[0] as Dictionary, curve[1] as Dictionary, curve[2] as Color)
+	mesh.surface_end()
+	link.visible = true
+
+
+# @AI:FN <=_rebuild_guide_links ; 三次贝塞尔, 控制柄沿两端行驶方向各拉 chord * 0.35
+# @AI:INVARIANT 固定 16 段采样: 线宽与顶点预算和标线风格一致
+func _add_guide_curve(mesh: ImmediateMesh, from_row: Dictionary, to_row: Dictionary, color: Color) -> void:
+	var from := from_row.get("pos", Vector3.ZERO) as Vector3
+	var to := to_row.get("pos", Vector3.ZERO) as Vector3
+	var chord := from.distance_to(to)
+	if chord <= RoadGeometry.MIN_LENGTH:
+		return
+	var handle := chord * GUIDE_CURVE_HANDLE
+	var ctrl_a := from + _guide_travel_dir(from_row) * handle
+	var ctrl_b := to - _guide_travel_dir(to_row) * handle
+	var previous := from
+	for i in range(1, GUIDE_CURVE_STEPS + 1):
+		var t := float(i) / float(GUIDE_CURVE_STEPS)
+		var point := from.bezier_interpolate(ctrl_a, ctrl_b, to, t)
+		_add_guide_segment(mesh, previous, point, color)
+		previous = point
+
+
+# @AI:FN <=_add_guide_curve ; 端点行里的 dir 是指向节点的轴, 出口车道取反才是行驶方向
+func _guide_travel_dir(row: Dictionary) -> Vector3:
+	var dir := row.get("dir", Vector3.FORWARD) as Vector3
+	if dir.length() < 0.001:
+		return Vector3.FORWARD
+	return dir.normalized() if bool(row.get("in", true)) else -dir.normalized()
+
+
+# @AI:FN <=_rebuild_guide_links ; 悬停行的真实端点, 没有命中就按源方向合成一行
+func _guide_hover_row() -> Dictionary:
+	var matched := _guide_row_at(_guide_hover_pos)
+	if not matched.is_empty():
+		return matched
+	return {
+		"edge": -1,
+		"lane": -1,
+		"pos": _guide_hover_pos,
+		"dir": _guide_click_row.get("dir", Vector3.FORWARD) as Vector3,
+		"in": bool(_guide_click_row.get("in", true)),
+	}
+
+
+# @AI:FN <=_guide_hover_row ; 与端点行同一坐标的行, 空字典 = 悬停点不在小球上
+func _guide_row_at(pos: Vector3) -> Dictionary:
+	for row in _guide_handle_data:
+		if (row.get("pos", Vector3.ZERO) as Vector3).distance_to(pos) < 0.01:
+			return row
+	return {}
+
+
+# @AI:FN <=_rebuild_guide_links ; the dot row of one lane, 空字典 = this node owns no dot for the lane
+func _guide_handle_row(edge: int, lane: int) -> Dictionary:
+	for row in _guide_handle_data:
+		if int(row.get("edge", -1)) == edge and int(row.get("lane", -1)) == lane:
+			return row
+	return {}
+
+
+# @AI:FN <=_rebuild_guide_links ; one vertex-coloured line pair, the batch material is unshaded
+func _add_guide_segment(mesh: ImmediateMesh, from: Vector3, to: Vector3, color: Color) -> void:
+	mesh.surface_set_color(color)
+	mesh.surface_add_vertex(from)
+	mesh.surface_set_color(color)
+	mesh.surface_add_vertex(to)
+
+
+# @AI:FN <=_rebuild_guide_links ; lazy single batch node, mesh and material come from marker_factory
+func _ensure_guide_link() -> MeshInstance3D:
+	if _guide_link_mesh == null:
+		_guide_link_mesh = _make_guide_link()
+	return _guide_link_mesh
+
+
 # @AI:FN <=main.gd:_process ; one gizmo lights up under the cursor, same radii as _select_click
 # @AI:WHY select tool only: no other tool acts on a handle, a highlight would promise a drag
 func _update_gizmo_hover(hit: PointHit, blocked: bool) -> void:
@@ -195,6 +464,9 @@ func _curve_step_label(step: int, need: int) -> String:
 # @AI:FN <= nearly every handler ; single writer of HUD values/lanes/info
 # @AI:WHY reload_lanes=false keeps lane-button focus during width/height edits
 func _update_info(reload_lanes: bool = true) -> void:
+	# @AI:WHY clear_junction_design pops the HUD toggle: the 3D edit mode must follow it
+	if _selected_node == -1 or not graph.nodes.has(_selected_node):
+		_guide_edit = false
 	# @AI:WHY every refresh mirrors the bar: mode and constraints have no other writer
 	hud.set_build_mode(_build_mode)
 	hud.set_build_constraints(_build_constraints)
@@ -204,6 +476,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		_selected_arms.clear()
 		hud.set_selection_mode(RoadHUD.SelectionMode.ROAD)
 		hud.clear_junction_arms()
+		hud.clear_junction_design()
 		hud.set_values(edge.width, edge.sidewalk_left, edge.sidewalk_right)
 		hud.set_stop_solid_length(edge.stop_solid)
 		hud.set_elevation(graph.get_node_height(edge.a), graph.get_node_height(edge.b), edge.vertical_curve_a, edge.vertical_curve_b)
@@ -236,6 +509,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 			hud.clear_lanes()
 			_sync_lane_highlight()
 		hud.set_junction_arms(_build_junction_arms(_selected_node))
+		hud.set_junction_design(graph.get_junction_design(_selected_node))
 		hud.set_junction_markings(_build_junction_markings(_selected_node))
 		hud.set_crosswalk_rows(_build_crosswalk_rows(_selected_node))
 		hud.set_transition_median(graph.get_transition_median(_selected_node))
@@ -246,6 +520,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.set_selection_mode(RoadHUD.SelectionMode.NONE)
 		hud.set_prop_context(null, false)
 		hud.clear_junction_arms()
+		hud.clear_junction_design()
 		hud.clear_junction_markings()
 		hud.clear_crosswalk_rows()
 		hud.set_transition_median_pairs([])

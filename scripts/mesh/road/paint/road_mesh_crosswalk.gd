@@ -22,6 +22,9 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 		if not node.is_junction():
 			continue
 		for arm in node.arms:
+			# @AI:WHY absorbed arms own no face: the hull bridges their mouth, a zebra there floats
+			if arm.absorbed:
+				continue
 			var edge: RoadEdge = _snap_edge(arm.edge_id)
 			if edge == null:
 				continue
@@ -123,6 +126,9 @@ func _build_traffic(info: Dictionary[int, NodeInfo]) -> void:
 				continue
 			for i in node.arms.size():
 				var arm := node.arms[i]
+				# @AI:WHY absorbed arms: a signal pole would stand inside the bridged hull mouth
+				if arm.absorbed:
+					continue
 				var spec := SignalSpec.new()
 				spec.node_id = nid
 				spec.edge_id = arm.edge_id

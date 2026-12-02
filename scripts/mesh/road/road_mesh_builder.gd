@@ -1,9 +1,9 @@
 class_name RoadMeshBuilder
-extends RoadMeshJunction
+extends RoadMeshJunctionDesign
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_orchestrator|extends=road_mesh_junction.gd|deps=road_mesh_junction.gd,paint/road_mesh_edge_paint.gd,road_mesh_base.gd,mesh_snapshot.gd,mesh_task.gd,paint_sink.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,marking_row.gd,paint_mark.gd|callers=main.gd,main_base.gd|risk=5
-#@ai:chain=road_mesh_base.gd,paint/road_mesh_edge_paint.gd,paint/road_mesh_median.gd,paint/road_mesh_transition_paint.gd,paint/road_mesh_anchor_store.gd,paint/road_mesh_crosswalk.gd,paint/road_mesh_custom_paint.gd,road_mesh_junction.gd,road_mesh_builder.gd
+#@ai:role=mesh_orchestrator|extends=road_mesh_junction_design.gd|deps=road_mesh_junction_design.gd,road_mesh_junction.gd,paint/road_mesh_edge_paint.gd,road_mesh_base.gd,mesh_snapshot.gd,mesh_task.gd,paint_sink.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,marking_row.gd,paint_mark.gd|callers=main.gd,main_base.gd|risk=5
+#@ai:chain=road_mesh_base.gd,paint/road_mesh_edge_paint.gd,paint/road_mesh_median.gd,paint/road_mesh_transition_paint.gd,paint/road_mesh_anchor_store.gd,paint/road_mesh_crosswalk.gd,paint/road_mesh_custom_paint.gd,road_mesh_junction.gd,junction/road_mesh_junction_design.gd,road_mesh_builder.gd
 #@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb,sector,lod,chunk,worker.thread,parallel,snapshot,junction.prop,node.band,frustum.cull,owner.slot,part.owner,dedupe,overdraw
 # @AI:INVARIANT full mesh invariant list + layer heights live in road_mesh_base.gd
 # @AI:INVARIANT every upload composes cached clean parts + this job parts; no part is dropped
@@ -28,6 +28,15 @@ signal mesh_rebuilt
 var _info_cache: Dictionary[int, NodeInfo] = {}
 var _info_dirty := true
 
+# @AI:VAR junction lane link endpoints: nid -> Array[Dictionary{edge, lane, pos, dir, in}]
+# @AI:INVARIANT filled by _merge_sink on the main thread, read only by pick/presenter code
+var _guide_points: Dictionary[int, Array] = {}
+
+
+# @AI:FN <=pick/presenter ; empty when the node owns no guide endpoint row
+func get_junction_guide_points(nid: int) -> Array:
+	return _guide_points.get(nid, [])
+
 
 
 # @AI:BLOCK tags=api,setup
@@ -38,6 +47,7 @@ func setup(g: RoadGraph) -> void:
 	_tasks.clear()
 	_info_cache.clear()
 	_info_dirty = true
+	_guide_points.clear()
 	_edge_parts.clear()
 	_node_parts.clear()
 	_crosswalk_parts.clear()
@@ -613,6 +623,7 @@ func _prepare_scope() -> void:
 		_unindex_part(MeshChunkMath.part_handle(PART_CROSSWALK, nid))
 		_drop_node_paint(nid)
 		_drop_crosswalk_paint(nid)
+		_guide_points.erase(nid)
 
 
 # @AI:FN <=COLLECT ; immutable job view: workers read it while the user keeps editing the live graph
@@ -631,6 +642,7 @@ func _freeze_snapshot() -> void:
 			continue
 		frozen.incident[nid] = graph.incident_edges(nid)
 		frozen.freeze_transition(graph, nid)
+		frozen.freeze_design(graph, nid)
 	snap = frozen
 
 
@@ -786,6 +798,9 @@ func _merge_sink(sink: PaintSink) -> void:
 		_transition_paints.append_array(sink.transition_paints)
 	if not sink.crosswalk_paints.is_empty():
 		_crosswalk_paints.append_array(sink.crosswalk_paints)
+	if not sink.guide_points.is_empty():
+		for node_id in sink.guide_points:
+			_guide_points[int(node_id)] = sink.guide_points[node_id]
 
 
 

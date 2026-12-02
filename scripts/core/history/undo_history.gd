@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=undo.history|deps=road_state.gd,road_graph.gd|callers=main.gd,main_ui.gd,main_base.gd|risk=3
-#@ai:tags=undo,redo,history,transaction,merge.window,merge.whitelist,slider.drag,snapshot,undo.stack,redo.stack
+#@ai:tags=undo,redo,history,transaction,merge.window,merge.whitelist,slider.drag,snapshot,undo.stack,redo.stack,junction.design
 # @AI:INVARIANT the game graph is never stored: history owns frozen RoadState copies only
 # @AI:INVARIANT begin is idempotent: a nested begin must not overwrite the transaction start
 # @AI:INVARIANT undo/redo always leaves _before null: no half-open transaction survives a jump
@@ -20,6 +20,7 @@ const MERGE_TAGS: PackedStringArray = [
 	"bike.setback",
 	"crosswalk.length",
 	"edge.props",
+	"junction.design",
 	"lane.offset",
 	"lane.setback",
 	"lane.speed",
@@ -179,5 +180,23 @@ static func _same_state(a: RoadState, b: RoadState) -> bool:
 				return false
 			continue
 		if left_settings.to_dict() != right_settings.to_dict():
+			return false
+	if a.node_designs.size() != b.node_designs.size():
+		return false
+	for nid in a.node_designs:
+		if not b.node_designs.has(nid):
+			return false
+		var left_design: JunctionDesign = a.node_designs[nid]
+		var right_design: JunctionDesign = b.node_designs[nid]
+		if left_design == null or right_design == null:
+			if left_design != right_design:
+				return false
+			continue
+		# @AI:WHY field compare: == walks dictionaries and arrays by value, no deep copy needed
+		if left_design.channelization != right_design.channelization:
+			return false
+		if left_design.wait_areas != right_design.wait_areas:
+			return false
+		if left_design.guide_overrides != right_design.guide_overrides:
 			return false
 	return true

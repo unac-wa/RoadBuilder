@@ -18,7 +18,11 @@ var next_id := 1
 # @AI:BLOCK tags=link.crud,anchor.identity
 # @AI:FN <=road_graph.gd:add_custom_marking ; returns the new link id
 # @AI:WHY anchor only: the stable vertex identity survives a node drag, a position would not
+# @AI:WHY 同对已存在时返回旧 id: 重复追加会让"再次点击即删除"只删掉一行
 func add(a: Dictionary, b: Dictionary, form: int, color: int, pattern: int, curve: float) -> int:
+	var existing := find(a, b)
+	if existing != -1:
+		return existing
 	var id := next_id
 	next_id += 1
 	links.append({
@@ -163,19 +167,31 @@ func load(raw: Variant) -> void:
 	links = GraphSerializer.custom_from(raw)
 
 
-# @AI:FN <=add ; keep only the stable vertex identity, not the position
-# @AI:SCHEMA anchor_ref: node:int ; group:int ; index:int
+# @AI:FN <=add ; stable vertex identity plus a position snapshot for the drift fallback
+# @AI:SCHEMA anchor_ref: node:int ; group:int ; index:int ; pos:Vector3
 func _anchor_ref(anchor: Dictionary) -> Dictionary:
-	return {"node": int(anchor["node"]), "group": int(anchor["group"]), "index": int(anchor["index"])}
+	return {
+		"node": int(anchor["node"]),
+		"group": int(anchor["group"]),
+		"index": int(anchor["index"]),
+		"pos": anchor.get("pos", Vector3.INF) as Vector3,
+	}
 
 
-# @AI:FN <=find ; node + group + index identity compare
+# @AI:FN <=find ; node + group + index identity compare, 5 cm position fallback on drift
+# @AI:WHY 顶点索引漂移兜底: 两端位置都在 0.05 m 内即视为同一顶点; 旧存档没有 pos 时只比身份
 func _anchor_matches(ref: Dictionary, anchor: Dictionary) -> bool:
-	return (
-		int(ref["node"]) == int(anchor["node"])
-		and int(ref["group"]) == int(anchor["group"])
-		and int(ref["index"]) == int(anchor["index"])
-	)
+	if (
+		int(ref.get("node", -2)) == int(anchor.get("node", -1))
+		and int(ref.get("group", -2)) == int(anchor.get("group", -1))
+		and int(ref.get("index", -2)) == int(anchor.get("index", -1))
+	):
+		return true
+	var ref_pos: Vector3 = ref.get("pos", Vector3.INF) as Vector3
+	var anchor_pos: Vector3 = anchor.get("pos", Vector3.INF) as Vector3
+	if not ref_pos.is_finite() or not anchor_pos.is_finite():
+		return false
+	return ref_pos.distance_to(anchor_pos) < 0.05
 
 
 # @AI:FN <=every link getter/setter ; index of a link id in links, -1 when absent

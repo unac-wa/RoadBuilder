@@ -2,8 +2,8 @@ class_name RoadGraph
 extends Node
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd,custom_marking_store.gd,transition_override_store.gd,graph_adjacency.gd|callers=main.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,adjacency,incident,seam.key,dirty.set,id.alloc
+#@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd,custom_marking_store.gd,transition_override_store.gd,junction_design.gd,graph_adjacency.gd|callers=main.gd,road_mesh_builder.gd|risk=4
+#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,adjacency,incident,seam.key,dirty.set,id.alloc,weld.guard,scope,junction.design,guide.line,channelization,wait.area
 # @AI:INVARIANT road width independent of lane widths; lane widths only drive markings
 # @AI:INVARIANT node positions stay planar(y=0); elevation lives in node_heights only
 # @AI:INVARIANT every mutation emits changed; mesh builder rebuilds via deferred flush
@@ -13,7 +13,7 @@ extends Node
 # @AI:WHY the paint maps live in stores: this class owns topology, signals and the dirty set only
 # @AI:SYNC custom_marking_store.gd:links ; transition_override_store.gd:markings,colors,patterns,medians,pairs
 
-signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,clear_junction_markings,move_node,set_node_height,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,apply_road_presets,reverse_lane_group,set_node_prop_override,rebuild ; connect=main.gd:_ready,road_mesh_builder.gd:setup
+signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,clear_junction_markings,move_node,set_node_height,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,apply_road_presets,reverse_lane_group,set_node_prop_override,set_junction_design,toggle_junction_guide_override,rebuild ; connect=main.gd:_ready,road_mesh_builder.gd:setup
 
 # @AI:VAR custom link bulge default, percent of chord; stored per link so links never share a curve
 const DEFAULT_CUSTOM_CURVE := 50.0
@@ -41,6 +41,11 @@ var node_heights: Dictionary[int, float] = {}
 # @AI:VAR per node sidewalk prop override: node id -> settings; a missing key follows the global record
 # @AI:SCHEMA node_prop_overrides: nid:int -> SidewalkPropSettings ; runtime keys stay int, never strings
 var node_prop_overrides: Dictionary[int, SidewalkPropSettings] = {}
+
+# @AI:VAR per node junction design: guide lines, channelization and wait areas of one intersection
+# @AI:SCHEMA node_designs: nid:int -> JunctionDesign ; a missing key draws the plain junction
+# @AI:INVARIANT dropped only when the node disappears: an edge removal never touches this map
+var node_designs: Dictionary[int, JunctionDesign] = {}
 
 # @AI:VAR last handle-driven edge: degree-2 tangent reload follows the edited edge
 var last_curve_edge := -1
@@ -118,6 +123,7 @@ func clear() -> void:
 	_custom.clear()
 	_transitions.clear_all()
 	node_prop_overrides.clear()
+	node_designs.clear()
 	last_curve_edge = -1
 	_next_node = 1
 	_next_edge = 1
@@ -366,6 +372,7 @@ func _forget_node(id: int) -> void:
 	node_heights.erase(id)
 	_transitions.forget_node(id)
 	node_prop_overrides.erase(id)
+	node_designs.erase(id)
 
 
 # @AI:FN <=main.gd build click, demo network ; rejects self/duplicate/missing
@@ -497,6 +504,57 @@ func set_node_prop_override(nid: int, settings: SidewalkPropSettings) -> void:
 		node_prop_overrides.erase(nid)
 	mark_node(nid)
 	changed.emit()
+
+
+# @AI:BLOCK tags=junction.design,guide.line,channelization,wait.area
+# @AI:FN <=mesh snapshot, HUD junction panel ; null when the node never got a design
+# @AI:WHY no auto create: a read must not dirty the graph or emit changed
+func get_junction_design(nid: int) -> JunctionDesign:
+	return node_designs.get(nid, null)
+
+
+# @AI:FN <=HUD first edit of one node ; null for an unknown node
+# @AI:WHY register without emit: the caller follows with set_junction_design and one rebuild
+func get_or_create_junction_design(nid: int) -> JunctionDesign:
+	if not nodes.has(nid):
+		return null
+	var existing: JunctionDesign = node_designs.get(nid, null)
+	if existing != null:
+		return existing
+	var created := JunctionDesign.new()
+	node_designs[nid] = created
+	return created
+
+
+# @AI:FN <=HUD junction panel ; null clears the row, deep copy keeps the caller isolated
+func set_junction_design(nid: int, design: JunctionDesign) -> void:
+	if not nodes.has(nid):
+		return
+	if design != null:
+		node_designs[nid] = design.copy()
+	else:
+		node_designs.erase(nid)
+	mark_node(nid)
+	changed.emit()
+
+
+# @AI:FN <=main.gd:_guide_pick_click ; 已存在则删除, 否则追加; true = 新增, false = 删除
+# @AI:SIG emit=main.gd:_on_graph_changed ; precedes=mark_node
+func toggle_junction_guide_override(nid: int, in_edge: int, in_lane: int, out_edge: int, out_lane: int) -> bool:
+	if not nodes.has(nid):
+		return false
+	var design := get_or_create_junction_design(nid)
+	if design == null:
+		return false
+	var added := true
+	if design.has_guide_override(in_edge, in_lane, out_edge, out_lane):
+		design.remove_guide_override(in_edge, in_lane, out_edge, out_lane)
+		added = false
+	else:
+		design.add_guide_override(in_edge, in_lane, out_edge, out_lane)
+	mark_node(nid)
+	changed.emit()
+	return added
 
 
 # @AI:FN <=main.gd marking form handler ; sparse override, rebuilds paint
@@ -837,44 +895,54 @@ func nearest_node(pos: Vector3, max_dist: float) -> int:
 	return best
 
 
-# @AI:FN <=weld_nearby, main.gd merge tool ; collapse from_id into to_id in place
+# @AI:FN <=weld_nearby, main.gd:_attach_fresh_node, road_topology absorb flows ; collapse from_id into to_id in place
 # @AI:INVARIANT a welded edge keeps its per-end data: the physical end did not move
-# @AI:WHY self loops and parallel doubles are dropped: weld must never emit them
-func weld_node(from_id: int, to_id: int) -> void:
+# @AI:WHY 重复连线一律拒绝，禁止静默删除既有路段: a refused weld leaves the graph untouched
+func weld_node(from_id: int, to_id: int) -> bool:
 	if from_id == to_id or not nodes.has(from_id) or not nodes.has(to_id):
 		Log.warn("weld ignored: invalid pair %d-%d" % [from_id, to_id], "road_graph", "weld_node")
-		return
-	Log.info("weld node %d -> %d" % [from_id, to_id], "road_graph", "weld_node")
-	mark_all()
+		return false
 	var moved := incident_edges(from_id)
+	# @AI:WHY pre-pass: every arm is validated before any rewrite, a refusal must not half weld
+	var seen: PackedInt32Array = []
 	for eid in moved:
 		if not edges.has(eid):
 			continue
 		var edge: RoadEdge = edges[eid]
-		var other := edge.other_node(from_id)
-		if other == to_id or edge_between(other, to_id) != -1:
-			edges.erase(eid)
-			_adjacency.invalidate()
+		var other: int = edge.other_node(from_id)
+		# @AI:WHY 重复连线一律拒绝，禁止静默删除既有路段
+		if other == to_id or edge_between(other, to_id) != -1 or seen.has(other):
+			Log.warn("weld refused: %d-%d would duplicate or self loop via edge %d" % [from_id, to_id, eid], "road_graph", "weld_node")
+			return false
+		seen.append(other)
+	Log.info("weld node %d -> %d" % [from_id, to_id], "road_graph", "weld_node")
+	mark_all()
+	for eid in moved:
+		if not edges.has(eid):
 			continue
+		var edge: RoadEdge = edges[eid]
 		if edge.a == from_id:
 			edge.a = to_id
 		else:
 			edge.b = to_id
-		# @AI:WHY per-mutation: edge_between below must see the rewritten endpoint
+		# @AI:WHY per-mutation: the adjacency cache must not keep the old endpoint
 		_adjacency.invalidate()
 	# @AI:WHY transfer: welding a ramp end into a ground node must not flatten the deck
 	if is_zero_approx(get_node_height(to_id)):
 		set_node_height(to_id, get_node_height(from_id))
 	remove_node(from_id)
+	return true
 
 
-# @AI:FN <=main_base._build_click, main.gd merge tool ; collapse every close node pair
+# @AI:FN <=main.gd:_build_click, main.gd merge tool ; collapse every close node pair
 # @AI:WHY a junction beside an existing node leaves an untrimmable sliver: weld first
 # @AI:INVARIANT keep ids win: the pair always collapses into the kept node
-func weld_nearby(radius: float, keep: PackedInt32Array = []) -> void:
+# @AI:VAR scope: non-empty restricts the pair to nodes of the current build, empty = whole graph
+# @AI:WHY scope: 无锚点时全局焊接会误并无关路段的节点
+func weld_nearby(radius: float, keep: PackedInt32Array = [], scope: PackedInt32Array = []) -> void:
 	if radius <= 0.0:
 		return
-	Log.debug("weld nearby radius=%.2f keep=%s" % [radius, str(keep)], "road_graph", "weld_nearby")
+	Log.debug("weld nearby radius=%.2f keep=%s scope=%s" % [radius, str(keep), str(scope)], "road_graph", "weld_nearby")
 	var ids: PackedInt32Array = []
 	for nid in nodes:
 		ids.append(nid)
@@ -884,6 +952,8 @@ func weld_nearby(radius: float, keep: PackedInt32Array = []) -> void:
 			continue
 		for j in range(i + 1, ids.size()):
 			if not nodes.has(ids[j]):
+				continue
+			if not scope.is_empty() and not scope.has(ids[i]) and not scope.has(ids[j]):
 				continue
 			if nodes[ids[i]].distance_to(nodes[ids[j]]) > radius:
 				continue

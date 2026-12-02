@@ -2,8 +2,8 @@ class_name RoadMeshJunction
 extends RoadMeshCustomPaint
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_junction|extends=road_mesh_custom_paint.gd|deps=road_mesh_custom_paint.gd,side_face.gd,arm_info.gd,node_info.gd,surface_builder.gd|next=road_mesh_builder.gd|risk=5
-#@ai:tags=junction,transition.band,corners,fillet,curb,hermite,trim,arm.face,junction.prop,node.band,sidewalk.band,prop.band
+#@ai:role=mesh_junction|extends=road_mesh_custom_paint.gd|deps=road_mesh_custom_paint.gd,side_face.gd,arm_info.gd,node_info.gd,surface_builder.gd,junction_design.gd|next=junction/road_mesh_junction_design.gd|risk=5
+#@ai:tags=junction,transition.band,corners,fillet,curb,hermite,trim,arm.face,junction.prop,node.band,sidewalk.band,prop.band,junction.design
 
 # @AI:VAR node prop bands: flat pairs [inner0, outer0, inner1, outer1, ...] of every node
 # @AI:SCHEMA _node_prop_band_map: nid:int -> Array[PackedVector3Array] ; inner = curb, outer = walk rim
@@ -31,6 +31,8 @@ func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asph
 	#@!end critical
 	_build_corner_bands(node, sidewalk)
 	_cache_junction_anchors(nid, node, sink)
+	# @AI:WHY last: design paint sits above the hull, corner bands and pick caches
+	_build_junction_design(nid, node, asphalt, sidewalk, white, yellow, sink)
 
 
 # @AI:FN <=_build_intersection_surface ; hull elevations lifted to the asphalt layer
@@ -514,3 +516,10 @@ func _corner_usable(node: NodeInfo, corner: Vector3, arm: ArmInfo, next: ArmInfo
 	if (point - origin).dot(dir_b) >= node.get_trim(next.edge_id) - CORNER_MIN_GAP:
 		return false
 	return true
+
+
+# @AI:BLOCK tags=junction.design,guide.line,channelization,wait.area
+# @AI:FN <=_build_intersection_surface ; base hook, the design subclass draws over the hull
+# @AI:WHY declared here: a child override needs the name to resolve at parse time
+func _build_junction_design(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, sink: PaintSink) -> void:
+	pass

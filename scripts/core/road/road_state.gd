@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_snapshot|deps=road_graph.gd,road_edge.gd,graph_serializer.gd|callers=session_snapshot.gd|risk=2
-#@ai:tags=save,road.snapshot,serialize,deep.copy,node.props,prop.override,junction.prop,node.height,roundtrip,transitions
+#@ai:tags=save,road.snapshot,serialize,deep.copy,node.props,prop.override,junction.prop,node.height,roundtrip,transitions,junction.design,guide.line,channelization,wait.area
 # @AI:INVARIANT capture and apply both deep-copy: the snapshot never shares objects with RoadGraph
 # @AI:INVARIANT ids are preserved so paint seam keys and custom anchors keep resolving
 # @AI:HAZARD apply never trusts the file: edges rebuild through RoadEdge.from_dict
@@ -24,6 +24,10 @@ var transition_medians: Dictionary[int, bool] = {}
 var transition_median_pairs: Dictionary[int, Array] = {}
 # @AI:VAR per node sidewalk prop overrides: frozen copies, never shared with RoadGraph
 var node_props: Dictionary[int, SidewalkPropSettings] = {}
+
+# @AI:VAR per node junction design: guide lines, channelization and wait areas of one node
+# @AI:SCHEMA node_designs: nid:int -> JunctionDesign ; a missing key draws the plain junction
+var node_designs: Dictionary[int, JunctionDesign] = {}
 
 # @AI:VAR [next_node, next_edge, next_custom]: restored ids never collide with saved ones
 var counters: PackedInt32Array = PackedInt32Array([1, 1, 1])
@@ -48,6 +52,7 @@ static func capture(graph: RoadGraph) -> RoadState:
 	state.transition_medians = GraphSerializer.flag_copy(graph.transition_medians)
 	state.transition_median_pairs = GraphSerializer.link_copy(graph.transition_median_pairs)
 	state.node_props = _copy_prop_map(graph.node_prop_overrides, graph.nodes)
+	state.node_designs = _copy_design_map(graph.node_designs, graph.nodes)
 	state.counters = graph.id_counters()
 	state.last_curve_edge = graph.last_curve_edge
 	return state
@@ -75,6 +80,7 @@ func apply_to(graph: RoadGraph) -> void:
 	graph.transition_medians = GraphSerializer.flag_copy(transition_medians)
 	graph.transition_median_pairs = GraphSerializer.link_copy(transition_median_pairs)
 	graph.node_prop_overrides = _copy_prop_map(node_props, graph.nodes)
+	graph.node_designs = _copy_design_map(node_designs, graph.nodes)
 	graph.last_curve_edge = last_curve_edge
 	graph.restore_ids(counters)
 	graph.rebuild()
@@ -105,6 +111,7 @@ func to_dict() -> Dictionary:
 		"transition_medians": GraphSerializer.flag_rows(transition_medians),
 		"transition_median_pairs": GraphSerializer.link_rows(transition_median_pairs),
 		"node_props": _prop_rows(node_props),
+		"node_designs": _design_rows(node_designs),
 		"counters": counters,
 		"last_curve": last_curve_edge,
 	}
@@ -143,6 +150,8 @@ static func from_dict(data: Dictionary) -> RoadState:
 	state.transition_median_pairs = GraphSerializer.link_from(data.get("transition_median_pairs", []))
 	# @AI:WHY absent field: an old save file simply has no node override
 	state.node_props = _prop_from(data.get("node_props", []))
+	# @AI:WHY absent field: an old save file simply has no junction design
+	state.node_designs = _design_from(data.get("node_designs", []), state.nodes)
 	state.counters = _read_counters(data.get("counters", PackedInt32Array()))
 	state.last_curve_edge = int(data.get("last_curve", -1))
 	return state
@@ -211,6 +220,95 @@ static func _prop_from(raw: Variant) -> Dictionary[int, SidewalkPropSettings]:
 		var data: Dictionary = row[1]
 		result[int(row[0])] = SidewalkPropSettings.from_dict(data)
 	return result
+
+
+# @AI:BLOCK tags=junction.design,guide.line,channelization,wait.area,serialize
+# @AI:FN <=capture, apply_to ; deep copies keyed by node id, designs of missing nodes dropped
+# @AI:INVARIANT runtime values are JunctionDesign, string keys exist only in to_dict
+static func _copy_design_map(source: Dictionary[int, JunctionDesign], alive: Dictionary[int, Vector3]) -> Dictionary[int, JunctionDesign]:
+	var result: Dictionary[int, JunctionDesign] = {}
+	for nid in source:
+		if not alive.has(nid):
+			continue
+		var row: JunctionDesign = source[nid]
+		if row == null:
+			continue
+		result[int(nid)] = row.copy()
+	return result
+
+
+# @AI:FN <=to_dict ; nid -> [nid, design dictionary] pairs so ConfigFile round-trips
+# @AI:SCHEMA design: {channelization, wait_areas, guide_overrides}
+static func _design_rows(source: Dictionary[int, JunctionDesign]) -> Array[Array]:
+	var rows: Array[Array] = []
+	for nid in source:
+		var design: JunctionDesign = source[nid]
+		if design == null:
+			continue
+		rows.append([int(nid), _design_to_dict(design)])
+	return rows
+
+
+# @AI:FN <=_design_rows ; every field written, per-arm rows become fixed-shape arrays
+# @AI:SCHEMA channelization: [[eid, enabled, lane_width, taper, island_width], ...]
+# @AI:SCHEMA wait_areas: [[eid, kind, length, offset], ...]
+# @AI:SCHEMA guide_overrides: [[in_edge, in_lane, out_edge, out_lane], ...]
+static func _design_to_dict(design: JunctionDesign) -> Dictionary:
+	var channel_rows: Array[Array] = []
+	for eid in design.channelization:
+		var channel: Vector4 = design.channelization[eid]
+		channel_rows.append([int(eid), channel.x > 0.5, channel.y, channel.z, channel.w])
+	var wait_rows: Array[Array] = []
+	for eid in design.wait_areas:
+		var wait: Vector3 = design.wait_areas[eid]
+		wait_rows.append([int(eid), int(wait.x), wait.y, wait.z])
+	var override_rows: Array[Array] = []
+	for row in design.guide_overrides:
+		override_rows.append([row.x, row.y, row.z, row.w])
+	return {
+		"channelization": channel_rows,
+		"wait_areas": wait_rows,
+		"guide_overrides": override_rows,
+	}
+
+
+# @AI:FN <=from_dict ; malformed rows and orphan nodes skipped, missing fields fall back
+static func _design_from(raw: Variant, alive: Dictionary[int, Vector3]) -> Dictionary[int, JunctionDesign]:
+	var result: Dictionary[int, JunctionDesign] = {}
+	if not raw is Array:
+		return result
+	for row in raw:
+		if not row is Array or row.size() != 2 or not row[1] is Dictionary:
+			continue
+		var nid := int(row[0])
+		if not alive.has(nid):
+			continue
+		result[nid] = _design_decode(row[1])
+	return result
+
+
+# @AI:FN <=_design_from ; rebuilds through the model setters so every value is clamped
+static func _design_decode(data: Dictionary) -> JunctionDesign:
+	var design := JunctionDesign.new()
+	var channel: Variant = data.get("channelization", [])
+	if channel is Array:
+		for row in channel:
+			if not row is Array or row.size() != 5:
+				continue
+			design.set_channelization(int(row[0]), bool(row[1]), float(row[2]), float(row[3]), float(row[4]))
+	var waits: Variant = data.get("wait_areas", [])
+	if waits is Array:
+		for row in waits:
+			if not row is Array or row.size() != 4:
+				continue
+			design.set_wait_area(int(row[0]), int(row[1]), float(row[2]), float(row[3]))
+	var overrides: Variant = data.get("guide_overrides", [])
+	if overrides is Array:
+		for row in overrides:
+			if not row is Array or row.size() != 4:
+				continue
+			design.add_guide_override(int(row[0]), int(row[1]), int(row[2]), int(row[3]))
+	return design
 
 
 # @AI:FN <=from_dict ; always three entries, floors at 1

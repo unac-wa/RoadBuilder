@@ -2,11 +2,11 @@ class_name MarkerFactory
 extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=scene_part1_gizmo|deps=procedural_textures.gd|callers=main.gd:_ready,view/selection_presenter.gd:_rebuild_arm_handles,view/selection_presenter.gd:_update_gizmo_hover|risk=3
+#@ai:role=scene_part1_gizmo|deps=procedural_textures.gd|callers=main.gd:_ready,view/selection_presenter.gd:_rebuild_arm_handles,view/selection_presenter.gd:_rebuild_guide_handles,view/selection_presenter.gd:_update_gizmo_hover|risk=3
 #@ai:split=part1/6|next=main_base.gd
-#@ai:tags=gizmo,marker,factory,ring,arrow,preview,hover,pole
+#@ai:tags=gizmo,marker,factory,ring,arrow,preview,hover,pole,guide.edit
 # @AI:INVARIANT every gizmo mesh is procedural and unlit: no textures, no shadows
-# @AI:INVARIANT marker lifts keep node > arm > handle > hover > road surface
+# @AI:INVARIANT marker lifts keep node > arm > handle > guide dot > hover > road surface
 # @AI:CONSTRAINT later parts may call this file; this file must never call them
 
 # @AI:VAR arm slide layout: the handle sits past the face so it never overlaps the face edge
@@ -63,6 +63,15 @@ const ARM_HEAD_LENGTH := 0.75
 const ARM_HEAD_SEGMENTS := 16
 const ARM_SLIDE_LENGTH := 2.6
 
+# @AI:VAR guide endpoints: small sphere per entry lane while the guide edit mode is armed
+const GUIDE_HANDLE_RADIUS := 0.40
+const GUIDE_HANDLE_LIFT := 0.35
+const GUIDE_SEGMENTS := 10
+const GUIDE_RINGS := 6
+# @AI:VAR guide hint curve: cubic Bezier, both control handles pull 35% of the chord, 16 samples
+const GUIDE_CURVE_HANDLE := 0.35
+const GUIDE_CURVE_STEPS := 16
+
 # @AI:VAR gizmo hover: the pickable parts grow in place, the ground ring never leaves the road
 const GIZMO_HOVER_SCALE := 1.18
 
@@ -74,6 +83,14 @@ const COLOR_CONTROL_END := Color(0.95, 0.95, 0.85, 1.0)
 const COLOR_HANDLE_A := Color(0.25, 0.6, 1.0, 1.0)
 const COLOR_HANDLE_B := Color(1.0, 0.35, 0.25, 1.0)
 const COLOR_ARM_SLIDE := Color(0.3, 0.85, 0.95, 1.0)
+const COLOR_GUIDE_POINT := Color(0.85, 0.9, 0.95, 0.85)
+const COLOR_GUIDE_POINT_SOURCE := Color(0.25, 0.6, 1.0, 1.0)
+const COLOR_GUIDE_POINT_OK := Color(0.45, 0.95, 0.55, 0.95)
+const COLOR_GUIDE_POINT_LINKED := Color(1.0, 0.62, 0.2, 0.95)
+const COLOR_GUIDE_POINT_BAD := Color(0.55, 0.55, 0.58, 0.35)
+# @AI:VAR lane link hints: cyan wire per existing link, yellow wire follows the click source
+const COLOR_GUIDE_LINK := Color(0.3, 0.85, 0.95, 0.9)
+const COLOR_GUIDE_WIRE := Color(1.0, 0.85, 0.3, 1.0)
 
 # @AI:VAR node dots: every graph node lights up while the split or merge tool is active
 const NODE_DOT_LIFT := 0.07
@@ -101,6 +118,13 @@ var _ctrl_link_mesh: CylinderMesh
 var _arm_shaft_mesh: CylinderMesh
 var _arm_head_mesh: CylinderMesh
 var _arm_mat_slide: Material
+# @AI:VAR guide endpoints: one shared sphere mesh + normal/source/connectable/linked/blocked materials
+var _guide_dot_mesh: SphereMesh
+var _guide_mat: Material
+var _guide_mat_source: Material
+var _guide_mat_ok: Material
+var _guide_mat_linked: Material
+var _guide_mat_bad: Material
 
 # @AI:VAR hovered gizmo: saved scale+material per part, restored when the cursor leaves
 var _hover_gizmo: Node3D
@@ -194,6 +218,18 @@ func _setup_markers() -> void:
 	_arm_head_mesh.radial_segments = ARM_HEAD_SEGMENTS
 	_arm_head_mesh.rings = 1
 	_arm_mat_slide = ProceduralTextures.gizmo_material(COLOR_ARM_SLIDE)
+
+	# @AI:VAR guide endpoints: shared sphere + state materials, one instance per lane
+	_guide_dot_mesh = SphereMesh.new()
+	_guide_dot_mesh.radius = GUIDE_HANDLE_RADIUS
+	_guide_dot_mesh.height = GUIDE_HANDLE_RADIUS * 2.0
+	_guide_dot_mesh.radial_segments = GUIDE_SEGMENTS
+	_guide_dot_mesh.rings = GUIDE_RINGS
+	_guide_mat = ProceduralTextures.gizmo_material(COLOR_GUIDE_POINT)
+	_guide_mat_source = ProceduralTextures.gizmo_material(COLOR_GUIDE_POINT_SOURCE)
+	_guide_mat_ok = ProceduralTextures.gizmo_material(COLOR_GUIDE_POINT_OK)
+	_guide_mat_linked = ProceduralTextures.gizmo_material(COLOR_GUIDE_POINT_LINKED)
+	_guide_mat_bad = ProceduralTextures.gizmo_material(COLOR_GUIDE_POINT_BAD)
 
 
 # @AI:BLOCK tags=gizmo,factory
@@ -309,6 +345,36 @@ func _add_arm_head(handle: Node3D, z: float, material: Material) -> void:
 	head.rotation.x = PI * 0.5
 	head.position.z = z
 	handle.add_child(head)
+
+
+# @AI:FN <=selection_presenter.gd:_rebuild_guide_handles ; one small sphere per lane endpoint
+# @AI:INVARIANT material is swapped by selection_presenter.gd:_apply_guide_materials, never cloned here
+func _make_guide_handle(pos: Vector3) -> MeshInstance3D:
+	var dot := MeshInstance3D.new()
+	dot.name = "GuidePoint"
+	dot.mesh = _guide_dot_mesh
+	dot.material_override = _guide_mat
+	dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dot.position = pos
+	add_child(dot)
+	return dot
+
+
+# @AI:FN <=selection_presenter.gd:_ensure_guide_link ; unshaded vertex-colour line batch for link hints
+func _make_guide_link() -> MeshInstance3D:
+	var link := MeshInstance3D.new()
+	link.name = "GuideLink"
+	link.mesh = ImmediateMesh.new()
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	link.material_override = mat
+	link.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	link.visible = false
+	add_child(link)
+	return link
 
 
 # @AI:BLOCK tags=gizmo,hover,feedback

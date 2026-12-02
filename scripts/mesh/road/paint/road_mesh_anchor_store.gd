@@ -71,9 +71,12 @@ func add_custom_line(a: Dictionary, b: Dictionary, form := RoadEdge.MarkingForm.
 	if graph == null or a.is_empty() or b.is_empty():
 		return false
 	# @AI:WHY toggle: linking an already linked vertex pair deletes that paint
+	# @AI:WHY 循环删干净: 旧存档或重复写入会留下同一对的多行, 只删一行会让"再次点击即删除"失效
 	var existing := graph.find_custom_marking(a, b)
 	if existing != -1:
-		graph.remove_custom_marking(existing)
+		while existing != -1:
+			graph.remove_custom_marking(existing)
+			existing = graph.find_custom_marking(a, b)
 		return false
 	graph.add_custom_marking(a, b, form, color, pattern, curve_percent_from_ratio(custom_line_curve_ratio))
 	return true
