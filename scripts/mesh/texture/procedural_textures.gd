@@ -63,7 +63,7 @@ const MEDIAN_RAIL_ROUGHNESS := 0.45
 const MEDIAN_RAIL_METALLIC := 0.55
 
 # @AI:VAR arrow sticker decal: bright white paint, bevel + rim shadow from the alpha silhouette
-const ARROW_STICKER_TINT := Color(0.84, 0.847, 0.827, 1.0)
+const ARROW_STICKER_TINT := Color(0.678, 0.689, 0.656, 1.0)
 const ARROW_STICKER_ROUGHNESS := 0.75
 const ARROW_STICKER_ALPHA_CUT := 0.35
 
