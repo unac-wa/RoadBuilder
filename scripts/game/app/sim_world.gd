@@ -253,25 +253,29 @@ func _advance_lanes() -> void:
 		vehicles.lane[id] = next
 
 
-# @AI:FN <=_advance_lanes ; guide pair first, route hop second, greedy continuation last, -1 at a real dead end
+# @AI:FN <=_advance_lanes ; the lane topology owns the exit, the route only covers a lane with no link
+# @AI:WHY locked exit: once the car is on the lane its turn is fixed, so no direction change mid junction
 func _next_lane(id: int, lane: int) -> int:
-	# @AI:WHY guide wins: a user drawn pair owns this turn, the planned route must not override it
-	if lanes.manual_next_of(lane):
-		vehicles.route[id] = -1
-		vehicles.route_pos[id] = -1
-		return lanes.next_of(lane)
+	var locked := lanes.next_of(lane)
+	if locked >= 0:
+		# @AI:WHY guide wins over everything: a user drawn pair owns this turn, the planned route must not override it
+		if lanes.manual_next_of(lane):
+			vehicles.route[id] = -1
+			vehicles.route_pos[id] = -1
+		return locked
 	var route := _ensure_route(id, lane)
 	if route >= 0:
 		var edges := routes.edges(route)
 		var pos := vehicles.route_pos[id]
 		if pos >= 0 and pos + 1 < edges.size():
 			var entry := lanes.entry_lane(lanes.exit_node[lane], edges[pos + 1], lanes.slot_of[lane])
-			if entry >= 0:
+			# @AI:WHY node check: a route edge that does not touch this junction must not teleport the car
+			if entry >= 0 and lanes.entry_node[entry] == lanes.exit_node[lane]:
 				vehicles.route_pos[id] = pos + 1
 				return entry
 		vehicles.route[id] = -1
 		vehicles.route_pos[id] = -1
-	return lanes.next_of(lane)
+	return -1
 
 
 # @AI:FN <=_next_lane, spawn_one ; plan a route once, reuse the cached id afterwards

@@ -3,11 +3,12 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=sim.change_system|deps=vehicle_store.gd,lane_graph.gd,follow_system.gd,route_planner.gd|callers=sim_world.gd|risk=3
-#@ai:tags=sim,change,lane,mobil,keep.right,strategic,route,gap,cooldown,bias,politeness,lookahead
+#@ai:tags=sim,change,lane,mobil,keep.right,strategic,route,gap,cooldown,bias,politeness,lookahead,stay.bias,solid.zone,manoeuvre
 # @AI:IMPL simplified MOBIL: one lane change per car per tick, right lane tried first
 # @AI:IMPL a change is a pure relabel: the car keeps s, speed and route, only lane and cooldown are written
-# @AI:INVARIANT only the lane and change_cool columns are written; s, speed, route, route_pos are inputs
+# @AI:INVARIANT only the lane, change_cool and stay_bias columns are written; s, speed, route, route_pos are inputs
 # @AI:INVARIANT a car changes at most once per tick and only while its cooldown is zero
+# @AI:INVARIANT no change starts inside the approach solid zone or when the manoeuvre would overrun the lane
 # @AI:INVARIANT every acceleration comes from FollowSystem, so change and follow share one IDM
 # @AI:WHY right lane first plus BIAS_RIGHT: keep-right traffic needs no extra rule pass
 # @AI:CONSTRAINT no mesh, no Node, no file access, no Log dependency (must run under --script)
@@ -27,6 +28,17 @@ const BIAS_RIGHT := 0.2
 
 # @AI:VAR cooldown written on a successful change, seconds
 const COOLDOWN := 2.5
+
+# @AI:VAR anti ping-pong: a change grants its new lane this stay bias, m/s^2, faded over STAY_TIME s
+# @AI:WHY b_stay: the bias is added to the threshold, so switching back needs a clearly better gain
+const STAY_BIAS := 0.3
+const STAY_TIME := 2.0
+const STAY_RATE := STAY_BIAS / STAY_TIME
+
+# @AI:VAR manoeuvre length: the change must fit in the lane, max(floor, speed * time)
+# @AI:SYNC sim_view.gd:LANE_CHANGE_TIME ; the lateral blend lasts the same CHANGE_TIME
+const MIN_CHANGE_DIST := 12.0
+const CHANGE_TIME := 1.6
 
 # @AI:VAR strategic window: start trying this many seconds of travel before the lane end
 const LOOKAHEAD_TIME := 4.0
@@ -51,11 +63,12 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 	if rows == 0:
 		return
 
-	# @AI:BLOCK tags=cooldown ; the cooldown is shared with the caller, so it decays even for a blocked car
+	# @AI:BLOCK tags=cooldown,stay.bias ; both timers decay even for a car every other guard skips
 	for id in rows:
 		store.change_cool[id] = maxf(0.0, store.change_cool[id] - dt)
+		store.stay_bias[id] = maxf(0.0, store.stay_bias[id] - STAY_RATE * dt)
 
-	# @AI:BLOCK tags=decision,gap ; one candidate list per car, rebuilt only when the car is eligible
+	# @AI:BLOCK tags=decision,gap,solid.zone,manoeuvre ; one candidate list per car, rebuilt only when the car is eligible
 	for id in rows:
 		var lane := store.lane[id]
 		if lane < 0 or not lanes.is_valid(lane):
@@ -63,25 +76,37 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 		if store.change_cool[id] > 0.0:
 			continue
 		var s := store.s[id]
+		var run := lanes.run_of(lane)
 		# @AI:WHY inside the junction gap: the car is on the turn arc, a lateral move would snap it
-		if s > lanes.run_of(lane):
+		if s > run:
+			continue
+		# @AI:WHY the solid zone is a hard block: the paint says no lateral move, free or strategic
+		var solid := lanes.solid_from(lane)
+		if solid >= 0.0 and s >= solid:
+			continue
+		# @AI:WHY room gate: a change that cannot finish before the solid zone or the face is a sideways drift
+		var limit := solid if solid >= 0.0 else run
+		var need := maxf(MIN_CHANGE_DIST, store.speed[id] * CHANGE_TIME)
+		if s + need > limit:
 			continue
 		var pair := FollowSystem.neighbors(store, lane, s, id)
 		var a_now := FollowSystem.accel_for(store, id, pair.x)
 		var strategic := _strategic_edge(store, lanes, routes, id, lane)
 		var goal := -1
-		var threshold := THRESHOLD
+		# @AI:VAR b_stay: the current lane keeps this extra threshold while its bias decays
+		var threshold := THRESHOLD + store.stay_bias[id]
 		if strategic != -1:
 			var reach := maxf(MIN_LOOKAHEAD, store.speed[id] * LOOKAHEAD_TIME)
 			# @AI:WHY gate by distance: a strategic change far from the lane end would only churn lanes
 			if lanes.lane_length(lane) - s < reach:
 				goal = strategic
-				threshold = STRATEGIC_THRESHOLD
+				threshold = STRATEGIC_THRESHOLD + store.stay_bias[id]
 		# @AI:WHY a free change needs a leader: with a free road there is no gain to collect
 		if goal == -1 and pair.x < 0:
 			continue
 		if _try_candidates(store, lanes, id, lane, s, a_now, goal, threshold):
 			store.change_cool[id] = COOLDOWN
+			store.stay_bias[id] = STAY_BIAS
 
 
 # @AI:FN <=tick ; right candidate first, first accepted target wins and ends the car

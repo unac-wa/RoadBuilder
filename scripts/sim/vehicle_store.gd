@@ -19,8 +19,10 @@ var route := PackedInt32Array()
 
 # @AI:VAR routing progress: index of the current edge inside the route, -1 = no route
 # @AI:VAR lane change cooldown: seconds left before this car may change again
+# @AI:VAR lane change debounce: extra threshold on the current lane, m/s^2, decays to 0
 var route_pos := PackedInt32Array()
 var change_cool := PackedFloat32Array()
+var stay_bias := PackedFloat32Array()
 
 # @AI:VAR hierarchical IDM: per-driver T_n s | a_n m/s^2 | noise = eta_n m/s^2 residual state
 var time_headway := PackedFloat32Array()
@@ -43,6 +45,7 @@ func columns() -> Dictionary:
 		"route": route,
 		"route_pos": route_pos,
 		"change_cool": change_cool,
+		"stay_bias": stay_bias,
 		"time_headway": time_headway,
 		"accel_max": accel_max,
 		"noise": noise,
@@ -60,6 +63,7 @@ func release(id: int) -> void:
 	route[id] = -1
 	route_pos[id] = -1
 	change_cool[id] = 0.0
+	stay_bias[id] = 0.0
 
 
 # @AI:FN <=EntitySlotStore.alloc ; appends one default row to every column
@@ -72,6 +76,7 @@ func _push_row() -> void:
 	route.append(-1)
 	route_pos.append(-1)
 	change_cool.append(0.0)
+	stay_bias.append(0.0)
 	time_headway.append(DEFAULT_TIME_HEADWAY)
 	accel_max.append(DEFAULT_ACCEL_MAX)
 	noise.append(0.0)

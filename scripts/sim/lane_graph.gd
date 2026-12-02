@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=sim_lane_topology|deps=lane.gd,lane_group.gd,road_geometry.gd|callers=follow_system.gd,sim_world.gd,crossing_system.gd,route_planner.gd,change_system.gd,sim_view.gd|risk=3
-#@ai:tags=sim,lane,graph,lane_id,encode,next.lane,stop.line,speed.limit,arm,junction,turn,edge.link,routing
+#@ai:tags=sim,lane,graph,lane_id,encode,next.lane,stop.line,solid.zone,stop.solid,speed.limit,arm,junction,turn,edge.link,routing
 # @AI:IMPL flat lane table for the sim: one integer id per drivable lane, no Lane or RoadEdge reference held
 # @AI:IMPL the road source is duck typed: it only needs edges and edge.get_tangent
 # @AI:WHY duck typing: RoadGraph is a Node that logs through the Log autoload, which is missing under --script
@@ -31,6 +31,9 @@ const MIN_LANE_LEN := 1.0
 
 # @AI:VAR stop line sentinel: -1 means this lane end carries no stop line
 const NO_STOP_LINE := -1.0
+
+# @AI:VAR approach solid sentinel: -1 means this lane end carries no painted solid zone
+const NO_SOLID := -1.0
 
 # @AI:VAR downstream pick: reject only sharp reversals, a perpendicular turn stays allowed
 const MIN_TURN_DOT := -0.2
@@ -80,9 +83,11 @@ var cross_left := PackedByteArray()
 var cross_right := PackedByteArray()
 
 # @AI:VAR per lane: node the car enters from, node it leaves toward, stop line distance
+# @AI:VAR solid_s: start of the painted approach solid zone in s, NO_SOLID when absent
 var entry_node := PackedInt32Array()
 var exit_node := PackedInt32Array()
 var stop_line := PackedFloat32Array()
+var solid_s := PackedFloat32Array()
 
 # @AI:VAR per lane: arm index of this edge at the exit node, -1 when the node is unknown
 var arm_index := PackedInt32Array()
@@ -200,6 +205,7 @@ func _allocate(graph) -> void:
 	entry_node.resize(total_lanes)
 	exit_node.resize(total_lanes)
 	stop_line.resize(total_lanes)
+	solid_s.resize(total_lanes)
 	arm_index.resize(total_lanes)
 	speed_limit.fill(DEFAULT_SPEED)
 	forward.fill(1)
@@ -211,6 +217,7 @@ func _allocate(graph) -> void:
 	entry_node.fill(-1)
 	exit_node.fill(-1)
 	stop_line.fill(NO_STOP_LINE)
+	solid_s.fill(NO_SOLID)
 	arm_index.fill(-1)
 
 
@@ -313,6 +320,7 @@ func _fill_lanes(graph, curves: Dictionary) -> void:
 		var curve: CurveSample = curves[edge_id]
 		var group: LaneGroup = edge.lane_group
 		var centers := lane_centers(group)
+		var solid_len := _stop_solid_of(edge)
 		var slots := PackedInt32Array()
 		var edge_min := INF
 		for slot in group.lanes.size():
@@ -341,8 +349,12 @@ func _fill_lanes(graph, curves: Dictionary) -> void:
 			if arm_count(trip_exit) >= 3:
 				# @AI:INVARIANT measured from the entry face, so the nose still lands on the painted band
 				stop_line[lane_id] = length[lane_id] - reach - STOP_WIDTH
+				# @AI:INVARIANT the solid zone ends on the stop line, same length the paint layer uses
+				var solid_start: float = stop_line[lane_id] - (lane.setback + solid_len)
+				solid_s[lane_id] = maxf(solid_start, 0.0)
 			else:
 				stop_line[lane_id] = NO_STOP_LINE
+				solid_s[lane_id] = NO_SOLID
 			var raw_speed: int = group.speed_limits[slot] if slot < group.speed_limits.size() else 0
 			var metres := float(raw_speed) / 3.6 if raw_speed > 0 else DEFAULT_SPEED
 			speed_limit[lane_id] = metres
@@ -350,6 +362,15 @@ func _fill_lanes(graph, curves: Dictionary) -> void:
 		edge_slots[edge_id] = slots
 		edge_speed[edge_id] = edge_min if edge_min < INF else DEFAULT_SPEED
 		boundary_forms[edge_id] = _read_boundaries(edge, group.lanes.size())
+
+
+# @AI:FN <=_fill_lanes ; painted approach solid length of the edge, 0 when the source carries none
+# @AI:WHY duck typed: the sim layer never imports RoadEdge, and a test fixture may omit the field
+func _stop_solid_of(edge) -> float:
+	var value: Variant = edge.get("stop_solid")
+	if value == null:
+		return 0.0
+	return float(value)
 
 
 # @AI:FN <=_fill_lanes ; snapshot of the sparse boundary overrides, AUTO resolves to crossable
@@ -656,6 +677,13 @@ func stop_line_of(lane_id: int) -> float:
 	if lane_id < 0 or lane_id >= total_lanes:
 		return NO_STOP_LINE
 	return stop_line[lane_id]
+
+
+# @AI:FN <=change_system ; start of the painted approach solid zone in s, NO_SOLID when absent
+func solid_from(lane_id: int) -> float:
+	if lane_id < 0 or lane_id >= total_lanes:
+		return NO_SOLID
+	return solid_s[lane_id]
 
 
 # @AI:FN <=sim_world signal plans ; arm index of a lane at its exit node, -1 when unknown
