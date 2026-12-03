@@ -26,7 +26,9 @@ const LENGTH_SPAN := 1.3
 const HEADING_STEP := 0.5
 
 # @AI:VAR lane change: lateral offset eased over this many seconds with a smoothstep S curve
+# @AI:VAR yaw: nose lean while the lateral blend runs, as tan of the heading offset, ~8.5 deg
 const LANE_CHANGE_TIME := 1.6
+const LANE_CHANGE_YAW_MAX := 0.15
 
 # @AI:VAR junction turn: a cubic Bezier over the interior, control handle as a fraction of the gap
 # @AI:WHY proportional: the same 35% the junction guide wire uses, so the car turns along that wire
@@ -146,11 +148,14 @@ func _transform_for(id: int, lane: int, s: float, dt: float) -> Transform3D:
 		view.lat_t = 0.0
 		view.lane = lane
 
+	# @AI:VAR lat_rate: metres per second of lateral travel, drives the nose yaw of the blend
+	var lat_prev := view.lat
 	if view.lat_t < 1.0:
 		view.lat_t = minf(1.0, view.lat_t + dt / LANE_CHANGE_TIME)
 		view.lat = lerpf(view.lat_from, view.lat_to, smoothstep(0.0, 1.0, view.lat_t))
 	else:
 		view.lat = centre
+	var lat_rate := (view.lat - lat_prev) / dt if dt > 0.0 else 0.0
 
 	var gap: float = lanes.gap_of(lane)
 	var pos: Vector3
@@ -174,7 +179,15 @@ func _transform_for(id: int, lane: int, s: float, dt: float) -> Transform3D:
 		var head := RoadGeometry.point_at_station(curve, station)
 		var road_dir := _road_direction(curve, station, head)
 		heading = -road_dir if is_forward else road_dir
-		pos = head + RoadGeometry.lateral(road_dir) * view.lat
+		var lateral := RoadGeometry.lateral(road_dir)
+		pos = head + lateral * view.lat
+		# @AI:BLOCK tags=lane.change,yaw ; lean the nose toward the target lane while blending
+		# @AI:WHY world velocity: heading * v + lateral * lat_rate, so the yaw is independent of the
+		# @AI:WHY forward flag that already flipped the travel direction
+		if absf(lat_rate) > 0.0001:
+			var travel := maxf(absf(sim.vehicles.speed[id]), 1.0)
+			var tilt := clampf(lat_rate / travel, -LANE_CHANGE_YAW_MAX, LANE_CHANGE_YAW_MAX)
+			heading = (heading + lateral * tilt).normalized()
 
 	pos.y += size.y * 0.5
 	return Transform3D(_travel_basis(heading, size), pos)

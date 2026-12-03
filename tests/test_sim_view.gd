@@ -171,13 +171,20 @@ func _test_lane_change_blend() -> void:
 	_assert(lat_mid < lat_start - 0.001, "lane change: the car leaves the outer lane")
 	_assert(lat_mid > 1.75 + 0.001, "lane change: it does not reach the inner lane in one frame")
 	var done := mid
-	var steady := true
+	var bounded := true
+	var leaned := false
 	for i in 20:
 		done = _view._transform_for(id, inner, 50.0, 0.1)
-		if done.basis.x.normalized().dot(Vector3(0, 0, 1)) < 0.99:
-			steady = false
+		var nose := done.basis.x.normalized()
+		var align := nose.dot(Vector3(0, 0, 1))
+		if align < 0.999:
+			leaned = true
+		if align < 0.95:
+			bounded = false
 	_assert(absf(-done.origin.x - 1.75) < 0.01, "lane change: the blend settles on the inner centre, got %.2f" % (-done.origin.x))
-	_assert(steady, "lane change: the nose keeps the travel tangent through the blend")
+	_assert(bounded, "lane change: the yaw stays inside the small steer range")
+	_assert(leaned, "lane change: the nose leans toward the target lane")
+	_assert(done.basis.x.normalized().dot(Vector3(0, 0, 1)) > 0.999, "lane change: the nose straightens on arrival")
 
 
 # @AI:FN <=_initialize ; the junction interior is a guide style Bezier driven by s, not by a timer

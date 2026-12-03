@@ -21,7 +21,8 @@ const LANE_EPS := 0.05
 
 # @AI:VAR traffic inflow: one car every SPAWN_INTERVAL seconds from a dead end, up to the cap
 # @AI:VAR spawn clearance: a lane entry must be this free before a new car may appear on it
-const SPAWN_INTERVAL := 0.7
+# @AI:WHY 0.25: the old 0.7 s made the road look deserted, the entry guard already prevents stacking
+const SPAWN_INTERVAL := 0.25
 const DEFAULT_MAX_VEHICLES := 300
 const SPAWN_S_MAX := 6.0
 const SPAWN_CLEAR := 12.0
