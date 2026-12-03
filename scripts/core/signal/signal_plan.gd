@@ -5,12 +5,14 @@ extends RefCounted
 #@ai:role=signal_plan_model|deps=signal_conflict.gd|callers=signal_controller.gd,main_ui.gd|risk=3
 #@ai:tags=signal,plan,phase,timing,save
 # @AI:INVARIANT at least one phase; cycle_length == sum of green + yellow + all_red
-# @AI:INVARIANT green clamped to [MIN_GREEN, MAX_GREEN]; a plan never returns null
+# @AI:INVARIANT green/yellow/all_red clamped to [MIN_TIMING, MAX_TIMING] = 0..600 s; a plan never returns null
 # @AI:CONSTRAINT core layer: no mesh type here; arms are plain arm indices
 
-# @AI:VAR phase timing bounds, seconds
-const MIN_GREEN := 5.0
-const MAX_GREEN := 120.0
+# @AI:VAR phase timing bounds, seconds; 0 means the window is skipped entirely
+const MIN_TIMING := 0.0
+const MAX_TIMING := 600.0
+const MIN_GREEN := 0.0
+const MAX_GREEN := 600.0
 const DEFAULT_GREEN := 25.0
 const DEFAULT_YELLOW := 3.0
 const DEFAULT_ALL_RED := 2.0
@@ -32,6 +34,10 @@ var offset: float = 0.0
 # @AI:SCHEMA phases[]: green:float ; yellow:float ; all_red:float ; arms:PackedInt32Array
 var phases: Array[Dictionary] = []
 
+
+# @AI:FN =>HUD timing edit, sim_world.set_signal_phase_timing ; single clamp for every phase field
+static func clamp_timing(value: float) -> float:
+	return clampf(value, MIN_TIMING, MAX_TIMING)
 
 
 # @AI:FN =>signal_controller.gd ; full cycle in seconds, 0 when empty
@@ -67,6 +73,33 @@ func phase_at(t: float) -> Dictionary:
 			return {"index": i, "state": State.RED}
 		local -= all_red
 	return {"index": phases.size() - 1, "state": State.RED}
+
+
+# @AI:FN <=signal_controller.status_for ; called by signal_controller.status_for for the HUD panel
+# @AI:SCHEMA {index:int ; state:int (State) ; remaining:float seconds of the current lamp window}
+# @AI:WHY remaining: the panel counts down a lamp window, phase_at alone cannot say how long is left
+func status_at(t: float) -> Dictionary:
+	if phases.is_empty():
+		return {"index": -1, "state": State.RED, "remaining": 0.0}
+	var cycle := cycle_length()
+	if cycle <= 0.0:
+		return {"index": -1, "state": State.RED, "remaining": 0.0}
+	var local := fposmod(t, cycle)
+	for i in phases.size():
+		var phase := phases[i]
+		var green := float(phase.get("green", DEFAULT_GREEN))
+		var yellow := float(phase.get("yellow", DEFAULT_YELLOW))
+		var all_red := float(phase.get("all_red", DEFAULT_ALL_RED))
+		if local < green:
+			return {"index": i, "state": State.GREEN, "remaining": maxf(0.0, green - local)}
+		local -= green
+		if local < yellow:
+			return {"index": i, "state": State.YELLOW, "remaining": maxf(0.0, yellow - local)}
+		local -= yellow
+		if local < all_red:
+			return {"index": i, "state": State.RED, "remaining": maxf(0.0, all_red - local)}
+		local -= all_red
+	return {"index": phases.size() - 1, "state": State.RED, "remaining": 0.0}
 
 
 # @AI:FN =>SessionSnapshot.to_dict ; arms become a plain Array so ConfigFile round-trips
@@ -161,9 +194,9 @@ static func _phase_from_dict(entry: Dictionary, arm_count: int) -> Dictionary:
 			if not arms.has(index):
 				arms.append(index)
 	return {
-		"green": clampf(float(entry.get("green", DEFAULT_GREEN)), MIN_GREEN, MAX_GREEN),
-		"yellow": maxf(0.0, float(entry.get("yellow", DEFAULT_YELLOW))),
-		"all_red": maxf(0.0, float(entry.get("all_red", DEFAULT_ALL_RED))),
+		"green": clampf(float(entry.get("green", DEFAULT_GREEN)), MIN_TIMING, MAX_TIMING),
+		"yellow": clampf(float(entry.get("yellow", DEFAULT_YELLOW)), MIN_TIMING, MAX_TIMING),
+		"all_red": clampf(float(entry.get("all_red", DEFAULT_ALL_RED)), MIN_TIMING, MAX_TIMING),
 		"arms": arms,
 	}
 

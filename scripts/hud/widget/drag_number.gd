@@ -3,11 +3,12 @@ extends LineEdit
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=drag_number_field|deps=none|callers=hud_base.gd,hud.gd,hud_editor.gd|risk=2
-#@ai:tags=number,field,drag,input,commit,fine.adjust,signal
+#@ai:tags=number,field,drag,input,commit,fine.adjust,signal,validator,reject
 # @AI:INVARIANT set_value never emits: programmatic sync must not echo back to the graph
 # @AI:INVARIANT drag uses Node._input so the gesture survives leaving the field
 
 signal value_changed(value: float)  # @AI:SIG emit=set_value ; connect=hud.gd:_ready x14,hud_base.gd:_make_arm_row x2,hud_editor.gd:_rebuild_crosswalk_rows
+signal input_rejected(value: float)  # @AI:SIG emit=_commit_text ; connect=hud_junction_panel.gd:_make_signal_field
 
 # @AI:VAR numeric config: set these before the first set_value call
 var min_value := 0.0
@@ -15,6 +16,9 @@ var max_value := 1.0
 var step := 0.1
 var decimals := 2
 var show_plus := false
+
+# @AI:VAR validator: optional gate, a rejected commit keeps the old value instead of clamping
+var validator: Callable = Callable()
 
 # @AI:VAR clamp_enabled off = free input, road width and lane offset ignore min/max
 var clamp_enabled := true
@@ -171,9 +175,15 @@ func _on_focus_exited() -> void:
 
 
 # @AI:FN <=_on_text_submitted, _on_focus_exited ; parse, snap to step, revert invalid text
+# @AI:WHY validator runs before set_value: clamping would hide an out-of-range typo instead of reporting it
 func _commit_text() -> void:
 	var raw := text.strip_edges()
 	if raw.is_empty() or not raw.is_valid_float():
 		_sync_text()
 		return
-	set_value(raw.to_float(), true)
+	var parsed := raw.to_float()
+	if validator.is_valid() and not bool(validator.call(parsed)):
+		input_rejected.emit(parsed)
+		_sync_text()
+		return
+	set_value(parsed, true)

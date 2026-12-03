@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_signal_router|deps=hud.gd,road_edge.gd|callers=main.gd:_connect_hud|risk=3
-#@ai:tags=hud.wiring,signal,router,table,binding
+#@ai:tags=hud.wiring,signal,router,table,binding,phase,monitor
 # @AI:INVARIANT one row per HUD signal; each row is a persistent connection, no one-shot flag
 # @AI:INVARIANT row order mirrors the historical connect order: it is kept only for reviewability
 # @AI:WHY table instead of 70 connect lines: a missing or duplicated signal becomes visible as data
@@ -39,6 +39,7 @@ static func bindings(hud: RoadHUD, owner: Node) -> Array[HudBinding]:
 	rows.append(HudBinding.new(hud.lights_toggled, Callable(owner, "_on_lights_toggled")))
 	rows.append(HudBinding.new(hud.transition_median_toggled, Callable(owner, "_on_transition_median_toggled")))
 	rows.append(HudBinding.new(hud.transition_median_pair_changed, Callable(owner, "_on_transition_median_pair_changed")))
+	rows.append(HudBinding.new(hud.signal_phase_saved, Callable(owner, "_on_signal_phase_saved")))
 	rows.append(HudBinding.new(hud.junction_guide_edit_toggled, Callable(owner, "_on_junction_guide_edit_toggled")))
 	rows.append(HudBinding.new(hud.junction_guide_clear_requested, Callable(owner, "_on_junction_guide_clear_requested")))
 	rows.append(HudBinding.new(hud.junction_channel_changed, Callable(owner, "_on_junction_channel_changed")))

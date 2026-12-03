@@ -82,6 +82,10 @@ var _congestion_timer := 0.0
 var _signals_enabled := true
 var _signal_nodes := PackedInt32Array()
 
+# @AI:VAR node id -> one (green, yellow, all_red) row per phase ; survives a rebuild of the auto plans
+# @AI:WHY overrides: _rebuild_signals recreates plans from constants, user timing must not reset on a road edit
+var _signal_timing_overrides: Dictionary[int, PackedVector3Array] = {}
+
 
 # @AI:FN <=main._ready ; store the road source, the first build waits for the first step
 func setup(p_graph, p_curves: Callable) -> void:
@@ -110,6 +114,61 @@ func set_signals_enabled(value: bool) -> void:
 # @AI:FN <=main HUD ; current signal switch
 func signals_enabled() -> bool:
 	return _signals_enabled
+
+
+# @AI:FN <=HUD signal panel ; one (green, yellow, all_red) row per phase, empty when unbound
+func signal_phase_timings(node_id: int) -> PackedVector3Array:
+	var rows := PackedVector3Array()
+	var plan := signals.plan_for(node_id)
+	if plan == null:
+		return rows
+	for phase in plan.phases:
+		rows.append(Vector3(
+			float(phase.get("green", SignalPlan.DEFAULT_GREEN)),
+			float(phase.get("yellow", SignalPlan.DEFAULT_YELLOW)),
+			float(phase.get("all_red", SignalPlan.DEFAULT_ALL_RED))))
+	return rows
+
+
+# @AI:FN <=HUD signal panel edit ; writes the plan and the override row, true when applied
+# @AI:WHY override copy: the next rebuild rebuilds the plan from constants, the row restores this edit
+func set_signal_phase_timing(node_id: int, phase_index: int, green: float, yellow: float, red: float) -> bool:
+	var plan := signals.plan_for(node_id)
+	if plan == null:
+		return false
+	if phase_index < 0 or phase_index >= plan.phases.size():
+		return false
+	var new_green := SignalPlan.clamp_timing(green)
+	var new_yellow := SignalPlan.clamp_timing(yellow)
+	var new_red := SignalPlan.clamp_timing(red)
+	var phase: Dictionary = plan.phases[phase_index]
+	phase["green"] = new_green
+	phase["yellow"] = new_yellow
+	phase["all_red"] = new_red
+	var rows: PackedVector3Array = _signal_timing_overrides.get(node_id, PackedVector3Array())
+	if rows.size() < plan.phases.size():
+		for i in range(rows.size(), plan.phases.size()):
+			var row: Dictionary = plan.phases[i]
+			rows.append(Vector3(
+				float(row.get("green", SignalPlan.DEFAULT_GREEN)),
+				float(row.get("yellow", SignalPlan.DEFAULT_YELLOW)),
+				float(row.get("all_red", SignalPlan.DEFAULT_ALL_RED))))
+	rows[phase_index] = Vector3(new_green, new_yellow, new_red)
+	_signal_timing_overrides[node_id] = rows
+	signals.set_plan(plan)
+	return true
+
+
+# @AI:FN <=HUD signal panel ; per junction lamp snapshot, ordered like _signal_nodes
+# @AI:SCHEMA rows[]: index:int ; phase_count:int ; state:int ; remaining:float ; cycle:float ; node:int ; online:bool
+func signal_statuses() -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	for node in _signal_nodes:
+		var row: Dictionary = signals.status_for(node)
+		row["node"] = node
+		row["online"] = _signals_enabled and _graph_has_node(node)
+		rows.append(row)
+	return rows
 
 
 # @AI:FN <=tests, main ; false until the first successful build
@@ -189,6 +248,7 @@ func _rebuild_signals() -> void:
 	for node in _signal_nodes:
 		signals.remove_plan(node)
 	_signal_nodes = PackedInt32Array()
+	_drop_stale_signal_overrides()
 	if not _signals_enabled or lanes == null:
 		return
 	for node in lanes.ports:
@@ -202,8 +262,44 @@ func _rebuild_signals() -> void:
 			phase["green"] = SIGNAL_GREEN
 			phase["yellow"] = SIGNAL_YELLOW
 			phase["all_red"] = SIGNAL_ALL_RED
+		_apply_signal_overrides(node, plan)
 		signals.set_plan(plan)
 		_signal_nodes.append(node)
+
+
+# @AI:FN <=_rebuild_signals ; per phase user timing wins over the rebuilt constants
+func _apply_signal_overrides(node: int, plan: SignalPlan) -> void:
+	var rows: PackedVector3Array = _signal_timing_overrides.get(node, PackedVector3Array())
+	if rows.is_empty():
+		return
+	var count := mini(rows.size(), plan.phases.size())
+	for i in count:
+		var row := rows[i]
+		plan.phases[i]["green"] = row.x
+		plan.phases[i]["yellow"] = row.y
+		plan.phases[i]["all_red"] = row.z
+
+
+# @AI:FN <=_rebuild_signals ; a removed junction must not resurrect stale timing after an undo
+func _drop_stale_signal_overrides() -> void:
+	if _signal_timing_overrides.is_empty() or graph == null:
+		return
+	var stale := PackedInt32Array()
+	for node: int in _signal_timing_overrides:
+		if not _graph_has_node(node):
+			stale.append(node)
+	for node in stale:
+		_signal_timing_overrides.erase(node)
+
+
+# @AI:FN <=_rebuild_signals, signal_statuses ; graph is duck typed, nodes may be absent
+func _graph_has_node(node: int) -> bool:
+	if graph == null or node < 0:
+		return false
+	var nodes: Variant = graph.get("nodes")
+	if nodes is Dictionary:
+		return nodes.has(node)
+	return false
 
 
 # @AI:FN <=rebuild ; a lane with no continuation is a destination for the route planner

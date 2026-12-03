@@ -3,7 +3,7 @@ extends RoadBuilderUI
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part6_fsm|extends=main_ui.gd|deps=main_ui.gd,signal_router.gd,paint_mark.gd,build_mode.gd,build_constraint.gd,road_replace.gd,road_preset.gd|callers=none_root_node3d|risk=4
 #@ai:split=part6/6|prev=main_ui.gd|parts=gizmo/marker_factory.gd,main_base.gd,view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd
-#@ai:tags=input,tool.fsm,build,select,preview,measure,history,radial.wheel,junction.design,guide.line,guide.edit,channelization,wait.area
+#@ai:tags=input,tool.fsm,build,select,preview,measure,history,radial.wheel,junction.design,guide.line,guide.edit,channelization,wait.area,signal,phase,timing,monitor
 # @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 2)
 
 # @AI:VAR sim controller: owns the lane table and the fixed-step systems
@@ -11,6 +11,16 @@ var sim_world: SimWorld = null
 
 # @AI:VAR sim view: one MultiMesh of placeholder boxes, read only over the store
 var sim_view: SimView = null
+
+# @AI:VAR signal UI throttle: monitor rows at 4 Hz, plan refill only when the selection changed
+const SIGNAL_UI_INTERVAL := 0.25
+# @AI:VAR perf readout throttle: FPS + live vehicle count, 4 Hz is stable enough to read
+const PERF_UI_INTERVAL := 0.25
+
+var _signal_ui_timer := 0.0
+var _perf_ui_timer := 0.0
+var _signal_last_node := -2
+var _signal_last_phases := PackedVector3Array()
 
 # @AI:VAR lane link click: first click picks the source endpoint, the second one connects or deletes
 # @AI:SCHEMA _guide_click_row: edge:int ; lane:int ; pos:Vector3 ; dir:Vector3 ; in:bool ; 状态在 SelectionPresenter 里, 与视图共用一份
@@ -217,6 +227,8 @@ func _process(_delta: float) -> void:
 	if sim_world != null:
 		sim_world.advance(_delta)
 		sim_view.sync(_delta)
+	# @AI:WHY before the hover early return: the signal panel must refresh while the cursor rests
+	_tick_signal_ui(_delta)
 	# @AI:WHY before the hover gate: wheel zoom must refit the shadow range while the cursor stands still
 	_sync_shadow_range()
 	# @AI:WHY idle gate: a still cursor over a still camera must not sweep every polyline each frame
@@ -1563,6 +1575,47 @@ func _on_junction_wait_changed(edge: int, kind: int, length: float, offset: floa
 	graph.set_junction_design(_selected_node, design)
 	_history.commit(graph, "junction.design")
 	_update_info()
+
+
+# @AI:BLOCK tags=signal,phase,timing,monitor
+# @AI:FN <=_process ; throttled monitor refresh, then a plan refill only on a real change
+# @AI:WHY compare node + timings: a 0.25 s push would overwrite an unsaved row draft
+func _tick_signal_ui(delta: float) -> void:
+	if sim_world == null or hud == null:
+		return
+	_signal_ui_timer += delta
+	if _signal_ui_timer >= SIGNAL_UI_INTERVAL:
+		_signal_ui_timer = 0.0
+		hud.set_signal_monitor(sim_world.signal_statuses())
+	_perf_ui_timer += delta
+	if _perf_ui_timer >= PERF_UI_INTERVAL:
+		_perf_ui_timer = 0.0
+		hud.set_perf_stats(Engine.get_frames_per_second(), sim_world.vehicles.count())
+	var node := -1
+	if _selected_node != -1 and graph.nodes.has(_selected_node):
+		node = _selected_node
+	var timings := PackedVector3Array()
+	if node >= 0:
+		timings = sim_world.signal_phase_timings(node)
+	if node == _signal_last_node and timings == _signal_last_phases:
+		return
+	_signal_last_node = node
+	_signal_last_phases = timings
+	hud.set_signal_plan(node, timings)
+
+
+# @AI:FN <=hud.signal_phase_saved ; writes the core timing table, then repushes this node
+func _on_signal_phase_saved(node_id: int, phase_index: int, green: float, yellow: float, red: float) -> void:
+	if sim_world == null:
+		return
+	if not sim_world.set_signal_phase_timing(node_id, phase_index, green, yellow, red):
+		hud.set_info("该路口没有可编辑的信号机")
+		return
+	hud.set_info("已保存路口 #%d 相位 %d 配时" % [node_id, phase_index + 1])
+	var timings := sim_world.signal_phase_timings(node_id)
+	_signal_last_node = node_id
+	_signal_last_phases = timings
+	hud.set_signal_plan(node_id, timings)
 
 
 # @AI:FN <=_on_tool_changed, _handle_left_click ; stable tool label for log rows

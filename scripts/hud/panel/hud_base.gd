@@ -4,7 +4,7 @@ extends CanvasLayer
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_part1_shell|extends=CanvasLayer|deps=lane.gd,road_edge.gd,road_graph.gd,hud_card.gd,save_confirm_button.gd,sidewalk_prop_settings.gd,prop_side_settings.gd,junction_arm_row.gd,median_pair_entry.gd,hud_build_bar.gd,eyedropper_button.gd,radial_menu.gd,collapse_arrow.gd,ui_factory.gd|callers=main.gd|next=hud_marking_panel.gd|risk=2
 #@ai:split=part1/7|next=hud_marking_panel.gd
-#@ai:tags=hud,theme,layout,widget,drag.panel,responsive,ui.scale,content.scale,resolution,hide,card.header,collapse,status.bar,undo,redo,history,measure,stats,network,mileage,signal,radial.wheel,build.bar,tabs,layout.persist,ui.factory,junction.design,guide.line,channelization,wait.area
+#@ai:tags=hud,theme,layout,widget,drag.panel,responsive,ui.scale,content.scale,resolution,hide,card.header,collapse,status.bar,perf.readout,fps,vehicle.count,undo,redo,history,measure,stats,network,mileage,signal,radial.wheel,build.bar,tabs,layout.persist,ui.factory,junction.design,guide.line,channelization,wait.area
 # @AI:INVARIANT lane editor hidden unless an edge is selected (has_lane)
 # @AI:INVARIANT _is_syncing guards echo loops: programmatic set_* never re-emits user signals
 # @AI:INVARIANT cards float freely: drag a card background to move it, position persists
@@ -33,6 +33,7 @@ signal crosswalk_color_changed(key: String, value: int)  # @AI:SIG emit=hud_junc
 signal lights_toggled(on: bool)  # @AI:SIG emit=hud_junction_panel.gd:_on_lights_toggled ; connect=main.gd:_connect_hud
 signal transition_median_toggled(on: bool)  # @AI:SIG emit=hud_junction_panel.gd:_on_transition_median_toggled ; connect=main.gd:_connect_hud
 signal transition_median_pair_changed(edge: int, lane: int, mode: int, peer_edge: int, peer_lane: int)  # @AI:SIG emit=hud_junction_panel.gd:_on_transition_pair_selected ; connect=main.gd:_connect_hud
+signal signal_phase_saved(node_id: int, phase_index: int, green: float, yellow: float, red: float)  # @AI:SIG emit=hud_junction_panel.gd:_on_signal_phase_save ; connect=main.gd:_connect_hud
 signal auto_junction_toggled(on: bool)  # @AI:SIG emit=hud_junction_panel.gd:_on_auto_junction_toggled ; connect=main.gd:_connect_hud
 signal clear_requested  # @AI:SIG emit=hud.gd:_build_actions ; connect=main.gd:_connect_hud
 signal curve_reset_requested  # @AI:SIG emit=hud.gd:_build_road_panel ; connect=main.gd:_connect_hud
@@ -125,13 +126,14 @@ enum InsertPos {
 	TAIL,
 }
 
-# @AI:VAR inspector tabs: road 路面/标线/摆件/预设, junction + transition 交口/标线/摆件 (props shared by both)
+# @AI:VAR inspector tabs: road 路面/标线/摆件/预设, junction 交口/红绿灯/标线/摆件 (props shared by both)
 enum Tab {
 	SURFACE,
 	MARKINGS,
 	PROPS,
 	PRESETS,
 	JUNCTION,
+	SIGNAL,
 }
 
 # @AI:VAR panel chrome: size, spacing, ZBrush black/orange palette
@@ -269,6 +271,7 @@ const EYEDROPPER_MARGIN := 24.0
 const STATUS_TEXT_WIDTH := 360.0
 const STATUS_RESERVE := 24.0
 const STATUS_FLASH_TIME := 0.4
+const PERF_READOUT_WIDTH := 150.0
 
 # @AI:VAR build bar: bottom docked above the status pill, never over the eyedropper
 const BUILD_BAR_BOTTOM := 58.0
@@ -280,7 +283,7 @@ const CARD_MAIN := "main"
 const CARD_ROAD := "road"
 
 # @AI:VAR inspector tab bar: labels indexed by Tab, props sits next to surface and markings
-const TAB_LABELS: PackedStringArray = ["路面", "标线", "摆件", "预设", "交口"]
+const TAB_LABELS: PackedStringArray = ["路面", "标线", "摆件", "预设", "交口", "红绿灯"]
 const TAB_HEIGHT := 30.0
 const TAB_SEPARATION := 4
 
@@ -360,6 +363,9 @@ var _status_tween: Tween
 var _status_last := ""
 var _status_visible := true
 var _status_check: CheckBox
+# @AI:VAR perf readout: top right FPS + live vehicle count, always on
+var _perf_panel: PanelContainer
+var _perf_label: Label
 
 # @AI:VAR lane preset editor: storage lives in LanePreset, the HUD keeps the list, item 0 = new preset
 var _presets: Array[LanePreset] = []
@@ -846,7 +852,7 @@ func _rebuild_tabs(mode: int) -> void:
 	if mode == SelectionMode.ROAD:
 		wanted = [Tab.SURFACE, Tab.MARKINGS, Tab.PROPS, Tab.PRESETS]
 	elif mode == SelectionMode.JUNCTION:
-		wanted = [Tab.JUNCTION, Tab.MARKINGS, Tab.PROPS]
+		wanted = [Tab.JUNCTION, Tab.SIGNAL, Tab.MARKINGS, Tab.PROPS]
 	for id in _tab_buttons:
 		_tab_buttons[id].visible = wanted.has(id)
 	if _road_marking_section != null:
@@ -998,6 +1004,40 @@ func set_status_visible(on: bool) -> void:
 		_status_check.set_pressed_no_signal(on)
 	if on:
 		_layout_status()
+
+
+# @AI:BLOCK tags=perf.readout,status.bar
+# @AI:FN <=hud.gd:_ready ; fixed top right FPS + vehicle counter, mouse transparent
+func _make_perf_readout(stack: Control) -> void:
+	_perf_panel = PanelContainer.new()
+	_perf_panel.name = "PerfReadout"
+	_perf_panel.theme_type_variation = &"StatusPanel"
+	_perf_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(_perf_panel)
+	_perf_label = HudUiFactory.label("", FONT_SMALL, COLOR_MUTED)
+	# @AI:WHY fixed width: the panel must not slide when the digits change
+	_perf_label.custom_minimum_size = Vector2(PERF_READOUT_WIDTH, 0.0)
+	_perf_panel.add_child(_perf_label)
+	set_perf_stats(0, 0)
+
+
+# @AI:FN <=main.gd perf timer ; one line, never reflows while the numbers grow
+func set_perf_stats(fps: int, vehicles: int) -> void:
+	if _perf_label == null:
+		return
+	_perf_label.text = "FPS %d   车辆 %d" % [fps, vehicles]
+	_layout_perf()
+
+
+# @AI:FN <=set_perf_stats, _update_hud_scale ; pinned to the top right corner
+func _layout_perf() -> void:
+	if _perf_panel == null:
+		return
+	_perf_panel.size = _perf_panel.get_combined_minimum_size()
+	var view := _hud_view_size()
+	_perf_panel.position = Vector2(
+		view.x - _perf_panel.size.x - STACK_OFFSET.x,
+		STACK_OFFSET.y)
 
 
 # @AI:BLOCK tags=info.api,status.text
@@ -1205,6 +1245,7 @@ func _update_hud_scale() -> void:
 	for card in _cards:
 		_clamp_panel(card.panel)
 	_layout_status()
+	_layout_perf()
 	_layout_eyedropper()
 	_layout_build_bar()
 

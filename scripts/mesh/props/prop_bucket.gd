@@ -65,4 +65,3 @@ func transform_at(index: int) -> Transform3D:
 		Vector3(data[base + 4], data[base + 5], data[base + 6]),
 		Vector3(data[base + 8], data[base + 9], data[base + 10]))
 	return Transform3D(basis, Vector3(data[base + 3], data[base + 7], data[base + 11]))
-

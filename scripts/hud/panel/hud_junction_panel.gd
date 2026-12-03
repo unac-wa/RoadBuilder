@@ -4,17 +4,76 @@ extends RoadHUDMarkingPanel
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_part3_junction|extends=hud_marking_panel.gd|deps=hud_marking_panel.gd,hud_base.gd,road_graph.gd,junction_arm.gd,junction_arm_row.gd,junction_marking_entry.gd,crosswalk_entry.gd,median_pair_entry.gd,ui_factory.gd|callers=main.gd,main_ui.gd|next=hud_editor.gd|risk=3
 #@ai:split=part3/7|next=hud_editor.gd
-#@ai:tags=hud,junction,junction.arm,junction.marking,crosswalk,median.pair,lights,arm.row,junction.design,guide.edit,lane.link,channelization,wait.area
+#@ai:tags=hud,junction,junction.arm,junction.marking,crosswalk,median.pair,lights,arm.row,junction.design,guide.edit,lane.link,channelization,wait.area,signal,phase,timing,monitor,clipboard
 # @AI:INVARIANT arm row index stays parallel to _arm_rows / _arm_edges; signals bind by edge id
 # @AI:INVARIANT junction row key is "edge:slot" for paint and "x:edge:slot" for crosswalks
+# @AI:INVARIANT signal panel never writes road_graph: a save leaves through signal_phase_saved only
 # @AI:WHY part 3 owns arms + junction paint + seam toggles, all keyed by the selected node
-# @AI:BLOCK tags=junction,arm,junction.marking,crosswalk,median.pair
+# @AI:BLOCK tags=junction,arm,junction.marking,crosswalk,median.pair,signal
+
+# @AI:SCHEMA SignalPhaseRow: row:HBoxContainer ; red:DragNumber ; yellow:DragNumber ; green:DragNumber
+# @AI:WHY nested typed record instead of a string-keyed Dictionary: field names stay checked
+class SignalPhaseRow extends RefCounted:
+	var row: HBoxContainer
+	var red: DragNumber
+	var yellow: DragNumber
+	var green: DragNumber
+
+	# @AI:FN <=_make_signal_phase_row ; one record per phase row
+	func _init(bound_row: HBoxContainer, bound_red: DragNumber, bound_yellow: DragNumber, bound_green: DragNumber) -> void:
+		row = bound_row
+		red = bound_red
+		yellow = bound_yellow
+		green = bound_green
+
+
+# @AI:SCHEMA SignalMonitorRow: title:Label ; status:Label
+class SignalMonitorRow extends RefCounted:
+	var title: Label
+	var status: Label
+
+	# @AI:FN <=_make_signal_monitor_row ; one record per configured signal node
+	func _init(bound_title: Label, bound_status: Label) -> void:
+		title = bound_title
+		status = bound_status
+
 
 # @AI:VAR wait kind labels: index == JunctionDesign.WaitKind
 const DESIGN_WAIT_LABELS: PackedStringArray = ["无", "直行", "左转"]
 
 # @AI:VAR design metrics: the shared 0.25 m step of every design field
 const DESIGN_SPIN_STEP := 0.25
+
+# @AI:VAR signal panel: mode tabs, lamp labels/colors follow SignalPlan.State order
+const SIGNAL_MODE_LABELS: PackedStringArray = ["参数配置", "实时监控"]
+const SIGNAL_STATE_LABELS: PackedStringArray = ["绿灯", "黄灯", "红灯"]
+const SIGNAL_STATE_COLORS: Array[Color] = [Color(0.30, 0.85, 0.40), Color(1.0, 0.80, 0.16), Color(1.0, 0.32, 0.28)]
+const SIGNAL_FIELD_WIDTH := 52.0
+const SIGNAL_BUTTON_WIDTH := 26.0
+const SIGNAL_CONFIG_HINT := "逐相位配置红灯(全红窗口)/黄灯/绿灯时长(0~600秒),单相位保存,支持复制粘贴"
+const SIGNAL_EMPTY_HINT := "选择度数不小于 3 的路口后可配置信号机"
+
+# @AI:VAR signal section: config box and monitor box are two views of one card section
+var _signal_section: VBoxContainer
+var _signal_config_box: VBoxContainer
+var _signal_monitor_box: VBoxContainer
+
+# @AI:VAR signal config rows: node id + one row per phase, rebuilt only when the phase count changes
+var _signal_phase_box: VBoxContainer
+var _signal_phase_rows: Dictionary[int, SignalPhaseRow] = {}
+var _signal_node := -1
+var _signal_hint: Label
+var _signal_cycle_label: Label
+var _signal_error_label: Label
+var _signal_status_label: Label
+
+# @AI:VAR signal monitor rows: node id -> reused row, a refresh only adds and removes differences
+var _signal_monitor_list: VBoxContainer
+var _signal_monitor_rows: Dictionary[int, SignalMonitorRow] = {}
+var _signal_monitor_placeholder: Label
+
+# @AI:VAR signal clipboard: x=red y=green z=yellow, x < 0 means empty
+var _signal_clipboard := Vector3(-1.0, -1.0, -1.0)
 
 
 func _build_junction_marking_panel(marking_page: VBoxContainer) -> void:
@@ -108,6 +167,76 @@ func _build_junction_panel(junction_page: VBoxContainer) -> void:
 	junction_page.add_child(HSeparator.new())
 	_build_junction_design_panel(junction_page)
 	_prop_card.panel.visible = false
+
+
+# @AI:FN <=hud.gd:_build_inspector ; phase timing editor + live monitor of every configured node
+# @AI:INVARIANT the section is the whole 红绿灯 tab page, it never writes road_graph
+func _build_signal_panel(junction_page: VBoxContainer) -> void:
+	_signal_section = VBoxContainer.new()
+	_signal_section.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	junction_page.add_child(_signal_section)
+	var body := _collapsible_section(_signal_section, "红绿灯")
+
+	# @AI:VAR mode tabs: two exclusive toggle buttons, one view each
+	var modes := HBoxContainer.new()
+	modes.add_theme_constant_override("separation", TAB_SEPARATION)
+	body.add_child(modes)
+	var group := ButtonGroup.new()
+	for i in SIGNAL_MODE_LABELS.size():
+		var mode_button := Button.new()
+		mode_button.text = SIGNAL_MODE_LABELS[i]
+		mode_button.toggle_mode = true
+		mode_button.button_group = group
+		mode_button.focus_mode = Control.FOCUS_NONE
+		mode_button.theme_type_variation = &"TabButton"
+		mode_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mode_button.custom_minimum_size = Vector2(0.0, TAB_HEIGHT)
+		mode_button.add_theme_font_size_override("font_size", FONT_SMALL)
+		modes.add_child(mode_button)
+		mode_button.toggled.connect(_on_signal_mode_toggled.bind(i))
+		if i == 0:
+			mode_button.set_pressed_no_signal(true)
+
+	_signal_config_box = VBoxContainer.new()
+	_signal_config_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	body.add_child(_signal_config_box)
+	_signal_hint = HudUiFactory.label(SIGNAL_CONFIG_HINT, FONT_SMALL, COLOR_MUTED)
+	_signal_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_signal_config_box.add_child(_signal_hint)
+	_signal_cycle_label = HudUiFactory.label("周期 0.0 s / 0 个相位", FONT_ROW, COLOR_ROW_LABEL)
+	_signal_config_box.add_child(_signal_cycle_label)
+	_signal_phase_box = VBoxContainer.new()
+	_signal_phase_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	_signal_config_box.add_child(_signal_phase_box)
+	_signal_error_label = HudUiFactory.label("", FONT_SMALL, COLOR_TOTAL_WARN)
+	_signal_error_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_signal_config_box.add_child(_signal_error_label)
+	_signal_status_label = HudUiFactory.label("", FONT_SMALL, COLOR_MUTED)
+	_signal_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_signal_config_box.add_child(_signal_status_label)
+
+	_signal_monitor_box = VBoxContainer.new()
+	_signal_monitor_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	_signal_monitor_box.visible = false
+	body.add_child(_signal_monitor_box)
+	var monitor_hint := HudUiFactory.label("实时显示全部已配置路口的信号机状态", FONT_SMALL, COLOR_MUTED)
+	monitor_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_signal_monitor_box.add_child(monitor_hint)
+	_signal_monitor_list = VBoxContainer.new()
+	_signal_monitor_list.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	_signal_monitor_box.add_child(_signal_monitor_list)
+	_signal_monitor_placeholder = HudUiFactory.label("暂无已配置信号机的路口", FONT_SMALL, COLOR_MUTED)
+	_signal_monitor_box.add_child(_signal_monitor_placeholder)
+
+
+# @AI:FN <=mode tab buttons ; 0 = config, 1 = monitor
+func _on_signal_mode_toggled(on: bool, mode: int) -> void:
+	if not on:
+		return
+	if _signal_config_box != null:
+		_signal_config_box.visible = mode == 0
+	if _signal_monitor_box != null:
+		_signal_monitor_box.visible = mode == 1
 
 
 # @AI:FN <=_build_junction_panel ; lane link section on top of the three shared design sections
@@ -952,3 +1081,216 @@ func _emit_wait(edge_id: int) -> void:
 	junction_wait_changed.emit(edge_id, JunctionDesign.clamp_wait_kind(option.selected),
 		JunctionDesign.clamp_wait_length(length.value),
 		JunctionDesign.clamp_wait_offset(offset.value))
+
+
+# @AI:BLOCK tags=signal,phase,timing,monitor,clipboard
+# @AI:FN <=main.gd:_tick_signal_ui ; refill the phase rows, rebuild only when the phase count changed
+# @AI:INVARIANT no graph write here: the only exit is signal_phase_saved from a 存 press
+func set_signal_plan(node_id: int, timings: PackedVector3Array) -> void:
+	if _signal_section == null:
+		return
+	_is_syncing = true
+	if node_id < 0 or timings.is_empty():
+		_signal_node = -1
+		_clear_signal_phase_rows()
+		_signal_hint.text = SIGNAL_EMPTY_HINT
+		_signal_error_label.text = ""
+		_signal_status_label.text = ""
+		_update_signal_cycle_label(0, PackedVector3Array())
+		_is_syncing = false
+		_update_card_scrolls()
+		return
+	_signal_node = node_id
+	if _signal_phase_rows.size() != timings.size():
+		_clear_signal_phase_rows()
+		for i in timings.size():
+			_signal_phase_rows[i] = _make_signal_phase_row(i)
+	for i in timings.size():
+		var row: SignalPhaseRow = _signal_phase_rows.get(i)
+		var timing := timings[i]
+		# @AI:WHY 打包行顺序是 (green, yellow, all_red): 红灯字段对应 all_red, 不能按 UI 列序直取
+		row.red.set_value(timing.z, false)
+		row.yellow.set_value(timing.y, false)
+		row.green.set_value(timing.x, false)
+	_signal_hint.text = SIGNAL_CONFIG_HINT
+	_update_signal_cycle_label(timings.size(), timings)
+	_is_syncing = false
+	_update_card_scrolls()
+
+
+# @AI:FN <=main.gd:_tick_signal_ui ; reuse one row per node id, only the difference is added or freed
+func set_signal_monitor(rows: Array[Dictionary]) -> void:
+	if _signal_monitor_list == null:
+		return
+	var row_count := _signal_monitor_rows.size()
+	var seen: Dictionary[int, bool] = {}
+	for entry in rows:
+		var node := int(entry.get("node", -1))
+		if node < 0 or seen.has(node):
+			continue
+		seen[node] = true
+		var row: SignalMonitorRow = _signal_monitor_rows.get(node)
+		if row == null:
+			row = _make_signal_monitor_row(node)
+			_signal_monitor_rows[node] = row
+		_fill_signal_monitor_row(row, entry)
+	var stale: Array[int] = []
+	for row_id in _signal_monitor_rows:
+		if not seen.has(row_id):
+			stale.append(row_id)
+	for row_id in stale:
+		var row: SignalMonitorRow = _signal_monitor_rows.get(row_id)
+		_signal_monitor_rows.erase(row_id)
+		if row != null and is_instance_valid(row.title):
+			row.title.get_parent().queue_free()
+	_signal_monitor_placeholder.visible = _signal_monitor_rows.is_empty()
+	# @AI:WHY only on a real count change: the card scroll height is cached, 4 Hz relayout would be waste
+	if row_count != _signal_monitor_rows.size():
+		_update_card_scrolls()
+
+
+# @AI:FN <=set_signal_monitor ; title + lamp text, the whole row turns muted when offline
+func _fill_signal_monitor_row(row: SignalMonitorRow, entry: Dictionary) -> void:
+	var node := int(entry.get("node", -1))
+	var online := bool(entry.get("online", false))
+	var phase_count := int(entry.get("phase_count", 0))
+	row.title.text = "路口 #%d · %s" % [node, "在线" if online else "离线"]
+	if not online or phase_count <= 0:
+		row.title.add_theme_color_override("font_color", COLOR_MUTED)
+		row.status.text = "未配置信号机 / 已停止"
+		row.status.add_theme_color_override("font_color", COLOR_MUTED)
+		return
+	var state := clampi(int(entry.get("state", SignalPlan.State.RED)), 0, SIGNAL_STATE_LABELS.size() - 1)
+	var index := clampi(int(entry.get("index", 0)), 0, phase_count - 1)
+	var remaining := float(entry.get("remaining", 0.0))
+	row.title.add_theme_color_override("font_color", COLOR_ROW_LABEL)
+	row.status.text = "相位 %d/%d · %s · 剩余 %.1f s" % [index + 1, phase_count, SIGNAL_STATE_LABELS[state], remaining]
+	row.status.add_theme_color_override("font_color", SIGNAL_STATE_COLORS[state])
+
+
+# @AI:FN <=set_signal_monitor ; one row: node title on the left, lamp state on the right
+func _make_signal_monitor_row(node_id: int) -> SignalMonitorRow:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	_signal_monitor_list.add_child(row)
+	var title := HudUiFactory.label("路口 #%d" % node_id, FONT_SMALL, COLOR_ROW_LABEL)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.clip_text = true
+	row.add_child(title)
+	var status := HudUiFactory.label("", FONT_SMALL, COLOR_MUTED)
+	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	status.clip_text = true
+	row.add_child(status)
+	return SignalMonitorRow.new(title, status)
+
+
+# @AI:FN <=set_signal_plan ; 相位 n + red/yellow/green fields + 复/粘/存 buttons
+func _make_signal_phase_row(index: int) -> SignalPhaseRow:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	_signal_phase_box.add_child(row)
+	var title := HudUiFactory.label("相位 %d" % (index + 1), FONT_SMALL, COLOR_ROW_LABEL)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.clip_text = true
+	row.add_child(title)
+	var red := _make_signal_field(row, "红灯时长(s) 0~600 · 本相位全红窗口", "红灯")
+	var yellow := _make_signal_field(row, "黄灯时长(s) 0~600", "黄灯")
+	var green := _make_signal_field(row, "绿灯时长(s) 0~600", "绿灯")
+	_signal_small_button(row, "复", "复制本相位时长", _on_signal_copy_pressed.bind(index))
+	_signal_small_button(row, "粘", "粘贴到本相位(需再保存)", _on_signal_paste_pressed.bind(index))
+	_signal_small_button(row, "存", "保存本相位时长", _on_signal_phase_save.bind(index))
+	return SignalPhaseRow.new(row, red, yellow, green)
+
+
+# @AI:FN <=_make_signal_phase_row ; narrow field, a rejected commit names its own lamp
+func _make_signal_field(parent: HBoxContainer, tip: String, label_name: String) -> DragNumber:
+	var field := _make_number_field(SignalPlan.MIN_TIMING, SignalPlan.MAX_TIMING, 1.0, SignalPlan.MIN_TIMING, 1)
+	field.custom_minimum_size = Vector2(SIGNAL_FIELD_WIDTH, CONTROL_HEIGHT - 8.0)
+	field.tooltip_text = tip
+	field.validator = Callable(self, "_valid_signal_time")
+	field.input_rejected.connect(_on_signal_time_rejected.bind(label_name))
+	parent.add_child(field)
+	return field
+
+
+# @AI:FN <=_make_signal_phase_row ; compact 26 px ghost button, handler already bound
+func _signal_small_button(parent: HBoxContainer, text: String, tip: String, handler: Callable) -> void:
+	var button := Button.new()
+	button.text = text
+	button.theme_type_variation = &"GhostButton"
+	button.focus_mode = Control.FOCUS_NONE
+	button.tooltip_text = tip
+	button.add_theme_font_size_override("font_size", FONT_SMALL)
+	button.custom_minimum_size = Vector2(SIGNAL_BUTTON_WIDTH, 0.0)
+	parent.add_child(button)
+	button.pressed.connect(handler)
+
+
+# @AI:FN <=复 button ; UI only, clipboard = Vector3(red, green, yellow)
+func _on_signal_copy_pressed(phase_index: int) -> void:
+	var row: SignalPhaseRow = _signal_phase_rows.get(phase_index)
+	if row == null:
+		return
+	_signal_clipboard = Vector3(row.red.get_value(), row.green.get_value(), row.yellow.get_value())
+	_signal_status_label.text = "已复制相位 %d 时长" % (phase_index + 1)
+
+
+# @AI:FN <=粘 button ; writes the three fields only, a 存 press is still required
+func _on_signal_paste_pressed(phase_index: int) -> void:
+	var row: SignalPhaseRow = _signal_phase_rows.get(phase_index)
+	if row == null:
+		return
+	if _signal_clipboard.x < 0.0:
+		_signal_error_label.text = "剪贴板为空,请先复制一个相位"
+		return
+	_is_syncing = true
+	row.red.set_value(_signal_clipboard.x, false)
+	row.yellow.set_value(_signal_clipboard.z, false)
+	row.green.set_value(_signal_clipboard.y, false)
+	_is_syncing = false
+	_signal_error_label.text = ""
+	_signal_status_label.text = "已粘贴,点击'存'保存"
+
+
+# @AI:FN <=存 button ; range guard here, the graph write happens in main.gd
+func _on_signal_phase_save(phase_index: int) -> void:
+	var row: SignalPhaseRow = _signal_phase_rows.get(phase_index)
+	if row == null:
+		return
+	var red := row.red.get_value()
+	var yellow := row.yellow.get_value()
+	var green := row.green.get_value()
+	if not (_valid_signal_time(red) and _valid_signal_time(yellow) and _valid_signal_time(green)):
+		_signal_error_label.text = "红灯/黄灯/绿灯时长需在 0~600 秒之间"
+		return
+	if _is_syncing or _signal_node < 0:
+		return
+	_signal_error_label.text = ""
+	_signal_status_label.text = ""
+	signal_phase_saved.emit(_signal_node, phase_index, green, yellow, red)
+
+
+# @AI:FN <=DragNumber.input_rejected ; per-field wording, nothing is written or clamped
+func _on_signal_time_rejected(_value: float, label_name: String) -> void:
+	_signal_error_label.text = "%s时长需在 0~600 秒之间" % label_name
+
+
+# @AI:FN <=_make_signal_field validator, _on_signal_phase_save ; shared timing window
+func _valid_signal_time(value: float) -> bool:
+	return value >= SignalPlan.MIN_TIMING and value <= SignalPlan.MAX_TIMING
+
+
+# @AI:FN <=set_signal_plan ; cycle = sum of red + yellow + green over every phase
+func _update_signal_cycle_label(count: int, timings: PackedVector3Array) -> void:
+	var total := 0.0
+	for i in count:
+		var timing := timings[i]
+		total += timing.x + timing.y + timing.z
+	_signal_cycle_label.text = "周期 %.1f s / %d 个相位" % [total, count]
+
+
+# @AI:FN <=set_signal_plan ; frees every phase row
+func _clear_signal_phase_rows() -> void:
+	HudUiFactory.free_children(_signal_phase_box)
+	_signal_phase_rows.clear()

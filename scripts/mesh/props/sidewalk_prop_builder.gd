@@ -32,7 +32,7 @@ const CAM_STEP := 8.0
 const CAM_TURN_DOT := 0.999
 
 # @AI:VAR lod band ends, metres: god view keeps the near ring tight, the baked far than the billboard
-const LOD_DISTANCES: PackedFloat32Array = [40.0, 200.0, 1200.0]
+const LOD_DISTANCES: PackedFloat32Array = [20.0, 200.0, 1000.0]
 # @AI:VAR hysteresis: a level is entered at band_end * (1 + H) and left at band_end * (1 - H)
 const LOD_HYSTERESIS := 0.12
 # @AI:VAR every lod ring below the far level casts, through a cheap proxy: sun distance is 850m

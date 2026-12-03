@@ -76,6 +76,8 @@ func _ready() -> void:
 
 	# @AI:VAR bottom status pill: replaces the old info block inside the main card
 	_make_status_bar(stack)
+	# @AI:VAR perf readout: fixed top right FPS + vehicle count
+	_make_perf_readout(stack)
 	# @AI:VAR bottom build bar: modes, constraints and preset cards, build tool only
 	_make_build_bar(stack)
 	_fill_replace_presets()
@@ -98,19 +100,21 @@ func _ready() -> void:
 
 
 # @AI:FN <=_ready ; tab bar + one page per Tab, then each page builder in its owning part
-# @AI:WHY page order is fixed: road, lane, preset, marking, junction marking, junction, props
+# @AI:WHY page order is fixed: road, lane, preset, marking, junction marking, junction, signal, props
 func _build_inspector(inspector_box: VBoxContainer) -> void:
 	_make_tabs(inspector_box)
 	var surface_page := _tab_page(inspector_box, Tab.SURFACE)
 	var marking_page := _tab_page(inspector_box, Tab.MARKINGS)
 	var preset_page := _tab_page(inspector_box, Tab.PRESETS)
 	var junction_page := _tab_page(inspector_box, Tab.JUNCTION)
+	var signal_page := _tab_page(inspector_box, Tab.SIGNAL)
 	_build_road_panel(surface_page)
 	_build_lane_panel(surface_page)
 	_build_preset_panel(preset_page)
 	_build_marking_panel(marking_page)
 	_build_junction_marking_panel(marking_page)
 	_build_junction_panel(junction_page)
+	_build_signal_panel(signal_page)
 	_build_prop_panel(inspector_box)
 
 

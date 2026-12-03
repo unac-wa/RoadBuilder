@@ -62,9 +62,30 @@ func remove_plan(node_id: int) -> void:
 	_plans.erase(node_id)
 
 
-# @AI:FN =>main.gd
+# @AI:FN <=main.gd
 func has_plan(node_id: int) -> bool:
 	return _plans.has(node_id)
+
+
+# @AI:FN =>sim_world.signal_phase_timings, sim_world.set_signal_phase_timing ; null when unbound
+func plan_for(node_id: int) -> SignalPlan:
+	return _plans.get(node_id) as SignalPlan
+
+
+# @AI:FN <=sim_world.signal_statuses, HUD signal panel ; read-only lamp snapshot, no clock mutation
+# @AI:SCHEMA {index:int ; phase_count:int ; state:int (SignalPlan.State) ; remaining:float ; cycle:float}
+# @AI:WHY wrap here: offset belongs to the controller clock, SignalPlan just walks a cycle position
+func status_for(node_id: int) -> Dictionary:
+	var plan := _plans.get(node_id) as SignalPlan
+	if plan == null:
+		return {"index": -1, "phase_count": 0, "state": SignalPlan.State.RED, "remaining": 0.0, "cycle": 0.0}
+	var cycle := plan.cycle_length()
+	if cycle <= 0.0:
+		return {"index": -1, "phase_count": 0, "state": SignalPlan.State.RED, "remaining": 0.0, "cycle": 0.0}
+	var row: Dictionary = plan.status_at(fposmod(_time + plan.offset, cycle))
+	row["phase_count"] = plan.phases.size()
+	row["cycle"] = cycle
+	return row
 
 
 # @AI:FN =>SaveSlot
