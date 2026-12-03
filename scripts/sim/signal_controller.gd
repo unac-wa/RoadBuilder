@@ -11,6 +11,9 @@ extends RefCounted
 
 const STATE_NONE := -1
 
+# @AI:VAR signature sentinel: a node without a usable plan, its stop lines stay released
+const SIG_NO_PLAN := -2
+
 # @AI:VAR node id -> plan ; _time is the shared clock in seconds
 var _plans: Dictionary[int, SignalPlan] = {}
 var _time := 0.0
@@ -48,6 +51,36 @@ func state_for(node_id: int, arm_index: int) -> int:
 			return SignalPlan.State.RED
 		cursor += all_red
 	return SignalPlan.State.RED
+
+
+# @AI:FN <=crossing_system tick ; one int per junction, an equal value means every arm keeps its lamp
+# @AI:WHY per node instead of per arm: the barrier table only needs a rebuild when a phase boundary passes
+# @AI:SCHEMA bits 3.. : phase index ; bits 1..0 : 0 green, 1 yellow, 2 all red, 3 past the last phase
+func phase_signature(node_id: int) -> int:
+	var plan := _plans.get(node_id) as SignalPlan
+	if plan == null:
+		return SIG_NO_PLAN
+	var cycle := plan.cycle_length()
+	if cycle <= 0.0:
+		return SIG_NO_PLAN
+	var t := fposmod(_time + plan.offset, cycle)
+	var cursor := 0.0
+	var index := 0
+	for phase in plan.phases:
+		var green := float(phase.get("green", 0.0))
+		if t < cursor + green:
+			return index << 2
+		cursor += green
+		var yellow := float(phase.get("yellow", 0.0))
+		if t < cursor + yellow:
+			return (index << 2) | 1
+		cursor += yellow
+		var all_red := float(phase.get("all_red", 0.0))
+		if t < cursor + all_red:
+			return (index << 2) | 2
+		cursor += all_red
+		index += 1
+	return (index << 2) | 3
 
 
 # @AI:FN <=main.gd signal_plan_changed ; takes effect on the same frame

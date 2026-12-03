@@ -2,7 +2,7 @@ extends SceneTree
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=crossing_system_test|deps=lane_graph.gd,signal_controller.gd,signal_plan.gd,crossing_system.gd|callers=none|risk=1
-#@ai:tags=test,sim,crossing,stop.line,signal,barrier,red.light,yellow.light,arm
+#@ai:tags=test,sim,crossing,stop.line,signal,barrier,red.light,yellow.light,arm,incremental,refresh,patch
 # @AI:FN run: godot --headless --path . --script res://tests/test_crossing_system.gd
 # @AI:INVARIANT prints ALL PASS and exits 0, or lists every failure and exits 1
 # @AI:WHY a fake graph: RoadGraph logs through the Log autoload, which does not exist under --script
@@ -62,7 +62,9 @@ func _initialize() -> void:
 	_test_setup()
 	_test_no_plan()
 	_test_phases()
+	_test_right_on_red()
 	_test_disabled()
+	_test_patch_keeps_barrier()
 	_test_bounds()
 	print("crossing system: %s" % ("ALL PASS" if _failures == 0 else "FAIL(%d)" % _failures))
 	quit(0 if _failures == 0 else 1)
@@ -88,10 +90,18 @@ func _make_graph() -> FakeGraph:
 	graph.edges[1] = first
 	graph.edges[2] = second
 	graph.edges[3] = third
+	# @AI:WHY a detached fourth edge: the incremental guard needs one dirty edge to be a quarter of the set
+	var fourth := FakeEdge.new()
+	fourth.a = 5
+	fourth.b = 6
+	fourth.lane_group = LaneGroup.make_default()
+	graph.edges[4] = fourth
 	graph.adjacency[1] = PackedInt32Array([1])
 	graph.adjacency[2] = PackedInt32Array([1, 2, 3])
 	graph.adjacency[3] = PackedInt32Array([2])
 	graph.adjacency[4] = PackedInt32Array([3])
+	graph.adjacency[5] = PackedInt32Array([4])
+	graph.adjacency[6] = PackedInt32Array([4])
 	return graph
 
 
@@ -154,6 +164,22 @@ func _test_phases() -> void:
 	_assert(_cross.barrier_for(_free_lane) == CrossingSystem.NO_BARRIER, "red: a lane at a planless node stays free")
 
 
+# @AI:FN <=_initialize ; a right turning arm clears the red light, the straight arm still stops
+func _test_right_on_red() -> void:
+	var right := -1
+	for lane_id in _lanes.total_lanes:
+		if not _lanes.is_valid(lane_id):
+			continue
+		if _lanes.exit_node[lane_id] == SIGNAL_NODE and _lanes.turn_side_of(lane_id) < 0:
+			right = lane_id
+			break
+	_assert(right >= 0, "right on red: the fixture carries a right turning lane")
+	if right < 0:
+		return
+	_assert(_cross.barrier_for(right) == CrossingSystem.NO_BARRIER, "right on red: the lane clears the red light")
+	_assert(_cross.is_hard(_lane), "right on red: the straight lane still holds a hard stop")
+
+
 # @AI:FN <=_initialize ; the master switch releases every lane and the next tick rebuilds it
 func _test_disabled() -> void:
 	_cross.enabled = false
@@ -162,6 +188,46 @@ func _test_disabled() -> void:
 	_cross.enabled = true
 	_cross.tick(_lanes, _signals)
 	_assert(_cross.is_hard(_lane), "enabled: the red barrier comes back on the same clock")
+
+
+# @AI:BLOCK tags=incremental,refresh,patch ; a patched table must not keep the old barrier
+# @AI:FN <=_initialize ; green, then a longer crosswalk patched in, then red on the new stop line
+func _test_patch_keeps_barrier() -> void:
+	var signals := SignalController.new()
+	var plan := SignalPlan.new()
+	plan.node_id = SIGNAL_NODE
+	plan.phases.append({
+		"green": GREEN_SPAN,
+		"yellow": YELLOW_SPAN,
+		"all_red": ALL_RED_SPAN,
+		"arms": PackedInt32Array([_lanes.arm_of(_lane)]),
+	})
+	signals.set_plan(plan)
+	_cross.enabled = true
+	_cross.setup(_lanes)
+	_cross.tick(_lanes, signals)
+	_assert(_cross.barrier_for(_lane) == CrossingSystem.NO_BARRIER, "patch: green releases the lane")
+
+	# @AI:WHY a longer crosswalk: the painted line retreats, so the barrier has to move with it
+	var edge_id := LaneGraph.edge_of(_lane)
+	var before := _lanes.stop_line_of(_lane)
+	_graph.edges[edge_id].crosswalk_length_a = 8.0
+	_graph.edges[edge_id].crosswalk_length_b = 8.0
+	var dirty := {"all": false, "edges": PackedInt32Array([edge_id]), "nodes": PackedInt32Array()}
+	_lanes = LaneGraph.build(_graph, Callable(self, "_curve_for"), dirty, _lanes)
+	_assert(not _lanes.dirty_edges.is_empty(), "patch: the rebuild must stay incremental")
+	_assert(_lanes.stop_line_of(_lane) < before - 1.0, "patch: the longer crosswalk pulls the line back")
+	_cross.refresh(_lanes)
+	_cross.tick(_lanes, signals)
+
+	signals.tick(YELLOW_WAIT)
+	_cross.tick(_lanes, signals)
+	signals.tick(RED_WAIT)
+	_cross.tick(_lanes, signals)
+	var line := _lanes.stop_line_of(_lane)
+	_assert(is_equal_approx(_cross.barrier_for(_lane), line), "patch: the red barrier sits on the new line, %.2f vs %.2f" % [_cross.barrier_for(_lane), line])
+	_assert(_cross.is_hard(_lane), "patch: the patched lane still holds a hard stop")
+	_assert(_cross.barrier_for(_free_lane) == CrossingSystem.NO_BARRIER, "patch: a lane at a planless node stays free")
 
 
 # @AI:FN <=_initialize ; unknown ids and an uninitialised system never block a car

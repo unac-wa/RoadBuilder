@@ -104,6 +104,11 @@ static var _accel := PackedFloat32Array()
 # @AI:VAR per-store lane index: instance id -> {owner, order, member}; weakref drops recycled stores
 static var _caches: Dictionary[int, Dictionary] = {}
 
+# @AI:VAR front car of every occupied lane, refreshed once per tick instead of per car
+# @AI:WHY one table: spill and the exit gate ask for the same downstream leader, 2 dictionary walks per car
+static var _front := PackedInt32Array()
+static var _front_lanes := PackedInt32Array()
+
 # @AI:VAR cached OU coefficients: exp and sqrt are recomputed only when dt or sigma changes
 static var _cached_dt := -1.0
 static var _cached_std := -1.0
@@ -177,6 +182,7 @@ static func tick(store: VehicleStore, lane_graph: LaneGraph, dt: float, noise_st
 		order[lane] = arr
 		member[id] = lane + 1
 	cache["member"] = member
+	_fill_front(lane_graph, order)
 
 	# @AI:BLOCK tags=idm,accel_pass ; every leader reads the state before any integration
 	_accel.resize(rows)
@@ -200,6 +206,35 @@ static func tick(store: VehicleStore, lane_graph: LaneGraph, dt: float, noise_st
 			_integrate(store, id, _accel[id], dt, lane_graph, lane)
 
 	_step += 1
+
+
+# @AI:BLOCK tags=front.table,spill,junction.gate ; one pass per tick over the occupied lanes
+# @AI:FN <=tick ; lane id -> smallest s id, cleared in place so no per tick allocation
+static func _fill_front(lanes: LaneGraph, order: Dictionary) -> void:
+	if lanes == null:
+		return
+	var total := lanes.total_lanes
+	if _front.size() != total:
+		_front.resize(total)
+		_front.fill(-1)
+		_front_lanes.resize(0)
+	else:
+		for lane in _front_lanes:
+			_front[lane] = -1
+		_front_lanes.resize(0)
+	for lane in order:
+		var arr: PackedInt32Array = order[lane]
+		if arr.is_empty():
+			continue
+		_front[lane] = arr[0]
+		_front_lanes.append(lane)
+
+
+# @AI:FN <=_spill_pair, _apply_exit_gate ; leader of a lane as seen by this tick, -1 when empty
+static func _front_of(lane_id: int) -> int:
+	if lane_id < 0 or lane_id >= _front.size():
+		return -1
+	return _front[lane_id]
 
 
 # @AI:FN <=tick ; per-store index, a weakref tells a live store from a recycled instance id
@@ -233,7 +268,10 @@ static func _accel_for(store: VehicleStore, id: int, leader: int, barriers: RefC
 	if store.manoeuvre[id] > 0.0:
 		v0 = maxf(v0 * MANOEUVRE_SCALE, MIN_DESIRED_SPEED)
 	var a_max := maxf(store.accel_max[id], MIN_ACCEL)
-	var free_term := 1.0 - pow(v / v0, ACCEL_EXPONENT)
+	# @AI:WHY squared by hand: pow() is a transcendental call, and the exponent is always an integer
+	var ratio := v / v0
+	var ratio2 := ratio * ratio
+	var free_term := 1.0 - ratio2 * ratio2
 	var accel := a_max * free_term
 	if leader >= 0:
 		var gap := store.s[leader] - store.s[id] - VEHICLE_LENGTH
@@ -256,7 +294,9 @@ static func _accel_for(store: VehicleStore, id: int, leader: int, barriers: RefC
 static func accel_gap(store: VehicleStore, id: int, gap: float, leader_speed: float) -> float:
 	var v0 := maxf(store.desired_speed[id], MIN_DESIRED_SPEED)
 	var a_max := maxf(store.accel_max[id], MIN_ACCEL)
-	var free_term := 1.0 - pow(store.speed[id] / v0, ACCEL_EXPONENT)
+	var ratio := store.speed[id] / v0
+	var ratio2 := ratio * ratio
+	var free_term := 1.0 - ratio2 * ratio2
 	var accel := _idm_pair(store, id, gap, leader_speed, a_max, free_term)
 	return clampf(_avoid(store, id, gap, leader_speed, accel), -BRAKE_MAX, a_max)
 
@@ -273,7 +313,8 @@ static func _idm_pair(store: VehicleStore, id: int, gap: float, leader_speed: fl
 	var headway := maxf(store.time_headway[id], 0.0)
 	var closing := v * headway + v * dv / (2.0 * sqrt(a_max * BRAKE_COMFORT))
 	var s_star := STANDSTILL_GAP + maxf(0.0, closing)
-	return a_max * (free_term - pow(s_star / maxf(gap, MIN_GAP), 2.0))
+	var share := s_star / maxf(gap, MIN_GAP)
+	return a_max * (free_term - share * share)
 
 
 # @AI:FN <=_accel_for ; a red or yellow stop line is a wall in front of the bumper
@@ -339,15 +380,16 @@ static func safe_gap(store: VehicleStore, id: int, v: float) -> float:
 static func _turn_limit(store: VehicleStore, id: int, lanes: LaneGraph, lane_id: int, v0: float) -> float:
 	if lanes == null or lane_id < 0:
 		return INF
-	var cap: float = lanes.turn_cap_of(lane_id)
+	# @AI:WHY column reads: run_of / gap_of / turn_cap_of are method calls on the per car path
+	var cap: float = lanes.turn_cap[lane_id]
 	if cap <= 0.0:
 		return INF
 	var s := store.s[id]
-	var run: float = lanes.run_of(lane_id)
+	var run := lanes.length[lane_id] - lanes.next_gap[lane_id]
 	if s <= run:
 		return sqrt(cap * cap + 2.0 * TURN_DECEL * (run - s))
 	# @AI:BLOCK tags=turn,release ; inside the junction arc: raise the ceiling back to v0
-	var span := maxf(lanes.gap_of(lane_id), MIN_GAP)
+	var span := maxf(lanes.next_gap[lane_id], MIN_GAP)
 	var progress := clampf((s - run) / span, 0.0, 1.0)
 	if progress <= TURN_RELEASE_START:
 		return cap
@@ -361,16 +403,17 @@ static func _turn_limit(store: VehicleStore, id: int, lanes: LaneGraph, lane_id:
 static func _spill_pair(store: VehicleStore, lanes: LaneGraph, lane_id: int, s: float) -> Vector2:
 	if lanes == null or lane_id < 0:
 		return Vector2(-1.0, 0.0)
-	var next: int = lanes.next_of(lane_id)
+	var next: int = lanes.next_lane[lane_id]
 	if next < 0:
 		return Vector2(-1.0, 0.0)
-	var front := front_on(store, next)
+	# @AI:WHY the tick front table: the same downstream leader is asked for by every car of this lane
+	var front := _front_of(next)
 	if front < 0:
 		return Vector2(-1.0, 0.0)
 	var ahead := store.s[front]
 	if ahead > SPILL_RANGE:
 		return Vector2(-1.0, 0.0)
-	var gap: float = lanes.lane_length(lane_id) - s + ahead - VEHICLE_LENGTH
+	var gap := lanes.length[lane_id] - s + ahead - VEHICLE_LENGTH
 	return Vector2(gap, store.speed[front])
 
 
@@ -380,16 +423,16 @@ static func _spill_pair(store: VehicleStore, lanes: LaneGraph, lane_id: int, s: 
 static func _apply_exit_gate(store: VehicleStore, id: int, lanes: LaneGraph, lane_id: int, accel: float) -> float:
 	if lanes == null or lane_id < 0:
 		return accel
-	var next: int = lanes.next_of(lane_id)
+	var next: int = lanes.next_lane[lane_id]
 	if next < 0:
 		return accel
 	var s := store.s[id]
-	var run: float = lanes.run_of(lane_id)
+	var run := lanes.length[lane_id] - lanes.next_gap[lane_id]
 	# @AI:WHY past the face, not past run - length: a nose on the face is still blockable, only a car
 	# @AI:WHY already inside the junction must be allowed to clear it instead of freezing in the box
 	if s >= run:
 		return accel
-	var front := front_on(store, next)
+	var front := _front_of(next)
 	if front < 0:
 		return accel
 	if store.s[front] >= EXIT_CLEAR or store.speed[front] > EXIT_CLEAR_SPEED:
@@ -454,7 +497,7 @@ static func neighbors(store: VehicleStore, lane_id: int, s: float, skip_id: int 
 
 
 # @AI:FN <=tick ; semi-implicit substeps with a frozen accel, so a large dt stays stable
-static func _integrate(store: VehicleStore, id: int, accel: float, dt: float, lane_graph: RefCounted, lane_id: int) -> void:
+static func _integrate(store: VehicleStore, id: int, accel: float, dt: float, lane_graph: LaneGraph, lane_id: int) -> void:
 	var steps := ceili(dt / MAX_STEP)
 	var h := dt / float(steps)
 	var v := store.speed[id]
@@ -469,13 +512,12 @@ static func _integrate(store: VehicleStore, id: int, accel: float, dt: float, la
 
 
 # @AI:FN <=_integrate ; keep s inside [0, lane length], lane_graph may be null or graph-only
-static func _clamp_to_lane(pos: float, lane_graph: RefCounted, lane_id: int) -> float:
+# @AI:WHY typed lanes: has_method plus call() cost more than the whole clamp on the per car path
+static func _clamp_to_lane(pos: float, lanes: LaneGraph, lane_id: int) -> float:
 	var clamped := maxf(pos, 0.0)
-	if lane_graph == null:
+	if lanes == null:
 		return clamped
-	if not lane_graph.has_method("lane_length"):
-		return clamped
-	var length := float(lane_graph.call("lane_length", lane_id))
+	var length := lanes.lane_length(lane_id)
 	if length <= 0.0:
 		return clamped
 	return clampf(clamped, 0.0, length)

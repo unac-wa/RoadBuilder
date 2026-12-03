@@ -3,13 +3,15 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=sim.crossing_system|deps=lane_graph.gd,signal_controller.gd,signal_plan.gd|callers=sim_world.gd,follow_system.gd|risk=3
-#@ai:tags=sim,crossing,stop.line,signal,barrier,red.light,yellow.light,pedestrian,yield,request
-# @AI:IMPL stop line barrier provider for FollowSystem: one row per lane id, rebuilt every sim step
+#@ai:tags=sim,crossing,stop.line,signal,barrier,red.light,yellow.light,pedestrian,yield,request,right.on.red,incremental,refresh,dirty.edge,index
+# @AI:IMPL stop line barrier provider for FollowSystem: one row per lane id, rebuilt only when a lamp changes
 # @AI:IMPL red = hard stop, yellow = soft stop, green and no plan = no barrier
+# @AI:IMPL right turning arms ignore red and yellow: turn_side -1 means the lane never crosses the flow
 # @AI:IMPL a blocked lane parks its nose HOLD_MIN .. HOLD_MIN + HOLD_SPAN behind the painted line
 # @AI:INVARIANT barrier_for and is_hard accept any int: an unknown id reads as no barrier
 # @AI:INVARIANT tick runs before FollowSystem.tick, so a car sees the light state of this frame
 # @AI:INVARIANT the three columns only resize when the lane table size changes; tick allocates nothing
+# @AI:WHY signature cache: a lamp holds for seconds, so rebuilding 8000 rows on every fixed step is pure waste
 # @AI:SPARE pedestrian request/yield arbitration is not implemented in this stage
 # @AI:CONSTRAINT no Node, no mesh, no Log; must run headless under --script
 
@@ -20,8 +22,11 @@ const NO_BARRIER := -1.0
 const DEFAULT_YELLOW_HARD := false
 
 # @AI:VAR nose parking band behind the painted line, metres, drawn once per lane and kept fixed
-const HOLD_MIN := 0.2
-const HOLD_SPAN := 0.6
+const HOLD_MIN := 0.5
+const HOLD_SPAN := 0.7
+
+# @AI:VAR signature cache sentinel: this node has never been applied, so its lanes must be written once
+const SIG_UNSET := -1
 
 # @AI:VAR per lane id: stop line in metres, NO_BARRIER when the lane is released
 var stop_s := PackedFloat32Array()
@@ -32,6 +37,18 @@ var hard := PackedByteArray()
 # @AI:VAR per lane id: random nose gap behind the line, so a queue never parks in a perfect row
 var hold := PackedFloat32Array()
 
+# @AI:VAR per node: lanes whose barrier depends on that junction light, built once per lane table
+var _node_lanes: Dictionary[int, PackedInt32Array] = {}
+
+# @AI:VAR per node: lamp signature currently applied, missing or stale means the node must be rebuilt
+var _node_sig: Dictionary[int, int] = {}
+
+# @AI:VAR lane table size the index was built for, -1 forces a rebuild
+var _index_total := -1
+
+# @AI:VAR lane table version the index was built for: an incremental patch keeps the size but moves stop lines
+var _index_version := -1
+
 # @AI:VAR master switch: false releases every lane, the columns keep their size
 var enabled := true
 
@@ -41,34 +58,56 @@ func setup(lanes: LaneGraph) -> void:
 	var total := lanes.total_lanes if lanes != null else 0
 	_ensure(total)
 	clear()
+	_index_total = -1
+	_index_version = -1
+	_node_lanes.clear()
+	_node_sig.clear()
 
 
-# @AI:FN <=sim_world step, before FollowSystem.tick ; rebuild every lane barrier from the lights
-# @AI:WHY fill instead of tracking dirty lanes: fill is one memcpy and keeps the rows consistent
+# @AI:FN <=sim_world rebuild ; cheap barrier update after a lane table patch
+# @AI:WHY invalidate, not rebuild: a parameter edit keeps every lane in its junction group, only the
+# @AI:WHY stop line distance moved, so the next tick rewrites just those junctions
+# @AI:WHY membership check: a flipped lane or a moved endpoint would leave a stale group, then full index
+func refresh(lanes: LaneGraph) -> void:
+	if lanes == null:
+		_release_all()
+		return
+	if lanes.dirty_edges.is_empty() or lanes.total_lanes != _index_total:
+		setup(lanes)
+		return
+	for edge_id in lanes.dirty_edges:
+		var ends: Vector2i = lanes.edge_nodes.get(edge_id, Vector2i(-1, -1))
+		_node_sig.erase(ends.x)
+		_node_sig.erase(ends.y)
+		for slot in lanes.edge_slots.get(edge_id, PackedInt32Array()):
+			var lane_id := LaneGraph.encode(edge_id, slot)
+			# @AI:WHY skip: a lane without a line or an arm is never indexed, the next tick writes it as free
+			if lanes.stop_line_of(lane_id) < 0.0 or lanes.arm_index[lane_id] < 0:
+				continue
+			var list: PackedInt32Array = _node_lanes.get(lanes.exit_node[lane_id], PackedInt32Array())
+			if list.has(lane_id):
+				continue
+			setup(lanes)
+			return
+	_index_version = lanes.version
+
+
+# @AI:FN <=sim_world step, before FollowSystem.tick ; rebuild the barriers of the junctions whose lamp moved
+# @AI:WHY signature per node: state_for is a phase walk, so asking it 8000 times a step dwarfs the barrier write
+# @AI:WHY per node rebuild: only the arms of the switched junction change, the rest of the table keeps its rows
 func tick(lanes: LaneGraph, signals: SignalController) -> void:
 	if lanes == null or signals == null or not enabled:
-		clear()
+		_release_all()
 		return
-	_ensure(lanes.total_lanes)
-	clear()
-	for lane_id in lanes.total_lanes:
-		if not lanes.is_valid(lane_id):
+	if lanes.total_lanes != _index_total or lanes.version != _index_version:
+		_build_index(lanes)
+	# @AI:WHY the loop is over junctions, not lanes: a city has tens of signals and thousands of lanes
+	for node: int in _node_lanes:
+		var signature := signals.phase_signature(node)
+		if int(_node_sig.get(node, SIG_UNSET)) == signature:
 			continue
-		var line := lanes.stop_line_of(lane_id)
-		if line < 0.0:
-			continue
-		var arm := lanes.arm_of(lane_id)
-		if arm < 0:
-			continue
-		var node := lanes.exit_node[lane_id]
-		if not signals.has_plan(node):
-			continue
-		var state := signals.state_for(node, arm)
-		# @AI:WHY GREEN and STATE_NONE share the release path: no plan means no light to obey
-		if state == SignalPlan.State.GREEN or state == SignalController.STATE_NONE:
-			continue
-		stop_s[lane_id] = line
-		hard[lane_id] = 0 if state == SignalPlan.State.YELLOW else 1
+		_node_sig[node] = signature
+		_apply_node(lanes, signals, node, signature)
 
 
 # @AI:FN <=FollowSystem._apply_barrier ; stop line metres, NO_BARRIER when free or unknown
@@ -98,7 +137,62 @@ func clear() -> void:
 	hard.fill(0)
 
 
-# @AI:FN <=setup, tick ; resize only when the lane table changed, so no per frame allocation
+# @AI:BLOCK tags=index,node.lanes,signal.signature ; per junction lane list for the barrier cache
+# @AI:FN <=tick ; size the columns and group the stop line lanes by their exit junction
+# @AI:WHY only lanes with a painted line and a known arm can receive a barrier, the rest never change
+# @AI:WHY version too: an incremental patch keeps the size but moves lanes between junctions
+func _build_index(lanes: LaneGraph) -> void:
+	_index_total = lanes.total_lanes
+	_index_version = lanes.version
+	_ensure(_index_total)
+	clear()
+	_node_lanes.clear()
+	_node_sig.clear()
+	for lane_id in _index_total:
+		if not lanes.is_valid(lane_id):
+			continue
+		if lanes.stop_line_of(lane_id) < 0.0:
+			continue
+		if lanes.arm_index[lane_id] < 0:
+			continue
+		var node := lanes.exit_node[lane_id]
+		var list: PackedInt32Array = _node_lanes.get(node, PackedInt32Array())
+		list.append(lane_id)
+		_node_lanes[node] = list
+
+
+# @AI:FN <=tick ; one junction worth of rows, called only when its lamp signature moved
+func _apply_node(lanes: LaneGraph, signals: SignalController, node: int, signature: int) -> void:
+	var list: PackedInt32Array = _node_lanes[node]
+	for lane_id in list:
+		# @AI:WHY NO_PLAN and GREEN share the release path: no light to obey means the lane is open
+		if signature == SignalController.SIG_NO_PLAN:
+			stop_s[lane_id] = NO_BARRIER
+			hard[lane_id] = 0
+			continue
+		var state := signals.state_for(node, lanes.arm_index[lane_id])
+		if state == SignalPlan.State.GREEN or state == SignalController.STATE_NONE:
+			stop_s[lane_id] = NO_BARRIER
+			hard[lane_id] = 0
+			continue
+		# @AI:BLOCK tags=right.on.red ; a right turning lane clears the light, it never crosses the flow
+		if lanes.turn_side[lane_id] < 0:
+			stop_s[lane_id] = NO_BARRIER
+			hard[lane_id] = 0
+			continue
+		stop_s[lane_id] = lanes.stop_line[lane_id]
+		hard[lane_id] = 0 if state == SignalPlan.State.YELLOW else 1
+
+
+# @AI:FN <=tick ; master switch off: release once, then stay idle until a lane or lamp appears again
+func _release_all() -> void:
+	if _node_sig.is_empty():
+		return
+	clear()
+	_node_sig.clear()
+
+
+# @AI:FN <=setup, _build_index ; resize only when the lane table changed, so no per frame allocation
 func _ensure(total: int) -> void:
 	if stop_s.size() == total and hard.size() == total and hold.size() == total:
 		return

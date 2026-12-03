@@ -87,6 +87,14 @@ var _signal_nodes := PackedInt32Array()
 # @AI:WHY overrides: _rebuild_signals recreates plans from constants, user timing must not reset on a road edit
 var _signal_timing_overrides: Dictionary[int, PackedVector3Array] = {}
 
+# @AI:VAR rebuild budget: a full lane table costs tens of ms, so one frame pays for at most one rebuild
+# @AI:WHY eight steps: a catch-up burst would otherwise rebuild eight times in the same frame
+var _rebuild_used := false
+var _rebuild_pending := false
+# @AI:VAR dirty set of the deferred rebuild, so a skipped frame still patches instead of rebuilding all
+var _pending_dirty := {}
+var _in_advance := false
+
 
 # @AI:FN <=main._ready ; store the road source, the first build waits for the first step
 func setup(p_graph, p_curves: Callable) -> void:
@@ -183,16 +191,22 @@ func advance(delta: float) -> void:
 		return
 	_accumulator += delta * _speed_scale
 	var steps := 0
+	_in_advance = true
+	_rebuild_used = false
 	while _accumulator >= SIM_STEP and steps < MAX_STEPS_PER_FRAME:
 		_accumulator -= SIM_STEP
 		step(SIM_STEP)
 		steps += 1
 	if steps >= MAX_STEPS_PER_FRAME:
 		_accumulator = 0.0
+	_in_advance = false
 
 
 # @AI:FN <=advance, tests ; one fixed step: rebuild if needed, then the systems in order
 func step(dt: float) -> void:
+	# @AI:WHY a direct step owns its own frame: only advance shares one rebuild budget across its burst
+	if not _in_advance:
+		_rebuild_used = false
 	_consume_dirty()
 	signals.tick(dt)
 	if lanes == null:
@@ -215,33 +229,61 @@ func step(dt: float) -> void:
 	routes.decay(dt)
 
 
-# @AI:FN <=_consume_dirty ; full rebuild, incremental per edge is a later optimisation
-# @AI:WHY full rebuild: the lane table is stateless and a 2000 edge graph is a few milliseconds
-func rebuild() -> void:
+# @AI:FN <=_consume_dirty ; patch the lane table for the dirty set, full pass when the set is too big
+# @AI:WHY pass the previous table: LaneGraph patches it in place, so the view keeps its lane caches
+# @AI:WHY skip spawn and sinks: they only follow the topology, a parameter edit cannot move them
+func rebuild(dirty: Dictionary = {}) -> void:
 	if graph == null or not curves.is_valid():
 		return
-	lanes = LaneGraph.build(graph, curves)
+	lanes = LaneGraph.build(graph, curves, dirty, lanes)
 	_needs_build = false
-	crossing.setup(lanes)
+	var full := lanes.dirty_edges.is_empty()
+	crossing.refresh(lanes)
 	_rebuild_signals()
-	_rebuild_spawn_lanes()
-	_rebuild_sinks()
+	if full:
+		_rebuild_spawn_lanes()
+		_rebuild_sinks()
 	# @AI:WHY drop routes on rebuild: an edge may be gone, replanning at the next lane end is cheap
 	routes.clear()
 	_clear_routes()
 
 
 # @AI:FN <=step ; consume the sim side of the graph dirty set, never the mesh side
+# @AI:WHY deferred: a drag marks dirty every frame, the burst then rebuilds once and keeps the rest for later
 func _consume_dirty() -> void:
 	if _needs_build:
+		if not _take_rebuild():
+			return
 		rebuild()
+		return
+	if _rebuild_pending:
+		if not _take_rebuild():
+			return
+		_rebuild_pending = false
+		var deferred := _pending_dirty
+		_pending_dirty = {}
+		rebuild(deferred)
 		return
 	if graph == null or not graph.has_method("take_sim_dirty"):
 		return
 	var dirty: Dictionary = graph.take_sim_dirty()
 	var edges: PackedInt32Array = dirty.get("edges", PackedInt32Array())
-	if dirty.get("all", false) or not edges.is_empty():
-		rebuild()
+	var nodes: PackedInt32Array = dirty.get("nodes", PackedInt32Array())
+	if not dirty.get("all", false) and edges.is_empty() and nodes.is_empty():
+		return
+	if not _take_rebuild():
+		_pending_dirty = dirty
+		_rebuild_pending = true
+		return
+	rebuild(dirty)
+
+
+# @AI:FN <=_consume_dirty ; false when this frame already paid for a lane table rebuild
+func _take_rebuild() -> bool:
+	if _rebuild_used:
+		return false
+	_rebuild_used = true
+	return true
 
 
 # @AI:FN <=rebuild ; one default plan per junction, timing normalised to the city constants
@@ -328,11 +370,16 @@ func _clear_routes() -> void:
 
 
 # @AI:FN <=step ; a released edge leaves its cars without a lane, those cars leave the sim
+# @AI:WHY column read: is_valid is a method call, this loop runs for every row on every fixed step
 func _retire_orphans() -> void:
+	var total := lanes.total_lanes
+	var length := lanes.length
 	var rows := vehicles.lane.size()
 	for id in rows:
 		var lane := vehicles.lane[id]
-		if lane < 0 or lanes.is_valid(lane):
+		if lane < 0:
+			continue
+		if lane < total and length[lane] > 0.0:
 			continue
 		vehicles.release(id)
 		bus.push(EntityBus.Kind.VEHICLE_DESPAWN, {"id": id})

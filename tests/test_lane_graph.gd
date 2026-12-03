@@ -2,7 +2,7 @@ extends SceneTree
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=lane_graph_test|deps=lane_graph.gd,lane_group.gd,vehicle_store.gd,follow_system.gd|callers=none|risk=1
-#@ai:tags=test,sim,lane,graph,encode,next.lane,stop.line,speed.limit,clamp
+#@ai:tags=test,sim,lane,graph,encode,next.lane,stop.line,speed.limit,clamp,incremental,equivalence,grid,benchmark
 # @AI:FN run: godot --headless --path . --script res://tests/test_lane_graph.gd
 # @AI:INVARIANT prints ALL PASS and exits 0, or lists every failure and exits 1
 # @AI:WHY a fake graph: RoadGraph logs through the Log autoload, which does not exist under --script
@@ -10,8 +10,14 @@ extends SceneTree
 const EDGE_LENGTH := 100.0
 const DT := 0.1
 
+# @AI:VAR grid fixture: GRID x GRID nodes, SPAN metres apart, so the table has the size of the real map
+const GRID := 12
+const SPAN := 40.0
+const TOLERANCE := 0.0001
+
 var _failures := 0
 var _graph: FakeGraph = null
+var _grid: GridGraph = null
 
 
 # @AI:INVARIANT tangent is the direction away from the node, into the edge
@@ -40,6 +46,14 @@ class FakeGraph extends RefCounted:
 		return adjacency.get(node_id, PackedInt32Array())
 
 
+# @AI:INNER grid fixture: GRID x GRID nodes joined by straight edges, 264 edges on the default size
+# @AI:WHY a grid: it has four arm junctions, so ports, links and turn caps are exercised everywhere
+class GridGraph extends RefCounted:
+	var nodes: Dictionary[int, Vector3] = {}
+	var edges: Dictionary[int, FakeEdge] = {}
+	var adjacency: Dictionary[int, PackedInt32Array] = {}
+
+
 func _initialize() -> void:
 	_graph = _make_graph()
 	_test_encode()
@@ -49,6 +63,7 @@ func _initialize() -> void:
 	_test_next_lane()
 	_test_neighbors()
 	_test_follow_clamp()
+	_test_incremental()
 	print("lane graph: %s" % ("ALL PASS" if _failures == 0 else "FAIL(%d)" % _failures))
 	quit(0 if _failures == 0 else 1)
 
@@ -182,6 +197,185 @@ func _curve_for(edge_id: int) -> CurveSample:
 	curve.b = edge.b
 	curve.total = EDGE_LENGTH
 	return curve
+
+
+# @AI:BLOCK tags=incremental,equivalence,benchmark ; a patched table must equal a from scratch table
+# @AI:FN <=_initialize ; edit a few edges, patch them in, then compare against a full rebuild
+func _test_incremental() -> void:
+	_grid = _make_grid()
+	var curves := Callable(self, "_grid_curve_for")
+	var started := Time.get_ticks_usec()
+	var full := LaneGraph.build(_grid, curves)
+	var full_us := Time.get_ticks_usec() - started
+	var before := full.version
+	# @AI:VAR edits: a solid boundary, a longer crosswalk, a speed limit, and a moved node (four arms rotate)
+	var edited := 200
+	var moved := 13
+	_grid.edges[edited].marking_form = 2
+	_grid.edges[edited].crosswalk_length_a = 6.0
+	_grid.edges[edited].lane_group.set_speed_limit(0, 60)
+	_grid.nodes[moved] = _grid.nodes[moved] + Vector3(3.0, 0.0, -4.0)
+	var dirty_edges := PackedInt32Array([edited])
+	for edge_id in _grid.adjacency[moved]:
+		if edge_id != edited:
+			dirty_edges.append(edge_id)
+	var dirty := {"all": false, "edges": dirty_edges, "nodes": PackedInt32Array()}
+
+	started = Time.get_ticks_usec()
+	var patched := LaneGraph.build(_grid, curves, dirty, full)
+	var step_us := Time.get_ticks_usec() - started
+	_assert(patched == full, "incremental: the previous table must be patched in place")
+	_assert(patched.version > before, "incremental: the version must move past the full build")
+	_assert(not patched.dirty_edges.is_empty(), "incremental: dirty_edges must report the patch")
+
+	started = Time.get_ticks_usec()
+	var fresh := LaneGraph.build(_grid, curves)
+	var fresh_us := Time.get_ticks_usec() - started
+	full_us = mini(full_us, fresh_us)
+	_compare_tables(patched, fresh)
+	print("incremental: edges=%d dirty=%d lanes=%d step=%.2f ms full=%.2f ms" % [
+		_grid.edges.size(), dirty_edges.size(), fresh.live_lanes.size(),
+		float(step_us) / 1000.0, float(full_us) / 1000.0])
+	_assert(step_us * 5 < full_us, "incremental: %.2f ms must stay under a fifth of %.2f ms" % [
+		float(step_us) / 1000.0, float(full_us) / 1000.0])
+
+	# @AI:VAR benchmark: a single edge and ten edges on the very same table, best of three runs
+	var prev := fresh
+	var one_edges := PackedInt32Array([20])
+	var ten_edges := PackedInt32Array([20, 21, 22, 23, 24, 25, 26, 27, 28, 29])
+	var one_us := 1 << 30
+	var ten_us := 1 << 30
+	for i in 3:
+		var mark := Time.get_ticks_usec()
+		prev = LaneGraph.build(_grid, curves, {"all": false, "edges": one_edges, "nodes": PackedInt32Array()}, prev)
+		one_us = mini(one_us, Time.get_ticks_usec() - mark)
+		mark = Time.get_ticks_usec()
+		prev = LaneGraph.build(_grid, curves, {"all": false, "edges": ten_edges, "nodes": PackedInt32Array()}, prev)
+		ten_us = mini(ten_us, Time.get_ticks_usec() - mark)
+	print("incremental timing: one=%.2f ms ten=%.2f ms full=%.2f ms" % [
+		float(one_us) / 1000.0, float(ten_us) / 1000.0, float(full_us) / 1000.0])
+
+
+# @AI:FN <=_test_incremental ; GRID x GRID lattice, node = i * GRID + j, edges numbered from 1
+func _make_grid() -> GridGraph:
+	var graph := GridGraph.new()
+	for j in GRID:
+		for i in GRID:
+			graph.nodes[i * GRID + j] = Vector3(float(i) * SPAN, 0.0, float(j) * SPAN)
+	var next_edge := 1
+	for j in GRID:
+		for i in GRID:
+			var node := i * GRID + j
+			if i + 1 < GRID:
+				_join(graph, next_edge, node, (i + 1) * GRID + j)
+				next_edge += 1
+			if j + 1 < GRID:
+				_join(graph, next_edge, node, i * GRID + (j + 1))
+				next_edge += 1
+	return graph
+
+
+# @AI:FN <=_make_grid ; one straight edge, default lane group, adjacency on both ends
+func _join(graph: GridGraph, edge_id: int, a: int, b: int) -> void:
+	var edge := FakeEdge.new()
+	edge.a = a
+	edge.b = b
+	edge.lane_group = LaneGroup.make_default()
+	graph.edges[edge_id] = edge
+	for end in [a, b]:
+		var list: PackedInt32Array = graph.adjacency.get(end, PackedInt32Array())
+		list.append(edge_id)
+		graph.adjacency[end] = list
+
+
+# @AI:FN <=_test_incremental ; straight curve between the two node positions, length follows the move
+func _grid_curve_for(edge_id: int) -> CurveSample:
+	var edge: FakeEdge = _grid.edges.get(edge_id, null)
+	if edge == null:
+		return null
+	var pa: Vector3 = _grid.nodes[edge.a]
+	var pb: Vector3 = _grid.nodes[edge.b]
+	var span := pa.distance_to(pb)
+	var curve := CurveSample.new()
+	curve.a = edge.a
+	curve.b = edge.b
+	curve.total = span
+	curve.p0 = pa
+	curve.p3 = pb
+	curve.points = PackedVector3Array([pa, pb])
+	curve.cum = PackedFloat32Array([0.0, span])
+	curve.start_dir = (pb - pa).normalized()
+	curve.end_dir = curve.start_dir
+	return curve
+
+
+# @AI:FN <=_test_incremental ; every column of every row, floats within TOLERANCE
+func _compare_tables(patched: LaneGraph, fresh: LaneGraph) -> void:
+	_assert(patched.total_lanes == fresh.total_lanes, "incremental: total_lanes %d vs %d" % [patched.total_lanes, fresh.total_lanes])
+	_assert(patched.live_lanes == fresh.live_lanes, "incremental: the live_lanes order differs")
+	var mask := 0
+	var first := -1
+	for lane in fresh.live_lanes:
+		var diff := _lane_diff(patched, fresh, lane)
+		if diff == 0:
+			continue
+		mask |= diff
+		if first < 0:
+			first = lane
+	_assert(mask == 0, "incremental: column mask 0x%x differs, first lane %d" % [mask, first])
+	var unused := 0
+	for lane in fresh.total_lanes:
+		if patched.is_valid(lane) != fresh.is_valid(lane):
+			unused += 1
+	_assert(unused == 0, "incremental: %d rows disagree on validity" % unused)
+	var arms := 0
+	for node: int in fresh.ports:
+		if patched.ports.get(node, PackedInt32Array()) != fresh.ports[node]:
+			arms += 1
+	_assert(arms == 0, "incremental: %d nodes disagree on the arm order" % arms)
+
+
+# @AI:FN <=_compare_tables ; one bit per column, so a single pass reports which columns diverged
+func _lane_diff(patched: LaneGraph, fresh: LaneGraph, lane: int) -> int:
+	var diff := 0
+	if patched.next_lane[lane] != fresh.next_lane[lane]:
+		diff |= 1
+	if not _near(patched.next_gap[lane], fresh.next_gap[lane]):
+		diff |= 2
+	if not _near(patched.length[lane], fresh.length[lane]):
+		diff |= 4
+	if not _near(patched.trim_entry[lane], fresh.trim_entry[lane]):
+		diff |= 8
+	if not _near(patched.stop_line[lane], fresh.stop_line[lane]):
+		diff |= 16
+	if not _near(patched.solid_s[lane], fresh.solid_s[lane]):
+		diff |= 32
+	if not _near(patched.turn_cap[lane], fresh.turn_cap[lane]):
+		diff |= 64
+	if patched.turn_side[lane] != fresh.turn_side[lane]:
+		diff |= 128
+	if patched.left_lane[lane] != fresh.left_lane[lane]:
+		diff |= 256
+	if patched.right_lane[lane] != fresh.right_lane[lane]:
+		diff |= 512
+	if patched.cross_left[lane] != fresh.cross_left[lane]:
+		diff |= 1024
+	if patched.cross_right[lane] != fresh.cross_right[lane]:
+		diff |= 2048
+	if patched.arm_index[lane] != fresh.arm_index[lane]:
+		diff |= 4096
+	if not _near(patched.center[lane], fresh.center[lane]):
+		diff |= 8192
+	if not _near(patched.speed_limit[lane], fresh.speed_limit[lane]):
+		diff |= 16384
+	if patched.forward[lane] != fresh.forward[lane]:
+		diff |= 32768
+	return diff
+
+
+# @AI:FN <=_lane_diff ; float comparison with the project tolerance
+func _near(a: float, b: float) -> bool:
+	return absf(a - b) <= TOLERANCE
 
 
 # @AI:FN <=tests ; assertion sink

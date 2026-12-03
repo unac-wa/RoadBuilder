@@ -210,6 +210,10 @@ var _hover_cam := Transform3D()
 var _hover_view := Vector2.ZERO
 var _hover_shift := false
 
+# @AI:VAR camera only repick cadence: an orbit moves the pose every frame, the pick sweep does not have to
+# @AI:WHY 2: the hover readout lags one frame at 30 Hz, which is invisible, while the sweep costs O(roads)
+var _hover_orbit_skip := 0
+
 # @AI:VAR radial wheel state: press anchor, pending right click, wheel already shown
 var _radial_anchor := Vector2.ZERO
 var _radial_pending := false

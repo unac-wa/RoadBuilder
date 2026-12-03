@@ -302,6 +302,10 @@ func _process(_delta: float) -> void:
 		builder.set_selected_edge(_eyedropper.probe_edge(hit.point) if hit.is_hit() and _eyedropper != null else -1)
 
 
+# @AI:VAR orbit cadence: while the camera moves the cursor stands still, so the pick sweep runs every second frame
+const HOVER_ORBIT_STRIDE := 2
+
+
 # @AI:FN <=_process ; repick gate: cursor, camera pose, view size, shift and graph edits invalidate
 # @AI:WHY a full pick sweep per idle frame costs more than the whole hover readout is worth
 func _hover_stale() -> bool:
@@ -310,8 +314,17 @@ func _hover_stale() -> bool:
 	var view := get_viewport().get_visible_rect().size
 	var px := get_viewport().get_mouse_position()
 	var shift := Input.is_key_pressed(KEY_SHIFT)
-	if not _hover_dirty and px == _hover_px and shift == _hover_shift and view == _hover_view and cam_xf == _hover_cam:
+	var still := not _hover_dirty and px == _hover_px and shift == _hover_shift and view == _hover_view
+	if still and cam_xf == _hover_cam:
+		_hover_orbit_skip = 0
 		return false
+	# @AI:BLOCK tags=orbit,throttle ; camera only: keep the last pick on the off frames, it is still in range
+	if still:
+		_hover_orbit_skip += 1
+		_hover_cam = cam_xf
+		if _hover_orbit_skip % HOVER_ORBIT_STRIDE != 0:
+			return false
+	_hover_orbit_skip = 0
 	_hover_dirty = false
 	_hover_px = px
 	_hover_shift = shift

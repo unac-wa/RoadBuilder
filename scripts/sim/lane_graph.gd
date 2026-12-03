@@ -3,9 +3,10 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=sim_lane_topology|deps=lane.gd,lane_group.gd,road_geometry.gd|callers=follow_system.gd,sim_world.gd,crossing_system.gd,route_planner.gd,change_system.gd,sim_view.gd|risk=3
-#@ai:tags=sim,lane,graph,lane_id,encode,next.lane,stop.line,solid.zone,stop.solid,speed.limit,arm,junction,turn,edge.link,routing
+#@ai:tags=sim,lane,graph,lane_id,encode,next.lane,stop.line,solid.zone,stop.solid,speed.limit,arm,junction,turn,edge.link,routing,incremental,dirty.edge,dirty.node,version,face.cache
 # @AI:IMPL flat lane table for the sim: one integer id per drivable lane, no Lane or RoadEdge reference held
 # @AI:IMPL the road source is duck typed: it only needs edges and edge.get_tangent
+# @AI:IMPL build() patches the previous table in place for a small dirty set, full pass otherwise
 # @AI:WHY duck typing: RoadGraph is a Node that logs through the Log autoload, which is missing under --script
 # @AI:INVARIANT lane_id = (edge_id << SLOT_BITS) | slot; slot is the index inside LaneGroup.lanes
 # @AI:INVARIANT one Packed*Array per attribute, indexed by lane_id; length 0 marks an unused id
@@ -15,7 +16,10 @@ extends RefCounted
 # @AI:INVARIANT boundary index i is the line between slot i-1 and slot i, so it is slot i's right boundary
 # @AI:INVARIANT arm index follows the outward angle order, the same order the mesh junction uses
 # @AI:INVARIANT directed edge state = (edge_id << 32) | exit_node, the only routing state here
+# @AI:INVARIANT version grows on every rebuild and dirty_edges lists what the last patch touched
 # @AI:CONSTRAINT no mesh, no Node, no file access, no Log dependency (must run under --script)
+# @AI:CONSTRAINT the incremental path never scans the whole lane table: only the guard is O(edges)
+# @AI:WHY no live_lanes repair: the guard rejects any lane count change, so a row never loses validity
 # @AI:SYNC docs/模拟架构.md:5.2
 
 # @AI:VAR slot field width: 5 bits, so one edge carries at most MAX_SLOTS lanes
@@ -55,8 +59,28 @@ const TURN_STRAIGHT_DOT := 0.94
 const TURN_SPEED_SHARE := 0.55
 const TURN_MIN_SPEED := 6.0
 
+# @AI:VAR side test tolerance: a cross Y this small is a straight link, not a turn
+const TURN_SIDE_EPS := 0.05
+
+# @AI:VAR incremental guard: a dirty set larger than a quarter of the edges is cheaper as a full pass
+const DIRTY_SHARE := 4
+
+# @AI:VAR rebuild serial: monotonic across instances, so a consumer sees a fresh table even after a full pass
+static var _serial := 0
+
+# @AI:VAR table identity for the consumers: bumped on every full and every incremental rebuild
+var version := 0
+
+# @AI:VAR edges whose rows the last rebuild touched, empty after a full pass
+# @AI:INVARIANT a superset of the dirty edge ids: the arms of a dirty node are listed too
+var dirty_edges := PackedInt32Array()
+
 # @AI:VAR table size: max lane id + 1, unused ids keep length 0
 var total_lanes := 0
+
+# @AI:VAR compact list of the drivable lane ids, so the build loops skip the unused id gaps
+# @AI:WHY id = (edge << 5) | slot: a table of a few thousand ids holds only a quarter as many lanes
+var live_lanes := PackedInt32Array()
 
 # @AI:VAR per lane: metres from the travel start, lane width, lateral cursor
 # @AI:INVARIANT center keeps the road_mesh paint convention: it walks from -total_width * 0.5 upward
@@ -104,6 +128,17 @@ var arm_index := PackedInt32Array()
 # @AI:WHY stored, not recomputed: FollowSystem reads it every tick, acos per car per frame is waste
 var turn_cap := PackedFloat32Array()
 
+# @AI:VAR per lane: signed turn of the link ahead, -1 right, 0 straight, 1 left
+# @AI:WHY signed: a right turn may proceed on red, a left one may not
+var turn_side := PackedInt32Array()
+
+# @AI:VAR per lane: face cache filled once with the row, so gap and view never resample the curve
+# @AI:INVARIANT _in_p sits on s = 0, _out_p sits on s = run; the tangent is the travel direction
+var _in_p := PackedVector3Array()
+var _out_p := PackedVector3Array()
+var _in_t := PackedVector3Array()
+var _out_t := PackedVector3Array()
+
 # @AI:VAR edge columns: curve length, conservative speed, end nodes, drivable slots
 var edge_len: Dictionary[int, float] = {}
 var edge_speed: Dictionary[int, float] = {}
@@ -125,6 +160,12 @@ var link_dot: Dictionary[int, float] = {}
 # @AI:VAR boundary overrides copied from the road edge: edge -> boundary index -> MarkingForm
 # @AI:WHY copied at build time: LaneGraph never keeps a RoadEdge reference, the table is immutable
 var boundary_forms: Dictionary[int, Dictionary] = {}
+
+# @AI:VAR structural snapshot of the last build, the only thing the incremental guard compares
+# @AI:WHY edge_slots is the per edge lane snapshot: the guard compares the slot list against it
+var _edge_count := 0
+var _node_count := -1
+var _max_edge := 0
 
 
 # @AI:INNER one junction arm, only used while ranking a node port list at build time
@@ -165,24 +206,33 @@ static func lane_centers(group: LaneGroup) -> PackedFloat32Array:
 	return centers
 
 
-# @AI:FN <=sim_world, route_planner, tests ; compile the whole road graph
-# @AI:WHY curve_of as a Callable: the sim layer must not import scripts/mesh
-static func build(graph, curve_of: Callable) -> LaneGraph:
-	var result := LaneGraph.new()
+# @AI:FN <=sim_world, route_planner, tests ; compile the road graph
+# @AI:IMPL prev is patched in place when the dirty set is small, else a fresh table is returned
+# @AI:WHY prev: the incremental path needs the previous rows, and the same object keeps the view caches
+static func build(graph, curve_of: Callable, dirty: Dictionary = {}, prev: LaneGraph = null) -> LaneGraph:
 	if graph == null:
-		return result
+		return LaneGraph.new()
+	if prev != null and _steppable(graph, dirty, prev) and prev._step(graph, curve_of, dirty):
+		return prev
+	return _build_full(graph, curve_of)
+
+
+# @AI:FN <=build ; the reference pipeline: every edge, every node, every lane
+static func _build_full(graph, curve_of: Callable) -> LaneGraph:
+	var result := LaneGraph.new()
 	var curves := _sample_curves(graph, curve_of)
 	result._allocate(graph)
 	result._build_ports(graph, curves)
 	result._fill_lanes(graph, curves)
 	result._link_next(graph)
-	result._link_gaps(curves)
+	result._link_gaps()
 	result._compute_turn_caps()
-	result._link_neighbors()
+	result._snapshot(graph)
+	result.version = _bump()
 	return result
 
 
-# @AI:FN <=build ; one curve sample per edge, edges without geometry are dropped
+# @AI:FN <=_build_full ; one curve sample per edge, edges without geometry are dropped
 static func _sample_curves(graph, curve_of: Callable) -> Dictionary:
 	var curves := {}
 	for edge_id in graph.edges:
@@ -193,11 +243,265 @@ static func _sample_curves(graph, curve_of: Callable) -> Dictionary:
 	return curves
 
 
-# @AI:FN <=build ; size every column once, so lookups never resize
+# @AI:BLOCK tags=incremental,dirty.edge,dirty.node,guard ; patch the previous table instead of a full pass
+# @AI:FN <=build ; true when the dirty set can be patched without risking a stale row
+# @AI:WHY the guard first: correctness beats speed, any doubt falls back to the full pipeline
+static func _steppable(graph, dirty: Dictionary, prev: LaneGraph) -> bool:
+	if prev == null or prev.total_lanes <= 0 or dirty.is_empty():
+		return false
+	if bool(dirty.get("all", false)):
+		return false
+	var edges: PackedInt32Array = dirty.get("edges", PackedInt32Array())
+	var nodes: PackedInt32Array = dirty.get("nodes", PackedInt32Array())
+	if edges.is_empty() and nodes.is_empty():
+		return false
+	var edge_total: int = graph.edges.size()
+	if edge_total != prev._edge_count:
+		return false
+	var node_count := _node_count_of(graph)
+	if node_count >= 0 and prev._node_count >= 0 and node_count != prev._node_count:
+		return false
+	if edges.size() * DIRTY_SHARE > edge_total:
+		return false
+	for edge_id in edges:
+		if not graph.edges.has(edge_id):
+			return false
+		if not prev.edge_nodes.has(edge_id):
+			return false
+		if edge_id > prev._max_edge:
+			return false
+		# @AI:WHY the exact slot list: a moved median keeps the count but swaps two rows
+		if _drivable_slots(graph.edges[edge_id]) != prev.edge_slots.get(edge_id, PackedInt32Array()):
+			return false
+	return true
+
+
+# @AI:FN <=_steppable, _fill_edge ; drivable slot list of one edge, medians skipped
+static func _drivable_slots(edge) -> PackedInt32Array:
+	var slots := PackedInt32Array()
+	var group: LaneGroup = edge.lane_group
+	if group == null:
+		return slots
+	for slot in group.lanes.size():
+		if not Lane.is_median(group.lanes[slot].kind):
+			slots.append(slot)
+	return slots
+
+
+# @AI:FN <=build ; rebuild the rows of the dirty edges and of the lanes feeding their nodes
+# @AI:WHY false before any write: a degenerate fresh curve must not leave a half patched table
+func _step(graph, curve_of: Callable, dirty: Dictionary) -> bool:
+	var patch: PackedInt32Array = dirty.get("edges", PackedInt32Array())
+	var nodes: PackedInt32Array = dirty.get("nodes", PackedInt32Array())
+	var curves := {}
+	for edge_id in patch:
+		var curve: CurveSample = curve_of.call(edge_id)
+		if curve == null or curve.total <= 0.0:
+			return false
+		curves[edge_id] = curve
+	var dirty_nodes := {}
+	for node in nodes:
+		dirty_nodes[node] = true
+	for edge_id in patch:
+		var old_ends: Vector2i = edge_nodes[edge_id]
+		dirty_nodes[old_ends.x] = true
+		dirty_nodes[old_ends.y] = true
+	for edge_id in curves:
+		var curve: CurveSample = curves[edge_id]
+		var a := int(curve.a)
+		var b := int(curve.b)
+		node_pos[a] = curve.p0
+		node_pos[b] = curve.p3
+		edge_nodes[edge_id] = Vector2i(a, b)
+		edge_len[edge_id] = curve.total
+		dirty_nodes[a] = true
+		dirty_nodes[b] = true
+	for node: int in dirty_nodes:
+		_rebuild_node(graph, curves, node)
+	for edge_id: int in curves:
+		_fill_edge(graph, curves[edge_id], edge_id)
+	var refresh := _refresh_set(curves, dirty_nodes)
+	_reset_rows(graph, curves, refresh)
+	for lane_id in refresh:
+		_link_next_lane(graph, lane_id)
+	for lane_id in refresh:
+		_link_gap_lane(lane_id)
+	for lane_id in refresh:
+		_turn_cap_lane(lane_id)
+	dirty_edges = _dirty_reach(curves, dirty_nodes)
+	_snapshot(graph)
+	version = _bump()
+	return true
+
+
+# @AI:FN <=_step ; lanes whose row depends on the patch: the dirty edges and every lane exiting a dirty node
+func _refresh_set(curves: Dictionary, dirty_nodes: Dictionary) -> PackedInt32Array:
+	var refresh := PackedInt32Array()
+	var seen := {}
+	for edge_id: int in curves:
+		for slot in edge_slots[edge_id]:
+			var lane_id := encode(edge_id, slot)
+			seen[lane_id] = true
+			refresh.append(lane_id)
+	for node: int in dirty_nodes:
+		for edge_id in ports.get(node, PackedInt32Array()):
+			for slot in edge_slots.get(edge_id, PackedInt32Array()):
+				var lane_id := encode(edge_id, slot)
+				if exit_node[lane_id] != node or seen.has(lane_id):
+					continue
+				seen[lane_id] = true
+				refresh.append(lane_id)
+	return refresh
+
+
+# @AI:FN <=_step ; strip the old junction gap and the old routing, so the three passes can refill them
+# @AI:WHY base length: the row outside a dirty edge is unchanged, only its gap must be re-measured
+func _reset_rows(graph, curves: Dictionary, refresh: PackedInt32Array) -> void:
+	for lane_id in refresh:
+		var edge_id: int = edge_id_of[lane_id]
+		if not curves.has(edge_id):
+			var edge = graph.edges.get(edge_id)
+			if edge == null:
+				continue
+			var base := maxf(length[lane_id] - next_gap[lane_id], MIN_LANE_LEN)
+			length[lane_id] = base
+			next_gap[lane_id] = 0.0
+			arm_index[lane_id] = _arm_of(exit_node[lane_id], edge_id)
+			_write_stop_line(edge, edge.lane_group.lanes[slot_of[lane_id]], lane_id, base, _stop_solid_of(edge))
+		next_lane[lane_id] = -1
+		manual[lane_id] = 0
+		turn_cap[lane_id] = 0.0
+		turn_side[lane_id] = 0
+
+
+# @AI:FN <=_step ; edge ids the view must forget: the patch plus every arm of a dirty node
+func _dirty_reach(curves: Dictionary, dirty_nodes: Dictionary) -> PackedInt32Array:
+	var reach := PackedInt32Array()
+	var seen := {}
+	for edge_id: int in curves:
+		seen[edge_id] = true
+		reach.append(edge_id)
+	for node: int in dirty_nodes:
+		for edge_id in ports.get(node, PackedInt32Array()):
+			if seen.has(edge_id):
+				continue
+			seen[edge_id] = true
+			reach.append(edge_id)
+	return reach
+
+
+# @AI:FN <=_step, _build_links ; replace the port list and the routing rows of one node
+# @AI:WHY cached dirs: a non dirty arm keeps its outward direction, so no curve resample is paid
+func _rebuild_node(graph, curves: Dictionary, node: int) -> void:
+	var old_ids: PackedInt32Array = ports.get(node, PackedInt32Array())
+	var old_dirs: PackedVector3Array = port_dirs.get(node, PackedVector3Array())
+	var ids := PackedInt32Array()
+	var dirs := PackedVector3Array()
+	for i in old_ids.size():
+		var edge_id := old_ids[i]
+		ids.append(edge_id)
+		if curves.has(edge_id):
+			dirs.append(_outward(curves[edge_id], graph.edges.get(edge_id), node))
+		elif i < old_dirs.size():
+			dirs.append(old_dirs[i])
+		else:
+			dirs.append(Vector3.ZERO)
+	for edge_id: int in curves:
+		if old_ids.has(edge_id):
+			continue
+		var ends: Vector2i = edge_nodes.get(edge_id, Vector2i(-1, -1))
+		if ends.x != node and ends.y != node:
+			continue
+		ids.append(edge_id)
+		dirs.append(_outward(curves[edge_id], graph.edges.get(edge_id), node))
+	if ids.is_empty():
+		ports.erase(node)
+		port_angles.erase(node)
+		port_dirs.erase(node)
+		_rebuild_node_links(node, old_ids)
+		return
+	var list: Array[Port] = []
+	for i in ids.size():
+		var port := Port.new()
+		port.edge = ids[i]
+		port.dir = dirs[i]
+		port.angle = atan2(dirs[i].z, dirs[i].x)
+		list.append(port)
+	list.sort_custom(_port_less)
+	var port_ids := PackedInt32Array()
+	var angles := PackedFloat32Array()
+	var out_dirs := PackedVector3Array()
+	for port in list:
+		port_ids.append(port.edge)
+		angles.append(port.angle)
+		out_dirs.append(port.dir)
+	ports[node] = port_ids
+	port_angles[node] = angles
+	port_dirs[node] = out_dirs
+	_rebuild_node_links(node, old_ids)
+
+
+# @AI:FN <=_build_links, _rebuild_node ; re-rank the continuations of one node
+# @AI:VAR old_ids: arms of the previous list, their routing rows are dropped before the rewrite
+func _rebuild_node_links(node: int, old_ids: PackedInt32Array) -> void:
+	for i in old_ids.size():
+		var from_edge := old_ids[i]
+		link_next.erase(state_for(from_edge, node))
+		for j in old_ids.size():
+			link_dot.erase((from_edge << 32) | old_ids[j])
+	var ids: PackedInt32Array = ports.get(node, PackedInt32Array())
+	var dirs: PackedVector3Array = port_dirs.get(node, PackedVector3Array())
+	for i in ids.size():
+		var from_edge := ids[i]
+		var in_dir := -dirs[i]
+		var ranked: Array[Port] = []
+		for j in ids.size():
+			if j == i:
+				continue
+			var dot := in_dir.dot(dirs[j])
+			if dot <= MIN_TURN_DOT:
+				continue
+			var port := Port.new()
+			port.edge = ids[j]
+			port.dot = dot
+			ranked.append(port)
+		ranked.sort_custom(_port_dot_less)
+		var states := PackedInt64Array()
+		for port in ranked:
+			var next_exit := _other_node(port.edge, node)
+			if next_exit < 0:
+				continue
+			states.append(state_for(port.edge, next_exit))
+			link_dot[(from_edge << 32) | port.edge] = port.dot
+		link_next[state_for(from_edge, node)] = states
+
+
+# @AI:FN <=_build_full, _step ; remember the structure the next guard compares against
+func _snapshot(graph) -> void:
+	_edge_count = graph.edges.size()
+	_node_count = _node_count_of(graph)
+
+
+# @AI:FN <=_steppable, _snapshot ; graph node count, -1 when the source cannot answer
+static func _node_count_of(graph) -> int:
+	var nodes: Variant = graph.get("nodes")
+	if nodes is Dictionary:
+		return (nodes as Dictionary).size()
+	return -1
+
+
+# @AI:FN <=_build_full, _step ; one version stamp per rebuild, never repeated by a later table
+static func _bump() -> int:
+	_serial += 1
+	return _serial
+
+
+# @AI:FN <=_build_full ; size every column once, so lookups never resize
 func _allocate(graph) -> void:
 	var max_edge := 0
 	for edge_id in graph.edges:
 		max_edge = maxi(max_edge, int(edge_id))
+	_max_edge = max_edge
 	total_lanes = (max_edge << SLOT_BITS) | SLOT_MASK
 	total_lanes += 1
 	length.resize(total_lanes)
@@ -221,6 +525,11 @@ func _allocate(graph) -> void:
 	solid_s.resize(total_lanes)
 	arm_index.resize(total_lanes)
 	turn_cap.resize(total_lanes)
+	turn_side.resize(total_lanes)
+	_in_p.resize(total_lanes)
+	_out_p.resize(total_lanes)
+	_in_t.resize(total_lanes)
+	_out_t.resize(total_lanes)
 	speed_limit.fill(DEFAULT_SPEED)
 	forward.fill(1)
 	edge_id_of.fill(-1)
@@ -236,7 +545,7 @@ func _allocate(graph) -> void:
 
 
 # @AI:BLOCK tags=junction,arm,port,angle,turn.link ; one port list per node, ordered by outward angle
-# @AI:FN <=build ; arm order must match road_mesh_builder NodeInfo.arms, which sorts by angle
+# @AI:FN <=_build_full ; arm order must match road_mesh_builder NodeInfo.arms, which sorts by angle
 func _build_ports(graph, curves: Dictionary) -> void:
 	var buckets: Dictionary[int, Array] = {}
 	for edge_id in curves:
@@ -294,91 +603,109 @@ func _outward(curve: CurveSample, edge, node: int) -> Vector3:
 	return dir.normalized()
 
 
-# @AI:FN <=_build_links ; rank every outgoing arm by how straight it continues the incoming travel
+# @AI:FN <=_build_ports ; rank every outgoing arm by how straight it continues the incoming travel
 # @AI:WHY one slot per incoming state: a car keeps exactly one continuation, routing picks the rest
 func _build_links() -> void:
 	for node in ports:
-		var ids := ports[node]
-		var dirs := port_dirs[node]
-		for i in ids.size():
-			var from_edge := ids[i]
-			var in_dir := -dirs[i]
-			var ranked: Array[Port] = []
-			for j in ids.size():
-				if j == i:
-					continue
-				var dot := in_dir.dot(dirs[j])
-				if dot <= MIN_TURN_DOT:
-					continue
-				var port := Port.new()
-				port.edge = ids[j]
-				port.dot = dot
-				ranked.append(port)
-			ranked.sort_custom(_port_dot_less)
-			var states := PackedInt64Array()
-			for port in ranked:
-				var next_exit := _other_node(port.edge, node)
-				if next_exit < 0:
-					continue
-				states.append(state_for(port.edge, next_exit))
-				link_dot[(from_edge << 32) | port.edge] = port.dot
-			link_next[state_for(from_edge, node)] = states
+		_rebuild_node_links(node, PackedInt32Array())
 
 
-# @AI:FN <=_fill_lanes ; one row per travel lane, medians are skipped
+# @AI:BLOCK tags=fill,lane.row,face.cache ; one row per travel lane, medians are skipped
+# @AI:FN <=_build_full ; every edge with a usable curve
 func _fill_lanes(graph, curves: Dictionary) -> void:
+	live_lanes = PackedInt32Array()
 	for edge_id in curves:
-		var edge = graph.edges.get(edge_id)
-		if edge == null:
+		_fill_edge(graph, curves[edge_id], edge_id)
+
+
+# @AI:FN <=_fill_lanes, _step ; rewrite every travel lane of one edge, then its neighbours
+func _fill_edge(graph, curve: CurveSample, edge_id: int) -> void:
+	var edge = graph.edges.get(edge_id)
+	if edge == null:
+		return
+	var group: LaneGroup = edge.lane_group
+	var centers := lane_centers(group)
+	var solid_len := _stop_solid_of(edge)
+	var slots := PackedInt32Array()
+	var edge_min := INF
+	for slot in group.lanes.size():
+		var lane: Lane = group.lanes[slot]
+		if Lane.is_median(lane.kind):
 			continue
-		var curve: CurveSample = curves[edge_id]
-		var group: LaneGroup = edge.lane_group
-		var centers := lane_centers(group)
-		var solid_len := _stop_solid_of(edge)
-		var slots := PackedInt32Array()
-		var edge_min := INF
-		for slot in group.lanes.size():
-			var lane: Lane = group.lanes[slot]
-			if Lane.is_median(lane.kind):
-				continue
-			slots.append(slot)
-			var lane_id := encode(edge_id, slot)
-			# @AI:INVARIANT forward means b->a: the paint layer puts a forward stop line and arrow at the a end
-			var trip_exit := int(curve.a) if lane.forward else int(curve.b)
-			width[lane_id] = lane.width
-			center[lane_id] = centers[slot]
-			forward[lane_id] = 1 if lane.forward else 0
-			edge_id_of[lane_id] = edge_id
-			slot_of[lane_id] = slot
-			entry_node[lane_id] = int(curve.b) if lane.forward else int(curve.a)
-			exit_node[lane_id] = trip_exit
-			arm_index[lane_id] = _arm_of(trip_exit, edge_id)
-			# @AI:WHY both faces: the turn must run across the junction, so s starts and ends on the trim
-			var trim_in: float = curve.trim_b if lane.forward else curve.trim_a
-			var trim_exit: float = curve.trim_a if lane.forward else curve.trim_b
-			trim_entry[lane_id] = trim_in
-			length[lane_id] = maxf(curve.total - trim_in - trim_exit, MIN_LANE_LEN)
-			var band: float = edge.crosswalk_length_a if lane.forward else edge.crosswalk_length_b
-			var reach := STOP_PAD + band + STOP_GAP + lane.setback
-			if arm_count(trip_exit) >= 3:
-				# @AI:INVARIANT measured from the entry face, so the nose still lands on the painted band
-				stop_line[lane_id] = length[lane_id] - reach - STOP_WIDTH
-				# @AI:INVARIANT the solid zone ends on the stop line, same length the paint layer uses
-				var solid_start: float = stop_line[lane_id] - (lane.setback + solid_len)
-				solid_s[lane_id] = maxf(solid_start, 0.0)
-			else:
-				stop_line[lane_id] = NO_STOP_LINE
-				solid_s[lane_id] = NO_SOLID
-			var raw_speed: int = group.speed_limits[slot] if slot < group.speed_limits.size() else 0
-			var metres := float(raw_speed) / 3.6 if raw_speed > 0 else DEFAULT_SPEED
-			speed_limit[lane_id] = metres
-			edge_min = minf(edge_min, metres)
-		edge_slots[edge_id] = slots
-		edge_speed[edge_id] = edge_min if edge_min < INF else DEFAULT_SPEED
-		boundary_forms[edge_id] = _read_boundaries(edge, group.lanes.size())
+		slots.append(slot)
+		var lane_id := encode(edge_id, slot)
+		# @AI:WHY before the fill: a row that was unused must join the compact list exactly once
+		if length[lane_id] <= 0.0:
+			live_lanes.append(lane_id)
+		_fill_lane_row(edge, curve, group, centers, slot, solid_len, edge_id)
+		edge_min = minf(edge_min, speed_limit[lane_id])
+	edge_slots[edge_id] = slots
+	edge_speed[edge_id] = edge_min if edge_min < INF else DEFAULT_SPEED
+	boundary_forms[edge_id] = _read_boundaries(edge, group.lanes.size())
+	edge_len[edge_id] = curve.total
+	edge_nodes[edge_id] = Vector2i(int(curve.a), int(curve.b))
+	_link_neighbors_edge(edge_id)
 
 
-# @AI:FN <=_fill_lanes ; painted approach solid length of the edge, 0 when the source carries none
+# @AI:FN <=_fill_edge ; one travel lane: geometry, trims, stop line, speed, face cache
+func _fill_lane_row(edge, curve: CurveSample, group: LaneGroup, centers: PackedFloat32Array, slot: int, solid_len: float, edge_id: int) -> void:
+	var lane: Lane = group.lanes[slot]
+	var lane_id := encode(edge_id, slot)
+	# @AI:INVARIANT forward means b->a: the paint layer puts a forward stop line and arrow at the a end
+	var trip_exit := int(curve.a) if lane.forward else int(curve.b)
+	width[lane_id] = lane.width
+	center[lane_id] = centers[slot]
+	forward[lane_id] = 1 if lane.forward else 0
+	edge_id_of[lane_id] = edge_id
+	slot_of[lane_id] = slot
+	entry_node[lane_id] = int(curve.b) if lane.forward else int(curve.a)
+	exit_node[lane_id] = trip_exit
+	arm_index[lane_id] = _arm_of(trip_exit, edge_id)
+	# @AI:WHY both faces: the turn must run across the junction, so s starts and ends on the trim
+	var trim_in: float = curve.trim_b if lane.forward else curve.trim_a
+	var trim_exit: float = curve.trim_a if lane.forward else curve.trim_b
+	trim_entry[lane_id] = trim_in
+	var base := maxf(curve.total - trim_in - trim_exit, MIN_LANE_LEN)
+	length[lane_id] = base
+	next_gap[lane_id] = 0.0
+	_write_stop_line(edge, lane, lane_id, base, solid_len)
+	var raw_speed: int = group.speed_limits[slot] if slot < group.speed_limits.size() else 0
+	speed_limit[lane_id] = float(raw_speed) / 3.6 if raw_speed > 0 else DEFAULT_SPEED
+	_write_faces(lane_id, curve, base)
+
+
+# @AI:FN <=_fill_lane_row, _reset_rows ; stop line and approach solid zone measured from the entry face
+# @AI:INVARIANT a band only exists at a junction: an arm count below three carries none
+func _write_stop_line(edge, lane: Lane, lane_id: int, base: float, solid_len: float) -> void:
+	var band: float = edge.crosswalk_length_a if lane.forward else edge.crosswalk_length_b
+	var reach := STOP_PAD + band + STOP_GAP + lane.setback
+	if arm_count(exit_node[lane_id]) >= 3:
+		# @AI:INVARIANT measured from the entry face, so the nose still lands on the painted band
+		stop_line[lane_id] = base - reach - STOP_WIDTH
+		# @AI:INVARIANT the solid zone ends on the stop line, same length the paint layer uses
+		solid_s[lane_id] = maxf(stop_line[lane_id] - (lane.setback + solid_len), 0.0)
+	else:
+		stop_line[lane_id] = NO_STOP_LINE
+		solid_s[lane_id] = NO_SOLID
+
+
+# @AI:FN <=_fill_lane_row ; cache both faces once: the gap pass and the view read them
+# @AI:WHY here: point_at_station and the tangent lookup were paid per gap and per view lane
+func _write_faces(lane_id: int, curve: CurveSample, base: float) -> void:
+	var entry_station := _entry_station(lane_id, curve)
+	var head := RoadGeometry.point_at_station(curve, entry_station)
+	var dir := _station_dir(curve, entry_station, head)
+	var travel := -dir if forward[lane_id] == 1 else dir
+	_in_p[lane_id] = head + RoadGeometry.lateral(dir) * center[lane_id]
+	_in_t[lane_id] = travel
+	var exit_station := entry_station - base if forward[lane_id] == 1 else entry_station + base
+	var exit_head := RoadGeometry.point_at_station(curve, exit_station)
+	var exit_dir := _station_dir(curve, exit_station, exit_head)
+	_out_p[lane_id] = exit_head + RoadGeometry.lateral(exit_dir) * center[lane_id]
+	_out_t[lane_id] = -exit_dir if forward[lane_id] == 1 else exit_dir
+
+
+# @AI:FN <=_fill_edge ; painted approach solid length of the edge, 0 when the source carries none
 # @AI:WHY duck typed: the sim layer never imports RoadEdge, and a test fixture may omit the field
 func _stop_solid_of(edge) -> float:
 	var value: Variant = edge.get("stop_solid")
@@ -387,7 +714,7 @@ func _stop_solid_of(edge) -> float:
 	return float(value)
 
 
-# @AI:FN <=_fill_lanes ; snapshot of the sparse boundary overrides, AUTO resolves to crossable
+# @AI:FN <=_fill_edge ; snapshot of the sparse boundary overrides, AUTO resolves to crossable
 func _read_boundaries(edge, lane_total: int) -> Dictionary:
 	var forms := {}
 	if not edge.has_method("get_marking_form"):
@@ -397,33 +724,37 @@ func _read_boundaries(edge, lane_total: int) -> Dictionary:
 	return forms
 
 
-# @AI:FN <=_fill_lanes ; position of an edge inside its node port list, -1 when absent
+# @AI:FN <=_fill_lane_row ; position of an edge inside its node port list, -1 when absent
 func _arm_of(node: int, edge_id: int) -> int:
 	var list: PackedInt32Array = ports.get(node, PackedInt32Array())
 	return list.find(edge_id)
 
 
-# @AI:FN <=_link_next ; manual guide override first, straightest downstream second
+# @AI:BLOCK tags=next.lane,continuation ; one downstream lane per lane, guide pair first
+# @AI:FN <=_build_full ; manual guide override first, straightest downstream second
 # @AI:WHY the guide wire is the owner of the turn: a user drawn pair must win over the geometry
 func _link_next(graph) -> void:
-	for lane_id in total_lanes:
-		if length[lane_id] <= 0.0:
-			continue
-		var manual_id := _manual_next(graph, lane_id)
-		if manual_id >= 0:
-			next_lane[lane_id] = manual_id
-			manual[lane_id] = 1
-			continue
-		var states := next_states(state_for(edge_id_of[lane_id], exit_node[lane_id]))
-		if states.is_empty():
-			continue
-		var next_edge := state_edge(states[0])
-		var target := entry_lane(exit_node[lane_id], next_edge, slot_of[lane_id])
-		if target >= 0:
-			next_lane[lane_id] = target
+	for lane_id in live_lanes:
+		_link_next_lane(graph, lane_id)
 
 
-# @AI:FN <=_link_next ; lane of the stored guide pair of this entry lane, -1 when the user drew none
+# @AI:FN <=_link_next, _step ; rewrite one row of next_lane and manual
+func _link_next_lane(graph, lane_id: int) -> void:
+	var manual_id := _manual_next(graph, lane_id)
+	if manual_id >= 0:
+		next_lane[lane_id] = manual_id
+		manual[lane_id] = 1
+		return
+	var states := next_states(state_for(edge_id_of[lane_id], exit_node[lane_id]))
+	if states.is_empty():
+		return
+	var next_edge := state_edge(states[0])
+	var target := entry_lane(exit_node[lane_id], next_edge, slot_of[lane_id])
+	if target >= 0:
+		next_lane[lane_id] = target
+
+
+# @AI:FN <=_link_next_lane ; lane of the stored guide pair of this entry lane, -1 when the user drew none
 func _manual_next(graph, lane_id: int) -> int:
 	if graph == null or not graph.has_method("get_junction_design"):
 		return -1
@@ -439,7 +770,7 @@ func _manual_next(graph, lane_id: int) -> int:
 	return -1
 
 
-# @AI:FN <=_link_next ; nearest same-direction lane of an outgoing edge at a node
+# @AI:FN <=_link_next_lane ; nearest same-direction lane of an outgoing edge at a node
 func entry_lane(node: int, edge_id: int, from_slot: int) -> int:
 	if not edge_slots.has(edge_id) or not edge_nodes.has(edge_id):
 		return -1
@@ -460,7 +791,7 @@ func entry_lane(node: int, edge_id: int, from_slot: int) -> int:
 	return best
 
 
-# @AI:FN <=_fill_lanes ; other end of an edge, -1 when the edge is unknown
+# @AI:FN <=_fill_lane_row ; other end of an edge, -1 when the edge is unknown
 func _other_node(edge_id: int, node: int) -> int:
 	var ends: Vector2i = edge_nodes.get(edge_id, Vector2i(-1, -1))
 	if ends.x == node:
@@ -527,25 +858,33 @@ func arm_angles(node: int) -> PackedFloat32Array:
 	return angles
 
 
-# @AI:FN <=_link_neighbors ; same direction neighbours across a non median lane, plus the boundary style
-func _link_neighbors() -> void:
-	for lane_id in total_lanes:
-		if length[lane_id] <= 0.0:
-			continue
-		var edge_id: int = edge_id_of[lane_id]
-		var slot := slot_of[lane_id]
-		var want_forward: bool = forward[lane_id] == 1
-		var lower := _neighbor_slot(edge_id, slot, -1, want_forward)
-		if lower >= 0:
-			right_lane[lane_id] = encode(edge_id, lower)
-			cross_right[lane_id] = 1 if _crossable(edge_id, slot) else 0
-		var upper := _neighbor_slot(edge_id, slot, 1, want_forward)
-		if upper >= 0:
-			left_lane[lane_id] = encode(edge_id, upper)
-			cross_left[lane_id] = 1 if _crossable(edge_id, slot + 1) else 0
+# @AI:FN <=_fill_edge ; same direction neighbours across a non median lane, plus the boundary style
+func _link_neighbors_edge(edge_id: int) -> void:
+	for slot in edge_slots.get(edge_id, PackedInt32Array()):
+		_link_neighbor_row(encode(edge_id, slot))
 
 
-# @AI:FN <=_link_neighbors ; nearest drivable slot step with the same travel heading
+# @AI:FN <=_link_neighbors_edge ; one lane: nearest same heading neighbour on each side
+# @AI:WHY reset first: a stripped boundary must not keep the neighbour of the previous build
+func _link_neighbor_row(lane_id: int) -> void:
+	var edge_id: int = edge_id_of[lane_id]
+	var slot := slot_of[lane_id]
+	var want_forward: bool = forward[lane_id] == 1
+	left_lane[lane_id] = -1
+	right_lane[lane_id] = -1
+	cross_left[lane_id] = 0
+	cross_right[lane_id] = 0
+	var lower := _neighbor_slot(edge_id, slot, -1, want_forward)
+	if lower >= 0:
+		right_lane[lane_id] = encode(edge_id, lower)
+		cross_right[lane_id] = 1 if _crossable(edge_id, slot) else 0
+	var upper := _neighbor_slot(edge_id, slot, 1, want_forward)
+	if upper >= 0:
+		left_lane[lane_id] = encode(edge_id, upper)
+		cross_left[lane_id] = 1 if _crossable(edge_id, slot + 1) else 0
+
+
+# @AI:FN <=_link_neighbor_row ; nearest drivable slot step with the same travel heading
 func _neighbor_slot(edge_id: int, slot: int, step: int, want_forward: bool) -> int:
 	var probe := slot + step
 	while probe >= 0 and probe < MAX_SLOTS:
@@ -558,7 +897,7 @@ func _neighbor_slot(edge_id: int, slot: int, step: int, want_forward: bool) -> i
 	return -1
 
 
-# @AI:FN <=_link_neighbors ; a SOLID override blocks, AUTO and every dash stay crossable
+# @AI:FN <=_link_neighbor_row ; a SOLID override blocks, AUTO and every dash stay crossable
 func _crossable(edge_id: int, boundary: int) -> bool:
 	var forms: Dictionary = boundary_forms.get(edge_id, {})
 	return int(forms.get(boundary, 0)) != 2
@@ -610,22 +949,22 @@ func manual_next_of(lane_id: int) -> bool:
 
 
 # @AI:BLOCK tags=junction,gap,face ; the junction interior is charged to the incoming lane
-# @AI:FN <=build ; every lane with a continuation grows by the distance between the two faces
-# @AI:WHY fold the gap into length: the car then crosses the junction at its own speed, no view rush
-func _link_gaps(curves: Dictionary) -> void:
-	for lane_id in total_lanes:
-		if length[lane_id] <= 0.0:
-			continue
-		var next := next_lane[lane_id]
-		if next < 0:
-			continue
-		var here: CurveSample = curves.get(edge_id_of[lane_id], null)
-		var there: CurveSample = curves.get(edge_id_of[next], null)
-		if here == null or there == null:
-			continue
-		var gap := face_pose(lane_id, true, here).origin.distance_to(face_pose(next, false, there).origin)
-		next_gap[lane_id] = gap
-		length[lane_id] += gap
+# @AI:FN <=_build_full ; every lane with a continuation grows by the distance between the two faces
+# @AI:WHY cached faces: two point_at_station and two tangents per lane were pure repeat work
+func _link_gaps() -> void:
+	for lane_id in live_lanes:
+		_link_gap_lane(lane_id)
+
+
+# @AI:FN <=_link_gaps, _step ; one row: gap = exit face to the next entry face
+# @AI:INVARIANT length must hold the bare run when this runs, the gap is added on top of it
+func _link_gap_lane(lane_id: int) -> void:
+	var next := next_lane[lane_id]
+	if next < 0:
+		return
+	var gap := _out_p[lane_id].distance_to(_in_p[next])
+	next_gap[lane_id] = gap
+	length[lane_id] += gap
 
 
 # @AI:FN <=_link_gaps, sim_view ; drivable metres of the lane itself, junction gap excluded
@@ -642,24 +981,46 @@ func gap_of(lane_id: int) -> float:
 	return next_gap[lane_id]
 
 
-# @AI:FN <=build, FollowSystem ; comfort speed ceiling of the turn this lane feeds, 0 = straight
+# @AI:FN <=_build_full, FollowSystem ; comfort speed ceiling of the turn this lane feeds, 0 = straight
 # @AI:WHY radius = gap / angle: a wide junction lets the same turn be taken faster
 # @AI:WHY floor: a short junction gap must not drag the whole turn down to a crawl
 func _compute_turn_caps() -> void:
-	for lane_id in total_lanes:
-		turn_cap[lane_id] = 0.0
-		if length[lane_id] <= 0.0:
-			continue
-		var next := next_lane[lane_id]
-		if next < 0:
-			continue
-		var dot := turn_dot(edge_id_of[lane_id], edge_id_of[next])
-		if dot >= TURN_STRAIGHT_DOT:
-			continue
-		var angle := acos(clampf(dot, -1.0, 1.0))
-		var radius := maxf(next_gap[lane_id], MIN_LANE_LEN) / maxf(angle, MIN_LANE_LEN)
-		var floor := maxf(speed_limit[lane_id] * TURN_SPEED_SHARE, TURN_MIN_SPEED)
-		turn_cap[lane_id] = minf(speed_limit[lane_id], maxf(sqrt(TURN_LAT_ACCEL * radius), floor))
+	for lane_id in live_lanes:
+		_turn_cap_lane(lane_id)
+
+
+# @AI:FN <=_compute_turn_caps, _step ; one row of turn_cap and turn_side
+func _turn_cap_lane(lane_id: int) -> void:
+	turn_cap[lane_id] = 0.0
+	turn_side[lane_id] = 0
+	var next := next_lane[lane_id]
+	if next < 0:
+		return
+	turn_side[lane_id] = _side_of(exit_node[lane_id], edge_id_of[lane_id], edge_id_of[next])
+	var dot := turn_dot(edge_id_of[lane_id], edge_id_of[next])
+	if dot >= TURN_STRAIGHT_DOT:
+		return
+	var angle := acos(clampf(dot, -1.0, 1.0))
+	var radius := maxf(next_gap[lane_id], MIN_LANE_LEN) / maxf(angle, MIN_LANE_LEN)
+	var floor := maxf(speed_limit[lane_id] * TURN_SPEED_SHARE, TURN_MIN_SPEED)
+	turn_cap[lane_id] = minf(speed_limit[lane_id], maxf(sqrt(TURN_LAT_ACCEL * radius), floor))
+
+
+# @AI:FN <=_turn_cap_lane ; signed side of the link, from the crossing of arm in and arm out
+# @AI:WHY cross.y: with Y up, a negative Y component means the exit arm sits clockwise, i.e. right
+func _side_of(node: int, from_edge: int, to_edge: int) -> int:
+	var ids: PackedInt32Array = ports.get(node, PackedInt32Array())
+	var dirs: PackedVector3Array = port_dirs.get(node, PackedVector3Array())
+	if ids.is_empty() or dirs.size() != ids.size():
+		return 0
+	var i := ids.find(from_edge)
+	var j := ids.find(to_edge)
+	if i < 0 or j < 0:
+		return 0
+	var cross := (-dirs[i]).cross(dirs[j])
+	if absf(cross.y) <= TURN_SIDE_EPS:
+		return 0
+	return 1 if cross.y > 0.0 else -1
 
 
 # @AI:FN <=change_system ; turn ceiling in m/s, 0 when the lane continues straight
@@ -669,23 +1030,33 @@ func turn_cap_of(lane_id: int) -> float:
 	return turn_cap[lane_id]
 
 
-# @AI:FN <=_link_gaps, sim_view ; curve station of the entry face, s = 0 sits on it
+# @AI:FN <=crossing_system ; -1 right, 0 straight or unknown, 1 left
+func turn_side_of(lane_id: int) -> int:
+	if lane_id < 0 or lane_id >= total_lanes:
+		return 0
+	return turn_side[lane_id]
+
+
+# @AI:FN <=_write_faces, sim_view ; curve station of the entry face, s = 0 sits on it
 func _entry_station(lane_id: int, curve: CurveSample) -> float:
 	var entry := trim_entry[lane_id]
 	return curve.total - entry if forward[lane_id] == 1 else entry
 
 
-# @AI:FN <=_link_gaps, sim_view ; curve station of the exit face, s = run sits on it
+# @AI:FN <=_write_faces ; curve station of the exit face, s = run sits on it
 func _exit_station(lane_id: int, curve: CurveSample) -> float:
 	var entry := _entry_station(lane_id, curve)
-	return entry - run_of(lane_id) if forward[lane_id] == 1 else entry + run_of(lane_id)
+	var run := run_of(lane_id)
+	return entry - run if forward[lane_id] == 1 else entry + run
 
 
-# @AI:FN <=_link_gaps, sim_view ; face pose: origin on the lane centre, basis.x along travel
+# @AI:FN <=sim_view ; face pose: origin on the lane centre, basis.x along travel
+# @AI:WHY cached twin: face_pose_of reads the fill time cache, this one accepts any curve
 func face_pose(lane_id: int, at_exit: bool, curve: CurveSample) -> Transform3D:
 	var station := _exit_station(lane_id, curve) if at_exit else _entry_station(lane_id, curve)
 	var head := RoadGeometry.point_at_station(curve, station)
-	var dir := _station_dir(curve, station)
+	# @AI:WHY head is passed in: the direction helper used to resample the same station, a wasted lookup
+	var dir := _station_dir(curve, station, head)
 	var travel := -dir if forward[lane_id] == 1 else dir
 	var z := travel.cross(Vector3.UP)
 	if z.length_squared() < MIN_DIR:
@@ -693,9 +1064,21 @@ func face_pose(lane_id: int, at_exit: bool, curve: CurveSample) -> Transform3D:
 	return Transform3D(Basis(travel, Vector3.UP, z.normalized()), head + RoadGeometry.lateral(dir) * center[lane_id])
 
 
-# @AI:FN <=face_pose ; a to b tangent at a station, forward difference then backward fallback
-static func _station_dir(curve: CurveSample, station: float) -> Vector3:
-	var head := RoadGeometry.point_at_station(curve, station)
+# @AI:FN <=sim_view ; face pose straight from the row cache, no curve resample
+# @AI:INVARIANT same result as face_pose on the curve the row was filled from
+func face_pose_of(lane_id: int, at_exit: bool) -> Transform3D:
+	if lane_id < 0 or lane_id >= total_lanes:
+		return Transform3D.IDENTITY
+	var travel := _out_t[lane_id] if at_exit else _in_t[lane_id]
+	var origin := _out_p[lane_id] if at_exit else _in_p[lane_id]
+	var z := travel.cross(Vector3.UP)
+	if z.length_squared() < MIN_DIR:
+		z = Vector3.RIGHT
+	return Transform3D(Basis(travel, Vector3.UP, z.normalized()), origin)
+
+
+# @AI:FN <=face_pose, _write_faces ; a to b tangent at a station, forward difference then backward fallback
+static func _station_dir(curve: CurveSample, station: float, head: Vector3) -> Vector3:
 	var ahead := RoadGeometry.point_at_station(curve, minf(station + 0.5, curve.total))
 	var dir := ahead - head
 	if dir.length_squared() < MIN_DIR:
