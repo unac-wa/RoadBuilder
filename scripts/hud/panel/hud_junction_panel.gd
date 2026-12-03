@@ -27,10 +27,13 @@ class SignalPhaseRow extends RefCounted:
 		green = bound_green
 
 
-# @AI:SCHEMA SignalMonitorRow: title:Label ; status:Label
+# @AI:SCHEMA SignalMonitorRow: title:Label ; status:Label ; cached colours
 class SignalMonitorRow extends RefCounted:
 	var title: Label
 	var status: Label
+	# @AI:VAR applied colour cache: a same-colour override still reshapes + redraws the label
+	var title_color := Color(-1.0, -1.0, -1.0, -1.0)
+	var status_color := Color(-1.0, -1.0, -1.0, -1.0)
 
 	# @AI:FN <=_make_signal_monitor_row ; one record per configured signal node
 	func _init(bound_title: Label, bound_status: Label) -> void:
@@ -74,6 +77,17 @@ var _signal_monitor_placeholder: Label
 
 # @AI:VAR signal clipboard: x=red y=green z=yellow, x < 0 means empty
 var _signal_clipboard := Vector3(-1.0, -1.0, -1.0)
+
+# @AI:VAR junction paint rows: pooled by index, a rebuild only re-binds key + selection
+# @AI:WHY pool: one row owns three OptionButtons with static item lists; recreating them cost ~150ms
+var _junction_marking_pool: Array[HBoxContainer] = []
+# @AI:VAR build token: a newer selection cancels the incremental build of the previous one
+var _junction_build_token := 0
+# @AI:VAR pending flag: rows are still landing, a refresh must re-bind instead of trusting keys
+var _junction_build_pending := false
+
+# @AI:VAR incremental row build budget per frame in microseconds
+const JUNCTION_ROW_BUILD_BUDGET_US := 4000
 
 
 func _build_junction_marking_panel(marking_page: VBoxContainer) -> void:
@@ -600,7 +614,7 @@ func set_junction_markings(entries: Array[JunctionMarkingEntry]) -> void:
 	var keys: PackedStringArray = []
 	for entry in entries:
 		keys.append(entry.key)
-	var same := HudUiFactory.keys_match(keys, _junction_marking_keys)
+	var same := HudUiFactory.keys_match(keys, _junction_marking_keys) and not _junction_build_pending
 	_abort_junction_clear()
 	_is_syncing = true
 	_junction_marking_keys = keys
@@ -643,12 +657,15 @@ func _apply_junction_auto_labels() -> void:
 
 # @AI:FN <=selection_presenter.gd:_update_info road/none branch ; drop per-arm rows
 func clear_junction_markings() -> void:
+	_junction_build_token += 1
+	_junction_build_pending = false
 	_junction_marking_keys.clear()
 	_junction_auto_specs.clear()
 	_junction_marking_rows.clear()
 	_junction_marking_pattern_rows.clear()
 	_junction_marking_color_rows.clear()
-	HudUiFactory.free_children(_junction_marking_box)
+	for row in _junction_marking_pool:
+		row.visible = false
 	_hover_junction_marking = ""
 	_refresh_junction_clear_button()
 
@@ -757,49 +774,107 @@ func _on_crosswalk_color_selected(index: int, key: String) -> void:
 
 
 # @AI:FN <=set_junction_markings ; one row per custom link or crosswalk, key comes from main
+# @AI:WHY pooled + budgeted: creating dozens of rows in one frame froze the HUD for ~150ms
 func _rebuild_junction_marking_rows(entries: Array[JunctionMarkingEntry]) -> void:
 	_abort_junction_clear()
-	HudUiFactory.free_children(_junction_marking_box)
+	_junction_build_token += 1
 	_junction_marking_rows.clear()
 	_junction_marking_pattern_rows.clear()
 	_junction_marking_color_rows.clear()
-	for entry in entries:
-		var key := entry.key
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
-		_junction_marking_box.add_child(row)
-		var pickers := _make_marking_pickers(row, entry.form, entry.pattern, entry.color)
-		var option := pickers[0]
-		option.item_selected.connect(_on_junction_marking_form_selected.bind(key))
-		option.mouse_entered.connect(_on_junction_marking_hover.bind(key))
-		option.mouse_exited.connect(_on_junction_marking_unhover.bind(key))
-		row.mouse_entered.connect(_on_junction_marking_hover.bind(key))
-		row.mouse_exited.connect(_on_junction_marking_unhover.bind(key))
-		var pattern_option := pickers[1]
-		pattern_option.item_selected.connect(_on_junction_marking_pattern_selected.bind(key))
-		pattern_option.mouse_entered.connect(_on_junction_marking_hover.bind(key))
-		pattern_option.mouse_exited.connect(_on_junction_marking_unhover.bind(key))
-		var color_option := pickers[2]
-		color_option.item_selected.connect(_on_junction_marking_color_selected.bind(key))
-		color_option.mouse_entered.connect(_on_junction_marking_hover.bind(key))
-		color_option.mouse_exited.connect(_on_junction_marking_unhover.bind(key))
-		var remove := Button.new()
-		remove.text = "×"
-		# @AI:WHY crosswalk rows are structural: deleting them would erase the sidewalk passage
-		var deletable := not key.begins_with("x:")
-		remove.tooltip_text = "删除标线" if deletable else "人行道标线不可删除"
-		remove.disabled = not deletable
-		remove.theme_type_variation = &"DangerButton"
-		remove.add_theme_font_size_override("font_size", FONT_SMALL)
-		remove.custom_minimum_size = Vector2(MARKING_REMOVE_WIDTH, 0.0)
-		remove.mouse_filter = Control.MOUSE_FILTER_PASS
-		remove.pressed.connect(_on_junction_marking_remove_pressed.bind(key))
-		row.add_child(remove)
-		_junction_marking_rows[key] = option
-		_junction_marking_pattern_rows[key] = pattern_option
-		_junction_marking_color_rows[key] = color_option
+	for i in range(entries.size(), _junction_marking_pool.size()):
+		_junction_marking_pool[i].visible = false
+	var built := _build_junction_rows_budgeted(entries, 0)
+	_junction_build_pending = built < entries.size()
+	if _junction_build_pending:
+		_build_junction_rows_deferred(entries, built, _junction_build_token)
 	if _hover_junction_marking != "" and not _junction_marking_rows.has(_hover_junction_marking) and not _crosswalk_rows.has(_hover_junction_marking):
 		_hover_junction_marking = ""
+
+
+# @AI:FN <=_rebuild_junction_marking_rows, _build_junction_rows_deferred ; bind rows until the frame budget dies
+func _build_junction_rows_budgeted(entries: Array[JunctionMarkingEntry], from: int) -> int:
+	var deadline := Time.get_ticks_usec() + JUNCTION_ROW_BUILD_BUDGET_US
+	var i := from
+	while i < entries.size():
+		_bind_junction_marking_row(entries[i], i)
+		i += 1
+		if Time.get_ticks_usec() >= deadline:
+			break
+	return i
+
+
+# @AI:FN <=_rebuild_junction_marking_rows ; remaining rows land one small batch per frame
+# @AI:INVARIANT token check: a newer selection must never be overwritten by this build
+func _build_junction_rows_deferred(entries: Array[JunctionMarkingEntry], from: int, token: int) -> void:
+	var i := from
+	while i < entries.size():
+		if not is_inside_tree():
+			return
+		await get_tree().process_frame
+		if token != _junction_build_token:
+			return
+		i = _build_junction_rows_budgeted(entries, i)
+	_junction_build_pending = false
+
+
+# @AI:FN <=_build_junction_rows_budgeted ; reuse the pooled row at this index or create it once
+# @AI:INVARIANT row children: 0 form, 1 pattern, 2 colour, 3 remove
+func _bind_junction_marking_row(entry: JunctionMarkingEntry, index: int) -> void:
+	var row: HBoxContainer = null
+	if index < _junction_marking_pool.size():
+		row = _junction_marking_pool[index]
+	else:
+		row = _create_junction_marking_row(index)
+		_junction_marking_pool.append(row)
+	var option := row.get_child(0) as OptionButton
+	var pattern_option := row.get_child(1) as OptionButton
+	var color_option := row.get_child(2) as OptionButton
+	var remove := row.get_child(3) as Button
+	option.select(clampi(entry.form, 0, RoadEdge.MARKING_FORM_COUNT - 1))
+	pattern_option.select(clampi(entry.pattern, 0, RoadEdge.MARKING_PATTERN_COUNT - 1))
+	color_option.select(clampi(entry.color, 0, RoadEdge.MARKING_COLOR_COUNT - 1))
+	var spec: Vector3i = _junction_auto_specs.get(entry.key, Vector3i(-1, -1, -1))
+	if spec.x >= 0:
+		option.set_item_text(0, "自动(%s)" % MARKING_FORM_SHORT[spec.x])
+		pattern_option.set_item_text(0, "自动(%s)" % MARKING_PATTERN_SHORT[spec.z])
+		color_option.set_item_text(0, "自动(%s)" % MARKING_COLOR_SHORT[spec.y])
+	# @AI:WHY crosswalk rows are structural: deleting them would erase the sidewalk passage
+	var deletable := not entry.key.begins_with("x:")
+	remove.disabled = not deletable
+	remove.tooltip_text = "删除标线" if deletable else "人行道标线不可删除"
+	row.visible = true
+	_junction_marking_box.move_child(row, index)
+	_junction_marking_rows[entry.key] = option
+	_junction_marking_pattern_rows[entry.key] = pattern_option
+	_junction_marking_color_rows[entry.key] = color_option
+
+
+# @AI:FN <=_bind_junction_marking_row first use of an index ; pickers + row + remove button
+# @AI:WHY add the row last: children built outside the tree never trigger a layout sort
+func _create_junction_marking_row(index: int) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	var pickers := _make_marking_pickers(row,
+		RoadEdge.MarkingForm.AUTO, RoadEdge.MarkingPattern.AUTO, RoadEdge.MarkingColor.AUTO)
+	# @AI:WHY per-picker signals: index == form/pattern/colour slot of the same row
+	pickers[0].item_selected.connect(_on_junction_marking_form_selected.bind(index))
+	pickers[1].item_selected.connect(_on_junction_marking_pattern_selected.bind(index))
+	pickers[2].item_selected.connect(_on_junction_marking_color_selected.bind(index))
+	for picker in pickers:
+		picker.mouse_entered.connect(_on_junction_row_hover.bind(index))
+		picker.mouse_exited.connect(_on_junction_row_unhover.bind(index))
+	row.mouse_entered.connect(_on_junction_row_hover.bind(index))
+	row.mouse_exited.connect(_on_junction_row_unhover.bind(index))
+	var remove := Button.new()
+	remove.text = "×"
+	remove.theme_type_variation = &"DangerButton"
+	remove.add_theme_font_size_override("font_size", FONT_SMALL)
+	remove.custom_minimum_size = Vector2(MARKING_REMOVE_WIDTH, 0.0)
+	remove.mouse_filter = Control.MOUSE_FILTER_PASS
+	remove.pressed.connect(_on_junction_marking_remove_pressed.bind(index))
+	row.add_child(remove)
+	_junction_marking_box.add_child(row)
+	return row
 
 
 # @AI:FN <=main.gd paint hover ; 3D -> HUD direction for the junction rows
@@ -870,29 +945,62 @@ func _style_junction_marking_row(key: String, active: bool) -> void:
 	_tint_option(_junction_marking_color_rows.get(key) as OptionButton, active)
 
 
+# @AI:FN <=pooled junction rows ; row index -> key, empty when the index is stale
+func _junction_marking_key_at(row_index: int) -> String:
+	if row_index < 0 or row_index >= _junction_marking_keys.size():
+		return ""
+	return _junction_marking_keys[row_index]
+
+
+# @AI:FN <=pooled junction rows ; row index -> key hand-off to the key-based hover path
+func _on_junction_row_hover(row_index: int) -> void:
+	var key := _junction_marking_key_at(row_index)
+	if key != "":
+		_on_junction_marking_hover(key)
+
+
+# @AI:FN <=pooled junction rows ; row index -> key hand-off to the deferred hover clear
+func _on_junction_row_unhover(row_index: int) -> void:
+	var key := _junction_marking_key_at(row_index)
+	if key != "":
+		_on_junction_marking_unhover(key)
+
+
 # @AI:FN <=junction marking dropdown ; index == RoadEdge.MarkingForm
-func _on_junction_marking_form_selected(index: int, key: String) -> void:
+func _on_junction_marking_form_selected(index: int, row_index: int) -> void:
 	if _is_syncing:
+		return
+	var key := _junction_marking_key_at(row_index)
+	if key == "":
 		return
 	junction_marking_form_changed.emit(key, index)
 
 
 # @AI:FN <=junction pattern dropdown ; index == RoadEdge.MarkingPattern
-func _on_junction_marking_pattern_selected(index: int, key: String) -> void:
+func _on_junction_marking_pattern_selected(index: int, row_index: int) -> void:
 	if _is_syncing:
+		return
+	var key := _junction_marking_key_at(row_index)
+	if key == "":
 		return
 	junction_marking_pattern_changed.emit(key, index)
 
 
 # @AI:FN <=junction colour dropdown ; index == RoadEdge.MarkingColor
-func _on_junction_marking_color_selected(index: int, key: String) -> void:
+func _on_junction_marking_color_selected(index: int, row_index: int) -> void:
 	if _is_syncing:
+		return
+	var key := _junction_marking_key_at(row_index)
+	if key == "":
 		return
 	junction_marking_color_changed.emit(key, index)
 
 
 # @AI:FN <=junction row delete button ; main removes the custom link or resets the crosswalk
-func _on_junction_marking_remove_pressed(key: String) -> void:
+func _on_junction_marking_remove_pressed(row_index: int) -> void:
+	var key := _junction_marking_key_at(row_index)
+	if key == "":
+		return
 	junction_marking_remove_requested.emit(key)
 
 
@@ -1122,6 +1230,9 @@ func set_signal_plan(node_id: int, timings: PackedVector3Array) -> void:
 func set_signal_monitor(rows: Array[Dictionary]) -> void:
 	if _signal_monitor_list == null:
 		return
+	# @AI:WHY hidden monitor: the 4 Hz refresh must not reshape labels nobody sees
+	if not _signal_monitor_box.is_visible_in_tree():
+		return
 	var row_count := _signal_monitor_rows.size()
 	var seen: Dictionary[int, bool] = {}
 	for entry in rows:
@@ -1150,22 +1261,31 @@ func set_signal_monitor(rows: Array[Dictionary]) -> void:
 
 
 # @AI:FN <=set_signal_monitor ; title + lamp text, the whole row turns muted when offline
+# @AI:WHY cache text + colour per row: an unchanged write still reshapes and queues a redraw
 func _fill_signal_monitor_row(row: SignalMonitorRow, entry: Dictionary) -> void:
 	var node := int(entry.get("node", -1))
 	var online := bool(entry.get("online", false))
 	var phase_count := int(entry.get("phase_count", 0))
-	row.title.text = "路口 #%d · %s" % [node, "在线" if online else "离线"]
-	if not online or phase_count <= 0:
-		row.title.add_theme_color_override("font_color", COLOR_MUTED)
-		row.status.text = "未配置信号机 / 已停止"
-		row.status.add_theme_color_override("font_color", COLOR_MUTED)
-		return
-	var state := clampi(int(entry.get("state", SignalPlan.State.RED)), 0, SIGNAL_STATE_LABELS.size() - 1)
-	var index := clampi(int(entry.get("index", 0)), 0, phase_count - 1)
-	var remaining := float(entry.get("remaining", 0.0))
-	row.title.add_theme_color_override("font_color", COLOR_ROW_LABEL)
-	row.status.text = "相位 %d/%d · %s · 剩余 %.1f s" % [index + 1, phase_count, SIGNAL_STATE_LABELS[state], remaining]
-	row.status.add_theme_color_override("font_color", SIGNAL_STATE_COLORS[state])
+	var title_text := "路口 #%d · %s" % [node, "在线" if online else "离线"]
+	var title_color := COLOR_ROW_LABEL
+	var status_text := "未配置信号机 / 已停止"
+	var status_color := COLOR_MUTED
+	if online and phase_count > 0:
+		var state := clampi(int(entry.get("state", SignalPlan.State.RED)), 0, SIGNAL_STATE_LABELS.size() - 1)
+		var index := clampi(int(entry.get("index", 0)), 0, phase_count - 1)
+		var remaining := float(entry.get("remaining", 0.0))
+		status_text = "相位 %d/%d · %s · 剩余 %.1f s" % [index + 1, phase_count, SIGNAL_STATE_LABELS[state], remaining]
+		status_color = SIGNAL_STATE_COLORS[state]
+	if row.title.text != title_text:
+		row.title.text = title_text
+	if row.status.text != status_text:
+		row.status.text = status_text
+	if row.title_color != title_color:
+		row.title_color = title_color
+		row.title.add_theme_color_override("font_color", title_color)
+	if row.status_color != status_color:
+		row.status_color = status_color
+		row.status.add_theme_color_override("font_color", status_color)
 
 
 # @AI:FN <=set_signal_monitor ; one row: node title on the left, lamp state on the right

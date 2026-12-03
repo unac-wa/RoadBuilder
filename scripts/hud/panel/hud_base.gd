@@ -512,6 +512,8 @@ var _selected_lane := -1
 var _road_width := RoadEdge.DEFAULT_WIDTH
 var _lane_buttons_box: VBoxContainer
 var _lane_buttons: Array[Button] = []
+# @AI:VAR pooled lane rows: set_lanes runs on every refresh, a rebuild may only add or hide rows
+var _lane_row_pool: Array[HBoxContainer] = []
 # @AI:VAR per-row arrow dropdown: parallel to _lane_buttons, one entry per lane
 var _lane_row_arrow_buttons: Array[OptionButton] = []
 # @AI:VAR per-row delete x buttons, parallel to _lane_buttons

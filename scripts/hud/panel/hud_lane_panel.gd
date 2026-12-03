@@ -10,6 +10,9 @@ extends RoadHUDEditor
 # @AI:WHY part 5 owns road width + lane rows; it calls marking refresh (part 2) and presets (part 4)
 # @AI:BLOCK tags=lane.editor,lane.props,lane.api,lane.handler
 
+# @AI:VAR shared toggle group: pooled rows keep one selected lane across every rebuild
+var _lane_button_group := ButtonGroup.new()
+
 
 func _build_lane_panel(surface_page: VBoxContainer) -> void:
 	# @AI:VAR lane editor shares the surface page: one tab holds road shape + lanes
@@ -205,63 +208,62 @@ func _build_lane_panel(surface_page: VBoxContainer) -> void:
 
 
 # @AI:BLOCK tags=lane.editor,lane.buttons
-# @AI:FN rebuild from _lanes mirror; destroys buttons because lane count changed
+# @AI:FN rebuild from _lanes mirror; pooled rows, only a growing lane count creates a row
+# @AI:WHY pool: set_lanes runs on every selection refresh; recreating N rows + N dropdowns each time was the cost
 func _rebuild_lane_buttons() -> void:
-	HudUiFactory.free_children(_lane_buttons_box)
-	_lane_buttons.clear()
-	_lane_row_remove_buttons.clear()
-	_lane_row_arrow_buttons.clear()
 	# @AI:WHY before the early return: a stale hover must not relight on the next selection
 	if _hover_lane != -1:
 		_hover_lane = -1
 		lane_hovered.emit(-1)
-	if _lanes.is_empty():
-		return
-	var group := ButtonGroup.new()
 	for i in _lanes.size():
-		var lane := _lanes[i]
-		# @AI:VAR row = red x delete button + full-width lane toggle
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-		_lane_buttons_box.add_child(row)
-		var remove := Button.new()
-		remove.text = "x"
-		remove.tooltip_text = "删除该车道"
-		remove.theme_type_variation = &"DangerButton"
-		remove.custom_minimum_size = Vector2(LANE_DELETE_WIDTH, LANE_BUTTON_HEIGHT)
-		remove.add_theme_font_size_override("font_size", FONT_SMALL)
-		remove.disabled = _lanes.size() <= 1
-		remove.pressed.connect(_on_lane_row_remove_pressed.bind(i))
-		row.add_child(remove)
-		_lane_row_remove_buttons.append(remove)
-		var button := Button.new()
-		button.text = _lane_text(i, lane)
-		button.toggle_mode = true
-		button.button_group = group
-		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.custom_minimum_size = Vector2(0.0, LANE_BUTTON_HEIGHT)
-		button.add_theme_font_size_override("font_size", FONT_BUTTON)
-		button.button_pressed = i == _selected_lane
-		button.pressed.connect(_on_lane_button_pressed.bind(i))
-		# @AI:WHY hover feeds the 3D cyan band: hovering the row must not change selection
-		button.mouse_entered.connect(_on_lane_hover.bind(i))
-		button.mouse_exited.connect(_on_lane_unhover.bind(i))
-		row.add_child(button)
-		_lane_buttons.append(button)
-		# @AI:VAR per-row arrow selector: edits exactly this lane, no selection step needed
-		var arrow := OptionButton.new()
-		for arrow_id in Lane.ARROW_COUNT:
-			arrow.add_item(Lane.arrow_label(arrow_id))
-		arrow.custom_minimum_size = Vector2(LANE_ROW_ARROW_WIDTH, LANE_BUTTON_HEIGHT)
-		arrow.fit_to_longest_item = false
-		arrow.clip_text = true
-		arrow.tooltip_text = "该车道的导向箭头"
-		arrow.disabled = Lane.is_median(lane.kind)
-		arrow.selected = Lane.clamp_arrow(lane.arrow)
-		arrow.item_selected.connect(_on_lane_row_arrow_selected.bind(i))
-		row.add_child(arrow)
-		_lane_row_arrow_buttons.append(arrow)
+		if i >= _lane_row_pool.size():
+			_lane_row_pool.append(_create_lane_row(i))
+		_lane_row_pool[i].visible = true
+	for i in range(_lanes.size(), _lane_row_pool.size()):
+		_lane_row_pool[i].visible = false
+	_refresh_lane_buttons()
+
+
+# @AI:FN <=_rebuild_lane_buttons first use of a lane index ; row = delete x + lane toggle + arrow
+# @AI:WHY add the row last: children built outside the tree never trigger a layout sort
+func _create_lane_row(index: int) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
+	var remove := Button.new()
+	remove.text = "x"
+	remove.tooltip_text = "删除该车道"
+	remove.theme_type_variation = &"DangerButton"
+	remove.custom_minimum_size = Vector2(LANE_DELETE_WIDTH, LANE_BUTTON_HEIGHT)
+	remove.add_theme_font_size_override("font_size", FONT_SMALL)
+	remove.pressed.connect(_on_lane_row_remove_pressed.bind(index))
+	row.add_child(remove)
+	_lane_row_remove_buttons.append(remove)
+	var button := Button.new()
+	button.toggle_mode = true
+	button.button_group = _lane_button_group
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.custom_minimum_size = Vector2(0.0, LANE_BUTTON_HEIGHT)
+	button.add_theme_font_size_override("font_size", FONT_BUTTON)
+	button.pressed.connect(_on_lane_button_pressed.bind(index))
+	# @AI:WHY hover feeds the 3D cyan band: hovering the row must not change selection
+	button.mouse_entered.connect(_on_lane_hover.bind(index))
+	button.mouse_exited.connect(_on_lane_unhover.bind(index))
+	row.add_child(button)
+	_lane_buttons.append(button)
+	# @AI:VAR per-row arrow selector: edits exactly this lane, no selection step needed
+	var arrow := OptionButton.new()
+	for arrow_id in Lane.ARROW_COUNT:
+		arrow.add_item(Lane.arrow_label(arrow_id))
+	arrow.custom_minimum_size = Vector2(LANE_ROW_ARROW_WIDTH, LANE_BUTTON_HEIGHT)
+	arrow.fit_to_longest_item = false
+	arrow.clip_text = true
+	arrow.tooltip_text = "该车道的导向箭头"
+	arrow.item_selected.connect(_on_lane_row_arrow_selected.bind(index))
+	row.add_child(arrow)
+	_lane_row_arrow_buttons.append(arrow)
+	_lane_buttons_box.add_child(row)
+	return row
 
 
 # @AI:FN <=per-row arrow dropdown ; edits exactly that lane, property row mirrors it
@@ -672,4 +674,3 @@ func _on_lane_speed_changed(value: float) -> void:
 		lane_speed_changed.emit(_selected_lane, speed)
 		return
 	_apply_group_speed(speed)
-
