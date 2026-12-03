@@ -377,6 +377,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				# @AI:WHY begin here and commit on release: press..drag..release is one history step
 				_history.begin(graph)
 				_handle_left_click(hit.point)
+				# @AI:WHY 拓扑完成后统一播种: 自动交口已定形, 被切成交口的节点不会误写直行对接
+				graph.seed_pending_transition_guides()
 			else:
 				# @AI:WHY guide click state dies before the drag state resets: release no longer commits a wire
 				_dragging = false

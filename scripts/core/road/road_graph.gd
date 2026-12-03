@@ -47,6 +47,9 @@ var node_prop_overrides: Dictionary[int, SidewalkPropSettings] = {}
 # @AI:INVARIANT dropped only when the node disappears: an edge removal never touches this map
 var node_designs: Dictionary[int, JunctionDesign] = {}
 
+# @AI:VAR 新节点待播种默认导向对接, 拓扑完成后统一处理
+var _pending_guide_nodes := PackedInt32Array()
+
 # @AI:VAR last handle-driven edge: degree-2 tangent reload follows the edited edge
 var last_curve_edge := -1
 
@@ -110,6 +113,8 @@ var transition_median_pairs: Dictionary[int, Array]:
 var _dirty_edges: PackedInt32Array = PackedInt32Array()
 var _dirty_nodes: PackedInt32Array = PackedInt32Array()
 var _dirty_all := true
+# @AI:VAR decal-only marker: the mesh job still runs for the sticker pass, geometry stays untouched
+var _dirty_decal := false
 
 # @AI:VAR sim dirty set: a parallel copy, so the sim never steals a mesh rebuild scope
 # @AI:INVARIANT the sim set starts dirty: the first consumer builds the whole lane table
@@ -316,6 +321,8 @@ func add_node(pos: Vector3, height := 0.0) -> int:
 	if not is_zero_approx(height):
 		node_heights[id] = clampf(height, HEIGHT_MIN, HEIGHT_MAX)
 	Log.debug("node add id=%d pos=(%.1f, %.1f) height=%.2f" % [id, pos.x, pos.z, get_node_height(id)], "road_graph", "add_node")
+	if not _pending_guide_nodes.has(id):
+		_pending_guide_nodes.append(id)
 	# @AI:WHY no emit: a node without edges has no mesh, so the first build click stays free
 	return id
 
@@ -558,9 +565,86 @@ func toggle_junction_guide_override(nid: int, in_edge: int, in_lane: int, out_ed
 		added = false
 	else:
 		design.add_guide_override(in_edge, in_lane, out_edge, out_lane)
-	mark_node(nid)
+	# @AI:WHY decal only: a guide row moves no vertex, it only changes lane arrows and the lane table
+	mark_decal()
+	mark_sim_node(nid)
 	changed.emit()
 	return added
+
+
+# @AI:FN <=main.gd press branch ; 新生成 deg-2 节点两端同向车道数均衡时写入默认对齐对接
+func seed_pending_transition_guides() -> void:
+	if _pending_guide_nodes.is_empty():
+		return
+	var pending := _pending_guide_nodes
+	_pending_guide_nodes = PackedInt32Array()
+	var touched := false
+	for nid in pending:
+		touched = _seed_transition_guides(int(nid)) or touched
+	if touched:
+		changed.emit()
+
+
+# @AI:FN <=seed_pending_transition_guides ; 仅 deg-2 且无手动对接时播种
+func _seed_transition_guides(nid: int) -> bool:
+	if not nodes.has(nid) or degree(nid) != 2:
+		return false
+	var ids := incident_edges(nid)
+	if ids.size() != 2:
+		return false
+	var existing: JunctionDesign = node_designs.get(nid, null)
+	if existing != null and not existing.guide_overrides.is_empty():
+		return false
+	var rows := _transition_guide_rows(nid, ids[0], ids[1])
+	if rows.is_empty():
+		return false
+	var design := get_or_create_junction_design(nid)
+	for row in rows:
+		design.add_guide_override(row.x, row.y, row.z, row.w)
+	mark_node(nid)
+	return true
+
+
+# @AI:FN <=_seed_transition_guides ; 双向分别判定, 均衡才配对
+func _transition_guide_rows(nid: int, e0: int, e1: int) -> Array[Vector4i]:
+	var rows: Array[Vector4i] = []
+	_append_guide_rows(nid, e0, e1, rows)
+	_append_guide_rows(nid, e1, e0, rows)
+	return rows
+
+
+# @AI:FN <=_transition_guide_rows ; 进口/出口同向车道数相等则按序号 i->i 配对
+func _append_guide_rows(nid: int, in_edge: int, out_edge: int, rows: Array[Vector4i]) -> void:
+	var in_lanes := _travel_lanes_at_node(nid, in_edge, true)
+	var out_lanes := _travel_lanes_at_node(nid, out_edge, false)
+	if in_lanes.is_empty() or in_lanes.size() != out_lanes.size():
+		return
+	for i in in_lanes.size():
+		rows.append(Vector4i(in_edge, in_lanes[i], out_edge, out_lanes[i]))
+
+
+# @AI:FN <=_append_guide_rows ; 非隔离带同向车道, 按行驶方向左->右排序
+# @AI:INVARIANT lane.forward = b->a 行驶: forward 车道反向取序号才能左右对齐
+func _travel_lanes_at_node(nid: int, eid: int, entering: bool) -> PackedInt32Array:
+	var result := PackedInt32Array()
+	if not edges.has(eid):
+		return result
+	var edge: RoadEdge = edges[eid]
+	var at_a := edge.a == nid
+	var slots := PackedInt32Array()
+	for i in edge.lane_group.lanes.size():
+		var lane: Lane = edge.lane_group.lanes[i]
+		if Lane.is_median(lane.kind):
+			continue
+		if (lane.forward == at_a) != entering:
+			continue
+		slots.append(i)
+	if not slots.is_empty() and edge.lane_group.lanes[slots[0]].forward:
+		for i in range(slots.size() - 1, -1, -1):
+			result.append(slots[i])
+	else:
+		result = slots
+	return result
 
 
 # @AI:FN <=main.gd marking form handler ; sparse override, rebuilds paint
@@ -691,7 +775,9 @@ func set_lane_arrow(edge_id: int, lane_index: int, arrow: int) -> void:
 	if lane == null:
 		return
 	lane.arrow = Lane.clamp_arrow(arrow)
-	mark_edge(edge_id)
+	# @AI:WHY decal only: the arrow is a sticker, rebuilding the ribbon and the node hull was waste
+	mark_decal()
+	mark_sim_edge(edge_id)
 	changed.emit()
 
 
@@ -701,7 +787,9 @@ func set_lane_arrow_size(edge_id: int, lane_index: int, size: int) -> void:
 	if lane == null:
 		return
 	lane.arrow_size = Lane.clamp_arrow_size(size)
-	mark_edge(edge_id)
+	# @AI:WHY decal only: the size class changes the sticker quad, never the road surface
+	mark_decal()
+	mark_sim_edge(edge_id)
 	changed.emit()
 
 
@@ -1044,8 +1132,7 @@ func mark_edge(eid: int) -> void:
 		return
 	if not _dirty_edges.has(eid):
 		_dirty_edges.append(eid)
-	if not _sim_dirty_edges.has(eid):
-		_sim_dirty_edges.append(eid)
+	mark_sim_edge(eid)
 
 
 # @AI:FN <=mesh builder, sim world ; dedup append to both sets, never emits changed
@@ -1054,6 +1141,26 @@ func mark_node(nid: int) -> void:
 		return
 	if not _dirty_nodes.has(nid):
 		_dirty_nodes.append(nid)
+	mark_sim_node(nid)
+
+
+# @AI:FN <=set_lane_arrow, set_lane_arrow_size, toggle_junction_guide_override ; decal pass only
+func mark_decal() -> void:
+	_dirty_decal = true
+
+
+# @AI:FN <=mark_edge, lane arrow setters ; sim-only, the mesh geometry does not read this data
+func mark_sim_edge(eid: int) -> void:
+	if eid < 0:
+		return
+	if not _sim_dirty_edges.has(eid):
+		_sim_dirty_edges.append(eid)
+
+
+# @AI:FN <=mark_node, toggle_junction_guide_override ; sim-only, the mesh geometry does not read this data
+func mark_sim_node(nid: int) -> void:
+	if nid < 0:
+		return
 	if not _sim_dirty_nodes.has(nid):
 		_sim_dirty_nodes.append(nid)
 
@@ -1083,9 +1190,10 @@ func _mark_tangent_scope(eid: int) -> void:
 # @AI:FN =>mesh builder:_begin_rebuild ; take-and-clear, one frame of writes merges
 # @AI:SCHEMA dirty: all:bool ; edges:PackedInt32Array ; nodes:PackedInt32Array
 # @AI:INVARIANT empty scope escalates to all: an unscoped rebuild must never guess
+# @AI:INVARIANT a decal-only marker keeps the scope non-empty, so the job stays narrow
 # @AI:SYNC road_mesh_builder.gd:_begin_rebuild
 func take_dirty() -> Dictionary:
-	var all := _dirty_all or (_dirty_edges.is_empty() and _dirty_nodes.is_empty())
+	var all := _dirty_all or (_dirty_edges.is_empty() and _dirty_nodes.is_empty() and not _dirty_decal)
 	var result := {
 		"all": all,
 		"edges": _dirty_edges,
@@ -1094,6 +1202,7 @@ func take_dirty() -> Dictionary:
 	_dirty_edges = PackedInt32Array()
 	_dirty_nodes = PackedInt32Array()
 	_dirty_all = false
+	_dirty_decal = false
 	return result
 
 
