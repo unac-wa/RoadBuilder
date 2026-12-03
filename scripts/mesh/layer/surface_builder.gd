@@ -82,31 +82,25 @@ func add_wall(p0: Vector3, p1: Vector3, top: float, normal: Vector3) -> void:
 
 # @AI:HAZARD single choke point for all triangles; do not append elsewhere
 # @AI:WHY resize then index write: three appends per buffer re-check capacity every call
+# @AI:WHY flip by write order: swapping three locals per backface cost more than two conditional picks
 # @AI:VAR world_uv=false keeps band-local and wall uvs out of the chunk rebase
 func _append_tri(a: Vector3, b: Vector3, c: Vector3, normal: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, world_uv := true) -> void:
 	# @AI:WHY double-sided material flips backface normals
-	var geo := (b - a).cross(c - a)
-	if geo.dot(normal) > 0.0:
-		var temp := b
-		b = c
-		c = temp
-		var temp_uv := ub
-		ub = uc
-		uc = temp_uv
+	var flip := (b - a).cross(c - a).dot(normal) > 0.0
 	var base := _verts.size()
 	var next := base + 3
 	_verts.resize(next)
 	_verts[base] = a
-	_verts[base + 1] = b
-	_verts[base + 2] = c
+	_verts[base + 1] = c if flip else b
+	_verts[base + 2] = b if flip else c
 	_normals.resize(next)
 	_normals[base] = normal
 	_normals[base + 1] = normal
 	_normals[base + 2] = normal
 	_uvs.resize(next)
 	_uvs[base] = ua
-	_uvs[base + 1] = ub
-	_uvs[base + 2] = uc
+	_uvs[base + 1] = uc if flip else ub
+	_uvs[base + 2] = ub if flip else uc
 	_uv_planar.resize(next)
 	var flag := 1 if world_uv else 0
 	_uv_planar[base] = flag

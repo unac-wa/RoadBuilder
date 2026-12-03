@@ -36,6 +36,11 @@ var _bodies: Dictionary[int, StaticBody3D] = {}
 var _dirty := false
 var _last_rebuild_msec := 0
 
+# @AI:VAR incremental scope: edges the last finished mesh jobs touched, union until the flush
+var _pending_edges: Dictionary[int, bool] = {}
+# @AI:VAR full flag: startup and structural jobs still need every edge
+var _needs_full := true
+
 
 # @AI:FN <=main.gd:_ready ; wire the settled mesh pass then wait for it
 # @AI:WHY not graph.changed: a rebuild inside the staged job would read a half merged curve cache,
@@ -50,7 +55,14 @@ func setup(p_graph: RoadGraph, p_builder: RoadMeshBuilder) -> void:
 
 
 # @AI:FN <=setup, road_mesh_builder.gd:_finish_rebuild ; signal body stays empty: rebuild is throttled
+# @AI:WHY record the scope here: the builder still holds the job edges when the signal fires
 func _mark_dirty() -> void:
+	if builder != null:
+		if builder.last_job_all():
+			_needs_full = true
+		else:
+			for eid in builder.last_job_edges():
+				_pending_edges[eid] = true
 	_dirty = true
 
 
@@ -64,14 +76,39 @@ func _process(_delta: float) -> void:
 
 
 # @AI:BLOCK tags=rebuild,cleanup,node.lifecycle
-# @AI:FN <=setup, _process ; full pass: build shapes, reuse live nodes, drop stale edges
+# @AI:FN <=setup, _process ; scoped pass: build only the edges the last job rebuilt
 # @AI:INVARIANT nodes are reused per eid so names and physics state survive a drag
+# @AI:WHY scoped: a marking row edit used to rebuild every collision prism in the network
 func rebuild_areas() -> void:
 	_dirty = false
 	_last_rebuild_msec = Time.get_ticks_msec()
 	if graph == null or builder == null:
 		_clear_all()
+		_pending_edges.clear()
+		_needs_full = true
 		return
+	if _needs_full:
+		_needs_full = false
+		_pending_edges.clear()
+		_rebuild_all()
+		return
+	if _pending_edges.is_empty():
+		return
+	var scope := _pending_edges
+	_pending_edges = {}
+	for eid in scope:
+		if not graph.edges.has(eid):
+			_drop_edge(eid)
+			continue
+		var shape := _build_edge_shape(eid)
+		if shape == null:
+			_drop_edge(eid)
+			continue
+		_apply_edge_nodes(eid, shape)
+
+
+# @AI:FN <=rebuild_areas full branch ; every edge, then drop the ids that disappeared
+func _rebuild_all() -> void:
 	var seen: Dictionary[int, bool] = {}
 	for eid in graph.edges:
 		var shape := _build_edge_shape(eid)
@@ -175,14 +212,16 @@ func _build_edge_shape(eid: int) -> ConcavePolygonShape3D:
 		return null
 	var laterals := _point_laterals(points, curve, from_s, to_s)
 	var stations := _point_stations(points, from_s, to_s)
-	var left: PackedVector3Array = []
-	var right: PackedVector3Array = []
+	var left := PackedVector3Array()
+	var right := PackedVector3Array()
+	left.resize(points.size())
+	right.resize(points.size())
 	for i in points.size():
 		var p := RoadGeometry.at_height(points[i], 0.0)
 		var lat := laterals[i]
 		var off := curve.offset_at(stations[i])
-		left.append(p + lat * (off - half))
-		right.append(p + lat * (off + half))
+		left[i] = p + lat * (off - half)
+		right[i] = p + lat * (off + half)
 	var faces := _prism_faces(left, right)
 	if faces.is_empty() or faces.size() % 3 != 0:
 		return null
@@ -212,8 +251,9 @@ func _resample(points: PackedVector3Array) -> PackedVector3Array:
 # @AI:FN <=_build_edge_shape ; per-point lateral: central difference inside, frame at ends
 # @AI:WHY local copy of road_mesh_base._build_laterals: private helper must not be called
 func _point_laterals(points: PackedVector3Array, curve: CurveSample, from_s: float, to_s: float) -> PackedVector3Array:
-	var laterals: PackedVector3Array = []
+	var laterals := PackedVector3Array()
 	var last := points.size() - 1
+	laterals.resize(points.size())
 	for i in points.size():
 		var dir: Vector3
 		if i == 0:
@@ -224,7 +264,7 @@ func _point_laterals(points: PackedVector3Array, curve: CurveSample, from_s: flo
 			dir = points[i + 1] - points[i - 1]
 		if dir.length() < MIN_DIR_LENGTH:
 			dir = Vector3.FORWARD
-		laterals.append(RoadGeometry.lateral(dir.normalized()))
+		laterals[i] = RoadGeometry.lateral(dir.normalized())
 	return laterals
 
 
@@ -241,11 +281,14 @@ func _point_stations(points: PackedVector3Array, from_s: float, to_s: float) -> 
 
 # @AI:FN <=_build_edge_shape ; closed prism: top, bottom, two walls, two end caps
 # @AI:INVARIANT 6 vertices per quad => faces.size() always a multiple of 3
+# @AI:WHY one resize: four fresh PackedVector3Array per segment dominated the build cost
 func _prism_faces(left: PackedVector3Array, right: PackedVector3Array) -> PackedVector3Array:
-	var faces: PackedVector3Array = []
-	var up := ROAD_AREA_HEIGHT
+	var faces := PackedVector3Array()
 	var last := left.size() - 1
-	for i in range(left.size() - 1):
+	faces.resize(last * 24 + 12)
+	var up := ROAD_AREA_HEIGHT
+	var at := 0
+	for i in last:
 		var j := i + 1
 		var li := RoadGeometry.at_height(left[i], up)
 		var ri := RoadGeometry.at_height(right[i], up)
@@ -255,10 +298,10 @@ func _prism_faces(left: PackedVector3Array, right: PackedVector3Array) -> Packed
 		var ri0 := RoadGeometry.at_height(right[i], 0.0)
 		var lj0 := RoadGeometry.at_height(left[j], 0.0)
 		var rj0 := RoadGeometry.at_height(right[j], 0.0)
-		faces.append_array(_quad(li, ri, rj, lj))
-		faces.append_array(_quad(lj0, rj0, ri0, li0))
-		faces.append_array(_quad(li, lj, lj0, li0))
-		faces.append_array(_quad(ri, rj, rj0, ri0))
+		at = _write_quad(faces, at, li, ri, rj, lj)
+		at = _write_quad(faces, at, lj0, rj0, ri0, li0)
+		at = _write_quad(faces, at, li, lj, lj0, li0)
+		at = _write_quad(faces, at, ri, rj, rj0, ri0)
 	var l0 := RoadGeometry.at_height(left[0], up)
 	var r0 := RoadGeometry.at_height(right[0], up)
 	var l0_0 := RoadGeometry.at_height(left[0], 0.0)
@@ -267,11 +310,17 @@ func _prism_faces(left: PackedVector3Array, right: PackedVector3Array) -> Packed
 	var re := RoadGeometry.at_height(right[last], up)
 	var le_0 := RoadGeometry.at_height(left[last], 0.0)
 	var re_0 := RoadGeometry.at_height(right[last], 0.0)
-	faces.append_array(_quad(l0, l0_0, r0_0, r0))
-	faces.append_array(_quad(le_0, le, re, re_0))
+	at = _write_quad(faces, at, l0, l0_0, r0_0, r0)
+	_write_quad(faces, at, le_0, le, re, re_0)
 	return faces
 
 
-# @AI:FN <=_prism_faces ; two counter-clockwise triangles for one quad
-func _quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> PackedVector3Array:
-	return PackedVector3Array([a, b, c, a, c, d])
+# @AI:FN <=_prism_faces ; two counter-clockwise triangles at a fixed slot, no allocation
+func _write_quad(faces: PackedVector3Array, at: int, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> int:
+	faces[at] = a
+	faces[at + 1] = b
+	faces[at + 2] = c
+	faces[at + 3] = a
+	faces[at + 4] = c
+	faces[at + 5] = d
+	return at + 6

@@ -13,9 +13,12 @@ enum Kind { EDGE, NODE }
 var kind := Kind.EDGE
 var batch: PackedInt32Array = PackedInt32Array()
 var task_id := -1
+# @AI:VAR true = rebuild the marking layers only, the asphalt, sidewalk and median parts stay
+var paint_only := false
 var sink := PaintSink.new()
 
 # @AI:SCHEMA edge_results[]: eid:int ; curve:CurveSample ; parts:Dictionary[layer -> SurfaceBuilder]
+# @AI:SCHEMA edge_results[].paint_only: bool, present only on a paint-only task (merge keeps base parts)
 var edge_results: Array[Dictionary] = []
 # @AI:SCHEMA node_results[]: nid:int ; parts:Dictionary ; crosswalks:Dictionary
 var node_results: Array[Dictionary] = []

@@ -6,6 +6,7 @@ extends RefCounted
 #@ai:tags=spatial.hash,index,pick,query
 # @AI:INVARIANT cells are floor(xz / CELL_SIZE); y ignored, the network stays planar
 # @AI:INVARIANT broad phase only: callers re-test every candidate against the exact polyline
+# @AI:INVARIANT _edge_cells mirrors every bucket hit of one edge: remove() never scans the grid
 
 const CELL_SIZE := 24.0
 
@@ -14,27 +15,50 @@ const MAX_CELL_SPAN := 512
 
 # @AI:VAR cell -> edge id set; the Dictionary value is used as a hash set
 var _cells: Dictionary[Vector2i, Dictionary] = {}
+# @AI:VAR edge id -> cell set, the reverse map that makes one edge removable in O(cells)
+var _edge_cells: Dictionary[int, Dictionary] = {}
 
 
 # @AI:FN <=RoadMeshBuilder._ensure_spatial ; drop every bucket
 func clear() -> void:
 	_cells.clear()
+	_edge_cells.clear()
 
 
 # @AI:FN <=RoadMeshBuilder._ensure_spatial ; rasterise one edge polyline, radius = face margin
+# @AI:WHY per-edge dedup: 1m samples inside a 24m cell rewrite the same bucket dozens of times
+# @AI:WHY reinsert first: an edited edge must not keep the cells of its previous polyline
 func insert(edge_id: int, points: PackedVector3Array, radius: float) -> void:
+	remove(edge_id)
+	var seen: Dictionary[Vector2i, bool] = {}
 	for i in range(points.size() - 1):
-		var a := points[i]
-		var b := points[i + 1]
-		var rect := _cell_rect(a, b, radius)
+		var rect := _cell_rect(points[i], points[i + 1], radius)
 		if rect.size.x <= 0:
 			continue
 		for cx in range(rect.position.x, rect.end.x):
 			for cz in range(rect.position.y, rect.end.y):
 				var key := Vector2i(cx, cz)
-				var bucket: Dictionary = _cells.get(key, {})
-				bucket[edge_id] = true
-				_cells[key] = bucket
+				if seen.has(key):
+					continue
+				seen[key] = true
+				if _cells.has(key):
+					_cells[key][edge_id] = true
+				else:
+					_cells[key] = {edge_id: true}
+	_edge_cells[edge_id] = seen
+
+
+# @AI:FN <=insert, RoadMeshBuilder._ensure_spatial ; drop one edge from every bucket it touched
+func remove(edge_id: int) -> void:
+	var cells: Dictionary = _edge_cells.get(edge_id, {})
+	if cells.is_empty():
+		return
+	for key: Vector2i in cells:
+		var bucket: Dictionary = _cells.get(key, {})
+		bucket.erase(edge_id)
+		if bucket.is_empty():
+			_cells.erase(key)
+	_edge_cells.erase(edge_id)
 
 
 # @AI:FN <=RoadMeshBuilder.query_edges_near_segment, pick_edge_at ; candidate edge ids

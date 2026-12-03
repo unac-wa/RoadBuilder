@@ -224,7 +224,15 @@ var _seam_band_nodes: Dictionary[int, bool] = {}
 # @AI:VAR last rebuild curve samples + lazy spatial hash; topology queries never resample
 var _edge_curves: Dictionary[int, CurveSample] = {}
 var _spatial := RoadSpatialIndex.new()
+# @AI:VAR full rebuild flag, only a structural job needs to drop every bucket
 var _spatial_dirty := true
+# @AI:VAR edges whose cached curve changed since the last index refresh, incremental only
+var _spatial_stale: Dictionary[int, bool] = {}
+
+# @AI:VAR edges whose arrow has no sticker file and needs the vector marking geometry pass
+var _arrow_paint_edges: Dictionary[int, bool] = {}
+# @AI:VAR edges the last decal pass found sticker-less, consumed by the builder's job scope
+var _arrow_paint_needed: Dictionary[int, bool] = {}
 
 # @AI:VAR HUD hover state: lane index of the selected edge, marking slot (0 = none)
 var _hover_lane := -1
@@ -415,14 +423,32 @@ func pick_edge_at(point: Vector3, max_dist: float) -> int:
 
 
 # @AI:BLOCK tags=spatial,pick,index
-# @AI:FN <=query_edges_near_segment, pick_edge_at ; lazily rebuild the hash from cached curves
+# @AI:FN <=road_mesh_builder._finish_rebuild ; the next query reinserts only these edges
+func mark_spatial_stale(eids: PackedInt32Array) -> void:
+	for eid in eids:
+		_spatial_stale[eid] = true
+
+
+# @AI:FN <=query_edges_near_segment, pick_edge_at ; refresh lazily, full or per stale edge
+# @AI:WHY incremental: a clicked connector used to re-rasterise every polyline in the network
 func _ensure_spatial() -> void:
-	if not _spatial_dirty:
+	if _spatial_dirty:
+		_spatial_dirty = false
+		_spatial_stale.clear()
+		_spatial.clear()
+		for eid in _edge_curves:
+			if not graph.edges.has(eid):
+				continue
+			var curve: CurveSample = _edge_curves[eid]
+			_spatial.insert(eid, curve.points, graph.edges[eid].width * 0.5 + SPATIAL_PAD)
 		return
-	_spatial_dirty = false
-	_spatial.clear()
-	for eid in _edge_curves:
-		if not graph.edges.has(eid):
+	if _spatial_stale.is_empty():
+		return
+	var stale := _spatial_stale
+	_spatial_stale = {}
+	for eid in stale:
+		if not graph.edges.has(eid) or not _edge_curves.has(eid):
+			_spatial.remove(eid)
 			continue
 		var curve: CurveSample = _edge_curves[eid]
 		_spatial.insert(eid, curve.points, graph.edges[eid].width * 0.5 + SPATIAL_PAD)

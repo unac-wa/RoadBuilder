@@ -115,6 +115,8 @@ var _dirty_nodes: PackedInt32Array = PackedInt32Array()
 var _dirty_all := true
 # @AI:VAR decal-only marker: the mesh job still runs for the sticker pass, geometry stays untouched
 var _dirty_decal := false
+# @AI:VAR paint-only marker: rebuild the marking layers of these edges, keep every other part
+var _dirty_paint_edges: PackedInt32Array = PackedInt32Array()
 
 # @AI:VAR sim dirty set: a parallel copy, so the sim never steals a mesh rebuild scope
 # @AI:INVARIANT the sim set starts dirty: the first consumer builds the whole lane table
@@ -653,7 +655,8 @@ func set_marking_form(edge_id: int, slot: int, form: int) -> void:
 	if edge == null:
 		return
 	edge.set_marking_form(slot, form)
-	mark_edge(edge_id)
+	# @AI:WHY paint only: the row shape lives in the marking layer, the ribbon and hull do not read it
+	mark_edge_paint(edge_id)
 	changed.emit()
 
 
@@ -663,7 +666,8 @@ func set_marking_color(edge_id: int, slot: int, color: int) -> void:
 	if edge == null:
 		return
 	edge.set_marking_color(slot, color)
-	mark_edge(edge_id)
+	# @AI:WHY paint only: the colour picks a marking layer material, the road surface is untouched
+	mark_edge_paint(edge_id)
 	changed.emit()
 
 
@@ -683,7 +687,8 @@ func set_marking_pattern(edge_id: int, slot: int, pattern: int) -> void:
 	if edge == null:
 		return
 	edge.set_marking_pattern(slot, pattern)
-	mark_edge(edge_id)
+	# @AI:WHY paint only: a dash pattern changes the row quads, never the swept surface
+	mark_edge_paint(edge_id)
 	changed.emit()
 
 
@@ -1149,6 +1154,16 @@ func mark_decal() -> void:
 	_dirty_decal = true
 
 
+# @AI:FN <=set_marking_form, set_marking_color, set_marking_pattern ; marking layers only
+# @AI:WHY separate set: a marking row changes no vertex, a full edge rebuild wasted the sweep and hull
+func mark_edge_paint(eid: int) -> void:
+	if eid < 0:
+		return
+	if not _dirty_paint_edges.has(eid):
+		_dirty_paint_edges.append(eid)
+	mark_sim_edge(eid)
+
+
 # @AI:FN <=mark_edge, lane arrow setters ; sim-only, the mesh geometry does not read this data
 func mark_sim_edge(eid: int) -> void:
 	if eid < 0:
@@ -1188,19 +1203,22 @@ func _mark_tangent_scope(eid: int) -> void:
 
 
 # @AI:FN =>mesh builder:_begin_rebuild ; take-and-clear, one frame of writes merges
-# @AI:SCHEMA dirty: all:bool ; edges:PackedInt32Array ; nodes:PackedInt32Array
+# @AI:SCHEMA dirty: all:bool ; edges:PackedInt32Array ; nodes:PackedInt32Array ; paint_edges:PackedInt32Array ; decal:bool
 # @AI:INVARIANT empty scope escalates to all: an unscoped rebuild must never guess
-# @AI:INVARIANT a decal-only marker keeps the scope non-empty, so the job stays narrow
+# @AI:INVARIANT a decal-only or paint-only marker keeps the scope non-empty, so the job stays narrow
 # @AI:SYNC road_mesh_builder.gd:_begin_rebuild
 func take_dirty() -> Dictionary:
-	var all := _dirty_all or (_dirty_edges.is_empty() and _dirty_nodes.is_empty() and not _dirty_decal)
+	var all := _dirty_all or (_dirty_edges.is_empty() and _dirty_nodes.is_empty() and _dirty_paint_edges.is_empty() and not _dirty_decal)
 	var result := {
 		"all": all,
 		"edges": _dirty_edges,
 		"nodes": _dirty_nodes,
+		"paint_edges": _dirty_paint_edges,
+		"decal": _dirty_decal,
 	}
 	_dirty_edges = PackedInt32Array()
 	_dirty_nodes = PackedInt32Array()
+	_dirty_paint_edges = PackedInt32Array()
 	_dirty_all = false
 	_dirty_decal = false
 	return result

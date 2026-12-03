@@ -181,6 +181,17 @@ func get_edge_curve(eid: int) -> CurveSample:
 	return _sample_edge(eid, _collect_node_info())
 
 
+# @AI:FN <=road_area_builder._mark_dirty ; scope of the last finished job, read only
+# @AI:WHY accessor: the collision pass must not rebuild every edge for one edited marking row
+func last_job_edges() -> PackedInt32Array:
+	return _job_edges
+
+
+# @AI:FN <=road_area_builder._mark_dirty ; true when the last job rebuilt the whole graph
+func last_job_all() -> bool:
+	return _job_all
+
+
 
 # @AI:BLOCK tags=rebuild,layer,staged,parallel
 # @AI:VAR staged rebuild: input frames only schedule work; each frame spends a fixed budget
@@ -211,6 +222,8 @@ const LAYER_MEDIAN_RAIL := "median_rail"
 # @AI:VAR upload gating: only layers whose cached parts changed are recomposed and uploaded
 const UPLOAD_BASE_LAYERS: PackedStringArray = [LAYER_ASPHALT, LAYER_SIDEWALK]
 const UPLOAD_MARKING_LAYERS: PackedStringArray = [LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_BUS, LAYER_BIKE, LAYER_MEDIAN_GREEN, LAYER_MEDIAN_RAIL]
+# @AI:VAR layers a paint-only job rebuilds: marking rows only, base and median parts stay cached
+const EDGE_PAINT_LAYERS: Array[String] = [LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_BUS, LAYER_BIKE]
 
 # @AI:VAR sector plane: chunk sizes divide the world plane, mask index follows LAYER_ORDER
 # @AI:SYNC geometry/mesh_chunk_math.gd:LAYER_ORDER ; value defined there only
@@ -257,6 +270,12 @@ var _job_all := false
 var _job_custom := false
 var _job_edges: PackedInt32Array = []
 var _job_nodes: PackedInt32Array = []
+# @AI:VAR paint-only scope: marking layers of these edges, base parts and node info stay untouched
+var _job_paint: PackedInt32Array = []
+# @AI:VAR paint-only nodes: seam paint reads the marking overrides, the hull itself never changes
+var _job_paint_nodes: PackedInt32Array = []
+# @AI:VAR decal-only marker: lane arrow and guide edits need the sticker pass only
+var _job_decal := false
 var _job_cursor := 0
 var _job_info: Dictionary[int, NodeInfo] = {}
 
@@ -397,6 +416,9 @@ func _begin_rebuild() -> void:
 	_job_all = bool(dirty["all"]) or not _cache_ready
 	_job_edges = PackedInt32Array()
 	_job_nodes = PackedInt32Array()
+	_job_paint = PackedInt32Array()
+	_job_paint_nodes = PackedInt32Array()
+	_job_decal = bool(dirty.get("decal", false))
 	if _job_all:
 		# @AI:WHY escalation: an unscoped or incomplete cache would leave stale geometry
 		if not _cache_ready and not bool(dirty["all"]):
@@ -415,7 +437,12 @@ func _begin_rebuild() -> void:
 		# @AI:WHY before the scope merge: a deleted part dirties its chunks inside this job
 		_prune_dead_parts()
 		_merge_dirty_scope(dirty)
-	# @AI:WHY scoped only: a decal-only job leaves the bands, the node info and the spatial hash intact
+		# @AI:WHY skip the overlap: a geometry task already rebuilds every layer of that edge
+		for eid in dirty["paint_edges"]:
+			if not _job_edges.has(eid):
+				_job_paint.append(eid)
+		_collect_paint_nodes()
+	# @AI:WHY scoped only: a decal or paint job leaves the bands, the node info and the spatial hash intact
 	var geometry_scope := _job_all or not _job_edges.is_empty() or not _job_nodes.is_empty()
 	if geometry_scope:
 		_node_prop_band_map.clear()
@@ -465,9 +492,35 @@ func _apply_arrow_paint_fallback() -> void:
 	_arrow_paint_edges = _arrow_paint_needed
 
 
+# @AI:FN <=_begin_rebuild incremental branch ; seam paint of both ends follows the marking overrides
+func _collect_paint_nodes() -> void:
+	for eid in _job_paint:
+		var edge: RoadEdge = graph.edges.get(eid)
+		if edge == null:
+			continue
+		for nid in [edge.a, edge.b]:
+			if _job_nodes.has(nid) or _job_paint_nodes.has(nid):
+				continue
+			_job_paint_nodes.append(nid)
+
+
+# @AI:FN <=_prepare_scope ; one node drop: parts, crosswalk parts and every pick cache
+func _drop_node_scope(nid: int) -> void:
+	_node_parts.erase(nid)
+	_unindex_part(MeshChunkMath.part_handle(PART_NODE, nid))
+	_crosswalk_parts.erase(nid)
+	_unindex_part(MeshChunkMath.part_handle(PART_CROSSWALK, nid))
+	_drop_node_paint(nid)
+	_drop_crosswalk_paint(nid)
+	_guide_points.erase(nid)
+
+
 # @AI:FN <=_begin_rebuild ; custom links resolve node anchors: any touched node needs the pass
 # @AI:WHY skipped pass keeps the previous custom layers: they are separate from the base layers
 func _custom_links_touched() -> bool:
+	if _job_nodes.is_empty() and _job_edges.is_empty():
+		# @AI:WHY short circuit: a paint or decal job cannot move a custom link anchor
+		return false
 	for link in graph.custom_markings:
 		for key in ["a", "b"]:
 			var vertex: Dictionary = link[key]
@@ -515,9 +568,10 @@ func _step_rebuild() -> void:
 				# @AI:WHY after the merge: custom links resolve the anchors the workers just cached
 				if _job_custom:
 					_rebuild_custom_layer()
-				# @AI:WHY every job: lane arrow / width edits move the decals without a custom pass
-				_rebuild_arrow_stickers()
-				_apply_arrow_paint_fallback()
+				# @AI:WHY gated: a paint-only job cannot move an arrow, the sticker pass is pure waste
+				if _job_all or _job_decal or not _job_edges.is_empty() or not _job_nodes.is_empty():
+					_rebuild_arrow_stickers()
+					_apply_arrow_paint_fallback()
 				_upload_layers.clear()
 				for layer in UPLOAD_MARKING_LAYERS:
 					if _dirty_layers.has(layer):
@@ -606,6 +660,8 @@ func _prune_dead_parts() -> void:
 	for eid in _edge_curves.keys():
 		if not graph.edges.has(eid):
 			_edge_curves.erase(eid)
+			# @AI:WHY immediate: a deleted edge must leave the spatial hash even mid job
+			_spatial_stale[eid] = true
 	for eid in _edge_parts.keys():
 		if not graph.edges.has(eid):
 			_unindex_part(MeshChunkMath.part_handle(PART_EDGE, eid))
@@ -640,13 +696,10 @@ func _prepare_scope() -> void:
 		if not graph.edges.has(eid):
 			_edge_curves.erase(eid)
 	for nid in _job_nodes:
-		_node_parts.erase(nid)
-		_unindex_part(MeshChunkMath.part_handle(PART_NODE, nid))
-		_crosswalk_parts.erase(nid)
-		_unindex_part(MeshChunkMath.part_handle(PART_CROSSWALK, nid))
-		_drop_node_paint(nid)
-		_drop_crosswalk_paint(nid)
-		_guide_points.erase(nid)
+		_drop_node_scope(nid)
+	# @AI:WHY paint nodes: the seam paint reads marking overrides, the hull is rebuilt from unchanged info
+	for nid in _job_paint_nodes:
+		_drop_node_scope(nid)
 
 
 # @AI:FN <=COLLECT ; immutable job view: workers read it while the user keeps editing the live graph
@@ -660,8 +713,22 @@ func _freeze_snapshot() -> void:
 		var edge: RoadEdge = graph.edges.get(eid)
 		if edge != null:
 			frozen.edges[eid] = edge.copy()
+	# @AI:WHY frozen too: the paint task samples the curve on a worker thread
+	for eid in _job_paint:
+		if frozen.edges.has(eid):
+			continue
+		var paint_edge: RoadEdge = graph.edges.get(eid)
+		if paint_edge != null:
+			frozen.edges[eid] = paint_edge.copy()
 	for nid in _job_nodes:
 		if not graph.nodes.has(nid):
+			continue
+		frozen.incident[nid] = graph.incident_edges(nid)
+		frozen.freeze_transition(graph, nid)
+		frozen.freeze_design(graph, nid)
+	# @AI:WHY paint nodes need the same frozen view: the seam pairing reads every arm
+	for nid in _job_paint_nodes:
+		if frozen.incident.has(nid) or not graph.nodes.has(nid):
 			continue
 		frozen.incident[nid] = graph.incident_edges(nid)
 		frozen.freeze_transition(graph, nid)
@@ -688,6 +755,17 @@ func _dispatch_mesh() -> void:
 		else:
 			_run_mesh_task(task)
 		_tasks.append(task)
+	for eid in _job_paint:
+		# @AI:WHY inline: one marking row edit touches a single edge, a thread handoff would cost more
+		var paint_task := MeshTask.new(MeshTask.Kind.EDGE, PackedInt32Array([eid]))
+		paint_task.paint_only = true
+		_run_mesh_task(paint_task)
+		_tasks.append(paint_task)
+	for nid in _job_paint_nodes:
+		# @AI:WHY full node task: the seam paint and its anchor cache come out of the same pass
+		var seam_task := MeshTask.new(MeshTask.Kind.NODE, PackedInt32Array([nid]))
+		_run_mesh_task(seam_task)
+		_tasks.append(seam_task)
 
 
 # @AI:FN <=_step_rebuild MESH ; merge finished tasks only, never wait inside the budget slice
@@ -723,6 +801,22 @@ func _task_edge(eid: int, task: MeshTask) -> void:
 	if curve == null:
 		# @AI:WHY still report: a too-short edge must drop its stale curve on merge
 		task.edge_results.append({"eid": eid, "curve": null, "parts": {}})
+		return
+	if task.paint_only:
+		# @AI:WHY skip surface and median: a marking row edit cannot change the swept geometry
+		var paint_white := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+		var paint_yellow := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+		var paint_orange := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+		var paint_bus := SurfaceBuilder.new(SurfaceBuilder.ASPHALT_UV_SCALE)
+		var paint_bike := SurfaceBuilder.new(SurfaceBuilder.ASPHALT_UV_SCALE)
+		_build_edge_markings(eid, curve, snap.info, paint_white, paint_yellow, paint_orange, paint_bus, paint_bike)
+		var paint_parts := {}
+		_store_part(paint_parts, LAYER_WHITE, paint_white)
+		_store_part(paint_parts, LAYER_YELLOW, paint_yellow)
+		_store_part(paint_parts, LAYER_ORANGE, paint_orange)
+		_store_part(paint_parts, LAYER_BUS, paint_bus)
+		_store_part(paint_parts, LAYER_BIKE, paint_bike)
+		task.edge_results.append({"eid": eid, "curve": curve, "parts": paint_parts, "paint_only": true})
 		return
 	var asphalt := SurfaceBuilder.new(SurfaceBuilder.ASPHALT_UV_SCALE)
 	var sidewalk := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
@@ -796,6 +890,11 @@ func _merge_task(task: MeshTask) -> void:
 		if curve == null:
 			_edge_curves.erase(eid)
 			continue
+		if result.get("paint_only", false):
+			_merge_paint_parts(eid, result["parts"])
+			if not _edge_curves.has(eid):
+				_edge_curves[eid] = curve
+			continue
 		_edge_curves[eid] = curve
 		var parts: Dictionary = result["parts"]
 		_edge_parts[eid] = parts
@@ -811,6 +910,22 @@ func _merge_task(task: MeshTask) -> void:
 		_crosswalk_parts[nid] = crosswalks
 		_index_part(PART_CROSSWALK, nid, crosswalks)
 	_merge_sink(task.sink)
+
+
+# @AI:FN <=_merge_task paint-only result ; swap the marking layers, keep asphalt, sidewalk, median
+# @AI:INVARIANT the parts dictionary is shared with the cell index: mutate in place, then reindex
+func _merge_paint_parts(eid: int, paint: Dictionary) -> void:
+	var parts: Dictionary = _edge_parts.get(eid, {})
+	for layer in EDGE_PAINT_LAYERS:
+		parts.erase(layer)
+	for layer in paint:
+		parts[layer] = paint[layer]
+	if parts.is_empty():
+		_edge_parts.erase(eid)
+		_unindex_part(MeshChunkMath.part_handle(PART_EDGE, eid))
+		return
+	_edge_parts[eid] = parts
+	_index_part(PART_EDGE, eid, parts)
 
 
 # @AI:FN <=_merge_task ; worker paint caches folded back, one node owns one anchor entry

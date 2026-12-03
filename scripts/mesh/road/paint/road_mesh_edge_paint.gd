@@ -610,6 +610,7 @@ func _rebuild_arrow_stickers() -> void:
 	for key: int in _arrow_sticker_layers:
 		var buckets: Dictionary[Vector2i, SurfaceBuilder] = {}
 		builders[key] = buckets
+	var paint_needed: Dictionary[int, bool] = {}
 	for key in graph.edges.keys():
 		var eid := int(key)
 		var curve: CurveSample = _edge_curves.get(eid)
@@ -618,13 +619,15 @@ func _rebuild_arrow_stickers() -> void:
 		var edge := _snap_edge(eid)
 		if edge == null:
 			continue
-		_build_edge_arrow_stickers(curve, edge, builders)
+		_build_edge_arrow_stickers(eid, curve, edge, builders, paint_needed)
 	for key: int in builders:
 		_commit_overlay(_overlay_id_arrow(key), builders[key])
+	# @AI:WHY handed to the builder: this class sits below it and cannot reach the job scope
+	_arrow_paint_needed = paint_needed
 
 
 # @AI:FN <=_rebuild_arrow_stickers ; one decal group per sticker-backed lane
-func _build_edge_arrow_stickers(curve: CurveSample, edge: RoadEdge, builders: Dictionary) -> void:
+func _build_edge_arrow_stickers(eid: int, curve: CurveSample, edge: RoadEdge, builders: Dictionary, paint_needed: Dictionary) -> void:
 	var a_deg := _snap_degree(curve.a)
 	var b_deg := _snap_degree(curve.b)
 	var span := _marking_span(curve, edge)
@@ -645,10 +648,14 @@ func _build_edge_arrow_stickers(curve: CurveSample, edge: RoadEdge, builders: Di
 		if Lane.is_median(lane.kind):
 			continue
 		var arrow := Lane.resolve_arrow(lane)
+		if arrow == Lane.Arrow.NONE:
+			continue
 		var limit := lane_group.speed_limits[lane_index] if lane_index < lane_group.speed_limits.size() else 0
 		var length := Lane.arrow_length(lane.arrow_size, limit)
 		var key := _arrow_sticker_key(arrow, length)
 		if key < 0:
+			# @AI:WHY report: this shape falls back to the vector marking, only a geometry job repaints it
+			paint_needed[eid] = true
 			continue
 		var texture: Texture2D = _arrow_stickers[key]
 		var texture_height := float(texture.get_height())
