@@ -249,6 +249,9 @@ func _append_anchor_spec(specs: Array[SeamSpec], arm: ArmInfo, band_sign: float,
 # @AI:WHY dashed if either side is dashed: the shorter band must not turn paint solid
 # @AI:INVARIANT override AUTO follows both roads; any other form paints this seam alone
 func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_points: PackedVector3Array, from: SeamSpec, to: SeamSpec, painters: Dictionary, override: int, override_color: int, override_pattern: int, sink: PaintSink) -> void:
+	# @AI:WHY deleted seam: no paint record, so hover/click cannot revive an invisible line
+	if override == RoadEdge.MarkingForm.NONE:
+		return
 	var auto_color := from.color
 	if auto_color == RoadEdge.MarkingColor.WHITE:
 		auto_color = to.color

@@ -348,9 +348,8 @@ func _schedule_rebuild(stagger: bool) -> void:
 
 
 # @AI:FN <=road_graph.changed (connected in setup) ; marks state only, never builds inline
+# @AI:WHY no direct dirty flags: a decal-only edit must not resample node info or reindex space
 func _on_graph_changed() -> void:
-	_spatial_dirty = true
-	_info_dirty = true
 	_schedule_rebuild(true)
 
 
@@ -386,8 +385,6 @@ func _begin_rebuild() -> void:
 	_job_cursor = 0
 	_tasks.clear()
 	_mesh_dispatched = false
-	# @AI:WHY stale bands must not feed the prop pass of a half built job
-	_node_prop_band_map.clear()
 	_upload_layers.clear()
 	_upload_usec = 0
 	_upload_layer_name = ""
@@ -418,6 +415,11 @@ func _begin_rebuild() -> void:
 		# @AI:WHY before the scope merge: a deleted part dirties its chunks inside this job
 		_prune_dead_parts()
 		_merge_dirty_scope(dirty)
+	# @AI:WHY scoped only: a decal-only job leaves the bands, the node info and the spatial hash intact
+	var geometry_scope := _job_all or not _job_edges.is_empty() or not _job_nodes.is_empty()
+	if geometry_scope:
+		_node_prop_band_map.clear()
+		_info_dirty = true
 	_job_custom = _job_all or _custom_links_touched()
 	Log.debug("mesh rebuild begin edges=%d nodes=%d all=%s" % [_job_edges.size(), _job_nodes.size(), str(_job_all)], "road_mesh_builder", "_begin_rebuild")
 	_phase = RebuildPhase.COLLECT
@@ -449,6 +451,18 @@ func _merge_dirty_scope(dirty: Dictionary) -> void:
 		for inc in graph.incident_edges(nid):
 			if not _job_edges.has(inc):
 				_job_edges.append(inc)
+
+
+# @AI:FN <=_step_rebuild CUSTOM phase ; sticker-less arrows fall back to vector marking geometry
+# @AI:WHY one extra job per edge only: an edge already in this scope is repainted anyway
+func _apply_arrow_paint_fallback() -> void:
+	for key in _arrow_paint_needed:
+		var eid := int(key)
+		if _arrow_paint_edges.has(eid) or _job_edges.has(eid):
+			continue
+		graph.mark_edge(eid)
+		_schedule_rebuild(false)
+	_arrow_paint_edges = _arrow_paint_needed
 
 
 # @AI:FN <=_begin_rebuild ; custom links resolve node anchors: any touched node needs the pass
@@ -503,6 +517,7 @@ func _step_rebuild() -> void:
 					_rebuild_custom_layer()
 				# @AI:WHY every job: lane arrow / width edits move the decals without a custom pass
 				_rebuild_arrow_stickers()
+				_apply_arrow_paint_fallback()
 				_upload_layers.clear()
 				for layer in UPLOAD_MARKING_LAYERS:
 					if _dirty_layers.has(layer):
@@ -543,12 +558,20 @@ func _finish_rebuild() -> void:
 	_tasks.clear()
 	_mesh_dispatched = false
 	# @AI:WHY here: the prop builder reads the bands right after mesh_rebuilt, main thread only
-	var band_info: Dictionary[int, NodeInfo] = _job_info
-	if band_info.is_empty():
-		band_info = _collect_node_info()
-	_build_node_prop_band_cache(band_info)
+	# @AI:WHY scoped only: a decal-only job moved no geometry, the previous bands stay valid
+	var scoped := _job_all or not _job_edges.is_empty() or not _job_nodes.is_empty()
+	if scoped:
+		var band_info: Dictionary[int, NodeInfo] = _job_info
+		if band_info.is_empty():
+			band_info = _collect_node_info()
+		_build_node_prop_band_cache(band_info)
 	_job_info = {}
-	_spatial_dirty = true
+	# @AI:WHY only the rebuilt edges entered the index: no need to rasterise the whole network
+	if _job_all:
+		_spatial_dirty = true
+		_spatial_stale.clear()
+	elif not _job_edges.is_empty():
+		mark_spatial_stale(_job_edges)
 	_phase = RebuildPhase.IDLE
 	if _job_all:
 		_cache_ready = true
@@ -1671,6 +1694,9 @@ func get_transition_seams(nid: int) -> Array[Dictionary]:
 	for pairing in _pair_specs(start_specs, end_specs):
 		var from_spec: SeamSpec = pairing["from"]
 		var to_spec: SeamSpec = pairing["to"]
+		# @AI:WHY deleted seam: a NONE override paints nothing, so its HUD row must vanish
+		if graph.get_transition_form(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot) == RoadEdge.MarkingForm.NONE:
+			continue
 		var id := "%d:%d|%d:%d" % [from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot]
 		if seen.has(id):
 			continue
@@ -1695,7 +1721,10 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 	if snap != null:
 		return snap.info
 	if not _info_dirty:
-		return _info_cache
+		# @AI:WHY count guard: a node added after the last rebuild must not crash the trim lookup
+		if _info_cache.size() == graph.nodes.size():
+			return _info_cache
+		_info_dirty = true
 	_resolve_node_tangents()
 	var info: Dictionary[int, NodeInfo] = {}
 	for nid in graph.nodes:
@@ -1915,6 +1944,11 @@ func pick_marking(point: Vector3, max_dist: float) -> PaintMark:
 			best_distance = found.distance
 			best = found
 	for paint in _transition_paints:
+		# @AI:WHY stale cache window: a just deleted seam must not hover before the rebuild lands
+		if graph.get_transition_form(
+			int(paint["node"]), int(paint["edge_a"]), int(paint["slot_a"]),
+			int(paint["edge_b"]), int(paint["slot_b"])) == RoadEdge.MarkingForm.NONE:
+			continue
 		var points: PackedVector3Array = paint["points"]
 		var distance := RoadCurveFrames.distance_to_polyline(point, points)
 		if distance >= best_distance:
