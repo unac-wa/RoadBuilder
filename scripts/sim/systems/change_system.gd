@@ -3,12 +3,14 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=sim.change_system|deps=vehicle_store.gd,lane_graph.gd,follow_system.gd,route_planner.gd|callers=sim_world.gd|risk=3
-#@ai:tags=sim,change,lane,mobil,keep.right,strategic,route,gap,cooldown,bias,politeness,lookahead,stay.bias,solid.zone,manoeuvre
+#@ai:tags=sim,change,lane,mobil,keep.right,strategic,route,gap,cooldown,bias,politeness,lookahead,stay.bias,solid.zone,manoeuvre,turn.lane,transition,onward
 # @AI:IMPL simplified MOBIL: one lane change per car per tick, right lane tried first
 # @AI:IMPL a change is a pure relabel: the car keeps s, speed and route, only lane and cooldown are written
+# @AI:IMPL route gate: a free change keeps the lane's locked turn, only a route target may cross turns
 # @AI:INVARIANT only the lane, change_cool and stay_bias columns are written; s, speed, route, route_pos are inputs
 # @AI:INVARIANT a car changes at most once per tick and only while its cooldown is zero
 # @AI:INVARIANT no change starts inside the approach solid zone or when the manoeuvre would overrun the lane
+# @AI:INVARIANT a free change may only join a lane whose turn matches, a turn lane needs the route target
 # @AI:INVARIANT every acceleration comes from FollowSystem, so change and follow share one IDM
 # @AI:WHY right lane first plus BIAS_RIGHT: keep-right traffic needs no extra rule pass
 # @AI:CONSTRAINT no mesh, no Node, no file access, no Log dependency (must run under --script)
@@ -51,6 +53,10 @@ const FAR_GAP := 1000.0
 # @AI:VAR strategic sentinel: the lane has no downstream at all, any onward lane is an improvement
 const ANY_DOWNSTREAM := -2
 
+# @AI:VAR route gate: a free change keeps the turn its lane will take
+# @AI:WHY transition: a deg-2 node only realigns slots, the turn is decided at the next junction
+const TURN_HOPS := 6
+const JUNCTION_ARMS := 3
 
 
 # @AI:FN <=sim_world per-frame ; decay the cooldown, then one strategic or free change per car
@@ -92,7 +98,9 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 			continue
 		var pair := FollowSystem.neighbors(store, lane, s, id)
 		var a_now := FollowSystem.accel_for(store, id, pair.x)
-		var strategic := _strategic_edge(store, lanes, routes, id, lane)
+		var route_edge := _route_edge_ahead(store, lanes, routes, id, lane)
+		var onward := _onward_edge(lanes, lane)
+		var strategic := _strategic_edge(lanes, route_edge, lane)
 		var goal := -1
 		# @AI:VAR b_stay: the current lane keeps this extra threshold while its bias decays
 		var threshold := THRESHOLD + store.stay_bias[id]
@@ -105,7 +113,7 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 		# @AI:WHY a free change needs a leader: with a free road there is no gain to collect
 		if goal == -1 and pair.x < 0:
 			continue
-		if _try_candidates(store, lanes, id, lane, s, a_now, goal, threshold):
+		if _try_candidates(store, lanes, id, lane, s, a_now, goal, threshold, onward, route_edge):
 			store.change_cool[id] = COOLDOWN
 			store.stay_bias[id] = STAY_BIAS
 			# @AI:WHY manoeuvre: FollowSystem lowers the speed ceiling while the lateral blend runs
@@ -113,7 +121,7 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 
 
 # @AI:FN <=tick ; right candidate first, first accepted target wins and ends the car
-static func _try_candidates(store: VehicleStore, lanes: LaneGraph, id: int, lane: int, s: float, a_now: float, goal: int, threshold: float) -> bool:
+static func _try_candidates(store: VehicleStore, lanes: LaneGraph, id: int, lane: int, s: float, a_now: float, goal: int, threshold: float, onward: int, route_edge: int) -> bool:
 	var candidates := PackedInt32Array()
 	if lanes.cross_right[lane] == 1 and lanes.is_valid(lanes.right_lane[lane]):
 		candidates.append(lanes.right_lane[lane])
@@ -122,6 +130,8 @@ static func _try_candidates(store: VehicleStore, lanes: LaneGraph, id: int, lane
 
 	for target in candidates:
 		if not _can_continue(lanes, lane, target, goal):
+			continue
+		if not _route_ok(lanes, target, goal, onward, route_edge):
 			continue
 		var tpair := FollowSystem.neighbors(store, target, s, id)
 		var gap_front := FAR_GAP
@@ -166,24 +176,76 @@ static func _can_continue(lanes: LaneGraph, lane: int, target: int, goal: int) -
 	return lanes.entry_lane(lanes.exit_node[lane], goal, lanes.slot_of[target]) >= 0
 
 
+# @AI:BLOCK tags=route,turn.lane,transition,onward ; keep a change on the lane's locked turn
+# @AI:FN <=_try_candidates ; keep the change on the same turn unless it moves toward the route
+# @AI:INVARIANT two lanes of the same turn may always exchange, a turn lane needs the route target
+static func _route_ok(lanes: LaneGraph, target: int, goal: int, onward: int, route_edge: int) -> bool:
+	if goal == ANY_DOWNSTREAM:
+		return true
+	if goal >= 0:
+		return _passes_edge(lanes, target, goal)
+	if onward < 0:
+		return true
+	if _onward_edge(lanes, target) == onward:
+		return true
+	return route_edge >= 0 and _passes_edge(lanes, target, route_edge)
+
+
+# @AI:FN <=tick ; edge after the current one on the planned route, -1 when unknown
+# @AI:WHY find: route_pos only advances at a dead end, so the stored cursor goes stale on a linked lane
+static func _route_edge_ahead(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, id: int, lane: int) -> int:
+	var route := store.route[id]
+	if route < 0 or routes == null or not routes.is_valid(route):
+		return -1
+	var edges := routes.edges(route)
+	var here: int = lanes.edge_id_of[lane]
+	var pos := store.route_pos[id]
+	if pos < 0 or pos >= edges.size() or edges[pos] != here:
+		pos = edges.find(here)
+	if pos < 0 or pos + 1 >= edges.size():
+		return -1
+	return edges[pos + 1]
+
+
+# @AI:FN <=tick,_try_candidates ; edge this lane's locked path leaves toward at the next real junction
+# @AI:WHY transition: a deg-2 hop only realigns slots, so the turn lane is only visible past them
+static func _onward_edge(lanes: LaneGraph, lane: int) -> int:
+	var cur := lane
+	for _hop in TURN_HOPS:
+		var nxt := lanes.next_of(cur)
+		if nxt < 0:
+			return -1
+		var edge: int = lanes.edge_id_of[nxt]
+		if lanes.arm_count(lanes.exit_node[cur]) >= JUNCTION_ARMS:
+			return edge
+		cur = nxt
+	var last := lanes.next_of(cur)
+	return lanes.edge_id_of[last] if last >= 0 else -1
+
+
+# @AI:FN <=_strategic_edge,_route_ok ; true when the locked path enters goal before the next real junction
+static func _passes_edge(lanes: LaneGraph, lane: int, goal: int) -> bool:
+	var cur := lane
+	for _hop in TURN_HOPS:
+		var nxt := lanes.next_of(cur)
+		if nxt < 0:
+			return false
+		if lanes.edge_id_of[nxt] == goal:
+			return true
+		if lanes.arm_count(lanes.exit_node[cur]) >= JUNCTION_ARMS:
+			return false
+		cur = nxt
+	return false
+
+
 # @AI:FN <=tick ; edge the current lane cannot reach but the route wants next
 # @AI:FN returns -1 when no change is needed, ANY_DOWNSTREAM when the lane is a dead end
-static func _strategic_edge(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, id: int, lane: int) -> int:
-	var next_lane := lanes.next_of(lane)
-	var route := store.route[id]
-	var target := -1
-	if route >= 0 and routes != null and routes.is_valid(route):
-		var route_pos := store.route_pos[id]
-		var route_edges: PackedInt32Array = routes.edges(route)
-		if route_pos >= 0 and route_pos + 1 < route_edges.size():
-			target = route_edges[route_pos + 1]
-	if target >= 0:
+static func _strategic_edge(lanes: LaneGraph, route_edge: int, lane: int) -> int:
+	if route_edge >= 0:
 		# @AI:INVARIANT the plain continuation already reaches the wanted edge, nothing to buy
-		if next_lane >= 0 and lanes.edge_id_of[next_lane] == target:
+		if lanes.edge_id_of[lane] == route_edge or _passes_edge(lanes, lane, route_edge):
 			return -1
-		if lanes.edge_id_of[lane] == target:
-			return -1
-		return target
-	if route < 0 and next_lane < 0:
+		return route_edge
+	if lanes.next_of(lane) < 0:
 		return ANY_DOWNSTREAM
 	return -1
