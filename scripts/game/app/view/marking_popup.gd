@@ -4,7 +4,7 @@ extends SelectionPresenter
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part4_paint_popup|extends=selection_presenter.gd|deps=selection_presenter.gd,paint_mark.gd,road_edge.gd,road_mesh_builder.gd,road_geometry.gd,road_graph.gd|callers=main_ui.gd,main.gd|next=main_ui.gd|risk=4
 #@ai:split=part4/6|next=main_ui.gd
-#@ai:tags=popup,marking.paint,selection.paint,junction.marking,crosswalk,transition,paint.owner,hover.row
+#@ai:tags=popup,marking.paint,selection.paint,junction.marking,crosswalk,transition,paint.owner,hover.row,junction.rep,junction.degree
 # @AI:INVARIANT junction-owned paint selects the node so the junction panel and rows follow
 # @AI:INVARIANT transition/custom/crosswalk paint is always junction owned
 
@@ -23,16 +23,18 @@ func _paint_owner_node(paint: PaintMark, point: Vector3) -> int:
 		if not graph.edges.has(cw_edge):
 			return -1
 		var cw := graph.edges[cw_edge]
-		return cw.b if paint.slot == RoadEdge.SLOT_CROSSWALK_B else cw.a
+		# @AI:WHY rep: junction designs and every node row are keyed by the group rep
+		var cw_node := cw.b if paint.slot == RoadEdge.SLOT_CROSSWALK_B else cw.a
+		return graph.junction_rep(cw_node)
 	var edge_id := paint.edge
 	if not graph.edges.has(edge_id) or not point.is_finite():
 		return -1
 	var edge := graph.edges[edge_id]
 	var reach := edge.width * 0.5 + JUNCTION_PAINT_MARGIN
-	if graph.degree(edge.a) >= 3 and RoadGeometry.flat_distance(point, graph.nodes[edge.a]) <= reach:
-		return edge.a
-	if graph.degree(edge.b) >= 3 and RoadGeometry.flat_distance(point, graph.nodes[edge.b]) <= reach:
-		return edge.b
+	if graph.junction_degree(edge.a) >= 3 and RoadGeometry.flat_distance(point, graph.nodes[edge.a]) <= reach:
+		return graph.junction_rep(edge.a)
+	if graph.junction_degree(edge.b) >= 3 and RoadGeometry.flat_distance(point, graph.nodes[edge.b]) <= reach:
+		return graph.junction_rep(edge.b)
 	return -1
 
 
@@ -79,7 +81,7 @@ func _junction_marking_key_for(mark: PaintMark) -> String:
 	if mark.kind != PaintMark.Kind.CROSSWALK or not graph.edges.has(mark.edge):
 		return ""
 	var arm_node := graph.edges[mark.edge].b if mark.slot == RoadEdge.SLOT_CROSSWALK_B else graph.edges[mark.edge].a
-	if graph.degree(arm_node) < 3:
+	if graph.junction_degree(arm_node) < 3:
 		return ""
 	return _junction_crosswalk_key(mark.edge, mark.slot)
 

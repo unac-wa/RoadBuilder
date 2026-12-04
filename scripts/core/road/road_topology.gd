@@ -2,12 +2,13 @@ class_name RoadTopology
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=road_topology_surgery|deps=road_graph.gd,road_edge.gd,curve_sample.gd,road_geometry.gd,point_hit.gd|callers=main.gd|risk=4
-#@ai:tags=topology,split,cross,junction.auto,merge,body.reach,curve.cross,absorb.guard,weld.guard
+#@ai:role=road_topology_surgery|deps=road_graph.gd,road_edge.gd,curve_sample.gd,road_geometry.gd,point_hit.gd,junction_config.gd|callers=main.gd,chain_builder.gd|risk=4
+#@ai:tags=topology,split,cross,junction.auto,merge,body.reach,curve.cross,absorb.guard,weld.guard,junction.capture,group.reach,leg.attach,seam.pair,member.guard
 # @AI:INVARIANT a split keeps every painted attribute: the road reads identical through the new node
 # @AI:INVARIANT the new node gets explicit face tangents: deg-2 seams stay smooth, junctions stay square
 # @AI:INVARIANT crossings closer than MIN_SPLIT_OFFSET to a face are rejected: junction trim needs room
 # @AI:INVARIANT a split half under SHORT_STUB_LENGTH with a leaf far node is pruned into the junction
+# @AI:INVARIANT a junction member never takes part in a weld, an absorb or a split: one member owns one arm
 # @AI:HAZARD graph mutates in place: every id the caller cached may die on split
 
 const MIN_SPLIT_OFFSET := 2.0
@@ -192,7 +193,8 @@ func curve_crossings(points: PackedVector3Array, skip_nodes: PackedInt32Array) -
 
 # @AI:FN <=main.gd:_curve_click ; existing junction nodes the sampled curve runs through
 # @AI:WHY deg-2 nodes are skipped: their seams are real edges, a split there already connects
-# @AI:SCHEMA curve_node_hit: ta:float ; node:int
+# @AI:INVARIANT a member is skipped: the leg reuses the whole group, never a single arm of it
+# @AI:SCHEMA curve_node_hit: ta:float ; node:int ; group:int (group hits only)
 func node_hits_on_curve(points: PackedVector3Array, skip_nodes: PackedInt32Array) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	if points.size() < 2:
@@ -210,7 +212,7 @@ func node_hits_on_curve(points: PackedVector3Array, skip_nodes: PackedInt32Array
 		var span := ab.length()
 		var span_squared := maxf(ab.length_squared(), MIN_SEGMENT_LENGTH)
 		for nid in graph.nodes:
-			if skip_nodes.has(nid) or graph.degree(nid) < 3:
+			if skip_nodes.has(nid) or graph.degree(nid) < 3 or graph.is_junction_member(int(nid)):
 				continue
 			var point: Vector3 = graph.nodes[nid]
 			var ta := (point - a).dot(ab) / span_squared
@@ -219,9 +221,25 @@ func node_hits_on_curve(points: PackedVector3Array, skip_nodes: PackedInt32Array
 			if point.distance_to(a + ab * ta) > maxf(AUTO_WELD_RADIUS, body_reach(int(nid))):
 				continue
 			records.append({"ta": (ahead + span * ta) / total, "node": nid})
+		_append_group_curve_hits(a, ab, span, span_squared, ahead, total, skip_nodes, records)
 		ahead += span
 	records.sort_custom(_crossing_along_leg_less)
 	return records
+
+
+# @AI:FN <=node_hits_on_curve ; group centres the sampled curve runs through
+# @AI:WHY one member per arm: a curve inside the hull owns no arm node, the group is the chain stop
+func _append_group_curve_hits(a: Vector3, ab: Vector3, span: float, span_squared: float, ahead: float, total: float, skip_nodes: PackedInt32Array, records: Array[Dictionary]) -> void:
+	for jid in graph.junctions:
+		var group: JunctionGroup = graph.junction_group(int(jid))
+		if group == null or skip_nodes.has(group.rep):
+			continue
+		var ta := (group.center - a).dot(ab) / span_squared
+		if ta <= 0.0 or ta >= 1.0:
+			continue
+		if group.center.distance_to(a + ab * ta) > maxf(AUTO_WELD_RADIUS, body_reach(group.rep)):
+			continue
+		records.append({"ta": (ahead + span * ta) / total, "node": group.rep, "group": int(jid)})
 
 
 # @AI:FN <=main.gd:_curve_click ; ascending ta order for the merged split targets
@@ -231,12 +249,14 @@ func sort_targets_by_ta(records: Array[Dictionary]) -> void:
 
 # @AI:FN <=main_base._create_chain ; existing nodes the new leg passes through
 # @AI:WHY a leg through a junction node crosses no segment: reuse that node as a chain stop
+# @AI:INVARIANT a member is skipped: reusing an arm node would give it a second arm
+# @AI:SCHEMA leg_node_hit: ta:float ; node:int ; group:int (group hits only, node is the rep)
 func node_hits_on_leg(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	var span := b - a
 	var length_squared := maxf(span.length_squared(), MIN_SEGMENT_LENGTH)
 	for nid in graph.nodes:
-		if skip_nodes.has(nid):
+		if skip_nodes.has(nid) or graph.is_junction_member(int(nid)):
 			continue
 		var point: Vector3 = graph.nodes[nid]
 		var ta := (point - a).dot(span) / length_squared
@@ -247,6 +267,17 @@ func node_hits_on_leg(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array) -> A
 		if RoadGeometry.distance_to_segment(point, a, b) > maxf(AUTO_WELD_RADIUS, body_reach(int(nid))):
 			continue
 		records.append({"ta": ta, "node": nid})
+	# @AI:WHY group centres: a leg across an existing junction inherits the group, never a single arm node
+	for jid in graph.junctions:
+		var group: JunctionGroup = graph.junction_group(int(jid))
+		if group == null or skip_nodes.has(group.rep):
+			continue
+		var ta := (group.center - a).dot(span) / length_squared
+		if ta <= 0.0 or ta >= 1.0:
+			continue
+		if RoadGeometry.distance_to_segment(group.center, a, b) > maxf(AUTO_WELD_RADIUS, body_reach(group.rep)):
+			continue
+		records.append({"ta": ta, "node": group.rep, "group": int(jid)})
 	records.sort_custom(_crossing_along_leg_less)
 	return records
 
@@ -285,9 +316,10 @@ func apply_crossings(records: Array[Dictionary], keep: PackedInt32Array = []) ->
 # @AI:FN <=apply_crossings, join_edges, main.gd:_build_target ; hand a sliver road end to the junction
 # @AI:INVARIANT prune only leaf strips: the far node must own no other edge
 # @AI:INVARIANT never prune every arm: the junction must keep one real road to sit on
+# @AI:INVARIANT a group member is skipped: one member owns one arm, welding it would swallow that leg
 # @AI:WHY a strip shorter than the junction body reads as a broken spur, so it is absorbed
 func prune_short_stubs(node_id: int) -> void:
-	if not graph.nodes.has(node_id):
+	if not graph.nodes.has(node_id) or graph.is_junction_member(node_id):
 		return
 	var strips := graph.incident_edges(node_id)
 	var doomed: PackedInt32Array = []
@@ -327,8 +359,11 @@ func _can_absorb(far: int, keep: PackedInt32Array) -> bool:
 # @AI:VAR planned arm: the build chain's own direction and half width, counted before its edges exist
 # @AI:WHY without it a T junction only measured the crossed road: the new road width was ignored
 # @AI:INVARIANT a weld never leaves a bare node: a lone leaf arm is refused
+# @AI:INVARIANT a group member is skipped: its arms are the group, not a sliver of another junction
 # @AI:WHY a blocked arm stays listed: retrying the same refused weld every pass would spin forever
 func absorb_short_arms(node_id: int, keep: PackedInt32Array = [], planned: Array[Vector3] = [], planned_half := 0.0) -> void:
+	if graph.is_junction_member(node_id):
+		return
 	var blocked: PackedInt32Array = []
 	for _pass in ABSORB_PASSES:
 		# @AI:WHY not degree 2 only: prune_short_stubs drops a leaf arm first and every weld lowers
@@ -369,8 +404,11 @@ func absorb_short_arms(node_id: int, keep: PackedInt32Array = [], planned: Array
 
 # @AI:FN <=_create_chain, join_edges ; weld every arm fully hidden by the real junction trim
 # @AI:WHY mesh trim is the only true threshold: it already folds road width, skew and fillets
+# @AI:INVARIANT a group member is skipped: the group owns its arms, the trim rule is not applied to it
 # @AI:HAZARD needs a junction: below degree 3 there is no body, so the arm reach test is used instead
 func absorb_inside_trim(node_id: int, keep: PackedInt32Array = []) -> void:
+	if graph.is_junction_member(node_id):
+		return
 	var blocked: PackedInt32Array = []
 	for _pass in ABSORB_PASSES:
 		if not graph.nodes.has(node_id) or graph.degree(node_id) < 3:
@@ -454,6 +492,223 @@ func _arm_outward(node_id: int, edge_id: int) -> Vector3:
 	if curve.a == node_id:
 		return curve.start_dir
 	return -curve.end_dir
+
+
+# @AI:BLOCK tags=junction.capture,group.reach,leg.attach,seam.pair,member.guard
+# @AI:FN <=main.gd:_build_target, main.gd:_attach_fresh_node, chain_builder.gd:create_chain ; nearest group body holding the point
+# @AI:INVARIANT reach counts the widest arm half width: capture_margin is the tolerance ring around it
+# @AI:WHY O(G) is fine: a click runs the capture once, not per frame
+func junction_at_point(point: Vector3) -> int:
+	var best := -1
+	var best_d := INF
+	for jid in graph.junctions:
+		var group: JunctionGroup = graph.junction_group(int(jid))
+		if group == null:
+			continue
+		var reach := _group_arm_half(int(jid)) + JunctionConfig.capture_margin
+		var distance := RoadGeometry.flat_distance(point, group.center)
+		if distance <= reach and distance < best_d:
+			best_d = distance
+			best = int(jid)
+	return best
+
+
+# @AI:FN <=junction_add_leg_node, junction_add_leg_pair, main.gd:_build_target ; capture verdict of one new arm
+# @AI:SCHEMA capture: ok:bool ; point:Vector3 ; node:int (rep on success, -1 on refusal) ; reason:String
+# @AI:INVARIANT a refused capture leaves the graph untouched
+func junction_try_capture(point: Vector3, jid: int, dir: Vector3, half_width: float) -> Dictionary:
+	return _capture(point, jid, dir, half_width, false)
+
+
+# @AI:FN <=main.gd:_build_target, main.gd:_attach_fresh_node ; new member node as the leg end, -1 on refusal
+# @AI:INVARIANT a refused capture creates no node: the existing group keeps every member where it was
+func junction_add_leg_node(point: Vector3, jid: int, dir: Vector3, half_width: float) -> int:
+	var capture := _capture(point, jid, dir, half_width, false)
+	if not bool(capture["ok"]):
+		return -1
+	var group := graph.junction_group(jid)
+	if group == null:
+		return -1
+	var nid := graph.add_node(capture["point"], graph.get_node_height(group.rep))
+	if not graph.add_junction_member(jid, nid):
+		graph.remove_node(nid)
+		return -1
+	if JunctionConfig.debug_on():
+		Log.info("group=%d rep=%d members=%d arm=edge:-1 angle=%.1f gap=%.2f reason=added_node=%d" % [jid, group.rep, group.member_count(), float(capture["angle"]), float(capture["gap"]), nid], "junction", "junction_add_leg_node")
+	return nid
+
+
+# @AI:FN <=chain_builder.gd:create_chain ; two members for a leg crossing the group, empty on refusal
+# @AI:INVARIANT both members sit on the same seam: the road surface stays continuous through the body
+# @AI:WHY a pass-through has road on both sides: the stub rule is skipped, the seam snaps to the hull face
+func junction_add_leg_pair(point: Vector3, jid: int, dir: Vector3, half_width: float) -> PackedInt32Array:
+	var result := PackedInt32Array()
+	var capture := _capture(point, jid, dir, half_width, true)
+	if not bool(capture["ok"]):
+		return result
+	var group := graph.junction_group(jid)
+	if group == null:
+		return result
+	var height := graph.get_node_height(group.rep)
+	var first := graph.add_node(capture["point"], height)
+	var second := graph.add_node(capture["point"], height)
+	if not graph.add_junction_member(jid, first):
+		graph.remove_node(first)
+		graph.remove_node(second)
+		return result
+	if not graph.add_junction_member(jid, second):
+		graph.remove_junction_member(jid, first)
+		graph.remove_node(first)
+		graph.remove_node(second)
+		return result
+	result.append(first)
+	result.append(second)
+	if JunctionConfig.debug_on():
+		Log.info("group=%d rep=%d members=%d arm=edge:-1 angle=%.1f gap=%.2f reason=added_pair=%d,%d" % [jid, group.rep, group.member_count(), float(capture["angle"]), float(capture["gap"]), first, second], "junction", "junction_add_leg_pair")
+	return result
+
+
+# @AI:FN <=chain_builder.gd:create_chain, main.gd:_curve_click ; turn a deg-2 seam into two members of the group
+# @AI:INVARIANT the seam is a plain degree 2 node: splitting a member would give one arm two nodes
+# @AI:INVARIANT both halves keep the seam position and height: the drawn road shape does not change
+# @AI:WHY endpoint rewrite instead of add_edge: the two halves keep their own curve and painted data
+func junction_pair_from_seam(seam_node: int, jid: int) -> PackedInt32Array:
+	var result := PackedInt32Array()
+	var group := graph.junction_group(jid)
+	if group == null:
+		return result
+	if not graph.nodes.has(seam_node) or graph.is_junction_member(seam_node):
+		Log.warn("group=%d rep=%d members=%d arm=edge:-1 angle=0.0 gap=0.00 reason=seam_member" % [jid, group.rep, group.member_count()], "junction", "junction_pair_from_seam")
+		return result
+	var ids := graph.incident_edges(seam_node)
+	if ids.size() != 2:
+		Log.warn("group=%d rep=%d members=%d arm=edge:-1 angle=0.0 gap=0.00 reason=seam_degree:%d" % [jid, group.rep, group.member_count(), ids.size()], "junction", "junction_pair_from_seam")
+		return result
+	ids.sort()
+	var origin: Vector3 = graph.nodes[seam_node]
+	var height := graph.get_node_height(seam_node)
+	for eid in ids:
+		var edge: RoadEdge = graph.edges.get(eid, null)
+		if edge == null:
+			Log.warn("group=%d rep=%d members=%d arm=edge:%d angle=0.0 gap=0.00 reason=seam_edge" % [jid, group.rep, group.member_count(), eid], "junction", "junction_pair_from_seam")
+			return PackedInt32Array()
+		var fresh := graph.add_node(origin, height)
+		if edge.a == seam_node:
+			edge.a = fresh
+		else:
+			edge.b = fresh
+		graph.mark_edge(eid)
+		result.append(fresh)
+	# @AI:WHY invalidate: remove_node reads the incident list, the rewritten edges must be gone from it
+	graph.invalidate_adjacency()
+	graph.remove_node(seam_node)
+	for fresh in result:
+		if not graph.add_junction_member(jid, fresh):
+			return PackedInt32Array()
+	if JunctionConfig.debug_on():
+		Log.info("group=%d rep=%d members=%d arm=edge:-1 angle=0.0 gap=0.00 reason=seam_pair=%d,%d" % [jid, group.rep, group.member_count(), result[0], result[1]], "junction", "junction_pair_from_seam")
+	return result
+
+
+# @AI:FN <=junction_try_capture, junction_add_leg_node, junction_add_leg_pair ; the shared capture rule
+# @AI:VAR allow_stub: the pair path has road on both sides, so only the endpoint leg is stub checked
+# @AI:INVARIANT the four rules run in a fixed order: reach, angle, gap, stub
+# @AI:WHY acute angle: two arms are lines, so the sign of the caller direction must not decide the verdict
+func _capture(point: Vector3, jid: int, dir: Vector3, half_width: float, allow_stub: bool) -> Dictionary:
+	var group := graph.junction_group(jid)
+	if group == null:
+		return _capture_miss(point, "group", group, -1, 0.0, 0.0)
+	var centre := group.center
+	var max_half := _group_arm_half(jid)
+	var outward := _capture_outward(point, centre, dir)
+	var distance := RoadGeometry.flat_distance(point, centre)
+	if distance > max_half + JunctionConfig.capture_margin:
+		return _capture_miss(point, "reach", group, -1, 0.0, distance)
+	# @AI:WHY snap to the hull face: a leg starting inside the body has no visible asphalt of its own
+	var seam := point
+	if distance < max_half and outward.length() > RoadGeometry.EPS:
+		seam = centre + outward * max_half
+	var angle := 180.0
+	var arm_edge := -1
+	var gap := INF
+	for member in group.members:
+		if not graph.nodes.has(member):
+			continue
+		var arm := _member_arm(member)
+		if arm.is_empty():
+			continue
+		var arm_dir: Vector3 = arm["dir"]
+		var arm_far: Vector3 = arm["far"]
+		var deg := rad_to_deg(acos(clampf(absf(outward.dot(arm_dir)), 0.0, 1.0)))
+		if deg < angle:
+			angle = deg
+			arm_edge = int(arm["edge"])
+		gap = minf(gap, RoadGeometry.distance_to_segment(seam, graph.nodes[member], arm_far))
+	if gap == INF:
+		gap = distance
+	if angle < JunctionConfig.min_arm_angle_deg:
+		return _capture_miss(point, "angle", group, arm_edge, angle, gap)
+	if gap < (half_width + max_half) * 0.5 + JunctionConfig.min_arm_gap:
+		return _capture_miss(point, "gap", group, arm_edge, angle, gap)
+	# @AI:WHY stub rule: a snap that barely moves the point leaves no leg past the group body
+	if not allow_stub and RoadGeometry.flat_distance(point, seam) < JunctionConfig.short_stub_length:
+		return _capture_miss(point, "stub", group, arm_edge, angle, gap)
+	return {"ok": true, "point": seam, "node": group.rep, "reason": "ok", "angle": angle, "gap": gap}
+
+
+# @AI:FN <=_capture ; unit direction from the group centre toward the seam side
+# @AI:WHY the caller may pass either end of the same line: flip it toward the point under the cursor
+func _capture_outward(point: Vector3, centre: Vector3, dir: Vector3) -> Vector3:
+	var flat := RoadGeometry.flat_normalized(dir)
+	var toward := RoadGeometry.flat_normalized(point - centre)
+	if flat.length() < RoadGeometry.EPS:
+		flat = toward
+	if flat.length() < RoadGeometry.EPS:
+		return Vector3.ZERO
+	if toward.length() > RoadGeometry.EPS and flat.dot(toward) < 0.0:
+		flat = -flat
+	return flat
+
+
+# @AI:FN <=_capture ; one warn row in the fixed junction field order, plus the refusal verdict
+func _capture_miss(point: Vector3, reason: String, group: JunctionGroup, arm: int, angle: float, gap: float) -> Dictionary:
+	var jid := group.id if group != null else -1
+	var rep := group.rep if group != null else -1
+	var members := group.member_count() if group != null else 0
+	Log.warn("group=%d rep=%d members=%d arm=edge:%d angle=%.1f gap=%.2f reason=%s" % [jid, rep, members, arm, angle, gap, reason], "junction", "junction_try_capture")
+	return {"ok": false, "point": point, "node": -1, "reason": reason}
+
+
+# @AI:FN <=_capture ; outward direction and far end position of one member arm
+func _member_arm(member: int) -> Dictionary:
+	var ids := graph.incident_edges(member)
+	if ids.is_empty() or not graph.edges.has(ids[0]):
+		return {}
+	var eid := int(ids[0])
+	var edge: RoadEdge = graph.edges[eid]
+	var dir := _arm_outward(member, eid)
+	if dir.length() < RoadGeometry.EPS:
+		return {}
+	var far := edge.other_node(member)
+	if not graph.nodes.has(far):
+		far = member
+	return {"edge": eid, "dir": dir, "far": graph.nodes[far]}
+
+
+# @AI:FN <=body_reach, junction_at_point, _capture ; widest arm half width of one group, 0 when empty
+# @AI:WHY the widest arm: the hull must hold the widest road the group carries
+func _group_arm_half(jid: int) -> float:
+	var group := graph.junction_group(jid)
+	if group == null:
+		return 0.0
+	var half := 0.0
+	for member in group.members:
+		for eid in graph.incident_edges(member):
+			if not graph.edges.has(eid):
+				continue
+			var edge: RoadEdge = graph.edges[eid]
+			half = maxf(half, edge.width * 0.5)
+	return half
 
 
 # @AI:BLOCK tags=join,edge.cross,junction.finish
@@ -741,9 +996,13 @@ func _node_near(point: Vector3, radius: float) -> bool:
 # @AI:FN <=_inside_body, node_hits_on_leg, node_hits_on_curve ; radius of the junction body centred on a node
 # @AI:WHY 捕获半径只认沥青半宽: trim and arm reach made a new road grazing the junction get sucked in
 # @AI:INVARIANT the capture radius only counts from degree 3: a seam hides no junction
+# @AI:INVARIANT a member reports its group hull: its own physical degree is 1, the body belongs to the group
 func body_reach(node_id: int) -> float:
 	if not graph.nodes.has(node_id):
 		return AUTO_WELD_RADIUS
+	var jid := graph.junction_of(node_id)
+	if jid >= 0:
+		return maxf(AUTO_WELD_RADIUS, _group_arm_half(jid))
 	var reach := AUTO_WELD_RADIUS
 	# @AI:WHY only degree 3+ owns a junction body: a seam or a dead end must keep the plain weld radius,
 	# @AI:WHY otherwise a crossing beside a mid-road node would vanish without any node to reuse
@@ -759,8 +1018,13 @@ func body_reach(node_id: int) -> float:
 
 # @AI:FN <=_collect_crossings, _collect_curve_crossings ; true when the point sits under a junction body
 # @AI:WHY O(N) is fine: crossings run per click, not per frame
+# @AI:WHY group check first: members are degree 1, so the per node loop alone would miss a whole junction
 func _inside_body(point: Vector3) -> bool:
+	if junction_at_point(point) >= 0:
+		return true
 	for nid in graph.nodes:
+		if graph.is_junction_member(int(nid)):
+			continue
 		if graph.nodes[nid].distance_to(point) <= body_reach(int(nid)):
 			return true
 	return false

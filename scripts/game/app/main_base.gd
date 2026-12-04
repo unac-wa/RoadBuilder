@@ -4,7 +4,7 @@ extends MarkerFactory
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part2_foundation|extends=marker_factory.gd|deps=marker_factory.gd,ground_probe.gd,arm_pick.gd,chain_builder.gd,road_graph.gd,road_defaults.gd,road_edge.gd,lane.gd,road_mesh_builder.gd,road_topology.gd,hud.gd,camera_rig.gd,point_hit.gd,arm_handle_data.gd,junction_arm.gd,paint_mark.gd,undo_history.gd,sidewalk_prop_builder.gd|next=selection_presenter.gd|risk=4
 #@ai:split=part2/6|next=selection_presenter.gd
-#@ai:tags=scene,state,build,chain,input.snap,undo,history,autosave
+#@ai:tags=scene,state,build,chain,input.snap,undo,history,autosave,junction.drag,member.drag
 # @AI:INVARIANT actions come from ProjectSettings input map
 # @AI:INVARIANT first handle drag seeds both manual offsets from current auto controls
 # @AI:HAZARD selection ids validated on every graph.changed: deleted ids must not linger
@@ -196,6 +196,12 @@ var _line_color: int = RoadEdge.MarkingColor.AUTO
 # @AI:VAR node drag grab offset: the node keeps its grabbed point under the cursor
 var _drag_grab := Vector3.ZERO
 
+# @AI:VAR junction drag state: _drag_member = physical node picked for a whole junction drag
+# @AI:VAR _dragging_member = member sphere being dragged, _member_grab keeps it under the cursor
+var _drag_member := -1
+var _dragging_member := -1
+var _member_grab := Vector3.ZERO
+
 # @AI:VAR press pixel + threshold: a click that selects a node must not nudge it
 var _press_px := Vector2.ZERO
 var _drag_started: bool = false:
@@ -383,6 +389,9 @@ func _clear_selection() -> void:
 	_selected_lane = -1
 	_selected_arms.clear()
 	_dragging_arm.clear()
+	_drag_member = -1
+	_dragging_member = -1
+	_member_grab = Vector3.ZERO
 	_cross_first_edge = -1
 	_line_first = {}
 	_popup_mark = null
@@ -565,7 +574,7 @@ func _on_lane_group_reverse_requested() -> void:
 		_sync_lane_highlight()
 		hud.set_bike_setbacks(edge.bike_setback_left, edge.bike_setback_right)
 		# @AI:WHY re-mirrored maps: the slot rows must show the paint that moved with its lane
-		hud.set_markings(edge.marking_forms, edge.marking_patterns, edge.marking_colors, count, graph.degree(edge.a) >= 3, graph.degree(edge.b) >= 3)
+		hud.set_markings(edge.marking_forms, edge.marking_patterns, edge.marking_colors, count, graph.junction_degree(edge.a) >= 3, graph.junction_degree(edge.b) >= 3)
 	_history.commit(graph, "lane.reverse")
 
 

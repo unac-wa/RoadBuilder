@@ -28,7 +28,8 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 			var edge: RoadEdge = _snap_edge(arm.edge_id)
 			if edge == null:
 				continue
-			var slot := RoadEdge.SLOT_CROSSWALK_B if edge.b == nid else RoadEdge.SLOT_CROSSWALK_A
+			# @AI:WHY arm.at_a, not edge.b == nid: a junction group arm leaves its own member node
+			var slot := RoadEdge.SLOT_CROSSWALK_A if arm.at_a else RoadEdge.SLOT_CROSSWALK_B
 			var form := edge.get_marking_form(slot)
 			if form == RoadEdge.MarkingForm.NONE:
 				continue
@@ -39,7 +40,7 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 			var reach := arm.half_width - ZEBRA_EDGE_PAD
 			if reach <= MIN_EDGE_OFFSET:
 				continue
-			var band := edge.get_crosswalk_length(edge.b == nid)
+			var band := edge.get_crosswalk_length(not arm.at_a)
 			var pad := node.get_trim(arm.edge_id) + ZEBRA_START_PAD
 			var dir := arm.dir
 			# @AI:WHY curve frame: tangent and elevation must both follow the ribbon under the paint
@@ -48,7 +49,7 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 			var far_y := face_y
 			var curve: CurveSample = _edge_curves.get(arm.edge_id)
 			if curve != null:
-				var at_a := curve.a == nid
+				var at_a := arm.at_a
 				var face_s := curve.trim_a if at_a else curve.total - curve.trim_b
 				var step := 1.0 if at_a else -1.0
 				var s_mid := face_s + step * (ZEBRA_START_PAD + band * 0.5)

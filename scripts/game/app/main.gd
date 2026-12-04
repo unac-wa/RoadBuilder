@@ -3,7 +3,7 @@ extends RoadBuilderUI
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part6_fsm|extends=main_ui.gd|deps=main_ui.gd,signal_router.gd,paint_mark.gd,build_mode.gd,build_constraint.gd,road_replace.gd,road_preset.gd|callers=none_root_node3d|risk=4
 #@ai:split=part6/6|prev=main_ui.gd|parts=gizmo/marker_factory.gd,main_base.gd,view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd
-#@ai:tags=input,tool.fsm,build,select,preview,measure,history,radial.wheel,junction.design,guide.line,guide.edit,channelization,wait.area,signal,phase,timing,monitor
+#@ai:tags=input,tool.fsm,build,select,preview,measure,history,radial.wheel,junction.design,guide.line,guide.edit,channelization,wait.area,signal,phase,timing,monitor,junction.drag,member.drag
 # @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 2)
 
 # @AI:VAR sim controller: owns the lane table and the fixed-step systems
@@ -32,6 +32,8 @@ var _signal_last_phases := PackedVector3Array()
 # @AI:WHY builder.setup before hud.connect: rebuild must exist before any slider emit
 func _ready() -> void:
 	Log.info("app start", "main", "_ready")
+	# @AI:WHY before any save load: migration_enabled and the capture thresholds must exist first
+	JunctionConfig.load_from_disk()
 	_setup_world()
 	graph = RoadGraph.new()
 	graph.name = "RoadGraph"
@@ -112,6 +114,9 @@ func _on_tool_changed(tool: int) -> void:
 	_line_first = {}
 	_popup_mark = null
 	_drag_grab = Vector3.ZERO
+	_drag_member = -1
+	_dragging_member = -1
+	_member_grab = Vector3.ZERO
 	_drag_started = false
 	_preview.visible = false
 	_hide_curve_preview()
@@ -385,6 +390,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_dragging_handle = HandleId.NONE
 				_dragging_arm.clear()
 				_drag_grab = Vector3.ZERO
+				_drag_member = -1
+				_dragging_member = -1
+				_member_grab = Vector3.ZERO
 				_drag_started = false
 				# @AI:WHY box pick runs before the commit: the whole drag lands in one undo step
 				if _replace_rect_from.is_finite():
@@ -446,6 +454,17 @@ func _unhandled_input(event: InputEvent) -> void:
 						offset_b = hit.point - controls.p3
 					graph.set_edge_curve(_selected_edge, offset_a, offset_b)
 			return
+		# @AI:VAR member sphere drag: one arm of the selected junction follows the cursor
+		# @AI:WHY before the node drag: the rep drag translates the whole group, a member drag never does
+		if _dragging_member != -1 and _tool == RoadHUD.Tool.SELECT:
+			if not _drag_started:
+				if motion.position.distance_to(_press_px) < DRAG_THRESHOLD_PX:
+					return
+				_drag_started = true
+			var member_hit := _ground_point_at(motion.position)
+			if member_hit.is_hit():
+				graph.move_node(_dragging_member, _snap_point(member_hit.point + _member_grab))
+			return
 		if _dragging and _selected_node != -1 and _tool == RoadHUD.Tool.SELECT:
 			# @AI:WHY threshold: press-release selects; only a real drag moves the node
 			if not _drag_started:
@@ -454,6 +473,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				_drag_started = true
 			var hit := _ground_point_at(motion.position)
 			if hit.is_hit():
+				# @AI:WHY junction: one delta for every member keeps the grouped shape rigid
+				if graph.junction_of(_selected_node) >= 0 and graph.nodes.has(_drag_member):
+					var target := _snap_point(hit.point + _drag_grab)
+					var delta := target - graph.nodes[_drag_member]
+					if not delta.is_zero_approx():
+						graph.move_junction(graph.junction_of(_selected_node), delta)
+					return
 				# @AI:WHY grab offset: the click point, not the node centre, must stay under the cursor
 				graph.move_node(_selected_node, _snap_point(hit.point + _drag_grab))
 	elif event is InputEventKey:
@@ -535,6 +561,8 @@ func _handle_left_click(point: Vector3) -> void:
 			_merge_click(point)
 		RoadHUD.Tool.EYEDROPPER:
 			_eyedropper_click(point)
+	# @AI:WHY after the tool ran: the surgery of this click is complete, the groups are settled once
+	_settle_junction_groups()
 
 
 
@@ -628,9 +656,10 @@ func _build_click(point: Vector3) -> void:
 
 # @AI:FN <=_build_click first click ; node anchor, or a previewed split on existing asphalt
 # @AI:WHY no graph surgery here: splitting on the first click deformed the road before confirm
+# @AI:WHY a junction member is routed through _build_target: the group gains a leg, the member keeps one arm
 func _begin_anchor(point: Vector3) -> int:
 	var node_id := _snap_target(point)
-	if node_id != -1:
+	if node_id != -1 and graph.junction_of(node_id) < 0:
 		return node_id
 	if _auto_junction and builder != null:
 		var edge_id := builder.pick_edge_at(point, EDGE_PICK)
@@ -649,18 +678,36 @@ func _cancel_chain() -> void:
 	_curve_points.clear()
 	_preview.visible = false
 	_hide_curve_preview()
+	# @AI:WHY the capture anchor owns no arm yet: cancelling must not leave it inside the group
+	graph.drop_bare_members()
 
 
-# @AI:FN <=_build_click ; existing node > split road under cursor > fresh node
-# @AI:WHY clicking asphalt turns into a T junction: the split node becomes the chain end
+# @AI:FN <=_build_click ; existing node > capture into a junction group > split road under cursor > fresh node
+# @AI:WHY clicking asphalt turns into a T junction: the capture or the split node becomes the chain end
+# @AI:WHY the group capture runs before the split: cutting an arm inside the body would free a member
 # @AI:VAR leg_hint: the confirming click of a chain, the only direction known before the leg exists
 func _build_target(point: Vector3, leg_hint: Vector3 = Vector3.ZERO) -> int:
 	var node_id := _snap_target(point)
 	if node_id != -1:
-		return node_id
+		var snapped_group := graph.junction_of(node_id)
+		if snapped_group < 0:
+			return node_id
+		# @AI:WHY a member owns one arm: a click on a junction turns the click point into a new leg
+		var leg := _topology.junction_add_leg_node(point, snapped_group, _junction_leg_dir(point, leg_hint), _build_width() * 0.5)
+		if leg == -1:
+			hud.set_info("距离路口过近,角度或间距不足")
+			return -1
+		return leg
 	if _auto_junction and builder != null:
 		var edge_id := builder.pick_edge_at(point, EDGE_PICK)
 		if edge_id != -1:
+			var jid := _topology.junction_at_point(point)
+			if jid >= 0:
+				var member := _topology.junction_add_leg_node(point, jid, _junction_leg_dir(point, leg_hint), _build_width() * 0.5)
+				if member == -1:
+					hud.set_info("距离路口过近,角度或间距不足")
+					return -1
+				return member
 			var split := _topology.split_for_junction(edge_id, point)
 			if not split.is_empty():
 				var split_node := int(split["node"])
@@ -691,8 +738,9 @@ func _build_target(point: Vector3, leg_hint: Vector3 = Vector3.ZERO) -> int:
 	return fresh
 
 
-# @AI:FN <=_build_target ; weld into a nearby node, else pull onto the road it touches
+# @AI:FN <=_build_target ; weld into a nearby node, else capture into a group, else pull onto the road it touches
 # @AI:WHY pick radius already covers the half width: touching the asphalt is enough for a T
+# @AI:INVARIANT the fresh node never splits a group: on refusal it stays a plain dead end
 func _attach_fresh_node(node_id: int) -> int:
 	if graph.degree(node_id) > 0:
 		return node_id
@@ -703,6 +751,13 @@ func _attach_fresh_node(node_id: int) -> int:
 		# @AI:WHY only a completed weld returns the neighbour: a refused weld keeps the fresh node alive
 		if neighbour != -1 and graph.weld_node(node_id, neighbour):
 			return neighbour
+	var jid := _topology.junction_at_point(placed)
+	if jid >= 0:
+		var member := _topology.junction_add_leg_node(placed, jid, _junction_leg_dir(placed, Vector3.ZERO), _build_width() * 0.5)
+		if member != -1:
+			return member
+		# @AI:WHY refusal keeps the fresh node: a capture may not split or weld a member of that group
+		return node_id
 	var edge_id := builder.pick_edge_at(placed, EDGE_PICK)
 	if edge_id == -1 or not graph.edges.has(edge_id):
 		return node_id
@@ -766,6 +821,25 @@ func _nearest_centerline_point(curve: CurveSample, point: Vector3) -> Vector3:
 	return best
 
 
+# @AI:FN <=_build_target, _attach_fresh_node ; direction the coming leg uses at the capture point
+# @AI:WHY the capture rule reads this as a line only: travel side and outward side are both valid
+func _junction_leg_dir(point: Vector3, leg_hint: Vector3) -> Vector3:
+	if _chain_anchor != -1 and graph.nodes.has(_chain_anchor):
+		return graph.nodes[_chain_anchor] - point
+	if leg_hint != Vector3.ZERO:
+		return leg_hint - point
+	return Vector3.ZERO
+
+
+# @AI:BLOCK tags=junction.settle,group.explode
+# @AI:FN <=_handle_left_click ; turn every plain degree >= 3 node of one click into a junction group
+# @AI:INVARIANT an existing group is skipped, so a build never re-splits a protected junction
+# @AI:WHY one rebuild: the explosion runs after the surgery, the mesh then sees the final grouping
+func _settle_junction_groups() -> void:
+	if graph.explode_pending_junctions() > 0:
+		graph.rebuild()
+
+
 
 # @AI:BLOCK tags=split,topology
 # @AI:FN <=_handle_left_click ; split tool: insert one node at the clicked road point
@@ -784,7 +858,8 @@ func _split_click(point: Vector3) -> void:
 		hud.set_info("此处太靠近路口或道路端点,无法切分")
 		return
 	Log.info("split edge=%d -> node=%d" % [edge_id, int(split["node"])], "main", "_split_click")
-	_selected_node = int(split["node"])
+	# @AI:WHY rep: one arm per member, the group is what the panel and gizmos select
+	_selected_node = graph.junction_rep(int(split["node"]))
 	_selected_edge = -1
 	_selected_lane = -1
 	_update_markers()
@@ -851,7 +926,7 @@ func _cross_click(point: Vector3) -> void:
 		Log.warn("cross failed: no intersection between %d and %d" % [first_edge, edge_id], "main", "_cross_click")
 		hud.set_info("两条道路没有可用的交叉点,无法生成路口")
 		return
-	_selected_node = node_id
+	_selected_node = graph.junction_rep(node_id)
 	_selected_edge = -1
 	_selected_lane = -1
 	_update_markers()
@@ -916,7 +991,7 @@ func _replace_click(point: Vector3) -> void:
 	_apply_replace(PackedInt32Array([edge_id]))
 
 
-# @AI:FN select tool: handle hit first, then node, then edge
+# @AI:FN select tool: arm handle, control handle, member sphere, then node, then edge
 # @AI:WHY handle radius 2.4m in XZ: forgiving pick without stealing node clicks far away
 func _select_click(point: Vector3) -> void:
 	# @AI:WHY guide edit owns the press first: a ball hit never falls through to node/edge picking
@@ -947,27 +1022,46 @@ func _select_click(point: Vector3) -> void:
 				_dragging = false
 				return
 	_dragging_handle = HandleId.NONE
+	# @AI:WHY member sphere first: its click drags one junction arm, the rep drag would translate all
+	var member_id := pick_member_handle(point)
+	if member_id >= 0:
+		_selected_node = graph.junction_rep(member_id)
+		_selected_edge = -1
+		_selected_lane = -1
+		_dragging = false
+		_drag_started = false
+		_dragging_member = member_id
+		_member_grab = graph.nodes[member_id] - point
+		_update_markers()
+		_update_info()
+		return
 	var node_id := graph.nearest_node(point, NODE_PICK)
 	if node_id != -1:
-		_selected_node = node_id
+		# @AI:WHY rep: a member select owns the whole junction panel and gizmos
+		_selected_node = graph.junction_rep(node_id)
 		_selected_edge = -1
 		_selected_lane = -1
 		_dragging = true
 		_drag_started = false
+		_dragging_member = -1
 		# @AI:WHY store the offset on press: the node must not jump to the cursor
+		_drag_member = node_id
 		_drag_grab = graph.nodes[node_id] - point
 	else:
 		if builder != null:
 			var paint := builder.pick_marking(point, MARK_PICK)
 			var owner := _paint_owner_node(paint, point)
 			if owner != -1:
-				_select_node_for_paint(owner)
+				_select_node_for_paint(graph.junction_rep(owner))
 				return
 		_selected_node = -1
 		_selected_edge = graph.nearest_edge(point, EDGE_PICK)
 		_selected_lane = 0
 		_dragging = false
 		_drag_grab = Vector3.ZERO
+		_drag_member = -1
+		_dragging_member = -1
+		_member_grab = Vector3.ZERO
 	_update_markers()
 	_update_info()
 
@@ -1084,7 +1178,7 @@ func _guide_arrow_mask(nid: int, in_edge: int, in_lane: int) -> int:
 	if design == null:
 		return 0
 	var mask := 0
-	var transition := graph.degree(nid) == 2
+	var transition := graph.junction_degree(nid) == 2
 	for row in design.guide_overrides:
 		if int(row.x) != in_edge or int(row.y) != in_lane:
 			continue
@@ -1173,13 +1267,18 @@ func _arrow_for_mask(mask: int) -> int:
 	return Lane.Arrow.AUTO
 
 
-# @AI:FN delete tool: node first (cascades its edges), then edge
+# @AI:FN delete tool: node or whole junction first (cascades its edges), then edge
 func _delete_click(point: Vector3) -> void:
 	_cancel_guide_click()
 	var node_id := graph.nearest_node(point, NODE_PICK)
 	if node_id != -1:
-		Log.info("delete node=%d" % node_id, "main", "_delete_click")
-		graph.remove_node(node_id)
+		# @AI:WHY junction: deleting one member alone would leave an armless hull and orphan arms
+		if graph.is_junction_member(node_id):
+			Log.info("delete junction jid=%d member=%d" % [graph.junction_of(node_id), node_id], "main", "_delete_click")
+			graph.remove_junction(graph.junction_of(node_id))
+		else:
+			Log.info("delete node=%d" % node_id, "main", "_delete_click")
+			graph.remove_node(node_id)
 		_clear_selection()
 		_update_markers()
 		_update_info()
@@ -1201,8 +1300,13 @@ func _delete_selection() -> void:
 	_cancel_guide_click()
 	_history.begin(graph)
 	if _selected_node != -1 and graph.nodes.has(_selected_node):
-		Log.info("delete selection node=%d" % _selected_node, "main", "_delete_selection")
-		graph.remove_node(_selected_node)
+		# @AI:WHY junction: the selection holds the rep, the whole group must go with it
+		if graph.is_junction_member(_selected_node):
+			Log.info("delete selection junction jid=%d rep=%d" % [graph.junction_of(_selected_node), _selected_node], "main", "_delete_selection")
+			graph.remove_junction(graph.junction_of(_selected_node))
+		else:
+			Log.info("delete selection node=%d" % _selected_node, "main", "_delete_selection")
+			graph.remove_node(_selected_node)
 		_clear_selection()
 		_update_markers()
 		_update_info()
@@ -1306,13 +1410,19 @@ func _curve_click(point: Vector3) -> void:
 		var node_id := int(target["node"])
 		if not graph.nodes.has(node_id):
 			continue
-		var pos: Vector3 = graph.nodes[node_id]
+		var in_group := target.has("group")
+		var pos: Vector3 = graph.junction_center(node_id) if in_group else graph.nodes[node_id]
 		for i in pieces.size():
-			var split := _topology.split_for_junction(pieces[i], pos, node_id)
+			# @AI:WHY a group is never reused as a split node: its rep already owns one arm
+			var split := _topology.split_for_junction(pieces[i], pos, -1 if in_group else node_id)
 			if split.is_empty():
 				continue
+			var seam := int(split["node"])
 			pieces[i] = int(split["lower"])
 			pieces.insert(i + 1, int(split["upper"]))
+			if in_group:
+				# @AI:WHY the seam becomes a member pair: the curve keeps one arm per member
+				_topology.junction_pair_from_seam(seam, int(target["group"]))
 			break
 	for target in targets:
 		var nid := int(target["node"])

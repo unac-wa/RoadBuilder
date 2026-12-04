@@ -4,7 +4,7 @@ extends MarkingPopup
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part5_ui_handlers|extends=marking_popup.gd|deps=marking_popup.gd,selection_presenter.gd,save_slot.gd,session_snapshot.gd,lane_preset.gd,paint_mark.gd|next=main.gd|risk=3
 #@ai:split=part5/6|next=main.gd
-#@ai:tags=handlers,graph.changed,save.slot,autosave,lane.ops,props,toggles,ui.sync
+#@ai:tags=handlers,graph.changed,save.slot,autosave,lane.ops,props,toggles,ui.sync,junction.drag
 # @AI:INVARIANT presentation and paint popup live in parts 3-4; this part only wires HUD edits to graph writes
 # @AI:HAZARD every handler here assumes the selection ids were validated by _on_graph_changed
 
@@ -159,6 +159,13 @@ func _on_graph_changed() -> void:
 		_chain_anchor = -1
 	if _chain_pending_edge != -1 and not graph.edges.has(_chain_pending_edge):
 		_chain_pending_edge = -1
+	# @AI:WHY drop the junction drag ids with their nodes: a stale member would move a deleted id
+	if _drag_member != -1 and not graph.nodes.has(_drag_member):
+		_drag_member = -1
+		_member_grab = Vector3.ZERO
+	if _dragging_member != -1 and not graph.nodes.has(_dragging_member):
+		_dragging_member = -1
+		_member_grab = Vector3.ZERO
 	if _cross_first_edge != -1 and not graph.edges.has(_cross_first_edge):
 		_cross_first_edge = -1
 	if _popup_mark != null:

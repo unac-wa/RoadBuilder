@@ -2,8 +2,8 @@ class_name MeshSnapshot
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_job_snapshot|deps=road_graph.gd,road_edge.gd,node_info.gd,junction_design.gd|callers=road_mesh_base.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=mesh,snapshot,thread,read.only,job.scope,junction.design
+#@ai:role=mesh_job_snapshot|deps=road_graph.gd,road_edge.gd,node_info.gd,junction_design.gd,junction_group.gd|callers=road_mesh_base.gd,road_mesh_builder.gd|risk=4
+#@ai:tags=mesh,snapshot,thread,read.only,job.scope,junction.design,junction.group,member.degree
 # @AI:INVARIANT frozen by the main thread in _begin_rebuild, read by every worker, never written after
 # @AI:INVARIANT nodes table is complete; edges, incident and transition overrides cover the job scope only
 # @AI:HAZARD an out-of-scope edge falls back to the live RoadEdge: the main thread must not edit it mid-job
@@ -26,6 +26,11 @@ var transition_median_pairs: Dictionary[int, Array] = {}
 
 # @AI:VAR nid -> junction design copy; a missing key means the node draws a plain junction
 var designs: Dictionary[int, JunctionDesign] = {}
+
+# @AI:VAR junction groups of the job scope, keyed by rep; worker read only
+# @AI:SCHEMA junctions: rep:int -> JunctionGroup copy ; _junction_of: member:int -> rep:int
+var junctions: Dictionary[int, JunctionGroup] = {}
+var _junction_of: Dictionary[int, int] = {}
 
 var _live: RoadGraph = null
 
@@ -71,7 +76,11 @@ func height(nid: int) -> float:
 
 
 # @AI:FN <=road_mesh_base._snap_degree
+# @AI:WHY a member reports the whole group: one arm must not read as a dead end
 func degree(nid: int) -> int:
+	var group_row := junction(nid)
+	if group_row != null:
+		return group_row.member_count()
 	if incident.has(nid):
 		return incident[nid].size()
 	if _live == null:
@@ -138,6 +147,15 @@ func design(nid: int) -> JunctionDesign:
 	return designs.get(nid, null)
 
 
+# @AI:FN <=degree, road_mesh_junction._junction_split ; group of a member or of the rep itself
+# @AI:INVARIANT keyed by rep first: a rep that is also a member resolves without the member map
+func junction(nid: int) -> JunctionGroup:
+	if junctions.has(nid):
+		return junctions[nid]
+	var rep: int = _junction_of.get(nid, -1)
+	return junctions.get(rep, null)
+
+
 # @AI:BLOCK tags=freeze
 # @AI:FN <=road_mesh_builder._freeze_snapshot ; one node's seam overrides, deep copied
 # @AI:WHY duplicate(true): the HUD may rewrite the nested rows while workers still read them
@@ -159,3 +177,17 @@ func freeze_design(src: RoadGraph, nid: int) -> void:
 	var live: JunctionDesign = src.get_junction_design(nid)
 	if live != null:
 		designs[nid] = live.copy()
+
+
+# @AI:FN <=road_mesh_builder._freeze_snapshot ; copy the group of one member, keyed by rep
+# @AI:INVARIANT one copy per rep: every member of the job scope shares the same frozen row
+func freeze_junction(src: RoadGraph, nid: int) -> void:
+	var jid := src.junction_of(nid)
+	if jid == -1:
+		return
+	var live: JunctionGroup = src.junction_group(jid)
+	if live == null or junctions.has(live.rep):
+		return
+	junctions[live.rep] = live.copy()
+	for member in live.members:
+		_junction_of[member] = live.rep

@@ -4,12 +4,23 @@ extends RoadBuilderBase
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part3_view|extends=main_base.gd|deps=main_base.gd,gizmo/marker_factory.gd,junction_arm.gd,junction_marking_entry.gd,crosswalk_entry.gd,median_pair_entry.gd,paint_mark.gd,lane.gd|callers=main_ui.gd,main.gd|next=marking_popup.gd|risk=4
 #@ai:split=part3/6|next=marking_popup.gd
-#@ai:tags=view,markers,info,gizmo.refresh,junction.rows,hud.stats,mileage,median,node.dot,multimesh,junction.design,preview.arms,guide.edit,lane.link,hint.wire
+#@ai:tags=view,markers,info,gizmo.refresh,junction.rows,hud.stats,mileage,median,node.dot,multimesh,junction.design,preview.arms,guide.edit,lane.link,hint.wire,member.handle,junction.rep,junction.center
 # @AI:INVARIANT presentation only: this part never writes the graph except through inherited helpers
 # @AI:INVARIANT marker nodes and their consts live in marker_factory.gd, never here
+# @AI:INVARIANT the selected node of a junction is the group rep: every row, design and stat reads the rep
+
+# @AI:VAR junction member handles: one sphere per member node while the REP is selected
+# @AI:CONSTRAINT sphere mesh + material are reused from marker_factory.gd, only the grip sizes live here
+const MEMBER_HANDLE_LIFT := 0.6
+const MEMBER_HANDLE_SCALE := 1.25
+const MEMBER_HANDLE_PICK := 0.9
 
 # @AI:VAR node dots: one batched MultiMeshInstance3D, transforms refilled per sync
 var _node_dot_batch: MultiMeshInstance3D
+
+# @AI:VAR junction member handles: rebuilt with the arm handles, ids run parallel to the spheres
+var _member_handles: Array[MeshInstance3D] = []
+var _member_handle_ids: PackedInt32Array = PackedInt32Array()
 
 # @AI:VAR lane link edit: armed by the HUD toggle, one sphere per lane endpoint of the node
 # @AI:SCHEMA _guide_handle_data: edge:int ; lane:int ; pos:Vector3 ; dir:Vector3 ; in:bool
@@ -47,11 +58,14 @@ func _update_markers() -> void:
 	_node_marker.visible = false
 	if _selected_node != -1 and graph.nodes.has(_selected_node):
 		_node_marker.visible = true
-		_node_marker.position = graph.nodes[_selected_node] + Vector3(0.0, NODE_MARKER_LIFT, 0.0)
+		# @AI:WHY group centre: a junction is one logical node, its members are spread around it
+		var anchor := graph.junction_center(_selected_node) if graph.is_junction_member(_selected_node) else graph.nodes[_selected_node]
+		_node_marker.position = anchor + Vector3(0.0, NODE_MARKER_LIFT, 0.0)
 	if builder != null:
 		builder.set_selected_edge(_selected_edge if graph.edges.has(_selected_edge) else -1)
 	_update_curve_markers()
 	_rebuild_arm_handles()
+	_rebuild_member_handles()
 	_rebuild_guide_handles()
 	_sync_node_dots()
 
@@ -64,7 +78,12 @@ func _sync_node_dots() -> void:
 	if not wanted or _node_dot_mesh == null:
 		_hide_node_dots()
 		return
-	var ids: Array[int] = graph.nodes.keys()
+	var ids: Array[int] = []
+	for nid in graph.nodes:
+		# @AI:WHY rep only: member dots would stack on the group centre and hide the pick target
+		if graph.is_junction_member(int(nid)) and graph.junction_rep(int(nid)) != int(nid):
+			continue
+		ids.append(int(nid))
 	ids.sort()
 	var batch := _ensure_node_dot_batch()
 	var multimesh := batch.multimesh
@@ -172,12 +191,59 @@ func _rebuild_arm_handles() -> void:
 		var face := builder.get_arm_face(_selected_node, edge_id)
 		if face == null:
 			continue
-		var at_b := graph.edges[edge_id].b == _selected_node
+		var at_b := _arm_at_b(_selected_node, edge_id)
 		# @AI:WHY anchor strips slide so the gizmo does not drift while slide changes
 		var anchor := face.center - face.left * face.lateral - face.outward * face.slide
 		var slide_pos := anchor + face.outward * (face.slide + ARM_SLIDE_GAP) + Vector3(0.0, ARM_HANDLE_LIFT, 0.0)
 		_arm_handles.append(_make_arm_handle("ArmSlide", _arm_mat_slide, slide_pos, face.outward))
 		_arm_handle_data.append(ArmHandleData.new(edge_id, at_b, slide_pos, face))
+
+
+# @AI:FN <=_update_markers ; one grab sphere per member node while a junction rep is selected
+# @AI:WHY free() not queue_free(): same rule as the arm handles, no one-frame ghost sphere
+# @AI:SYNC main.gd member drag: pick_member_handle -> graph.move_node(member, ...), no drag state here
+func _rebuild_member_handles() -> void:
+	for handle in _member_handles:
+		handle.free()
+	_member_handles.clear()
+	_member_handle_ids.clear()
+	if _tool != RoadHUD.Tool.SELECT or _selected_node == -1 or not graph.nodes.has(_selected_node):
+		return
+	if not graph.is_junction_member(_selected_node):
+		return
+	var members := graph.junction_members(_selected_node)
+	members.sort()
+	for nid in members:
+		if not graph.nodes.has(nid):
+			continue
+		var dot := MeshInstance3D.new()
+		dot.name = "MemberHandle"
+		dot.mesh = _guide_dot_mesh
+		dot.material_override = _arm_mat_slide
+		dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		dot.scale = Vector3.ONE * MEMBER_HANDLE_SCALE
+		dot.position = graph.nodes[nid] + Vector3(0.0, MEMBER_HANDLE_LIFT, 0.0)
+		add_child(dot)
+		_member_handles.append(dot)
+		_member_handle_ids.append(nid)
+
+
+# @AI:FN <=main.gd member drag press ; member node id near the point, -1 when nothing is grabbed
+# @AI:INVARIANT only the visible grips are pickable: the id list is empty outside select mode
+func pick_member_handle(point: Vector3) -> int:
+	if graph == null:
+		return -1
+	var best := -1
+	var best_dist := MEMBER_HANDLE_PICK
+	for i in _member_handle_ids.size():
+		var nid := _member_handle_ids[i]
+		if not graph.nodes.has(nid):
+			continue
+		var dist := RoadGeometry.flat_distance(point, graph.nodes[nid])
+		if dist <= best_dist:
+			best_dist = dist
+			best = nid
+	return best
 
 
 # @AI:FN <=_update_markers ; one small sphere per lane endpoint while lane link edit is armed
@@ -482,7 +548,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.set_elevation(graph.get_node_height(edge.a), graph.get_node_height(edge.b), edge.vertical_curve_a, edge.vertical_curve_b)
 		hud.set_prop_context(edge.get_prop_override(), true)
 		hud.set_lane_offset(edge.lane_group.offset)
-		hud.set_markings(edge.marking_forms, edge.marking_patterns, edge.marking_colors, edge.lane_group.lane_count(), graph.degree(edge.a) >= 3, graph.degree(edge.b) >= 3)
+		hud.set_markings(edge.marking_forms, edge.marking_patterns, edge.marking_colors, edge.lane_group.lane_count(), graph.junction_degree(edge.a) >= 3, graph.junction_degree(edge.b) >= 3)
 		hud.set_curve_reset_enabled(true)
 		hud.clear_junction_markings()
 		hud.set_transition_median_pairs([])
@@ -514,7 +580,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.set_crosswalk_rows(_build_crosswalk_rows(_selected_node))
 		hud.set_transition_median(graph.get_transition_median(_selected_node))
 		hud.set_transition_median_pairs(_build_median_pair_entries(_selected_node))
-		hud.set_info("已选中路口 #%d\n连接 %d 条道路,拖动节点可变形" % [_selected_node, graph.degree(_selected_node)])
+		hud.set_info("已选中路口 #%d\n连接 %d 条道路,拖动节点可变形" % [_selected_node, graph.junction_degree(_selected_node)])
 	else:
 		_selected_arms.clear()
 		hud.set_selection_mode(RoadHUD.SelectionMode.NONE)
@@ -594,8 +660,11 @@ func _refresh_network_stats() -> void:
 			total_length += curve.drawn_length()
 		else:
 			total_length += graph.edge_length(int(eid))
-	var junctions := 0
+	# @AI:WHY group members have physical degree 1: count the group once and skip every member
+	var junctions := graph.junctions.size()
 	for nid in graph.nodes:
+		if graph.is_junction_member(int(nid)):
+			continue
 		if graph.degree(int(nid)) >= 3:
 			junctions += 1
 	var text := "路网 %d 段 · %.2f km · 路口 %d" % [graph.edges.size(), total_length / 1000.0, junctions]
@@ -614,19 +683,29 @@ func _refresh_network_stats() -> void:
 	hud.set_network_stats(text)
 
 
-# @AI:BLOCK tags=junction.rows
+# @AI:BLOCK tags=junction.rows,junction.rep
+# @AI:FN <=_build_junction_arms, _build_crosswalk_rows, _rebuild_arm_handles ; true when the arm leaves at b
+# @AI:WHY group compare: a member owns one arm end, so edge.b == nid alone never matches its other arms
+func _arm_at_b(nid: int, eid: int) -> bool:
+	var edge := graph.edges[eid]
+	var jid := graph.junction_of(nid)
+	if jid == -1:
+		return edge.b == nid
+	return graph.junction_of(edge.b) == jid
+
+
 # @AI:FN <=_update_info, _apply_arm_drag ; arm rows shown in the junction card
 func _build_junction_arms(nid: int) -> Array[JunctionArm]:
 	var arms: Array[JunctionArm] = []
 	if builder == null or not graph.nodes.has(nid):
 		return arms
-	var incidents := graph.incident_edges(nid)
+	var incidents := graph.junction_incident_edges(nid)
 	incidents.sort()
 	for eid in incidents:
 		var face := builder.get_arm_face(nid, eid)
 		if face == null:
 			continue
-		var arm := JunctionArm.new(eid, graph.edges[eid].b == nid)
+		var arm := JunctionArm.new(eid, _arm_at_b(nid, eid))
 		arm.label = "道路 #%d · %s端" % [eid, "B" if arm.at_b else "A"]
 		arm.lateral = face.lateral
 		arm.slide = face.slide
@@ -687,13 +766,13 @@ func _build_junction_markings(nid: int) -> Array[JunctionMarkingEntry]:
 # @AI:INVARIANT length is the arm-end value: the same edge can differ at a and b
 func _build_crosswalk_rows(nid: int) -> Array[CrosswalkEntry]:
 	var entries: Array[CrosswalkEntry] = []
-	if graph.degree(nid) < 3:
+	if graph.junction_degree(nid) < 3:
 		return entries
-	var incidents := graph.incident_edges(nid)
+	var incidents := graph.junction_incident_edges(nid)
 	incidents.sort()
 	for eid in incidents:
 		var edge := graph.edges[eid]
-		var at_b := edge.b == nid
+		var at_b := _arm_at_b(nid, eid)
 		var slot := RoadEdge.SLOT_CROSSWALK_B if at_b else RoadEdge.SLOT_CROSSWALK_A
 		entries.append(CrosswalkEntry.new(
 			_junction_crosswalk_key(eid, slot),
@@ -706,9 +785,9 @@ func _build_crosswalk_rows(nid: int) -> Array[CrosswalkEntry]:
 # @AI:WHY deg-2 only: a real junction has no single seam to bridge
 func _build_median_pair_entries(nid: int) -> Array[MedianPairEntry]:
 	var entries: Array[MedianPairEntry] = []
-	if not graph.nodes.has(nid) or graph.degree(nid) != 2 or not graph.get_transition_median(nid):
+	if not graph.nodes.has(nid) or graph.junction_degree(nid) != 2 or not graph.get_transition_median(nid):
 		return entries
-	var incidents := graph.incident_edges(nid)
+	var incidents := graph.junction_incident_edges(nid)
 	incidents.sort()
 	if incidents.size() != 2:
 		return entries

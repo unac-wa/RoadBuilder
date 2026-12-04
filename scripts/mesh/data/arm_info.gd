@@ -34,6 +34,12 @@ var absorbed := false
 var inset_left := 0.0
 var inset_right := 0.0
 
+# @AI:VAR junction group arm: member node position this arm leaves from, zero for a plain node
+var origin := Vector3.ZERO
+
+# @AI:VAR junction group arm: group centre -> this end face distance, mirrors the group trim
+var face_reach := 0.0
+
 # @AI:VAR sidewalk ribbon start cross-section (filled after hull pass)
 var has_start_left := false
 var has_start_right := false

@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=chain_builder|deps=road_graph.gd,road_topology.gd,road_geometry.gd|callers=main_base.gd:_create_chain,main_base.gd:_cleanup_junction_ends,main.gd:_build_click|risk=4
-#@ai:tags=build,chain,junction,weld,subdivide,stub,clearance,crossing
+#@ai:tags=build,chain,junction,weld,subdivide,stub,clearance,crossing,group.entry,seam.pair
 # @AI:INVARIANT edge creation stays in the owner: edge_writer is the only writer of new edges
 # @AI:INVARIANT one instance per build click: nothing is cached between builds
 
@@ -21,8 +21,10 @@ const AUTO_SEGMENT_MAX := 64
 const AUTO_SEGMENT_NODE_CLEAR := 0.1
 
 
-# @AI:BLOCK tags=build,chain,weld,subdivide
+# @AI:BLOCK tags=build,chain,weld,subdivide,group.entry,seam.pair
 # @AI:FN <=main_base.gd:_create_chain ; one edge, or a chain that stops at every auto junction
+# @AI:SCHEMA chain_entry: ta:float ; node:int ; group:int + pair=true for an existing junction group
+# @AI:INVARIANT a group entry never reuses its rep: the new leg gets its own member nodes
 func create_chain(from_node: int, to_node: int) -> int:
 	if not graph.nodes.has(from_node):
 		Log.warn("chain rejected: from_node=%d missing" % from_node, "main_base", "_create_chain")
@@ -41,10 +43,11 @@ func create_chain(from_node: int, to_node: int) -> int:
 	var to_pos := graph.nodes[to_node]
 	var skip: PackedInt32Array = [from_node, to_node]
 	var crossings := topology.segment_crossings(from_pos, to_pos, skip)
-	# @AI:VAR chain stops: split nodes + existing nodes the leg runs through
+	# @AI:VAR chain stops: split nodes + existing nodes and junction groups the leg runs through
 	var entries: Array[Dictionary] = []
 	var span := to_pos - from_pos
 	var span_squared := maxf(span.length_squared(), 0.000001)
+	var leg_dir := span.normalized()
 	for nid in topology.apply_crossings(crossings, skip):
 		if not graph.nodes.has(nid):
 			continue
@@ -52,7 +55,6 @@ func create_chain(from_node: int, to_node: int) -> int:
 	entries.append_array(topology.node_hits_on_leg(from_pos, to_pos, skip))
 	# @AI:VAR planned arm: the new road itself trims the junction, so it joins the reach test
 	var planned: Array[Vector3] = []
-	var leg_dir := span.normalized()
 	if leg_dir.length() > RoadGeometry.EPS:
 		planned.append(leg_dir)
 		planned.append(-leg_dir)
@@ -63,8 +65,21 @@ func create_chain(from_node: int, to_node: int) -> int:
 		topology.absorb_short_arms(int(entry["node"]), skip, planned, half_width)
 	entries.sort_custom(_entry_less)
 	var chain: PackedInt32Array = [from_node]
+	# @AI:VAR seams: group entries the pair API refused, converted once their two edges exist
+	var seams: Array[Dictionary] = []
 	for entry in entries:
 		var nid := int(entry["node"])
+		if entry.has("group"):
+			# @AI:WHY pair first: a leg crossing the group needs a member before and after the body
+			var pair := topology.junction_add_leg_pair(graph.junction_center(nid), int(entry["group"]), leg_dir, half_width)
+			if pair.size() == 2:
+				chain.append(pair[0])
+				chain.append(pair[1])
+				continue
+			var seam := graph.add_node(graph.junction_center(nid), graph.get_node_height(nid))
+			seams.append({"node": seam, "group": int(entry["group"])})
+			chain.append(seam)
+			continue
 		if not graph.nodes.has(nid):
 			continue
 		if chain[chain.size() - 1] != nid:
@@ -74,6 +89,10 @@ func create_chain(from_node: int, to_node: int) -> int:
 	for i in range(chain.size() - 1):
 		if graph.edge_between(chain[i], chain[i + 1]) == -1:
 			add_subdivided_edge(chain[i], chain[i + 1])
+	# @AI:WHY only now the seams own two arms: junction_pair_from_seam needs a degree 2 seam
+	for seam in seams:
+		if topology.junction_pair_from_seam(int(seam["node"]), int(seam["group"])).size() != 2:
+			Log.warn("chain seam pair failed group=%d seam=%d" % [int(seam["group"]), int(seam["node"])], "main_base", "_create_chain")
 	# @AI:WHY only now the junctions exist: the real trim is known and drives the final weld
 	# @AI:WHY not gated by the preserve switch: an arm fully hidden by the junction body is invisible
 	# @AI:WHY geometry, dropping it cannot bend any road the user can see
@@ -91,8 +110,12 @@ func _entry_less(a: Dictionary, b: Dictionary) -> bool:
 
 # @AI:FN <=create_chain ; cut a long leg into n equal collinear edges
 # @AI:WHY interior nodes sit on the straight lerp: deg-2 seams skip their band, paint stays continuous
+# @AI:INVARIANT two members of one group never get an edge: the lane graph joins their arms by rep
 func add_subdivided_edge(a: int, b: int) -> void:
 	if not graph.nodes.has(a) or not graph.nodes.has(b):
+		return
+	var jid := graph.junction_of(a)
+	if jid >= 0 and jid == graph.junction_of(b):
 		return
 	var from_pos := graph.nodes[a]
 	var to_pos := graph.nodes[b]
@@ -113,9 +136,10 @@ func add_subdivided_edge(a: int, b: int) -> void:
 
 # @AI:FN <=add_subdivided_edge ; true when the leg already carries an interior node
 # @AI:WHY a rebuilt road must not stack a second subdivided copy on the same line
+# @AI:WHY members are skipped: a group keeps several nodes on one point, so the test would always fire
 func _has_node_on_leg(a: int, b: int, from_pos: Vector3, to_pos: Vector3) -> bool:
 	for nid in graph.nodes:
-		if nid == a or nid == b:
+		if nid == a or nid == b or graph.is_junction_member(int(nid)):
 			continue
 		if RoadGeometry.distance_to_segment(graph.nodes[nid], from_pos, to_pos) < AUTO_SEGMENT_NODE_CLEAR:
 			return true

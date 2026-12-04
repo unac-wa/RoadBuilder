@@ -18,6 +18,7 @@ const TOLERANCE := 0.0001
 var _failures := 0
 var _graph: FakeGraph = null
 var _grid: GridGraph = null
+var _group: GroupGraph = null
 
 
 # @AI:INVARIANT tangent is the direction away from the node, into the edge
@@ -46,6 +47,45 @@ class FakeGraph extends RefCounted:
 		return adjacency.get(node_id, PackedInt32Array())
 
 
+# @AI:INNER junction fixture: one group with one arm per member, the rep is members[0]
+# @AI:WHY a fake group: LaneGraph only needs the junction table, never the log autoload
+class GroupGraph extends RefCounted:
+	var nodes: Dictionary[int, Vector3] = {}
+	var edges: Dictionary[int, FakeEdge] = {}
+	var adjacency: Dictionary[int, PackedInt32Array] = {}
+	var members: PackedInt32Array = PackedInt32Array()
+	var node_group: Dictionary[int, int] = {}
+
+	func incident_edges(node_id: int) -> PackedInt32Array:
+		return adjacency.get(node_id, PackedInt32Array())
+
+	func junction_of(nid: int) -> int:
+		return 0 if node_group.has(nid) else -1
+
+	func junction_rep(nid: int) -> int:
+		return members[0] if node_group.has(nid) else nid
+
+	func is_junction_member(nid: int) -> bool:
+		return node_group.has(nid)
+
+	func junction_center(_nid: int) -> Vector3:
+		var sum := Vector3.ZERO
+		for nid in members:
+			sum += nodes.get(nid, Vector3.ZERO)
+		return sum / float(maxi(members.size(), 1))
+
+	func junction_incident_edges(nid: int) -> PackedInt32Array:
+		var result := PackedInt32Array()
+		if not node_group.has(nid):
+			return incident_edges(nid)
+		for member in members:
+			for eid in incident_edges(member):
+				if not result.has(eid):
+					result.append(eid)
+		result.sort()
+		return result
+
+
 # @AI:INNER grid fixture: GRID x GRID nodes joined by straight edges, 264 edges on the default size
 # @AI:WHY a grid: it has four arm junctions, so ports, links and turn caps are exercised everywhere
 class GridGraph extends RefCounted:
@@ -59,6 +99,7 @@ func _initialize() -> void:
 	_test_encode()
 	_test_centers()
 	_test_build()
+	_test_group_ports()
 	_test_speed_limit()
 	_test_next_lane()
 	_test_neighbors()
@@ -197,6 +238,81 @@ func _curve_for(edge_id: int) -> CurveSample:
 	curve.b = edge.b
 	curve.total = EDGE_LENGTH
 	return curve
+
+
+# @AI:FN <=_test_group_ports ; three members on the origin, node 14 joins later, four outer ends
+func _make_group_graph() -> GroupGraph:
+	var graph := GroupGraph.new()
+	for i in 3:
+		var nid := 11 + i
+		graph.members.append(nid)
+		graph.node_group[nid] = 0
+		graph.nodes[nid] = Vector3.ZERO
+	graph.nodes[14] = Vector3.ZERO
+	var outer := {21: Vector3(60.0, 0.0, 0.0), 22: Vector3(0.0, 0.0, 60.0), 23: Vector3(-60.0, 0.0, 0.0), 24: Vector3(0.0, 0.0, -60.0)}
+	for i in 4:
+		var edge_id := 1 + i
+		var near := 11 + i
+		var far := 21 + i
+		var edge := FakeEdge.new()
+		edge.a = near
+		edge.b = far
+		edge.lane_group = LaneGroup.make_default()
+		graph.edges[edge_id] = edge
+		graph.nodes[far] = outer[far]
+		graph.adjacency[near] = PackedInt32Array([edge_id])
+		graph.adjacency[far] = PackedInt32Array([edge_id])
+	return graph
+
+
+# @AI:FN <=_test_group_ports ; straight arm curve, p0/p3 follow the live node positions
+func _group_curve_for(edge_id: int) -> CurveSample:
+	var edge: FakeEdge = _group.edges[edge_id]
+	var curve := CurveSample.new()
+	curve.a = edge.a
+	curve.b = edge.b
+	curve.p0 = _group.nodes[edge.a]
+	curve.p3 = _group.nodes[edge.b]
+	var dir := (curve.p3 - curve.p0).normalized()
+	curve.start_dir = dir
+	curve.end_dir = dir
+	curve.total = EDGE_LENGTH
+	return curve
+
+
+# @AI:BLOCK tags=port.key,junction.rep,port.bucket,member.move
+# @AI:FN <=_initialize ; four arms of one group share the rep port bucket
+func _test_group_ports() -> void:
+	_group = _make_group_graph()
+	var curves := Callable(self, "_group_curve_for")
+	var lanes := LaneGraph.build(_group, curves)
+	_assert(lanes.edge_nodes[1] == Vector2i(11, 21), "group: the member end maps to the rep key")
+	_assert(lanes.edge_nodes[4] == Vector2i(14, 24), "group: a plain endpoint stays its own key")
+	_assert(lanes.arm_count(11) == 3, "group: three members share one port bucket, got %d" % lanes.arm_count(11))
+	_assert(lanes.node_position(11) == Vector3.ZERO, "group: the port position is the member centroid")
+	var enter := LaneGraph.encode(1, 0)
+	_assert(lanes.exit_node[enter] == 11, "group: the entering lane exits at the rep key")
+	_assert(lanes.arm_index[enter] >= 0 and lanes.arm_index[enter] < 3, "group: the arm index lands in the bucket")
+	_assert(lanes.stop_line_of(enter) >= 0.0, "group: a three arm bucket carries a stop line")
+	_assert(lanes.next_of(enter) == LaneGraph.encode(3, 2), "group: the straight opposite arm wins the turn")
+
+	var before := lanes.version
+	_group.nodes[12] = Vector3(3.0, 0.0, 0.0)
+	var dirty := {"all": false, "edges": PackedInt32Array([2]), "nodes": PackedInt32Array([12])}
+	var patched := LaneGraph.build(_group, curves, dirty, lanes)
+	_assert(patched == lanes, "group: a member move patches the table in place")
+	_assert(patched.version > before, "group: the member move bumps the version")
+	_assert(is_equal_approx(patched.node_position(11).x, 1.0), "group: the centroid follows the member, got %.2f" % patched.node_position(11).x)
+	_assert(patched.arm_count(11) == 3, "group: the moved member keeps three arms")
+
+	_group.node_group[14] = 0
+	_group.members.append(14)
+	var join := {"all": false, "edges": PackedInt32Array([4]), "nodes": PackedInt32Array([14])}
+	var joined := LaneGraph.build(_group, curves, join, patched)
+	_assert(joined.edge_nodes[4] == Vector2i(11, 24), "group join: the arm mounts on the rep key")
+	_assert(joined.arm_count(11) == 4, "group join: four arms in one bucket, got %d" % joined.arm_count(11))
+	_assert(joined.arm_count(14) == 0, "group join: the old bucket loses the arm")
+	_assert(is_equal_approx(joined.node_position(11).x, 0.75), "group join: the centroid includes the new member")
 
 
 # @AI:BLOCK tags=incremental,equivalence,benchmark ; a patched table must equal a from scratch table

@@ -3,9 +3,10 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=sim_lane_topology|deps=lane.gd,lane_group.gd,road_geometry.gd|callers=follow_system.gd,sim_world.gd,crossing_system.gd,route_planner.gd,change_system.gd,sim_view.gd|risk=3
-#@ai:tags=sim,lane,graph,lane_id,encode,next.lane,stop.line,solid.zone,stop.solid,speed.limit,arm,junction,turn,edge.link,routing,incremental,dirty.edge,dirty.node,version,face.cache
+#@ai:tags=sim,lane,graph,lane_id,encode,next.lane,stop.line,solid.zone,stop.solid,speed.limit,arm,junction,turn,edge.link,routing,incremental,dirty.edge,dirty.node,version,face.cache,port.key,junction.rep,port.bucket,key.index
 # @AI:IMPL flat lane table for the sim: one integer id per drivable lane, no Lane or RoadEdge reference held
 # @AI:IMPL the road source is duck typed: it only needs edges and edge.get_tangent
+# @AI:IMPL junction groups: a port bucket, an arm list and a signal plan all live on the group rep
 # @AI:IMPL build() patches the previous table in place for a small dirty set, full pass otherwise
 # @AI:WHY duck typing: RoadGraph is a Node that logs through the Log autoload, which is missing under --script
 # @AI:INVARIANT lane_id = (edge_id << SLOT_BITS) | slot; slot is the index inside LaneGroup.lanes
@@ -15,6 +16,9 @@ extends RefCounted
 # @AI:INVARIANT smaller slot sits on the RIGHT of travel: the paint cursor grows toward the left
 # @AI:INVARIANT boundary index i is the line between slot i-1 and slot i, so it is slot i's right boundary
 # @AI:INVARIANT arm index follows the outward angle order, the same order the mesh junction uses
+# @AI:INVARIANT port key = junction rep, all member arms share one port bucket
+# @AI:INVARIANT edge_nodes holds port keys: a key is a real node id, its position is the group centre
+# @AI:WHY key not physical id: one junction group must present a single junction to lights and arms
 # @AI:INVARIANT directed edge state = (edge_id << 32) | exit_node, the only routing state here
 # @AI:INVARIANT version grows on every rebuild and dirty_edges lists what the last patch touched
 # @AI:CONSTRAINT no mesh, no Node, no file access, no Log dependency (must run under --script)
@@ -139,17 +143,23 @@ var _out_p := PackedVector3Array()
 var _in_t := PackedVector3Array()
 var _out_t := PackedVector3Array()
 
-# @AI:VAR edge columns: curve length, conservative speed, end nodes, drivable slots
+# @AI:VAR edge columns: curve length, conservative speed, port keys of both ends, drivable slots
+# @AI:INVARIANT edge_nodes.x is the key of curve.a, edge_nodes.y the key of curve.b
 var edge_len: Dictionary[int, float] = {}
 var edge_speed: Dictionary[int, float] = {}
 var edge_nodes: Dictionary[int, Vector2i] = {}
 var edge_slots: Dictionary[int, PackedInt32Array] = {}
 
-# @AI:VAR junction ports: node -> arm ordered edge ids, matching angle, matching outward dir
+# @AI:VAR junction ports: key -> arm ordered edge ids, matching angle, matching outward dir
+# @AI:INVARIANT port key = junction rep, so one group owns one list, one angle row and one dir row
 var ports: Dictionary[int, PackedInt32Array] = {}
 var port_angles: Dictionary[int, PackedFloat32Array] = {}
 var port_dirs: Dictionary[int, PackedVector3Array] = {}
 var node_pos: Dictionary[int, Vector3] = {}
+
+# @AI:VAR key -> arm edge ids, the candidate list of an incremental port rebuild
+# @AI:WHY index: _rebuild_node must not scan every edge, only the arms of the touched keys
+var port_edges: Dictionary[int, PackedInt32Array] = {}
 
 # @AI:VAR routing: directed state -> downstream states, straightest first
 # @AI:VAR link_dot: (from edge << 32) | to edge -> travel dot at the shared node
@@ -288,7 +298,94 @@ static func _drivable_slots(edge) -> PackedInt32Array:
 	return slots
 
 
-# @AI:FN <=build ; rebuild the rows of the dirty edges and of the lanes feeding their nodes
+# @AI:BLOCK tags=port.key,junction.rep,port.bucket ; physical node end to port key, one bucket per group
+# @AI:FN <=_build_ports, _fill_edge, _step ; port key of a physical end: the junction rep, else the node
+# @AI:WHY guarded: a test fixture graph carries no junction table, then every node is its own key
+static func _key_of(graph, node: int) -> int:
+	if graph != null and graph.has_method("junction_rep"):
+		return int(graph.junction_rep(node))
+	return node
+
+
+# @AI:FN <=_build_ports, _fill_edge, _step ; the two port keys of a curve, in curve a/b order
+static func _keys_of(graph, curve: CurveSample) -> Vector2i:
+	return Vector2i(_key_of(graph, int(curve.a)), _key_of(graph, int(curve.b)))
+
+
+# @AI:FN <=_build_ports, _step ; group centre for a junction key, the given fallback otherwise
+static func _key_pos(graph, key: int, fallback: Vector3) -> Vector3:
+	if graph != null and graph.has_method("is_junction_member") and graph.has_method("junction_center"):
+		if graph.is_junction_member(key):
+			return graph.junction_center(key)
+	return fallback
+
+
+# @AI:FN <=_step ; incident edge ids of a physical node, empty when the source cannot answer
+static func _incident_of(graph, node: int) -> PackedInt32Array:
+	if graph != null and graph.has_method("incident_edges"):
+		return graph.incident_edges(node)
+	return PackedInt32Array()
+
+
+# @AI:FN <=_step ; add both stored port keys of one edge, so a bucket that lost this arm is visited
+# @AI:WHY old keys: when a node joins a group its arm moves to the rep bucket, the old bucket keeps a copy
+func _add_old_keys(dirty_keys: Dictionary, edge_id: int) -> void:
+	var ends: Vector2i = edge_nodes.get(edge_id, Vector2i(-1, -1))
+	if ends.x < 0:
+		return
+	dirty_keys[ends.x] = true
+	dirty_keys[ends.y] = true
+
+
+# @AI:FN <=_build_ports ; add one arm to the key index, duplicates rejected
+func _port_index_add(key: int, edge_id: int) -> void:
+	var list: PackedInt32Array = port_edges.get(key, PackedInt32Array())
+	if list.has(edge_id):
+		return
+	list.append(edge_id)
+	port_edges[key] = list
+
+
+# @AI:FN <=_rebuild_node ; true when the current port keys of this edge include key
+func _arm_at(edge_id: int, key: int) -> bool:
+	var ends: Vector2i = edge_nodes.get(edge_id, Vector2i(-1, -1))
+	return ends.x == key or ends.y == key
+
+
+# @AI:FN <=_rebuild_node ; outward dir at the PHYSICAL end that belongs to key, never at the key
+# @AI:WHY physical: the key of a group centre would collapse every arm heading onto one point
+func _outward_at_key(graph, curve: CurveSample, edge, key: int) -> Vector3:
+	var keys := _keys_of(graph, curve)
+	if keys.x == key:
+		return _outward(curve, edge, int(curve.a))
+	if keys.y == key:
+		return _outward(curve, edge, int(curve.b))
+	return Vector3.ZERO
+
+
+# @AI:FN <=_step ; true when every arm of a key is reachable from its old list or from the patch
+# @AI:WHY net: a node that joins a group brings an arm no source here knows, so the full pass is safer
+# @AI:INVARIANT an edge with no curve row is ignored: it was never a port arm of any bucket
+func _arms_covered(graph, curves: Dictionary, key: int) -> bool:
+	for edge_id in _arms_of(graph, key):
+		if not edge_nodes.has(edge_id) or curves.has(edge_id) or _arm_at(edge_id, key):
+			continue
+		return false
+	return true
+
+
+# @AI:FN <=_arms_covered ; arm candidates of a key: the whole group for a member, the node itself otherwise
+static func _arms_of(graph, key: int) -> PackedInt32Array:
+	if graph == null:
+		return PackedInt32Array()
+	if graph.has_method("junction_incident_edges"):
+		return graph.junction_incident_edges(key)
+	if graph.has_method("incident_edges"):
+		return graph.incident_edges(key)
+	return PackedInt32Array()
+
+
+# @AI:FN <=build ; rebuild the rows of the dirty edges and of the lanes feeding their keys
 # @AI:WHY false before any write: a degenerate fresh curve must not leave a half patched table
 func _step(graph, curve_of: Callable, dirty: Dictionary) -> bool:
 	var patch: PackedInt32Array = dirty.get("edges", PackedInt32Array())
@@ -299,28 +396,34 @@ func _step(graph, curve_of: Callable, dirty: Dictionary) -> bool:
 		if curve == null or curve.total <= 0.0:
 			return false
 		curves[edge_id] = curve
-	var dirty_nodes := {}
+	# @AI:BLOCK tags=port.key,junction.rep ; every touched bucket, old key of a patched arm included
+	var dirty_keys := {}
 	for node in nodes:
-		dirty_nodes[node] = true
+		dirty_keys[_key_of(graph, node)] = true
+		for edge_id in _incident_of(graph, node):
+			_add_old_keys(dirty_keys, edge_id)
 	for edge_id in patch:
-		var old_ends: Vector2i = edge_nodes[edge_id]
-		dirty_nodes[old_ends.x] = true
-		dirty_nodes[old_ends.y] = true
-	for edge_id in curves:
+		_add_old_keys(dirty_keys, edge_id)
+	for edge_id: int in curves:
 		var curve: CurveSample = curves[edge_id]
-		var a := int(curve.a)
-		var b := int(curve.b)
-		node_pos[a] = curve.p0
-		node_pos[b] = curve.p3
-		edge_nodes[edge_id] = Vector2i(a, b)
+		var keys := _keys_of(graph, curve)
+		node_pos[keys.x] = _key_pos(graph, keys.x, curve.p0)
+		node_pos[keys.y] = _key_pos(graph, keys.y, curve.p3)
+		edge_nodes[edge_id] = keys
 		edge_len[edge_id] = curve.total
-		dirty_nodes[a] = true
-		dirty_nodes[b] = true
-	for node: int in dirty_nodes:
-		_rebuild_node(graph, curves, node)
+		dirty_keys[keys.x] = true
+		dirty_keys[keys.y] = true
+	for key: int in dirty_keys:
+		if not _arms_covered(graph, curves, key):
+			return false
+	for key: int in dirty_keys:
+		# @AI:WHY again: a moved member shifts the group centre without any curve patch
+		var old_pos: Vector3 = node_pos.get(key, Vector3.ZERO)
+		node_pos[key] = _key_pos(graph, key, old_pos)
+		_rebuild_node(graph, curves, key)
 	for edge_id: int in curves:
 		_fill_edge(graph, curves[edge_id], edge_id)
-	var refresh := _refresh_set(curves, dirty_nodes)
+	var refresh := _refresh_set(curves, dirty_keys)
 	_reset_rows(graph, curves, refresh)
 	for lane_id in refresh:
 		_link_next_lane(graph, lane_id)
@@ -328,14 +431,15 @@ func _step(graph, curve_of: Callable, dirty: Dictionary) -> bool:
 		_link_gap_lane(lane_id)
 	for lane_id in refresh:
 		_turn_cap_lane(lane_id)
-	dirty_edges = _dirty_reach(curves, dirty_nodes)
+	dirty_edges = _dirty_reach(curves, dirty_keys)
 	_snapshot(graph)
 	version = _bump()
 	return true
 
 
-# @AI:FN <=_step ; lanes whose row depends on the patch: the dirty edges and every lane exiting a dirty node
-func _refresh_set(curves: Dictionary, dirty_nodes: Dictionary) -> PackedInt32Array:
+# @AI:FN <=_step ; lanes whose row depends on the patch: the dirty edges and every lane of a dirty key arm
+# @AI:WHY no exit filter: a stored exit_node may still hold the old physical id after a key change
+func _refresh_set(curves: Dictionary, dirty_keys: Dictionary) -> PackedInt32Array:
 	var refresh := PackedInt32Array()
 	var seen := {}
 	for edge_id: int in curves:
@@ -343,11 +447,11 @@ func _refresh_set(curves: Dictionary, dirty_nodes: Dictionary) -> PackedInt32Arr
 			var lane_id := encode(edge_id, slot)
 			seen[lane_id] = true
 			refresh.append(lane_id)
-	for node: int in dirty_nodes:
-		for edge_id in ports.get(node, PackedInt32Array()):
+	for key: int in dirty_keys:
+		for edge_id in port_edges.get(key, PackedInt32Array()):
 			for slot in edge_slots.get(edge_id, PackedInt32Array()):
 				var lane_id := encode(edge_id, slot)
-				if exit_node[lane_id] != node or seen.has(lane_id):
+				if seen.has(lane_id):
 					continue
 				seen[lane_id] = true
 				refresh.append(lane_id)
@@ -355,10 +459,17 @@ func _refresh_set(curves: Dictionary, dirty_nodes: Dictionary) -> PackedInt32Arr
 
 
 # @AI:FN <=_step ; strip the old junction gap and the old routing, so the three passes can refill them
+# @AI:WHY key rewrite: entry/exit are port keys, a group join moves both without touching the geometry
 # @AI:WHY base length: the row outside a dirty edge is unchanged, only its gap must be re-measured
 func _reset_rows(graph, curves: Dictionary, refresh: PackedInt32Array) -> void:
 	for lane_id in refresh:
 		var edge_id: int = edge_id_of[lane_id]
+		var ends: Vector2i = edge_nodes.get(edge_id, Vector2i(-1, -1))
+		if ends.x < 0:
+			continue
+		entry_node[lane_id] = ends.y if forward[lane_id] == 1 else ends.x
+		exit_node[lane_id] = ends.x if forward[lane_id] == 1 else ends.y
+		arm_index[lane_id] = _arm_of(exit_node[lane_id], edge_id)
 		if not curves.has(edge_id):
 			var edge = graph.edges.get(edge_id)
 			if edge == null:
@@ -366,7 +477,6 @@ func _reset_rows(graph, curves: Dictionary, refresh: PackedInt32Array) -> void:
 			var base := maxf(length[lane_id] - next_gap[lane_id], MIN_LANE_LEN)
 			length[lane_id] = base
 			next_gap[lane_id] = 0.0
-			arm_index[lane_id] = _arm_of(exit_node[lane_id], edge_id)
 			_write_stop_line(edge, edge.lane_group.lanes[slot_of[lane_id]], lane_id, base, _stop_solid_of(edge))
 		next_lane[lane_id] = -1
 		manual[lane_id] = 0
@@ -374,15 +484,15 @@ func _reset_rows(graph, curves: Dictionary, refresh: PackedInt32Array) -> void:
 		turn_side[lane_id] = 0
 
 
-# @AI:FN <=_step ; edge ids the view must forget: the patch plus every arm of a dirty node
-func _dirty_reach(curves: Dictionary, dirty_nodes: Dictionary) -> PackedInt32Array:
+# @AI:FN <=_step ; edge ids the view must forget: the patch plus every arm of a dirty key
+func _dirty_reach(curves: Dictionary, dirty_keys: Dictionary) -> PackedInt32Array:
 	var reach := PackedInt32Array()
 	var seen := {}
 	for edge_id: int in curves:
 		seen[edge_id] = true
 		reach.append(edge_id)
-	for node: int in dirty_nodes:
-		for edge_id in ports.get(node, PackedInt32Array()):
+	for key: int in dirty_keys:
+		for edge_id in port_edges.get(key, PackedInt32Array()):
 			if seen.has(edge_id):
 				continue
 			seen[edge_id] = true
@@ -390,36 +500,39 @@ func _dirty_reach(curves: Dictionary, dirty_nodes: Dictionary) -> PackedInt32Arr
 	return reach
 
 
-# @AI:FN <=_step, _build_links ; replace the port list and the routing rows of one node
+# @AI:FN <=_step, _build_links ; replace the port list and the routing rows of one port key
+# @AI:WHY filter: a node that joins or leaves a group moves its arm to another key, the stale copy must go
 # @AI:WHY cached dirs: a non dirty arm keeps its outward direction, so no curve resample is paid
-func _rebuild_node(graph, curves: Dictionary, node: int) -> void:
-	var old_ids: PackedInt32Array = ports.get(node, PackedInt32Array())
-	var old_dirs: PackedVector3Array = port_dirs.get(node, PackedVector3Array())
+func _rebuild_node(graph, curves: Dictionary, key: int) -> void:
+	var old_ids: PackedInt32Array = ports.get(key, PackedInt32Array())
+	var old_dirs: PackedVector3Array = port_dirs.get(key, PackedVector3Array())
 	var ids := PackedInt32Array()
 	var dirs := PackedVector3Array()
 	for i in old_ids.size():
 		var edge_id := old_ids[i]
-		ids.append(edge_id)
+		if not _arm_at(edge_id, key):
+			continue
 		if curves.has(edge_id):
-			dirs.append(_outward(curves[edge_id], graph.edges.get(edge_id), node))
+			dirs.append(_outward_at_key(graph, curves[edge_id], graph.edges.get(edge_id), key))
 		elif i < old_dirs.size():
+			# @AI:WHY i not ids.size(): a dropped arm must not shift the cached dir of the next arm
 			dirs.append(old_dirs[i])
 		else:
 			dirs.append(Vector3.ZERO)
+		ids.append(edge_id)
 	for edge_id: int in curves:
-		if old_ids.has(edge_id):
-			continue
-		var ends: Vector2i = edge_nodes.get(edge_id, Vector2i(-1, -1))
-		if ends.x != node and ends.y != node:
+		if old_ids.has(edge_id) or not _arm_at(edge_id, key):
 			continue
 		ids.append(edge_id)
-		dirs.append(_outward(curves[edge_id], graph.edges.get(edge_id), node))
+		dirs.append(_outward_at_key(graph, curves[edge_id], graph.edges.get(edge_id), key))
 	if ids.is_empty():
-		ports.erase(node)
-		port_angles.erase(node)
-		port_dirs.erase(node)
-		_rebuild_node_links(node, old_ids)
+		ports.erase(key)
+		port_angles.erase(key)
+		port_dirs.erase(key)
+		port_edges.erase(key)
+		_rebuild_node_links(key, old_ids)
 		return
+	port_edges[key] = ids.duplicate()
 	var list: Array[Port] = []
 	for i in ids.size():
 		var port := Port.new()
@@ -435,22 +548,22 @@ func _rebuild_node(graph, curves: Dictionary, node: int) -> void:
 		port_ids.append(port.edge)
 		angles.append(port.angle)
 		out_dirs.append(port.dir)
-	ports[node] = port_ids
-	port_angles[node] = angles
-	port_dirs[node] = out_dirs
-	_rebuild_node_links(node, old_ids)
+	ports[key] = port_ids
+	port_angles[key] = angles
+	port_dirs[key] = out_dirs
+	_rebuild_node_links(key, old_ids)
 
 
-# @AI:FN <=_build_links, _rebuild_node ; re-rank the continuations of one node
+# @AI:FN <=_build_links, _rebuild_node ; re-rank the continuations of one port key
 # @AI:VAR old_ids: arms of the previous list, their routing rows are dropped before the rewrite
-func _rebuild_node_links(node: int, old_ids: PackedInt32Array) -> void:
+func _rebuild_node_links(key: int, old_ids: PackedInt32Array) -> void:
 	for i in old_ids.size():
 		var from_edge := old_ids[i]
-		link_next.erase(state_for(from_edge, node))
+		link_next.erase(state_for(from_edge, key))
 		for j in old_ids.size():
 			link_dot.erase((from_edge << 32) | old_ids[j])
-	var ids: PackedInt32Array = ports.get(node, PackedInt32Array())
-	var dirs: PackedVector3Array = port_dirs.get(node, PackedVector3Array())
+	var ids: PackedInt32Array = ports.get(key, PackedInt32Array())
+	var dirs: PackedVector3Array = port_dirs.get(key, PackedVector3Array())
 	for i in ids.size():
 		var from_edge := ids[i]
 		var in_dir := -dirs[i]
@@ -468,12 +581,12 @@ func _rebuild_node_links(node: int, old_ids: PackedInt32Array) -> void:
 		ranked.sort_custom(_port_dot_less)
 		var states := PackedInt64Array()
 		for port in ranked:
-			var next_exit := _other_node(port.edge, node)
+			var next_exit := _other_node(port.edge, key)
 			if next_exit < 0:
 				continue
 			states.append(state_for(port.edge, next_exit))
 			link_dot[(from_edge << 32) | port.edge] = port.dot
-		link_next[state_for(from_edge, node)] = states
+		link_next[state_for(from_edge, key)] = states
 
 
 # @AI:FN <=_build_full, _step ; remember the structure the next guard compares against
@@ -544,22 +657,28 @@ func _allocate(graph) -> void:
 	arm_index.fill(-1)
 
 
-# @AI:BLOCK tags=junction,arm,port,angle,turn.link ; one port list per node, ordered by outward angle
-# @AI:FN <=_build_full ; arm order must match road_mesh_builder NodeInfo.arms, which sorts by angle
+# @AI:BLOCK tags=junction,arm,port,angle,turn.link ; one port bucket per port key, ordered by outward angle
+# @AI:FN <=_build_full ; bucket arms by key, the order must match road_mesh_builder NodeInfo.arms
+# @AI:INVARIANT port key = junction rep, all member arms share one port bucket
+# @AI:WHY physical end: the outward dir keeps the true heading of that member arm, the key would not
 func _build_ports(graph, curves: Dictionary) -> void:
 	var buckets: Dictionary[int, Array] = {}
+	port_edges.clear()
 	for edge_id in curves:
 		var curve: CurveSample = curves[edge_id]
 		var edge = graph.edges.get(edge_id)
-		node_pos[int(curve.a)] = curve.p0
-		node_pos[int(curve.b)] = curve.p3
-		edge_nodes[edge_id] = Vector2i(int(curve.a), int(curve.b))
+		var keys := _keys_of(graph, curve)
+		node_pos[keys.x] = _key_pos(graph, keys.x, curve.p0)
+		node_pos[keys.y] = _key_pos(graph, keys.y, curve.p3)
+		edge_nodes[edge_id] = keys
 		edge_len[edge_id] = curve.total
 		edge_speed[edge_id] = DEFAULT_SPEED
-		_add_port(buckets, int(curve.a), edge_id, _outward(curve, edge, int(curve.a)))
-		_add_port(buckets, int(curve.b), edge_id, _outward(curve, edge, int(curve.b)))
-	for node in buckets:
-		var list: Array = buckets[node]
+		_add_port(buckets, keys.x, edge_id, _outward(curve, edge, int(curve.a)))
+		_add_port(buckets, keys.y, edge_id, _outward(curve, edge, int(curve.b)))
+		_port_index_add(keys.x, edge_id)
+		_port_index_add(keys.y, edge_id)
+	for key in buckets:
+		var list: Array = buckets[key]
 		list.sort_custom(_port_less)
 		var ids := PackedInt32Array()
 		var angles := PackedFloat32Array()
@@ -568,21 +687,21 @@ func _build_ports(graph, curves: Dictionary) -> void:
 			ids.append(port.edge)
 			angles.append(port.angle)
 			dirs.append(port.dir)
-		ports[node] = ids
-		port_angles[node] = angles
-		port_dirs[node] = dirs
+		ports[key] = ids
+		port_angles[key] = angles
+		port_dirs[key] = dirs
 	_build_links()
 
 
-# @AI:FN <=_build_ports ; append one arm to its node bucket
-func _add_port(buckets: Dictionary[int, Array], node: int, edge_id: int, dir: Vector3) -> void:
+# @AI:FN <=_build_ports ; append one arm to its key bucket
+func _add_port(buckets: Dictionary[int, Array], key: int, edge_id: int, dir: Vector3) -> void:
 	var port := Port.new()
 	port.edge = edge_id
 	port.dir = dir
 	port.angle = atan2(dir.z, dir.x)
-	var bucket: Array = buckets.get(node, [])
+	var bucket: Array = buckets.get(key, [])
 	bucket.append(port)
-	buckets[node] = bucket
+	buckets[key] = bucket
 
 
 # @AI:FN <=_build_ports ; outward direction with three fallbacks: edge override, curve dir, chord
@@ -626,6 +745,7 @@ func _fill_edge(graph, curve: CurveSample, edge_id: int) -> void:
 	var group: LaneGroup = edge.lane_group
 	var centers := lane_centers(group)
 	var solid_len := _stop_solid_of(edge)
+	var keys := _keys_of(graph, curve)
 	var slots := PackedInt32Array()
 	var edge_min := INF
 	for slot in group.lanes.size():
@@ -637,28 +757,29 @@ func _fill_edge(graph, curve: CurveSample, edge_id: int) -> void:
 		# @AI:WHY before the fill: a row that was unused must join the compact list exactly once
 		if length[lane_id] <= 0.0:
 			live_lanes.append(lane_id)
-		_fill_lane_row(edge, curve, group, centers, slot, solid_len, edge_id)
+		_fill_lane_row(edge, curve, group, centers, slot, solid_len, edge_id, keys)
 		edge_min = minf(edge_min, speed_limit[lane_id])
 	edge_slots[edge_id] = slots
 	edge_speed[edge_id] = edge_min if edge_min < INF else DEFAULT_SPEED
 	boundary_forms[edge_id] = _read_boundaries(edge, group.lanes.size())
 	edge_len[edge_id] = curve.total
-	edge_nodes[edge_id] = Vector2i(int(curve.a), int(curve.b))
+	edge_nodes[edge_id] = keys
 	_link_neighbors_edge(edge_id)
 
 
 # @AI:FN <=_fill_edge ; one travel lane: geometry, trims, stop line, speed, face cache
-func _fill_lane_row(edge, curve: CurveSample, group: LaneGroup, centers: PackedFloat32Array, slot: int, solid_len: float, edge_id: int) -> void:
+# @AI:VAR keys: port keys of the curve ends, entry and exit are rewritten with them
+func _fill_lane_row(edge, curve: CurveSample, group: LaneGroup, centers: PackedFloat32Array, slot: int, solid_len: float, edge_id: int, keys: Vector2i) -> void:
 	var lane: Lane = group.lanes[slot]
 	var lane_id := encode(edge_id, slot)
 	# @AI:INVARIANT forward means b->a: the paint layer puts a forward stop line and arrow at the a end
-	var trip_exit := int(curve.a) if lane.forward else int(curve.b)
+	var trip_exit := keys.x if lane.forward else keys.y
 	width[lane_id] = lane.width
 	center[lane_id] = centers[slot]
 	forward[lane_id] = 1 if lane.forward else 0
 	edge_id_of[lane_id] = edge_id
 	slot_of[lane_id] = slot
-	entry_node[lane_id] = int(curve.b) if lane.forward else int(curve.a)
+	entry_node[lane_id] = keys.y if lane.forward else keys.x
 	exit_node[lane_id] = trip_exit
 	arm_index[lane_id] = _arm_of(trip_exit, edge_id)
 	# @AI:WHY both faces: the turn must run across the junction, so s starts and ends on the trim
@@ -676,6 +797,7 @@ func _fill_lane_row(edge, curve: CurveSample, group: LaneGroup, centers: PackedF
 
 # @AI:FN <=_fill_lane_row, _reset_rows ; stop line and approach solid zone measured from the entry face
 # @AI:INVARIANT a band only exists at a junction: an arm count below three carries none
+# @AI:WHY exit_node holds a port key: a welded group reaches three arms where a member alone would not
 func _write_stop_line(edge, lane: Lane, lane_id: int, base: float, solid_len: float) -> void:
 	var band: float = edge.crosswalk_length_a if lane.forward else edge.crosswalk_length_b
 	var reach := STOP_PAD + band + STOP_GAP + lane.setback
@@ -724,9 +846,9 @@ func _read_boundaries(edge, lane_total: int) -> Dictionary:
 	return forms
 
 
-# @AI:FN <=_fill_lane_row ; position of an edge inside its node port list, -1 when absent
-func _arm_of(node: int, edge_id: int) -> int:
-	var list: PackedInt32Array = ports.get(node, PackedInt32Array())
+# @AI:FN <=_fill_lane_row ; position of an edge inside the port list of a key, -1 when absent
+func _arm_of(key: int, edge_id: int) -> int:
+	var list: PackedInt32Array = ports.get(key, PackedInt32Array())
 	return list.find(edge_id)
 
 
@@ -755,6 +877,7 @@ func _link_next_lane(graph, lane_id: int) -> void:
 
 
 # @AI:FN <=_link_next_lane ; lane of the stored guide pair of this entry lane, -1 when the user drew none
+# @AI:WHY design on the key: designs are stored on the junction rep, which is exactly the port key
 func _manual_next(graph, lane_id: int) -> int:
 	if graph == null or not graph.has_method("get_junction_design"):
 		return -1
@@ -770,11 +893,11 @@ func _manual_next(graph, lane_id: int) -> int:
 	return -1
 
 
-# @AI:FN <=_link_next_lane ; nearest same-direction lane of an outgoing edge at a node
-func entry_lane(node: int, edge_id: int, from_slot: int) -> int:
+# @AI:FN <=_link_next_lane ; nearest same-direction lane of an outgoing edge at a port key
+func entry_lane(key: int, edge_id: int, from_slot: int) -> int:
 	if not edge_slots.has(edge_id) or not edge_nodes.has(edge_id):
 		return -1
-	var want_forward: bool = edge_nodes[edge_id].x == node
+	var want_forward: bool = edge_nodes[edge_id].x == key
 	var best := -1
 	var best_delta := MAX_SLOTS
 	for slot in edge_slots[edge_id]:
@@ -791,17 +914,17 @@ func entry_lane(node: int, edge_id: int, from_slot: int) -> int:
 	return best
 
 
-# @AI:FN <=_fill_lane_row ; other end of an edge, -1 when the edge is unknown
-func _other_node(edge_id: int, node: int) -> int:
+# @AI:FN <=_fill_lane_row ; other port key of an edge, -1 when the edge is unknown
+func _other_node(edge_id: int, key: int) -> int:
 	var ends: Vector2i = edge_nodes.get(edge_id, Vector2i(-1, -1))
-	if ends.x == node:
+	if ends.x == key:
 		return ends.y
-	if ends.y == node:
+	if ends.y == key:
 		return ends.x
 	return -1
 
 
-# @AI:FN <=_build_links, route_planner ; directed edge state, one per (edge, exit node)
+# @AI:FN <=_build_links, route_planner ; directed edge state, one per (edge, exit port key)
 static func state_for(edge_id: int, exit_node_id: int) -> int:
 	return (edge_id << 32) | (exit_node_id & 0xFFFFFFFF)
 
@@ -840,21 +963,22 @@ func edge_speed_of(edge_id: int) -> float:
 	return maxf(metres, 1.0)
 
 
-# @AI:FN <=route_planner ; world position of a node, zero when the geometry is missing
-func node_position(node: int) -> Vector3:
-	var pos: Vector3 = node_pos.get(node, Vector3.ZERO)
+# @AI:FN <=route_planner ; world position of a port key, the group centre for a junction, zero when missing
+func node_position(key: int) -> Vector3:
+	var pos: Vector3 = node_pos.get(key, Vector3.ZERO)
 	return pos
 
 
-# @AI:FN <=_build_ports ; arm count of a junction, 0 when the node is not a port
-func arm_count(node: int) -> int:
-	var list: PackedInt32Array = ports.get(node, PackedInt32Array())
+# @AI:FN <=_build_ports ; arm count of a junction key, 0 when the key is not a port
+# @AI:INVARIANT a group key counts every member arm, so a welded junction reads as a full crossing
+func arm_count(key: int) -> int:
+	var list: PackedInt32Array = ports.get(key, PackedInt32Array())
 	return list.size()
 
 
-# @AI:FN <=sim_world signal plans ; outward arm angles in degrees, empty when unknown
-func arm_angles(node: int) -> PackedFloat32Array:
-	var angles: PackedFloat32Array = port_angles.get(node, PackedFloat32Array())
+# @AI:FN <=sim_world signal plans ; outward arm angles in radians, empty when unknown
+func arm_angles(key: int) -> PackedFloat32Array:
+	var angles: PackedFloat32Array = port_angles.get(key, PackedFloat32Array())
 	return angles
 
 
@@ -1008,9 +1132,9 @@ func _turn_cap_lane(lane_id: int) -> void:
 
 # @AI:FN <=_turn_cap_lane ; signed side of the link, from the crossing of arm in and arm out
 # @AI:WHY cross.y: with Y up, a negative Y component means the exit arm sits clockwise, i.e. right
-func _side_of(node: int, from_edge: int, to_edge: int) -> int:
-	var ids: PackedInt32Array = ports.get(node, PackedInt32Array())
-	var dirs: PackedVector3Array = port_dirs.get(node, PackedVector3Array())
+func _side_of(key: int, from_edge: int, to_edge: int) -> int:
+	var ids: PackedInt32Array = ports.get(key, PackedInt32Array())
+	var dirs: PackedVector3Array = port_dirs.get(key, PackedVector3Array())
 	if ids.is_empty() or dirs.size() != ids.size():
 		return 0
 	var i := ids.find(from_edge)

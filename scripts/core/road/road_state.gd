@@ -3,9 +3,10 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_snapshot|deps=road_graph.gd,road_edge.gd,graph_serializer.gd|callers=session_snapshot.gd|risk=2
-#@ai:tags=save,road.snapshot,serialize,deep.copy,node.props,prop.override,junction.prop,node.height,roundtrip,transitions,junction.design,guide.line,channelization,wait.area
+#@ai:tags=save,road.snapshot,serialize,deep.copy,node.props,prop.override,junction.prop,node.height,roundtrip,transitions,junction.design,guide.line,channelization,wait.area,junction.group,migration
 # @AI:INVARIANT capture and apply both deep-copy: the snapshot never shares objects with RoadGraph
 # @AI:INVARIANT ids are preserved so paint seam keys and custom anchors keep resolving
+# @AI:INVARIANT junction ids survive apply_to: the groups are written back, never re-created
 # @AI:HAZARD apply never trusts the file: edges rebuild through RoadEdge.from_dict
 # @AI:SYNC graph_serializer.gd:seam_rows,flag_rows,link_rows,custom_rows ; sparse paint rows are encoded there
 
@@ -29,8 +30,11 @@ var node_props: Dictionary[int, SidewalkPropSettings] = {}
 # @AI:SCHEMA node_designs: nid:int -> JunctionDesign ; a missing key draws the plain junction
 var node_designs: Dictionary[int, JunctionDesign] = {}
 
-# @AI:VAR [next_node, next_edge, next_custom]: restored ids never collide with saved ones
-var counters: PackedInt32Array = PackedInt32Array([1, 1, 1])
+# @AI:VAR frozen junction groups, sorted by group id: one shared centre over several arm nodes
+var junctions: Array[JunctionGroup] = []
+
+# @AI:VAR [next_node, next_edge, next_custom, next_junction]: restored ids never collide with saved ones
+var counters: PackedInt32Array = PackedInt32Array([1, 1, 1, 1])
 var last_curve_edge := -1
 
 
@@ -53,6 +57,7 @@ static func capture(graph: RoadGraph) -> RoadState:
 	state.transition_median_pairs = GraphSerializer.link_copy(graph.transition_median_pairs)
 	state.node_props = _copy_prop_map(graph.node_prop_overrides, graph.nodes)
 	state.node_designs = _copy_design_map(graph.node_designs, graph.nodes)
+	state.junctions = _copy_junctions(graph.junctions)
 	state.counters = graph.id_counters()
 	state.last_curve_edge = graph.last_curve_edge
 	return state
@@ -83,7 +88,26 @@ func apply_to(graph: RoadGraph) -> void:
 	graph.node_designs = _copy_design_map(node_designs, graph.nodes)
 	graph.last_curve_edge = last_curve_edge
 	graph.restore_ids(counters)
+	_install_junctions(graph)
 	graph.rebuild()
+
+
+# @AI:FN <=apply_to ; writes the saved groups and their node map back, ids untouched
+# @AI:WHY migration lives here: from_dict is static and has no graph to split the old nodes on
+# @AI:SYNC road_graph.gd:_validate_junctions ; rebuild repairs a member list that outlived its nodes
+func _install_junctions(graph: RoadGraph) -> void:
+	graph.junctions.clear()
+	graph.node_junction.clear()
+	for group in junctions:
+		if group == null:
+			continue
+		var install := group.copy()
+		graph.junctions[install.id] = install
+		for nid in install.members:
+			graph.node_junction[nid] = install.id
+	# @AI:WHY only a legacy save: a snapshot that carries groups needs no migration
+	if junctions.is_empty() and JunctionConfig.migration_enabled:
+		graph.migrate_legacy_junctions()
 
 
 # @AI:FN <=SaveSlot.read ; true when the snapshot carries at least one node
@@ -112,6 +136,7 @@ func to_dict() -> Dictionary:
 		"transition_median_pairs": GraphSerializer.link_rows(transition_median_pairs),
 		"node_props": _prop_rows(node_props),
 		"node_designs": _design_rows(node_designs),
+		"junctions": _junction_rows(junctions),
 		"counters": counters,
 		"last_curve": last_curve_edge,
 	}
@@ -152,6 +177,8 @@ static func from_dict(data: Dictionary) -> RoadState:
 	state.node_props = _prop_from(data.get("node_props", []))
 	# @AI:WHY absent field: an old save file simply has no junction design
 	state.node_designs = _design_from(data.get("node_designs", []), state.nodes)
+	# @AI:WHY absent field: an old save file predates grouped junctions, apply_to migrates it
+	state.junctions = _junction_from(data.get("junctions", []), state.nodes)
 	state.counters = _read_counters(data.get("counters", PackedInt32Array()))
 	state.last_curve_edge = int(data.get("last_curve", -1))
 	return state
@@ -311,12 +338,64 @@ static func _design_decode(data: Dictionary) -> JunctionDesign:
 	return design
 
 
-# @AI:FN <=from_dict ; always three entries, floors at 1
+# @AI:BLOCK tags=junction.group,group.save,migration
+# @AI:FN <=capture ; deep copies sorted by group id, so a round trip never reorders
+static func _copy_junctions(source: Dictionary[int, JunctionGroup]) -> Array[JunctionGroup]:
+	var result: Array[JunctionGroup] = []
+	for jid in source:
+		var group: JunctionGroup = source[jid]
+		if group == null:
+			continue
+		result.append(group.copy())
+	result.sort_custom(_by_junction_id)
+	return result
+
+
+# @AI:FN <=to_dict ; [jid, rep, kind, [members...], legacy] rows that ConfigFile can hold
+static func _junction_rows(source: Array[JunctionGroup]) -> Array[Array]:
+	var rows: Array[Array] = []
+	for group in source:
+		if group == null:
+			continue
+		rows.append(group.to_row())
+	return rows
+
+
+# @AI:FN <=from_dict ; drops a group with a missing node, a stale rep or a node owned twice
+static func _junction_from(raw: Variant, alive: Dictionary[int, Vector3]) -> Array[JunctionGroup]:
+	var result: Array[JunctionGroup] = []
+	if not raw is Array:
+		return result
+	var owned: Dictionary[int, bool] = {}
+	for row in raw:
+		var group := JunctionGroup.from_row(row)
+		if group == null:
+			continue
+		var valid := group.members.has(group.rep)
+		for nid in group.members:
+			if not alive.has(nid) or owned.has(nid):
+				valid = false
+				break
+		if not valid:
+			continue
+		for nid in group.members:
+			owned[nid] = true
+		result.append(group)
+	result.sort_custom(_by_junction_id)
+	return result
+
+
+# @AI:FN <=_copy_junctions, _junction_from ; deterministic order, oldest group id first
+static func _by_junction_id(a: JunctionGroup, b: JunctionGroup) -> bool:
+	return a.id < b.id
+
+
+# @AI:FN <=from_dict ; always four entries, floors at 1, a 3 entry legacy save keeps the junction floor
 static func _read_counters(raw: Variant) -> PackedInt32Array:
-	var result: PackedInt32Array = PackedInt32Array([1, 1, 1])
+	var result: PackedInt32Array = PackedInt32Array([1, 1, 1, 1])
 	if not (raw is PackedInt32Array or raw is Array):
 		return result
 	var rows: Array = Array(raw) if raw is PackedInt32Array else raw
-	for i in mini(rows.size(), 3):
+	for i in mini(rows.size(), 4):
 		result[i] = maxi(int(rows[i]), 1)
 	return result

@@ -3,12 +3,14 @@ extends Node
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd,custom_marking_store.gd,transition_override_store.gd,junction_design.gd,graph_adjacency.gd|callers=main.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,adjacency,incident,seam.key,dirty.set,id.alloc,weld.guard,scope,junction.design,guide.line,channelization,wait.area
+#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,adjacency,incident,seam.key,dirty.set,id.alloc,weld.guard,scope,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration
 # @AI:INVARIANT road width independent of lane widths; lane widths only drive markings
 # @AI:INVARIANT node positions stay planar(y=0); elevation lives in node_heights only
 # @AI:INVARIANT every mutation emits changed; mesh builder rebuilds via deferred flush
 # @AI:INVARIANT every changed.emit is preceded by mark_all/mark_edge/mark_node
 # @AI:INVARIANT structural edits(clear/add/remove/weld/restore/bulk) always mark_all
+# @AI:INVARIANT a junction group keeps >= MIN_MEMBERS live members; prune_junction dissolves the rest
+# @AI:INVARIANT no graph edge joins two members of one group: the lane graph links them by rep
 # @AI:HAZARD never edit edge/lane fields from outside: use setters so changed fires
 # @AI:WHY the paint maps live in stores: this class owns topology, signals and the dirty set only
 # @AI:SYNC custom_marking_store.gd:links ; transition_override_store.gd:markings,colors,patterns,medians,pairs
@@ -53,8 +55,14 @@ var _pending_guide_nodes := PackedInt32Array()
 # @AI:VAR last handle-driven edge: degree-2 tangent reload follows the edited edge
 var last_curve_edge := -1
 
+# @AI:VAR junction groups: one arm per member node, the group owns the shared centre
+# @AI:SCHEMA junctions: jid:int -> JunctionGroup ; node_junction: nid:int -> jid
+var junctions: Dictionary[int, JunctionGroup] = {}
+var node_junction: Dictionary[int, int] = {}
+
 var _next_node := 1
 var _next_edge := 1
+var _next_junction := 1
 
 # @AI:VAR single responsibility helpers: paint stores and the adjacency cache
 var _custom := CustomMarkingStore.new()
@@ -131,6 +139,8 @@ func clear() -> void:
 	Log.info("graph clear nodes=%d edges=%d custom=%d" % [nodes.size(), edges.size(), custom_markings.size()], "road_graph", "clear")
 	nodes.clear()
 	edges.clear()
+	junctions.clear()
+	node_junction.clear()
 	node_heights.clear()
 	_adjacency.invalidate()
 	_custom.clear()
@@ -140,6 +150,7 @@ func clear() -> void:
 	last_curve_edge = -1
 	_next_node = 1
 	_next_edge = 1
+	_next_junction = 1
 	mark_all()
 	changed.emit()
 
@@ -349,6 +360,7 @@ func set_node_height(nid: int, height: float) -> void:
 	mark_node(nid)
 	for eid in incident_edges(nid):
 		mark_edge(eid)
+	_mark_junction_group(nid)
 	changed.emit()
 
 
@@ -361,6 +373,29 @@ func move_node(id: int, pos: Vector3) -> void:
 	mark_node(id)
 	for eid in incident_edges(id):
 		mark_edge(eid)
+	_mark_junction_group(id)
+	changed.emit()
+
+
+# @AI:FN <=main.gd junction drag ; translate every member so the junction keeps its shape
+# @AI:WHY one delta per member: the members of a fresh junction coincide, a shared target would collapse them
+# @AI:SIG emit=changed ; connect=road_mesh_builder rebuild, sim_world dirty consume
+func move_junction(jid: int, delta: Vector3) -> void:
+	var group := junction_group(jid)
+	if group == null:
+		return
+	if is_zero_approx(delta.x) and is_zero_approx(delta.z):
+		return
+	for nid in group.members:
+		if not nodes.has(nid):
+			continue
+		var pos: Vector3 = nodes[nid]
+		nodes[nid] = Vector3(pos.x + delta.x, 0.0, pos.z + delta.z)
+	refresh_junction(jid)
+	for nid in group.members:
+		mark_node(nid)
+		for eid in incident_edges(nid):
+			mark_edge(eid)
 	changed.emit()
 
 
@@ -380,6 +415,32 @@ func remove_node(id: int) -> void:
 	changed.emit()
 
 
+# @AI:FN <=main.gd delete tool, delete selection ; removes every member edge and node of one group
+# @AI:WHY whole group: deleting the rep alone would leave an armless hull and orphan members behind
+# @AI:SIG emit=changed ; connect=road_mesh_builder rebuild, main_ui._on_graph_changed
+func remove_junction(jid: int) -> void:
+	var group := junction_group(jid)
+	if group == null:
+		return
+	var doomed := PackedInt32Array()
+	for nid in group.members:
+		for eid in incident_edges(nid):
+			if not doomed.has(eid):
+				doomed.append(eid)
+	for eid in doomed:
+		edges.erase(eid)
+		_transitions.prune_links(eid)
+	_adjacency.invalidate()
+	junctions.erase(jid)
+	for nid in group.members:
+		node_junction.erase(nid)
+		if nodes.has(nid):
+			_forget_node(nid)
+	Log.info("group=%d rep=%d edges=%d nodes=%d" % [jid, group.rep, doomed.size(), group.members.size()], "junction", "remove_junction")
+	mark_all()
+	changed.emit()
+
+
 # @AI:FN <=remove_node, remove_edge_cascade ; drops one node and its junction side data
 # @AI:WHY no emit: callers batch one mark_all + changed after the topology settles
 func _forget_node(id: int) -> void:
@@ -388,6 +449,8 @@ func _forget_node(id: int) -> void:
 	_transitions.forget_node(id)
 	node_prop_overrides.erase(id)
 	node_designs.erase(id)
+	# @AI:WHY after the erase: prune_junction must not count a node that is already gone
+	_detach_junction(id)
 
 
 # @AI:FN <=main.gd build click, demo network ; rejects self/duplicate/missing
@@ -398,6 +461,10 @@ func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: LaneGr
 		return -1
 	if not nodes.has(a) or not nodes.has(b):
 		Log.warn("edge add rejected: missing node %d-%d" % [a, b], "road_graph", "add_edge")
+		return -1
+	# @AI:WHY same group: the lane graph joins the arms at the rep, an internal edge would double it
+	if junction_of(a) >= 0 and junction_of(a) == junction_of(b):
+		Log.warn("edge add rejected: %d-%d inside one junction" % [a, b], "road_graph", "add_edge")
 		return -1
 	if edge_between(a, b) != -1:
 		Log.debug("edge add skipped: %d-%d already linked" % [a, b], "road_graph", "add_edge")
@@ -429,6 +496,10 @@ func add_edge_from_template(a: int, b: int, template: RoadEdge) -> int:
 		return -1
 	if not nodes.has(a) or not nodes.has(b):
 		Log.warn("edge add rejected: missing node %d-%d" % [a, b], "road_graph", "add_edge_from_template")
+		return -1
+	# @AI:WHY same group: the lane graph joins the arms at the rep, an internal edge would double it
+	if junction_of(a) >= 0 and junction_of(a) == junction_of(b):
+		Log.warn("edge add rejected: %d-%d inside one junction" % [a, b], "road_graph", "add_edge_from_template")
 		return -1
 	if edge_between(a, b) != -1:
 		Log.debug("edge add skipped: %d-%d already linked" % [a, b], "road_graph", "add_edge_from_template")
@@ -997,9 +1068,14 @@ func nearest_node(pos: Vector3, max_dist: float) -> int:
 # @AI:FN <=weld_nearby, main.gd:_attach_fresh_node, road_topology absorb flows ; collapse from_id into to_id in place
 # @AI:INVARIANT a welded edge keeps its per-end data: the physical end did not move
 # @AI:WHY 重复连线一律拒绝，禁止静默删除既有路段: a refused weld leaves the graph untouched
-func weld_node(from_id: int, to_id: int) -> bool:
+# @AI:VAR allow_junction: reserved for an explicit merge tool, default refuses junction members
+func weld_node(from_id: int, to_id: int, allow_junction := false) -> bool:
 	if from_id == to_id or not nodes.has(from_id) or not nodes.has(to_id):
 		Log.warn("weld ignored: invalid pair %d-%d" % [from_id, to_id], "road_graph", "weld_node")
+		return false
+	# @AI:WHY one arm per member: welding two members would merge two arms into one port
+	if not allow_junction and (is_junction_member(from_id) or is_junction_member(to_id)):
+		Log.warn("weld refused: %d-%d touches a junction member" % [from_id, to_id], "road_graph", "weld_node")
 		return false
 	var moved := incident_edges(from_id)
 	# @AI:WHY pre-pass: every arm is validated before any rewrite, a refusal must not half weld
@@ -1046,6 +1122,7 @@ func weld_nearby(radius: float, keep: PackedInt32Array = [], scope: PackedInt32A
 	for nid in nodes:
 		ids.append(nid)
 	ids.sort()
+	var skipped := 0
 	for i in ids.size():
 		if not nodes.has(ids[i]):
 			continue
@@ -1056,6 +1133,10 @@ func weld_nearby(radius: float, keep: PackedInt32Array = [], scope: PackedInt32A
 				continue
 			if nodes[ids[i]].distance_to(nodes[ids[j]]) > radius:
 				continue
+			# @AI:WHY silent skip: a junction member is a separate arm, welding it would swallow a leg
+			if is_junction_member(ids[i]) or is_junction_member(ids[j]):
+				skipped += 1
+				continue
 			var keep_i := keep.has(ids[i])
 			var keep_j := keep.has(ids[j])
 			if keep_i and keep_j:
@@ -1064,6 +1145,8 @@ func weld_nearby(radius: float, keep: PackedInt32Array = [], scope: PackedInt32A
 				weld_node(ids[i], ids[j])
 			else:
 				weld_node(ids[j], ids[i])
+	if skipped > 0:
+		Log.debug("weld nearby skipped junction pairs=%d" % skipped, "road_graph", "weld_nearby")
 
 
 # @AI:FN <=main.gd select/delete pick
@@ -1089,27 +1172,328 @@ func _edge_or_null(id: int) -> RoadEdge:
 	return edges[id]
 
 
+# @AI:BLOCK tags=junction.group,junction.member,group.center,legacy.migration
+# @AI:FN <=mesh builder, lane graph, HUD ; -1 = plain node, not a member
+func junction_of(nid: int) -> int:
+	return node_junction.get(nid, -1)
+
+
+# @AI:FN <=HUD junction panel, signal plan, node_designs/node_heights owners ; plain nodes are their own rep
+func junction_rep(nid: int) -> int:
+	var group := junction_group(junction_of(nid))
+	return group.rep if group != null else nid
+
+
+# @AI:FN <=mesh arm collection, lane graph port bucket ; empty for a plain node
+func junction_members(nid: int) -> PackedInt32Array:
+	var group := junction_group(junction_of(nid))
+	return group.members if group != null else PackedInt32Array()
+
+
+# @AI:FN <=mesh hull centre, gizmo handles ; plain node returns its own position
+func junction_center(nid: int) -> Vector3:
+	var group := junction_group(junction_of(nid))
+	if group != null:
+		return group.center
+	return nodes.get(nid, Vector3.ZERO)
+
+
+# @AI:FN <=HUD junction panel "connect N roads", selection presenter ; group size instead of arm count
+func junction_degree(nid: int) -> int:
+	var group := junction_group(junction_of(nid))
+	return group.member_count() if group != null else degree(nid)
+
+
+# @AI:FN <=mesh trim pass, HUD arm rows ; sorted union over every member
+func junction_incident_edges(nid: int) -> PackedInt32Array:
+	var group := junction_group(junction_of(nid))
+	if group == null:
+		return incident_edges(nid)
+	var result := PackedInt32Array()
+	for member in group.members:
+		for eid in incident_edges(member):
+			if not result.has(eid):
+				result.append(eid)
+	result.sort()
+	return result
+
+
+# @AI:FN <=weld guards, junction capture rule ; true while nid belongs to a group
+func is_junction_member(nid: int) -> bool:
+	return node_junction.has(nid)
+
+
+# @AI:FN <=junction_of, junction_rep, mesh arm collection ; null when the id is gone
+func junction_group(jid: int) -> JunctionGroup:
+	return junctions.get(jid, null)
+
+
+# @AI:FN <=road_topology junction split, chain builder ; allocates an id, never emits changed
+# @AI:INVARIANT every member exists and is unowned: a half built group is never created
+# @AI:VAR two members allowed: a split creates the pair first, the crossing arm joins right after
+func create_junction(members: PackedInt32Array, kind: int = 0, rep: int = -1) -> int:
+	if members.is_empty():
+		Log.warn("junction create rejected: members=0", "junction", "create_junction")
+		return -1
+	var unique := PackedInt32Array()
+	for nid in members:
+		if unique.has(nid):
+			continue
+		if not nodes.has(nid) or node_junction.has(nid):
+			Log.warn("junction create rejected: node=%d missing or already grouped" % nid, "junction", "create_junction")
+			return -1
+		unique.append(nid)
+	if unique.size() < JunctionGroup.MIN_MEMBERS:
+		Log.debug("junction create small: members=%d min=%d" % [unique.size(), JunctionGroup.MIN_MEMBERS], "junction", "create_junction")
+	var group := JunctionGroup.new()
+	group.id = _next_junction
+	_next_junction += 1
+	group.kind = clampi(kind, JunctionGroup.Kind.INTERSECTION, JunctionGroup.Kind.DIVERGE)
+	group.rep = rep if unique.has(rep) else unique[0]
+	for nid in unique:
+		group.add_member(nid)
+		node_junction[nid] = group.id
+	junctions[group.id] = group
+	refresh_junction(group.id)
+	Log.info("group=%d rep=%d members=%d kind=%d" % [group.id, group.rep, group.member_count(), group.kind], "junction", "create_junction")
+	# @AI:WHY no emit: the caller owns the rebuild of the chain it just split
+	return group.id
+
+
+# @AI:FN <=junction capture rule, migrate_legacy_junctions ; no emit, the caller rebuilds
+func add_junction_member(jid: int, nid: int) -> bool:
+	var group := junction_group(jid)
+	if group == null or not nodes.has(nid) or node_junction.has(nid):
+		Log.warn("group=%d add rejected: node=%d missing or owned" % [jid, nid], "junction", "add_junction_member")
+		return false
+	group.add_member(nid)
+	node_junction[nid] = jid
+	refresh_junction(jid)
+	Log.info("group=%d rep=%d members=%d node=%d" % [jid, group.rep, group.member_count(), nid], "junction", "add_junction_member")
+	return true
+
+
+# @AI:FN <=_detach_junction, mesh delete ; prune follows, so a group below the floor dissolves
+func remove_junction_member(jid: int, nid: int) -> void:
+	var group := junction_group(jid)
+	if group == null or not group.remove_member(nid):
+		return
+	node_junction.erase(nid)
+	if group.rep == nid:
+		group.rep = _min_member(group.members)
+	prune_junction(jid)
+
+
+# @AI:FN <=move_node, set_node_height, create/add/remove member ; planar point cloud centroid
+func refresh_junction(jid: int) -> void:
+	var group := junction_group(jid)
+	if group == null:
+		return
+	var sum := Vector3.ZERO
+	var count := 0
+	for nid in group.members:
+		var pos: Variant = nodes.get(nid, null)
+		if pos == null:
+			continue
+		sum += Vector3(pos.x, 0.0, pos.z)
+		count += 1
+	group.center = sum / float(count) if count > 0 else Vector3.ZERO
+
+
+# @AI:FN <=remove_junction_member, _validate_junctions ; drops dead members, dissolves a small group
+# @AI:WHY one cleanup path: a shrinking group must never keep a stale node_junction row
+func prune_junction(jid: int) -> void:
+	var group := junction_group(jid)
+	if group == null:
+		return
+	var alive := PackedInt32Array()
+	for nid in group.members:
+		if nodes.has(nid) and node_junction.get(nid, -1) == jid:
+			alive.append(nid)
+		elif node_junction.get(nid, -1) == jid:
+			node_junction.erase(nid)
+	group.members = alive
+	if group.members.size() < JunctionGroup.MIN_MEMBERS:
+		for nid in group.members:
+			node_junction.erase(nid)
+		junctions.erase(jid)
+		Log.info("group=%d rep=%d members=%d reason=dissolve" % [jid, group.rep, group.members.size()], "junction", "prune_junction")
+		return
+	if not group.members.has(group.rep):
+		group.rep = _min_member(group.members)
+	refresh_junction(jid)
+
+
+# @AI:FN <=explode_pending_junctions, migrate_legacy_junctions ; one arm per member node, the rep keeps the first arm
+# @AI:VAR legacy: true only for an old save migration, so the readers know the group was not built by hand
+# @AI:INVARIANT only a plain degree >= 3 node explodes: a member is never split a second time
+# @AI:INVARIANT the rep keeps the original id: node_designs, node_heights and signal plans stay valid
+# @AI:INVARIANT the fresh members sit on the original position and height: nothing moves on screen
+# @AI:WHY direct endpoint rewrite instead of add_edge: add_edge would reject the duplicate pair
+# @AI:WHY no emit: the caller owns the rebuild of the chain it just built
+func explode_junction_node(nid: int, legacy := false) -> int:
+	if not nodes.has(nid) or node_junction.has(nid):
+		return -1
+	var arms := incident_edges(nid)
+	if arms.size() < 3:
+		return -1
+	arms.sort()
+	var group := JunctionGroup.new()
+	group.id = _next_junction
+	_next_junction += 1
+	group.rep = nid
+	group.legacy = legacy
+	group.add_member(nid)
+	node_junction[nid] = group.id
+	var origin: Vector3 = nodes[nid]
+	var height := get_node_height(nid)
+	var moved := PackedInt32Array()
+	for i in range(1, arms.size()):
+		var eid := arms[i]
+		var edge: RoadEdge = edges.get(eid, null)
+		if edge == null:
+			continue
+		var fresh := add_node(origin, height)
+		if edge.a == nid:
+			edge.a = fresh
+		else:
+			edge.b = fresh
+		_adjacency.invalidate()
+		group.add_member(fresh)
+		node_junction[fresh] = group.id
+		moved.append(eid)
+	junctions[group.id] = group
+	refresh_junction(group.id)
+	Log.info("group=%d rep=%d members=%d arms=%s legacy=%s" % [group.id, group.rep, group.member_count(), str(moved), str(legacy)], "junction", "explode_junction_node")
+	return group.id
+
+
+# @AI:FN <=main.gd:_settle_junction_groups ; every plain degree >= 3 node of one build becomes a group
+# @AI:INVARIANT existing groups are skipped, so a protection rule never sees a nested split
+# @AI:WHY no emit and no mark: the caller rebuilds the whole graph right after the explosion
+func explode_pending_junctions() -> int:
+	var ids := PackedInt32Array()
+	for nid in nodes:
+		ids.append(int(nid))
+	ids.sort()
+	var created := 0
+	for nid in ids:
+		if explode_junction_node(nid) >= 0:
+			created += 1
+	if created > 0:
+		Log.info("explode groups=%d nodes=%d" % [created, nodes.size()], "junction", "explode_pending_junctions")
+	return created
+
+
+# @AI:FN <=main.gd:_cancel_chain ; drop members that own no arm anymore
+# @AI:WHY cancel only: a fresh build anchor is legitimately armless until its chain edge lands
+func drop_bare_members() -> int:
+	var doomed := PackedInt32Array()
+	for jid in junctions:
+		var group: JunctionGroup = junction_group(int(jid))
+		if group == null:
+			continue
+		for nid in group.members:
+			if nodes.has(nid) and incident_edges(nid).is_empty():
+				doomed.append(nid)
+	for nid in doomed:
+		remove_node(nid)
+	if not doomed.is_empty():
+		Log.info("bare members dropped=%s" % str(doomed), "junction", "drop_bare_members")
+	return doomed.size()
+
+
+# @AI:FN <=road_state.gd:apply_to ; one group per old degree>=3 node, the rep keeps the first arm
+# @AI:INVARIANT call after restore_ids: the fresh member nodes must not reuse a saved id
+func migrate_legacy_junctions() -> int:
+	var ids := PackedInt32Array()
+	for nid in nodes:
+		ids.append(int(nid))
+	ids.sort()
+	var created := 0
+	for nid in ids:
+		if explode_junction_node(nid, true) >= 0:
+			created += 1
+	mark_all()
+	# @AI:WHY no emit: road_state.apply_to follows with rebuild()
+	return created
+
+
+# @AI:FN <=rebuild ; every group re-checked before the mesh reads it
+# @AI:WHY bumps _next_junction: an external install of saved groups must not collide later
+func _validate_junctions() -> void:
+	var ids := PackedInt32Array()
+	for jid in junctions:
+		ids.append(int(jid))
+	ids.sort()
+	for jid in ids:
+		prune_junction(jid)
+	_next_junction = maxi(_next_junction, _max_id(junctions) + 1)
+
+
+# @AI:FN <=_forget_node ; no-op for a plain node
+func _detach_junction(nid: int) -> void:
+	var jid := junction_of(nid)
+	if jid >= 0:
+		remove_junction_member(jid, nid)
+
+
+# @AI:FN <=move_node, set_node_height ; refresh the centre, then dirty every member and its arms
+# @AI:WHY the junction face is drawn from the centre: one member move changes the whole hull
+func _mark_junction_group(nid: int) -> void:
+	var jid := junction_of(nid)
+	if jid < 0:
+		return
+	refresh_junction(jid)
+	var group := junction_group(jid)
+	for member in group.members:
+		mark_node(member)
+		for eid in incident_edges(member):
+			mark_edge(eid)
+
+
+# @AI:FN <=road_topology.gd:junction_pair_from_seam ; drops the cached adjacency after an endpoint rewrite
+# @AI:WHY exposed: the seam split rewrites edge ends outside this class, so the cache must be told
+func invalidate_adjacency() -> void:
+	_adjacency.invalidate()
+
+
+# @AI:FN <=remove_junction_member, prune_junction ; -1 for an empty member list
+func _min_member(members: PackedInt32Array) -> int:
+	var result := -1
+	for nid in members:
+		if result < 0 or nid < result:
+			result = nid
+	return result
+
+
 # @AI:BLOCK tags=save.slot,counter,rebuild
-# @AI:FN <=road_state.gd:capture ; [next_node, next_edge, next_custom]
+# @AI:FN <=road_state.gd:capture ; [next_node, next_edge, next_custom, next_junction]
 func id_counters() -> PackedInt32Array:
-	return PackedInt32Array([_next_node, _next_edge, _custom.next_id])
+	return PackedInt32Array([_next_node, _next_edge, _custom.next_id, _next_junction])
 
 
 # @AI:FN <=road_state.gd:apply_to ; stored counters win, max id + 1 is the floor
+# @AI:INVARIANT 3 entry counters are a legacy save: the junction counter starts from the group table
 func restore_ids(saved: PackedInt32Array) -> void:
 	if saved.size() < 3:
 		return
 	_next_node = maxi(int(saved[0]), _max_id(nodes) + 1)
 	_next_edge = maxi(int(saved[1]), _max_id(edges) + 1)
 	_custom.next_id = maxi(int(saved[2]), _custom.max_id() + 1)
-	Log.debug("ids restored node=%d edge=%d custom=%d" % [_next_node, _next_edge, _custom.next_id], "road_graph", "restore_ids")
+	if saved.size() >= 4:
+		_next_junction = maxi(int(saved[3]), _max_id(junctions) + 1)
+	else:
+		_next_junction = maxi(_next_junction, _max_id(junctions) + 1)
+	Log.debug("ids restored node=%d edge=%d custom=%d junction=%d" % [_next_node, _next_edge, _custom.next_id, _next_junction], "road_graph", "restore_ids")
 	mark_all()
 
 
 # @AI:FN <=road_state.gd:apply_to ; one changed emit after an external bulk write
 func rebuild() -> void:
+	_validate_junctions()
 	_adjacency.invalidate()
-	Log.debug("graph rebuild nodes=%d edges=%d custom=%d" % [nodes.size(), edges.size(), custom_markings.size()], "road_graph", "rebuild")
+	Log.debug("graph rebuild nodes=%d edges=%d custom=%d groups=%d" % [nodes.size(), edges.size(), custom_markings.size(), junctions.size()], "road_graph", "rebuild")
 	mark_all()
 	changed.emit()
 

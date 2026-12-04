@@ -32,6 +32,12 @@ var trim: Dictionary[int, float] = {}
 var inset_left: Dictionary[int, float] = {}
 var inset_right: Dictionary[int, float] = {}
 
+# @AI:VAR junction group key: rep node id of the owning JunctionGroup, -1 for a plain node
+var group := -1
+
+# @AI:VAR true when this entry is the synthetic panel of a junction group
+var junction := false
+
 
 # @AI:FN <=road_mesh_builder._collect_node_info
 func _init(p_pos: Vector3, p_elev := 0.0) -> void:

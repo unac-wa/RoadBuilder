@@ -4,7 +4,7 @@ extends RoadMeshJunctionDesign
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_orchestrator|extends=road_mesh_junction_design.gd|deps=road_mesh_junction_design.gd,road_mesh_junction.gd,paint/road_mesh_edge_paint.gd,road_mesh_base.gd,mesh_snapshot.gd,mesh_task.gd,paint_sink.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,marking_row.gd,paint_mark.gd|callers=main.gd,main_base.gd|risk=5
 #@ai:chain=road_mesh_base.gd,paint/road_mesh_edge_paint.gd,paint/road_mesh_median.gd,paint/road_mesh_transition_paint.gd,paint/road_mesh_anchor_store.gd,paint/road_mesh_crosswalk.gd,paint/road_mesh_custom_paint.gd,road_mesh_junction.gd,junction/road_mesh_junction_design.gd,road_mesh_builder.gd
-#@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb,sector,lod,chunk,worker.thread,parallel,snapshot,junction.prop,node.band,frustum.cull,owner.slot,part.owner,dedupe,overdraw
+#@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb,sector,lod,chunk,worker.thread,parallel,snapshot,junction.prop,node.band,frustum.cull,owner.slot,part.owner,dedupe,overdraw,arm.face,junction.rep
 # @AI:INVARIANT full mesh invariant list + layer heights live in road_mesh_base.gd
 # @AI:INVARIANT every upload composes cached clean parts + this job parts; no part is dropped
 # @AI:INVARIANT geometry of MESH phase runs on worker threads against a frozen MeshSnapshot
@@ -478,6 +478,15 @@ func _merge_dirty_scope(dirty: Dictionary) -> void:
 		for inc in graph.incident_edges(nid):
 			if not _job_edges.has(inc):
 				_job_edges.append(inc)
+	# @AI:WHY rep joins: the group panel owns every member face, one member edit reshapes it whole
+	var scoped := _job_nodes.size()
+	for index in scoped:
+		var nid := _job_nodes[index]
+		if not graph.is_junction_member(nid):
+			continue
+		var rep := graph.junction_rep(nid)
+		if not _job_nodes.has(rep):
+			_job_nodes.append(rep)
 
 
 # @AI:FN <=_step_rebuild CUSTOM phase ; sticker-less arrows fall back to vector marking geometry
@@ -726,6 +735,7 @@ func _freeze_snapshot() -> void:
 		frozen.incident[nid] = graph.incident_edges(nid)
 		frozen.freeze_transition(graph, nid)
 		frozen.freeze_design(graph, nid)
+		frozen.freeze_junction(graph, nid)
 	# @AI:WHY paint nodes need the same frozen view: the seam pairing reads every arm
 	for nid in _job_paint_nodes:
 		if frozen.incident.has(nid) or not graph.nodes.has(nid):
@@ -733,6 +743,7 @@ func _freeze_snapshot() -> void:
 		frozen.incident[nid] = graph.incident_edges(nid)
 		frozen.freeze_transition(graph, nid)
 		frozen.freeze_design(graph, nid)
+		frozen.freeze_junction(graph, nid)
 	snap = frozen
 
 
@@ -1761,28 +1772,42 @@ func get_edge_control_points(eid: int) -> CurveSample:
 
 
 # @AI:FN <=selection_presenter.gd:_build_junction_arms, _rebuild_arm_handles ; arm face frame for gizmos
-# @AI:INVARIANT center == node + outward*trim + left*lateral
+# @AI:INVARIANT center == arm end node + outward*trim + left*lateral
+# @AI:WHY group aware: every arm of a junction leaves from its own member node, the info key is the rep
 # @AI:HAZARD recomputes node info: O(E) per call; selection/graph-change rate only
 func get_arm_face(nid: int, eid: int) -> ArmFace:
 	if graph == null or not graph.nodes.has(nid) or not graph.edges.has(eid):
 		return null
-	var edge := graph.edges[eid]
-	if not edge.has_node(nid):
-		return null
 	var info := _collect_node_info()
+	var node: NodeInfo = info.get(graph.junction_rep(nid))
+	if node == null:
+		return null
+	# @AI:WHY arm lookup instead of edge.has_node: a member owns one arm, the group owns them all
+	var arm: ArmInfo = null
+	for candidate in node.arms:
+		if candidate.edge_id == eid:
+			arm = candidate
+			break
+	if arm == null:
+		return null
 	var curve := _sample_edge(eid, info)
 	if curve == null:
 		return null
-	var at_a := nid == curve.a
-	var trim := info[nid].get_trim(eid)
+	var at_a := arm.at_a
+	# @AI:WHY the arm end, not the info key: a group face sits at its own member node
+	var end := curve.a if at_a else curve.b
+	if not graph.nodes.has(end):
+		return null
+	var edge := graph.edges[eid]
+	var trim := node.get_trim(eid)
 	var tangent := (curve.start_dir if at_a else curve.end_dir).normalized()
 	var left := RoadGeometry.lateral(tangent)
 	var outward := tangent if at_a else -tangent
 	var lateral := curve.offset_a if at_a else curve.offset_b
 	var face := ArmFace.new()
-	face.center = graph.nodes[nid] + outward * trim + left * lateral
+	face.center = graph.nodes[end] + outward * trim + left * lateral
 	# @AI:WHY node elevation: the gizmo must grab the face where the ramp actually leaves it
-	face.center.y = graph.get_node_height(nid)
+	face.center.y = graph.get_node_height(end)
 	face.outward = outward
 	face.left = left
 	face.half_width = edge.width * 0.5
@@ -1831,6 +1856,7 @@ func get_transition_seams(nid: int) -> Array[Dictionary]:
 # @AI:INVARIANT trim = max(own half width, every apex projection + CORNER_RADIUS), one pass
 # @AI:WHY shared corners kill the road/junction seam: both meshes use identical points
 # @AI:WHY three passes: the pair budget needs both raw trims before any face is placed
+# @AI:INVARIANT a junction member owns no arms: its panel, bands and dead end belong to the group rep
 func _collect_node_info() -> Dictionary[int, NodeInfo]:
 	# @AI:WHY reuse the frozen info: recomputing would clear the tangent tables a worker is reading
 	if snap != null:
@@ -1844,11 +1870,15 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 	var info: Dictionary[int, NodeInfo] = {}
 	for nid in graph.nodes:
 		info[nid] = NodeInfo.new(graph.nodes[nid], graph.get_node_height(nid))
+	_collect_junction_nodes(info)
 	for eid in graph.edges:
 		var edge := graph.edges[eid]
 		var a_id := edge.a
 		var b_id := edge.b
 		if graph.nodes[a_id].distance_to(graph.nodes[b_id]) < MIN_EDGE_LENGTH:
+			continue
+		# @AI:WHY group internal edge: the panel hull bridges it, a ribbon there would cut the junction
+		if graph.junction_of(a_id) != -1 and graph.junction_of(a_id) == graph.junction_of(b_id):
 			continue
 		var half_width := edge.width * 0.5
 		var arm_a := ArmInfo.new(eid, _outward(a_id, eid))
@@ -1856,14 +1886,16 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 		arm_a.half_width = half_width
 		arm_a.sidewalk_left = edge.sidewalk_left
 		arm_a.sidewalk_right = edge.sidewalk_right
-		info[a_id].arms.append(arm_a)
+		arm_a.origin = graph.nodes[a_id]
+		_arm_owner(info, a_id).arms.append(arm_a)
 		# @AI:WHY mirrored at b: arm-left width acts on edge sidewalk_right
 		var arm_b := ArmInfo.new(eid, _outward(b_id, eid))
 		arm_b.at_a = false
 		arm_b.half_width = half_width
 		arm_b.sidewalk_left = edge.sidewalk_right
 		arm_b.sidewalk_right = edge.sidewalk_left
-		info[b_id].arms.append(arm_b)
+		arm_b.origin = graph.nodes[b_id]
+		_arm_owner(info, b_id).arms.append(arm_b)
 	# @AI:VAR one curve per edge, sampled once; trim lookups fall back to 0 in this pass
 	var curves: Dictionary[int, CurveSample] = {}
 	for eid in graph.edges:
@@ -1880,16 +1912,23 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 		var corners: PackedVector3Array = []
 		if node.is_junction():
 			corners = _junction_corners(node)
+			# @AI:WHY before the trim pass: a nose apex must not stretch the cut of its arms
+			_drop_nose_corners(node, corners)
 			corners_by_node[nid] = corners
+		# @AI:VAR group cut budget: every apex reach plus half the widest arm, shared by all members
+		# @AI:WHY d_clip = d_max + 0.5 * max_width: one ring cut keeps the group hull convex
+		var clip := _group_clip(node, corners) if node.junction else INF
 		for arm in node.arms:
 			var curve: CurveSample = curves.get(arm.edge_id)
 			if curve == null:
 				continue
-			# @AI:VAR slide pulls the end face back; normalised to this node end
-			var slide := graph.edges[arm.edge_id].get_slide(nid == curve.b)
+			# @AI:VAR slide pulls the end face back; normalised to this arm end
+			var slide := graph.edges[arm.edge_id].get_slide(not arm.at_a)
 			var trim := 0.0
 			if node.is_junction():
-				trim = _junction_trim(node, corners, arm, curve, nid)
+				# @AI:WHY own apexes: a group arm is cut to its two miters, not to the ring maximum
+				var own := _own_corners(node, corners, arm) if node.junction else corners
+				trim = minf(_junction_trim(node, own, arm, curve), clip)
 			elif node.transition_length > 0.0:
 				trim = node.transition_length * 0.5
 			trim += slide
@@ -1901,23 +1940,22 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 			raw_trim[arm.edge_id] = pair
 	# @AI:VAR pass 1.5: too-short edge -> junction ends absorb, hull bridges the mouth
 	# @AI:WHY clamping alone pulled the face inside the hull and notched every neighbor
-	for eid in curves:
-		var curve: CurveSample = curves[eid]
-		if curve == null:
+	for nid in info:
+		var short_node: NodeInfo = info[nid]
+		if not short_node.is_junction():
 			continue
-		var pair: Vector2 = raw_trim.get(eid, Vector2.ZERO)
-		if pair.x + pair.y <= curve.total - MIN_MID_SEGMENT:
-			continue
-		for nid in [curve.a, curve.b]:
-			var short_node: NodeInfo = info[nid]
-			if not short_node.is_junction():
+		for short_arm in short_node.arms:
+			var short_curve: CurveSample = curves.get(short_arm.edge_id)
+			if short_curve == null:
 				continue
-			for short_arm in short_node.arms:
-				if short_arm.edge_id == eid:
-					short_arm.absorbed = true
+			var short_pair: Vector2 = raw_trim.get(short_arm.edge_id, Vector2.ZERO)
+			if short_pair.x + short_pair.y > short_curve.total - MIN_MID_SEGMENT:
+				short_arm.absorbed = true
 	# @AI:VAR pass 2: drawable trims, clamped per end, then scaled to the pair budget
 	for nid in info:
 		var node: NodeInfo = info[nid]
+		# @AI:WHY junction ratio: a group face may reach further than a plain node end
+		var ratio := JunctionConfig.max_trim_ratio if node.junction else TRIM_MAX_RATIO
 		for arm in node.arms:
 			var curve: CurveSample = curves.get(arm.edge_id)
 			if curve == null:
@@ -1925,13 +1963,15 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 				continue
 			var pair: Vector2 = raw_trim.get(arm.edge_id, Vector2.ZERO)
 			var trim := pair.x if arm.at_a else pair.y
-			node.trim[arm.edge_id] = minf(trim, curve.total * TRIM_MAX_RATIO)
+			node.trim[arm.edge_id] = minf(trim, curve.total * ratio)
 	for eid in curves:
 		var curve: CurveSample = curves[eid]
 		if curve == null:
 			continue
-		var node_a: NodeInfo = info[curve.a]
-		var node_b: NodeInfo = info[curve.b]
+		var node_a := _trim_owner(info, curve.a)
+		var node_b := _trim_owner(info, curve.b)
+		if node_a == null or node_b == null:
+			continue
 		var sum := node_a.get_trim(eid) + node_b.get_trim(eid)
 		var budget := maxf(curve.total - MIN_MID_SEGMENT, 0.0)
 		if sum <= budget or sum <= 0.0:
@@ -1939,6 +1979,20 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 		var scale := budget / sum
 		node_a.trim[eid] = node_a.get_trim(eid) * scale
 		node_b.trim[eid] = node_b.get_trim(eid) * scale
+	# @AI:WHY mirror after the budget: _sample_edge reads the member entry, the panel reads the group
+	for nid in info:
+		var group_node: NodeInfo = info[nid]
+		if not group_node.junction:
+			continue
+		for arm in group_node.arms:
+			var curve: CurveSample = curves.get(arm.edge_id)
+			if curve == null:
+				continue
+			var reach := group_node.get_trim(arm.edge_id)
+			arm.face_reach = reach
+			var member_node: NodeInfo = info.get(curve.a if arm.at_a else curve.b)
+			if member_node != null and member_node != group_node:
+				member_node.trim[arm.edge_id] = reach
 	# @AI:VAR pass 3: end faces, ribbons and the junction loop from the final trims
 	for nid in info:
 		var node: NodeInfo = info[nid]
@@ -1948,12 +2002,14 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 				arm.c_left = node.pos
 				arm.c_right = node.pos
 				continue
+			# @AI:WHY the arm end, not the info key: a group face sits at its own member node
+			var end_nid := curve.a if arm.at_a else curve.b
 			var trim := node.get_trim(arm.edge_id)
-			var end_corners := _end_corners(curve, nid, trim, arm.half_width)
+			var end_corners := _end_corners(curve, end_nid, trim, arm.half_width)
 			arm.c_left = end_corners[0]
 			arm.c_right = end_corners[1]
 			# @AI:VAR real face tangent drives the seam Hermite: linear arm.dir leaves gaps
-			arm.tangent = _end_tangent(curve, nid, trim)
+			arm.tangent = _end_tangent(curve, end_nid, trim)
 			if arm.tangent.length() < RoadGeometry.EPS:
 				arm.tangent = arm.dir
 		# @AI:WHY inset stays 0: corner bands begin exactly on the ribbon start faces
@@ -1961,9 +2017,10 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 			var curve: CurveSample = curves.get(arm.edge_id)
 			if curve == null:
 				continue
+			var end_nid := curve.a if arm.at_a else curve.b
 			var trim := node.get_trim(arm.edge_id)
-			var start_left := _sidewalk_start(curve, nid, trim, arm.half_width, arm.sidewalk_left, 0.0, 1.0)
-			var start_right := _sidewalk_start(curve, nid, trim, arm.half_width, arm.sidewalk_right, 0.0, -1.0)
+			var start_left := _sidewalk_start(curve, end_nid, trim, arm.half_width, arm.sidewalk_left, 0.0, 1.0)
+			var start_right := _sidewalk_start(curve, end_nid, trim, arm.half_width, arm.sidewalk_right, 0.0, -1.0)
 			if start_left.size() == 2:
 				arm.set_start_left(start_left[0], start_left[1])
 			if start_right.size() == 2:
@@ -1975,6 +2032,78 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 	_info_cache = info
 	_info_dirty = false
 	return info
+
+
+# @AI:FN <=_collect_node_info ; one synthetic panel node per group, keyed by rep
+# @AI:INVARIANT the panel replaces info[rep]: arms, hull and paint all read the group centre
+func _collect_junction_nodes(info: Dictionary[int, NodeInfo]) -> void:
+	for jid in graph.junctions:
+		var group: JunctionGroup = graph.junctions[jid]
+		if group.members.size() < JunctionGroup.MIN_MEMBERS:
+			continue
+		var rep := group.rep
+		if not graph.nodes.has(rep):
+			continue
+		var total := 0.0
+		var count := 0
+		for member in group.members:
+			if not graph.nodes.has(member):
+				continue
+			total += graph.get_node_height(member)
+			count += 1
+		if count == 0:
+			continue
+		var node := NodeInfo.new(graph.junction_center(rep), total / float(count))
+		node.group = rep
+		node.junction = true
+		info[rep] = node
+
+
+# @AI:FN <=_collect_node_info ; junction members feed the group panel, plain nodes keep their arms
+# @AI:INVARIANT a member never owns an arm: its hull, corner bands and dead end belong to the group
+func _arm_owner(info: Dictionary[int, NodeInfo], nid: int) -> NodeInfo:
+	if graph.is_junction_member(nid):
+		var owner: NodeInfo = info.get(graph.junction_rep(nid))
+		if owner != null:
+			return owner
+	return info[nid]
+
+
+# @AI:FN <=_collect_node_info trim budget ; the info entry that carries this end's trim
+func _trim_owner(info: Dictionary[int, NodeInfo], nid: int) -> NodeInfo:
+	if graph.is_junction_member(nid):
+		return info.get(graph.junction_rep(nid))
+	return info.get(nid)
+
+
+# @AI:FN <=_group_clip ; the two apexes flanking one arm of a sorted group ring
+# @AI:WHY a group cut is per arm: the ring maximum would skew the through road of a ramp
+func _own_corners(node: NodeInfo, corners: PackedVector3Array, arm: ArmInfo) -> PackedVector3Array:
+	var count := node.arms.size()
+	var index := node.arms.find(arm)
+	if index == -1 or corners.size() != count:
+		return corners
+	var result := PackedVector3Array()
+	result.append(corners[(index + count - 1) % count])
+	result.append(corners[index])
+	return result
+
+
+# @AI:FN <=_collect_node_info pass 1 ; one ring cut for the whole group
+# @AI:WHY shared: a per arm cut turns the hull concave and reopens the seam at the narrow arm
+func _group_clip(node: NodeInfo, corners: PackedVector3Array) -> float:
+	var origin := Vector2(node.pos.x, node.pos.z)
+	var reach := 0.0
+	var max_width := 0.0
+	for arm in node.arms:
+		max_width = maxf(max_width, arm.half_width * 2.0)
+		reach = maxf(reach, arm.half_width)
+		var dir := Vector2(arm.dir.x, arm.dir.z)
+		for corner in corners:
+			if not corner.is_finite():
+				continue
+			reach = maxf(reach, (Vector2(corner.x, corner.z) - origin).dot(dir) + CORNER_RADIUS)
+	return reach + 0.5 * max_width
 
 
 # @AI:FN <=sort_custom ; arms ordered CCW by outward angle
