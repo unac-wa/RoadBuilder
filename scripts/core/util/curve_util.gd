@@ -397,7 +397,7 @@ static func nearest_sample_index(points: PackedVector3Array, t: float) -> int:
 
 
 ## closest point on a 3D polyline (y included)
-# @AI:FN =>game/app/main.gd:_nearest_centerline_point
+# @AI:FN =>game/app/main_input.gd:_nearest_centerline_point
 static func nearest_point_on_polyline_3d(points: PackedVector3Array, p: Vector3) -> Vector3:
 	if points.is_empty():
 		return p

@@ -1417,7 +1417,7 @@ func _sync_tool_visuals(tool: int) -> void:
 		_build_bar.visible = tool == Tool.BUILD
 
 
-# @AI:FN tool button callback -> main.gd:_on_tool_changed ; suppressed while syncing
+# @AI:FN tool button callback -> main_input.gd:_on_tool_changed ; suppressed while syncing
 func _emit_tool(tool: int) -> void:
 	if _is_syncing:
 		return

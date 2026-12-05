@@ -113,7 +113,7 @@ static func fatal(message: String, err: Variant = "", module: String = "", func_
 
 
 # @AI:BLOCK tags=trace,context
-# @AI:FN <=main.gd:_set_tool, main_ui.gd:_on_save_requested, _on_load_requested, _on_slot_delete_requested ; start a request chain, every row inherits it
+# @AI:FN <=main_input.gd:_set_tool, main_ui.gd:_on_save_requested, _on_load_requested, _on_slot_delete_requested ; start a request chain, every row inherits it
 static func begin_trace(tag: String = "") -> String:
 	_trace_counter += 1
 	_trace = _make_trace_id()

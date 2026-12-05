@@ -11,7 +11,7 @@ const MIN_RECT_SIZE := 0.5
 
 
 # @AI:BLOCK tags=replace.apply,box.select
-# @AI:FN <=main.gd:_replace_click ; swap surface + lane config on one road
+# @AI:FN <=main_input.gd:_replace_click ; swap surface + lane config on one road
 static func apply_one(graph: RoadGraph, edge_id: int, preset: RoadPreset, keep_width := false) -> bool:
 	return apply_many(graph, PackedInt32Array([edge_id]), preset, keep_width) > 0
 

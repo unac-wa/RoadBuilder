@@ -89,13 +89,13 @@ func cancel() -> void:
 
 
 # @AI:BLOCK tags=jump,undo,redo
-# @AI:FN <=main.gd:_history_undo, hud.undo_requested ; restores the newest undo state
+# @AI:FN <=main_input.gd:_history_undo, hud.undo_requested ; restores the newest undo state
 # @AI:WHY capture first: the current state becomes the redo entry for a later redo
 func undo(graph: RoadGraph) -> bool:
 	return _jump(_undo, _redo, graph)
 
 
-# @AI:FN <=main.gd:_history_redo, hud.redo_requested ; restores the newest redo state
+# @AI:FN <=main_input.gd:_history_redo, hud.redo_requested ; restores the newest redo state
 func redo(graph: RoadGraph) -> bool:
 	return _jump(_redo, _undo, graph)
 

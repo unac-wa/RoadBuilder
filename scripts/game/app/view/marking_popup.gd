@@ -2,8 +2,8 @@ class_name MarkingPopup
 extends SelectionPresenter
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=scene_part4_paint_popup|extends=selection_presenter.gd|deps=selection_presenter.gd,paint_mark.gd,road_edge.gd,road_mesh_builder.gd,road_geometry.gd,road_graph.gd|callers=main_ui.gd,main.gd|next=main_ui.gd|risk=4
-#@ai:split=part4/6|next=main_ui.gd
+#@ai:role=scene_part4_paint_popup|extends=selection_presenter.gd|deps=selection_presenter.gd,paint_mark.gd,road_edge.gd,road_mesh_builder.gd,road_geometry.gd,road_graph.gd|callers=main_ui.gd,main_input.gd,main.gd|risk=4
+#@ai:split=part4/7|prev=view/selection_presenter.gd|next=main_ui.gd
 #@ai:tags=popup,marking.paint,selection.paint,junction.marking,crosswalk,transition,paint.owner,hover.row,junction.rep,junction.degree
 # @AI:INVARIANT junction-owned paint selects the node so the junction panel and rows follow
 # @AI:INVARIANT transition/custom/crosswalk paint is always junction owned
@@ -87,7 +87,7 @@ func _junction_marking_key_for(mark: PaintMark) -> String:
 
 
 # @AI:BLOCK tags=popup,inspector
-# @AI:FN <=main.gd:_line_click, _process ; select the paint owner and show the quick editor
+# @AI:FN <=main_input.gd:_line_click, _process ; select the paint owner and show the quick editor
 func _open_marking_popup(paint: PaintMark, point: Vector3 = Vector3.INF) -> void:
 	if builder == null or paint == null:
 		return

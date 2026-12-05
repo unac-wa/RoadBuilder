@@ -160,8 +160,8 @@ func segment_crossings(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array) -> 
 	return records
 
 
-# @AI:FN <=main.gd:_curve_click ; centreline crossings of the sampled curve of an arc/complex build
-# @AI:SYNC main.gd:_curve_click
+# @AI:FN <=main_input.gd:_curve_click ; centreline crossings of the sampled curve of an arc/complex build
+# @AI:SYNC main_input.gd:_curve_click
 # @AI:SCHEMA curve_crossing_record: edge:int ; ta:float ; te:float ; point:Vector3 ; node:int (set by apply_crossings)
 # @AI:INVARIANT ta is the arc position along the whole new curve, so apply_crossings must not reorder it
 func curve_crossings(points: PackedVector3Array, skip_nodes: PackedInt32Array) -> Array[Dictionary]:
@@ -191,7 +191,7 @@ func curve_crossings(points: PackedVector3Array, skip_nodes: PackedInt32Array) -
 	return records
 
 
-# @AI:FN <=main.gd:_curve_click ; existing junction nodes the sampled curve runs through
+# @AI:FN <=main_input.gd:_curve_click ; existing junction nodes the sampled curve runs through
 # @AI:WHY deg-2 nodes are skipped: their seams are real edges, a split there already connects
 # @AI:INVARIANT a member is skipped: the leg reuses the whole group, never a single arm of it
 # @AI:SCHEMA curve_node_hit: ta:float ; node:int ; group:int (group hits only)
@@ -242,7 +242,7 @@ func _append_group_curve_hits(a: Vector3, ab: Vector3, span: float, span_squared
 		records.append({"ta": (ahead + span * ta) / total, "node": group.rep, "group": int(jid)})
 
 
-# @AI:FN <=main.gd:_curve_click ; ascending ta order for the merged split targets
+# @AI:FN <=main_input.gd:_curve_click ; ascending ta order for the merged split targets
 func sort_targets_by_ta(records: Array[Dictionary]) -> void:
 	records.sort_custom(_crossing_along_leg_less)
 
@@ -313,7 +313,7 @@ func apply_crossings(records: Array[Dictionary], keep: PackedInt32Array = []) ->
 
 
 # @AI:BLOCK tags=stub.prune,arm.absorb,trim.reach,absorb.guard,weld.guard
-# @AI:FN <=apply_crossings, join_edges, main.gd:_build_target ; hand a sliver road end to the junction
+# @AI:FN <=apply_crossings, join_edges, main_input.gd:_build_target ; hand a sliver road end to the junction
 # @AI:INVARIANT prune only leaf strips: the far node must own no other edge
 # @AI:INVARIANT never prune every arm: the junction must keep one real road to sit on
 # @AI:INVARIANT a group member is skipped: one member owns one arm, welding it would swallow that leg
@@ -495,7 +495,7 @@ func _arm_outward(node_id: int, edge_id: int) -> Vector3:
 
 
 # @AI:BLOCK tags=junction.capture,group.reach,leg.attach,seam.pair,member.guard
-# @AI:FN <=main.gd:_build_target, main.gd:_attach_fresh_node, chain_builder.gd:create_chain ; nearest group body holding the point
+# @AI:FN <=main_input.gd:_build_target, main_input.gd:_attach_fresh_node, chain_builder.gd:create_chain ; nearest group body holding the point
 # @AI:INVARIANT reach counts the widest arm half width: capture_margin is the tolerance ring around it
 # @AI:WHY O(G) is fine: a click runs the capture once, not per frame
 func junction_at_point(point: Vector3) -> int:
@@ -513,14 +513,14 @@ func junction_at_point(point: Vector3) -> int:
 	return best
 
 
-# @AI:FN <=junction_add_leg_node, junction_add_leg_pair, main.gd:_build_target ; capture verdict of one new arm
+# @AI:FN <=junction_add_leg_node, junction_add_leg_pair, main_input.gd:_build_target ; capture verdict of one new arm
 # @AI:SCHEMA capture: ok:bool ; point:Vector3 ; node:int (rep on success, -1 on refusal) ; reason:String
 # @AI:INVARIANT a refused capture leaves the graph untouched
 func junction_try_capture(point: Vector3, jid: int, dir: Vector3, half_width: float) -> Dictionary:
 	return _capture(point, jid, dir, half_width, false)
 
 
-# @AI:FN <=main.gd:_build_target, main.gd:_attach_fresh_node ; new member node as the leg end, -1 on refusal
+# @AI:FN <=main_input.gd:_build_target, main_input.gd:_attach_fresh_node ; new member node as the leg end, -1 on refusal
 # @AI:INVARIANT a refused capture creates no node: the existing group keeps every member where it was
 func junction_add_leg_node(point: Vector3, jid: int, dir: Vector3, half_width: float) -> int:
 	var capture := _capture(point, jid, dir, half_width, false)
@@ -568,7 +568,7 @@ func junction_add_leg_pair(point: Vector3, jid: int, dir: Vector3, half_width: f
 	return result
 
 
-# @AI:FN <=chain_builder.gd:create_chain, main.gd:_curve_click ; turn a deg-2 seam into two members of the group
+# @AI:FN <=chain_builder.gd:create_chain, main_input.gd:_curve_click ; turn a deg-2 seam into two members of the group
 # @AI:INVARIANT the seam is a plain degree 2 node: splitting a member would give one arm two nodes
 # @AI:INVARIANT both halves keep the seam position and height: the drawn road shape does not change
 # @AI:WHY endpoint rewrite instead of add_edge: the two halves keep their own curve and painted data

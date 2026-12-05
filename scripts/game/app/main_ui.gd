@@ -2,39 +2,49 @@ class_name RoadBuilderUI
 extends MarkingPopup
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=scene_part5_ui_handlers|extends=marking_popup.gd|deps=marking_popup.gd,selection_presenter.gd,save_slot.gd,session_snapshot.gd,lane_preset.gd,paint_mark.gd|next=main.gd|risk=3
-#@ai:split=part5/6|next=main.gd
+#@ai:role=scene_part5_ui_handlers|extends=marking_popup.gd|deps=marking_popup.gd,selection_presenter.gd,save_slot.gd,session_snapshot.gd,lane_preset.gd,paint_mark.gd|callers=main_input.gd,main.gd|risk=3
+#@ai:split=part5/7|prev=view/marking_popup.gd|next=main_input.gd
 #@ai:tags=handlers,graph.changed,save.slot,autosave,lane.ops,props,toggles,ui.sync,junction.drag
 # @AI:INVARIANT presentation and paint popup live in parts 3-4; this part only wires HUD edits to graph writes
 # @AI:HAZARD every handler here assumes the selection ids were validated by _on_graph_changed
 
 
 # @AI:BLOCK tags=autosave,timer,dirty
-# @AI:FN <=main.gd:_process ; idle autosave into a reserved slot, never steals a user slot
+# @AI:FN <=main.gd:_process_frame ; idle autosave into a reserved slot, never steals a user slot
 # @AI:WHY idle delay: serialising the graph mid-drag would stutter and save half a stroke
 func _tick_autosave() -> void:
 	if not _has_unsaved or graph == null or graph.nodes.is_empty():
 		return
 	if _dragging or _dragging_handle != HandleId.NONE or _dragging_arm.is_active():
 		return
-	if Time.get_ticks_msec() - _dirty_at_msec < AUTOSAVE_IDLE_MSEC:
+	if Time.get_ticks_msec() - _dirty_at_msec < autosave_idle_msec:
 		return
 	_write_autosave()
 
 
-# @AI:FN <=_tick_autosave, _try_load_default_slot ; writes slot AUTOSAVE_SLOT with a timestamped name
+# @AI:FN <=_write_autosave, _on_save_requested ; one capture path so both slot kinds freeze the same data
+func _capture_snapshot() -> SessionSnapshot:
+	return SessionSnapshot.capture(graph, _road_defaults, camera_rig, builder, auto_junction)
+
+
+# @AI:FN <=_write_autosave, _on_save_requested ; "base · date" keeps two saves of the same text apart
+func _saved_name(base_name: String) -> String:
+	return "%s%s%s" % [base_name, SaveSlot.NAME_SEPARATOR, SaveSlot.date_stamp()]
+
+
+# @AI:FN <=_tick_autosave, _try_load_default_slot ; writes the reserved autosave slot under a stamped name
 func _write_autosave() -> void:
-	var saved_name := "%s%s%s" % [AUTOSAVE_BASE, SaveSlot.NAME_SEPARATOR, SaveSlot.date_stamp()]
-	var snapshot := SessionSnapshot.capture(graph, _road_defaults, camera_rig, builder, _auto_junction)
-	if not SaveSlot.write(AUTOSAVE_SLOT, saved_name, snapshot):
-		Log.warn("autosave failed slot=%d" % AUTOSAVE_SLOT, "main_ui", "_write_autosave")
+	var saved_name := _saved_name(AUTOSAVE_BASE)
+	var snapshot := _capture_snapshot()
+	if not SaveSlot.write(autosave_slot, saved_name, snapshot):
+		Log.warn("autosave failed slot=%d" % autosave_slot, "main_ui", "_write_autosave")
 		# @AI:WHY push the deadline out: a broken disk must not retry every frame
 		_dirty_at_msec = Time.get_ticks_msec()
 		return
 	_has_unsaved = false
 	var now := Time.get_datetime_dict_from_system()
 	_autosave_stamp = "%02d:%02d" % [int(now["hour"]), int(now["minute"])]
-	Log.info("autosave ok slot=%d nodes=%d edges=%d" % [AUTOSAVE_SLOT, graph.nodes.size(), graph.edges.size()], "main_ui", "_write_autosave")
+	Log.info("autosave ok slot=%d nodes=%d edges=%d" % [autosave_slot, graph.nodes.size(), graph.edges.size()], "main_ui", "_write_autosave")
 	hud.reload_saves()
 	_refresh_network_stats()
 
@@ -58,31 +68,31 @@ func _on_prop_settings_changed() -> void:
 		return
 	# @AI:WHY node first: a junction/transition selection owns the props draft over any stale edge id
 	if _selected_node != -1 and graph.nodes.has(_selected_node):
-		_history.begin(graph)
+		_begin_edit()
 		graph.set_node_prop_override(_selected_node, settings)
-		_history.commit(graph, "node.props")
+		_end_edit("node.props")
 		return
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		return
-	_history.begin(graph)
+	_begin_edit()
 	graph.set_edge_prop_override(_selected_edge, settings)
-	_history.commit(graph, "edge.props")
+	_end_edit("edge.props")
 
 
 # @AI:FN <=hud.prop_override_clear_requested ; drop the edge/node override, fall back to defaults
 func _on_prop_override_clear_requested() -> void:
 	if _selected_node != -1 and graph.nodes.has(_selected_node):
-		_history.begin(graph)
+		_begin_edit()
 		graph.set_node_prop_override(_selected_node, null)
-		_history.commit(graph, "node.props.clear")
+		_end_edit("node.props.clear")
 		hud.set_prop_context(null, true)
 		_update_info(false)
 		return
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		return
-	_history.begin(graph)
+	_begin_edit()
 	graph.set_edge_prop_override(_selected_edge, null)
-	_history.commit(graph, "edge.props.clear")
+	_end_edit("edge.props.clear")
 	hud.set_prop_context(null, true)
 	_update_info(false)
 
@@ -91,9 +101,9 @@ func _on_prop_override_clear_requested() -> void:
 func _on_transition_median_toggled(on: bool) -> void:
 	if _selected_node == -1 or not graph.nodes.has(_selected_node):
 		return
-	_history.begin(graph)
+	_begin_edit()
 	graph.set_transition_median(_selected_node, on)
-	_history.commit(graph, "transition.median")
+	_end_edit("transition.median")
 	_update_markers()
 
 
@@ -101,16 +111,16 @@ func _on_transition_median_toggled(on: bool) -> void:
 func _on_transition_median_pair_changed(edge: int, lane: int, mode: int, peer_edge: int, peer_lane: int) -> void:
 	if _selected_node == -1 or not graph.nodes.has(_selected_node):
 		return
-	_history.begin(graph)
+	_begin_edit()
 	graph.set_transition_median_link(_selected_node, edge, lane, mode, peer_edge, peer_lane)
-	_history.commit(graph, "transition.median.link")
+	_end_edit("transition.median.link")
 	# @AI:WHY deferred: the row must not rewrite its own dropdown inside the selection callback
 	call_deferred("_update_info")
 
 
 # @AI:FN <=hud.auto_junction_toggled ; build tool gates every split behind this flag
 func _on_auto_junction_toggled(on: bool) -> void:
-	_auto_junction = on
+	auto_junction = on
 	_update_info()
 
 
@@ -141,7 +151,6 @@ func _on_clear_requested() -> void:
 	_autosave_stamp = ""
 	_update_markers()
 	_update_info()
-
 
 
 # @AI:BLOCK tags=graph.changed,refresh
@@ -188,73 +197,58 @@ func _on_graph_changed() -> void:
 	_refresh_network_stats()
 
 
-# @AI:FN <=hud.lane_add_requested ; selection follows the inserted lane returned by graph
+# @AI:FN <=hud.lane_add_requested ; inserts a lane, the selection follows the returned index
 func _on_lane_add_requested() -> void:
-	_history.begin(graph)
-	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
-		_history.commit(graph, "lane.add")
-		return
-	var edge := graph.edges[_selected_edge]
-	var before := _lane_total_width(edge)
-	_selected_lane = graph.add_lane(_selected_edge, hud.lane_insert_index())
-	hud.set_lanes(edge.lane_group, _selected_lane)
-	_sync_lane_highlight()
-	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
-	_history.commit(graph, "lane.add")
-	_update_info(false)
+	_apply_lane_op("lane.add", Callable(graph, "add_lane"), hud.lane_insert_index())
 
 
 # @AI:FN <=hud.median_add_requested ; inserts a median at the chosen position
 func _on_median_add_requested() -> void:
-	_history.begin(graph)
-	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
-		_history.commit(graph, "median.add")
-		return
-	var edge := graph.edges[_selected_edge]
-	var before := _lane_total_width(edge)
-	_selected_lane = graph.add_median(_selected_edge, hud.lane_insert_index())
-	hud.set_lanes(edge.lane_group, _selected_lane)
-	_sync_lane_highlight()
-	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
-	_history.commit(graph, "median.add")
-	_update_info(false)
+	_apply_lane_op("median.add", Callable(graph, "add_median"), hud.lane_insert_index())
 
 
-# @AI:FN <=hud.lane_remove_requested ; graph clamps selection when last lane removed
+# @AI:FN <=hud.lane_remove_requested ; graph clamps the selection when the last lane goes
 func _on_lane_remove_requested() -> void:
-	_history.begin(graph)
+	_apply_lane_op("lane.remove", Callable(graph, "remove_lane"), _selected_lane)
+
+
+# @AI:FN <=_on_lane_add_requested, _on_median_add_requested, _on_lane_remove_requested
+# @AI:WHY shared body: the three edits differ only in the graph verb and the insert index
+# @AI:INVARIANT one transaction per edit: the width delta lands in the same undo step
+func _apply_lane_op(tag: String, op: Callable, index: int) -> void:
+	_begin_edit()
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
-		_history.commit(graph, "lane.remove")
+		_end_edit(tag)
 		return
 	var edge := graph.edges[_selected_edge]
 	var before := _lane_total_width(edge)
-	_selected_lane = graph.remove_lane(_selected_edge, _selected_lane)
+	_selected_lane = int(op.call(_selected_edge, index))
 	hud.set_lanes(edge.lane_group, _selected_lane)
 	_sync_lane_highlight()
 	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
-	_history.commit(graph, "lane.remove")
+	_end_edit(tag)
 	_update_info(false)
 
 
 # @AI:FN <=hud.lane_preset_apply_requested ; bulk replace lanes + marking overrides
 func _on_lane_preset_apply_requested(preset: LanePreset) -> void:
-	_history.begin(graph)
+	_begin_edit()
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge) or preset == null:
-		_history.commit(graph, "lane.preset")
+		_end_edit("lane.preset")
 		return
 	var edge := graph.edges[_selected_edge]
 	var before := _lane_total_width(edge)
 	graph.apply_lane_preset(_selected_edge, preset)
 	_selected_lane = 0 if not edge.lane_group.lanes.is_empty() else -1
 	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
-	_history.commit(graph, "lane.preset")
+	_end_edit("lane.preset")
 	_update_info()
 
 
 # @AI:FN <=hud.gd width/sidewalk/stop_solid signals (bind RoadEdge.Param) ; edge-scoped
 # @AI:WHY falls back to _road_defaults: width slider doubles as "next new road" parameter
 func _on_setting_changed(value: float, param: int) -> void:
-	_history.begin(graph)
+	_begin_edit()
 	if _selected_edge != -1 and graph.edges.has(_selected_edge):
 		graph.set_edge_param(_selected_edge, param, value)
 	elif _road_template != null:
@@ -264,7 +258,7 @@ func _on_setting_changed(value: float, param: int) -> void:
 	if param == RoadEdge.Param.WIDTH:
 		hud.set_road_width(value)
 	# @AI:WHY per-param tag: two different sliders must never collapse into one undo step
-	_history.commit(graph, "setting.%d" % param)
+	_end_edit("setting.%d" % param)
 	_update_info(false)
 
 
@@ -272,10 +266,10 @@ func _on_setting_changed(value: float, param: int) -> void:
 func _on_node_height_changed(at_b: bool, value: float) -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		return
-	_history.begin(graph)
+	_begin_edit()
 	var edge := graph.edges[_selected_edge]
 	graph.set_node_height(edge.b if at_b else edge.a, value)
-	_history.commit(graph, "node.height")
+	_end_edit("node.height")
 	_update_info(false)
 
 
@@ -283,7 +277,6 @@ func _on_node_height_changed(at_b: bool, value: float) -> void:
 func _on_vertical_curve_changed(at_b: bool, value: float) -> void:
 	var param := RoadEdge.Param.VERTICAL_CURVE_B if at_b else RoadEdge.Param.VERTICAL_CURVE_A
 	_on_setting_changed(value, param)
-
 
 
 # @AI:BLOCK tags=save.slot,session
@@ -297,9 +290,8 @@ func _on_save_requested(slot_index: int, slot_name: String) -> void:
 		return
 	var index := slot_index if slot_index > 0 else SaveSlot.next_index()
 	var base_name := slot_name if not slot_name.is_empty() else "存档 %d" % index
-	# @AI:WHY date suffix: same text saved twice must still read differently in the dropdown
-	var saved_name := "%s%s%s" % [base_name, SaveSlot.NAME_SEPARATOR, SaveSlot.date_stamp()]
-	var snapshot := SessionSnapshot.capture(graph, _road_defaults, camera_rig, builder, _auto_junction)
+	var saved_name := _saved_name(base_name)
+	var snapshot := _capture_snapshot()
 	if not SaveSlot.write(index, saved_name, snapshot):
 		Log.error("save failed slot=%d name=%s" % [index, saved_name], "", "main_ui", "_on_save_requested")
 		hud.reload_saves(index)
@@ -317,9 +309,9 @@ func _on_save_requested(slot_index: int, slot_name: String) -> void:
 func _try_load_default_slot() -> bool:
 	var slot := SaveSlot.find_by_base_name(SaveSlot.DEFAULT_NAME)
 	if slot == null:
-		if SaveSlot.read(AUTOSAVE_SLOT) != null:
-			Log.info("boot: recovered autosave slot=%d" % AUTOSAVE_SLOT, "main_ui", "_try_load_default_slot")
-			_on_load_requested(AUTOSAVE_SLOT)
+		if SaveSlot.read(autosave_slot) != null:
+			Log.info("boot: recovered autosave slot=%d" % autosave_slot, "main_ui", "_try_load_default_slot")
+			_on_load_requested(autosave_slot)
 			return not graph.nodes.is_empty()
 		Log.info("boot: no %s slot, start a new scene" % SaveSlot.DEFAULT_NAME, "main_ui", "_try_load_default_slot")
 		return false
@@ -344,8 +336,8 @@ func _on_load_requested(slot_index: int) -> void:
 	_sync_history_buttons()
 	_has_unsaved = false
 	_autosave_stamp = ""
-	_auto_junction = snapshot.flags.auto_junction
-	hud.set_auto_junction(_auto_junction)
+	auto_junction = snapshot.flags.auto_junction
+	hud.set_auto_junction(auto_junction)
 	hud.set_crosswalks(snapshot.flags.crosswalks)
 	hud.set_lights(snapshot.flags.traffic_lights)
 	_push_default_params()

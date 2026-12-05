@@ -2,7 +2,7 @@ class_name ChainBuilder
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=chain_builder|deps=road_graph.gd,road_topology.gd,road_geometry.gd|callers=main_base.gd:_create_chain,main_base.gd:_cleanup_junction_ends,main.gd:_build_click|risk=4
+#@ai:role=chain_builder|deps=road_graph.gd,road_topology.gd,road_geometry.gd|callers=main_base.gd:_create_chain,main_base.gd:_cleanup_junction_ends,main_input.gd:_build_click|risk=4
 #@ai:tags=build,chain,junction,weld,subdivide,stub,clearance,crossing,group.entry,seam.pair
 # @AI:INVARIANT edge creation stays in the owner: edge_writer is the only writer of new edges
 # @AI:INVARIANT one instance per build click: nothing is cached between builds
@@ -146,7 +146,7 @@ func _has_node_on_leg(a: int, b: int, from_pos: Vector3, to_pos: Vector3) -> boo
 	return false
 
 
-# @AI:FN <=main.gd:_curve_click, main.gd:_connect_transition ; fold short arms into both split ends
+# @AI:FN <=main_input.gd:_curve_click, main_input.gd:_connect_transition ; fold short arms into both split ends
 # @AI:WHY before the new edge lands: a stub must weld into the junction, never into the new road
 # @AI:SCHEMA ends: from:int ; to:int ; empty when a weld swallowed one end
 static func cleanup_junction_ends(graph: RoadGraph, topology: RoadTopology, from_node: int, to_node: int, half_width: float) -> PackedInt32Array:

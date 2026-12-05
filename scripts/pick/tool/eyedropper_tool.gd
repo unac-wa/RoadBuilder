@@ -39,7 +39,7 @@ func probe_edge(point: Vector3) -> int:
 	return road.hit_edge() if road != null else -1
 
 
-# @AI:FN <=main.gd:_eyedropper_click ; absorbs one object, true when a snapshot landed
+# @AI:FN <=main_input.gd:_eyedropper_click ; absorbs one object, true when a snapshot landed
 func pick_at(point: Vector3) -> bool:
 	if _ctx == null:
 		return false
@@ -65,7 +65,7 @@ func road_template() -> RoadEdge:
 	return road.template() if road != null else null
 
 
-# @AI:FN <=main.gd:_eyedropper_click, HUD hint
+# @AI:FN <=main_input.gd:_eyedropper_click, HUD hint
 func snapshot_label() -> String:
 	return snapshot.status_text() if snapshot != null else "未吸取"
 

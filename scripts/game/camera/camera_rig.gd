@@ -100,7 +100,7 @@ func _process(delta: float) -> void:
 	_apply()
 
 
-# @AI:HAZARD runs before main.gd:_unhandled_input only if not consumed; orbit claims first
+# @AI:HAZARD runs before main_input.gd:_unhandled_input only if not consumed; orbit claims first
 # @AI:FN zoom is discrete wheel steps; orbit is press-hold drag
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("camera_zoom_in"):
@@ -148,7 +148,7 @@ func set_pose(new_target: Vector3, new_distance: float, new_yaw: float, new_pitc
 
 
 # @AI:BLOCK tags=focus,tween,jump
-# @AI:FN <=main.gd:_focus_selected, _focus_network ; smooth orbit centre + optional zoom
+# @AI:FN <=main_input.gd:_focus_selected, _focus_network ; smooth orbit centre + optional zoom
 # @AI:WHY tween not snap: a teleporting camera loses the spatial context of the edit
 func focus_on(point: Vector3, new_distance: float = -1.0) -> void:
 	_focus_point = Vector3(clampf(point.x, -PAN_LIMIT, PAN_LIMIT), 0.0, clampf(point.z, -PAN_LIMIT, PAN_LIMIT))

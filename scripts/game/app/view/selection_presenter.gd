@@ -2,8 +2,8 @@ class_name SelectionPresenter
 extends RoadBuilderBase
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=scene_part3_view|extends=main_base.gd|deps=main_base.gd,gizmo/marker_factory.gd,junction_arm.gd,junction_marking_entry.gd,crosswalk_entry.gd,median_pair_entry.gd,paint_mark.gd,lane.gd|callers=main_ui.gd,main.gd|next=marking_popup.gd|risk=4
-#@ai:split=part3/6|next=marking_popup.gd
+#@ai:role=scene_part3_view|extends=main_base.gd|deps=main_base.gd,gizmo/marker_factory.gd,junction_arm.gd,junction_marking_entry.gd,crosswalk_entry.gd,median_pair_entry.gd,paint_mark.gd,lane.gd|callers=view/marking_popup.gd,main_ui.gd,main_input.gd,main.gd|risk=4
+#@ai:split=part3/7|prev=main_base.gd|next=view/marking_popup.gd
 #@ai:tags=view,markers,info,gizmo.refresh,junction.rows,hud.stats,mileage,median,node.dot,multimesh,junction.design,preview.arms,guide.edit,lane.link,hint.wire,member.handle,junction.rep,junction.center
 # @AI:INVARIANT presentation only: this part never writes the graph except through inherited helpers
 # @AI:INVARIANT marker nodes and their consts live in marker_factory.gd, never here
@@ -29,8 +29,8 @@ var _guide_handles: Array[Node3D] = []
 var _guide_handle_data: Array[Dictionary] = []
 
 # @AI:VAR lane link hints: thin ImmediateMesh wires, visible only while lane link edit is armed
-# @AI:SCHEMA _guide_click_row: edge:int ; lane:int ; pos:Vector3 ; dir:Vector3 ; in:bool ; empty = 未选源
-# @AI:SYNC main.gd:_guide_pick_click: 同一份点击源状态, 只在编辑模式下存活
+# @AI:SCHEMA _guide_click_row: edge:int ; lane:int ; pos:Vector3 ; dir:Vector3 ; in:bool ; empty = no source picked
+# @AI:SYNC main_input.gd:_guide_pick_click: one click-source state, alive only while guide edit is armed
 var _guide_link_mesh: MeshInstance3D
 var _guide_click_row: Dictionary = {}
 var _guide_hover_pos := Vector3.ZERO
@@ -315,7 +315,7 @@ func _guide_endpoint_key(row: Dictionary) -> Vector2i:
 	return Vector2i(int(row.get("edge", -1)), int(row.get("lane", -1)))
 
 
-# @AI:FN <=_guide_state_material, main.gd:_guide_pick_click ; 归一为 (in_edge, in_lane, out_edge, out_lane)
+# @AI:FN <=_guide_state_material, main_input.gd:_guide_pick_click ; 归一为 (in_edge, in_lane, out_edge, out_lane)
 # @AI:INVARIANT 目标必须方向相反且不同手臂: 进口只连出口, 出口只连进口; 不合法返回 (-1,-1,-1,-1)
 func _guide_pair(source: Dictionary, target: Dictionary) -> Vector4i:
 	var source_edge := int(source.get("edge", -1))
@@ -343,7 +343,7 @@ func _has_guide_link(pair: Vector4i) -> bool:
 	return design.has_guide_override(pair.x, pair.y, pair.z, pair.w)
 
 
-# @AI:FN <=main.gd:_select_click, _cancel_guide_click ; nearest lane endpoint, {} on a miss
+# @AI:FN <=main_input.gd:_select_click, _cancel_guide_click ; nearest lane endpoint, {} on a miss
 func pick_guide_point(point: Vector3, max_dist: float) -> Dictionary:
 	var best: Dictionary = {}
 	var best_dist := max_dist
@@ -357,7 +357,7 @@ func pick_guide_point(point: Vector3, max_dist: float) -> Dictionary:
 	return best.duplicate()
 
 
-# @AI:FN <=main.gd:_guide_pick_click, _cancel_guide_click ; 空字典 = 取消源, 非空 = 高亮可连/已连目标
+# @AI:FN <=main_input.gd:_guide_pick_click, _cancel_guide_click ; 空字典 = 取消源, 非空 = 高亮可连/已连目标
 func set_guide_click_source(row: Dictionary) -> void:
 	_guide_click_row = row.duplicate()
 	if _guide_click_row.is_empty():
@@ -366,12 +366,12 @@ func set_guide_click_source(row: Dictionary) -> void:
 	_rebuild_guide_links()
 
 
-# @AI:FN <=main.gd:_unhandled_input motion ; 源非空时更新黄色预览曲线, 命中合法目标则吸附
+# @AI:FN <=main_input.gd:_unhandled_input motion ; 源非空时更新黄色预览曲线, 命中合法目标则吸附
 # @AI:WHY 命中非法目标就不画: 黄线必须承诺一次可以真正建立的对接
 func set_guide_hover_point(point: Vector3) -> void:
 	_guide_hover_valid = false
 	if not _guide_click_row.is_empty():
-		var target := pick_guide_point(point, GUIDE_PICK)
+		var target := pick_guide_point(point, guide_pick)
 		if target.is_empty():
 			_guide_hover_pos = point + Vector3(0.0, GUIDE_HANDLE_LIFT, 0.0)
 			_guide_hover_valid = true
@@ -504,10 +504,10 @@ func _update_gizmo_hover(hit: PointHit, blocked: bool) -> void:
 	if _selected_edge != -1 and graph.edges.has(_selected_edge) and builder != null:
 		var controls := builder.get_edge_control_points(_selected_edge)
 		if controls != null:
-			if RoadGeometry.flat_distance(point, controls.ctrl_a) < CONTROL_HANDLE_PICK:
+			if RoadGeometry.flat_distance(point, controls.ctrl_a) < control_handle_pick:
 				_set_hover_gizmo(_ctrl_handle_a, COLOR_HANDLE_A)
 				return
-			if RoadGeometry.flat_distance(point, controls.ctrl_b) < CONTROL_HANDLE_PICK:
+			if RoadGeometry.flat_distance(point, controls.ctrl_b) < control_handle_pick:
 				_set_hover_gizmo(_ctrl_handle_b, COLOR_HANDLE_B)
 				return
 	_clear_hover_gizmo()
@@ -536,7 +536,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 	# @AI:WHY every refresh mirrors the bar: mode and constraints have no other writer
 	hud.set_build_mode(_build_mode)
 	hud.set_build_constraints(_build_constraints)
-	hud.set_preserve_curves(_preserve_curves)
+	hud.set_preserve_curves(preserve_curves)
 	if _selected_edge != -1 and graph.edges.has(_selected_edge):
 		var edge := graph.edges[_selected_edge]
 		_selected_arms.clear()

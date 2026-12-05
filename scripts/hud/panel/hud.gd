@@ -535,7 +535,7 @@ func _sync_resolution_option() -> void:
 
 
 # @AI:BLOCK tags=tool,api
-# @AI:FN <=main.gd:_set_tool (keyboard shortcuts) ; guarded to avoid tool_changed echo
+# @AI:FN <=main_input.gd:_set_tool (keyboard shortcuts) ; guarded to avoid tool_changed echo
 func set_tool(tool: int) -> void:
 	_is_syncing = true
 	_sync_tool_visuals(tool)

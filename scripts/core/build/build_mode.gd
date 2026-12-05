@@ -37,7 +37,7 @@ enum Shape {
 
 
 # @AI:BLOCK tags=bezier,arc,complex
-# @AI:FN =>CurveMath.quadratic_to_cubic ; <=main.gd:_curve_click ; public alias kept for callers
+# @AI:FN =>CurveMath.quadratic_to_cubic ; <=main_input.gd:_curve_click ; public alias kept for callers
 static func quadratic_to_cubic(p0: Vector3, ctrl: Vector3, p3: Vector3) -> PackedVector3Array:
 	return CurveMath.quadratic_to_cubic(p0, ctrl, p3)
 

@@ -24,7 +24,7 @@ class ArmDrag extends RefCounted:
 	var lateral := 0.0
 	var slide := 0.0
 
-	# @AI:FN <=main.gd:_set_tool, _unhandled_input ; <=main_ui.gd:_on_graph_changed, _reset_before_load ; <=main_base.gd:_clear_selection ; back to idle
+	# @AI:FN <=main_input.gd:_set_tool, _unhandled_input ; <=main_ui.gd:_on_graph_changed, _reset_before_load ; <=main_base.gd:_clear_selection ; back to idle
 	func clear() -> void:
 		edge_id = -1
 
@@ -48,7 +48,7 @@ static func try_pick_arm_handle(handles: Array[ArmHandleData], point: Vector3, r
 
 
 # @AI:SCHEMA build_arm: node:int ; edge:int ; point:Vector3 ; dir:Vector3 ; free:bool
-# @AI:FN <=main.gd:_transition_click ; node under cursor, else the road waiting for a split
+# @AI:FN <=main_input.gd:_transition_click ; node under cursor, else the road waiting for a split
 # @AI:WHY commit=false on the first pick: a cancelled transition must not touch the graph
 # @AI:WHY free=true on a mid road pick: either travel side is valid, so it may be mirrored
 static func pick_road_arm(graph: RoadGraph, builder: RoadMeshBuilder, topology: RoadTopology, point: Vector3, commit: bool, node_pick: float, edge_pick: float) -> Dictionary:
@@ -83,7 +83,7 @@ static func pick_road_arm(graph: RoadGraph, builder: RoadMeshBuilder, topology: 
 	return {"node": int(split["node"]), "edge": int(split["lower"]), "point": on_curve, "dir": travel, "free": true, "kappa": 0.0}
 
 
-# @AI:FN <=main.gd:_transition_click ; split a pending arm at confirm time, -1 on failure
+# @AI:FN <=main_input.gd:_transition_click ; split a pending arm at confirm time, -1 on failure
 static func resolve_arm_node(topology: RoadTopology, arm: Dictionary) -> int:
 	var node_id := int(arm.get("node", -1))
 	if node_id != -1:
@@ -119,7 +119,7 @@ static func node_leave_arm(graph: RoadGraph, builder: RoadMeshBuilder, node_id: 
 	return best
 
 
-# @AI:FN <=main.gd:_connect_transition ; signed curvature of one road end
+# @AI:FN <=main_input.gd:_connect_transition ; signed curvature of one road end
 # @AI:WHY arriving flips the stored traversal: the road may run a->b while we travel b->a
 static func arm_curvature(builder: RoadMeshBuilder, node_id: int, edge_id: int, arriving: bool) -> float:
 	if builder == null or edge_id == -1:

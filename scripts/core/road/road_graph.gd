@@ -326,7 +326,7 @@ func clear_junction_markings(node_id: int, seam_keys: PackedStringArray = Packed
 
 
 # @AI:BLOCK tags=node.crud,edge.crud,face.offset,curve,node.height,elevation
-# @AI:FN <=main_base.gd:_create_demo_network ; <=main.gd:_build_click ; returns new id
+# @AI:FN <=main_base.gd:_create_demo_network ; <=main_input.gd:_build_click ; returns new id
 func add_node(pos: Vector3, height := 0.0) -> int:
 	var id := _next_node
 	_next_node += 1
@@ -624,7 +624,7 @@ func set_junction_design(nid: int, design: JunctionDesign) -> void:
 	changed.emit()
 
 
-# @AI:FN <=main.gd:_guide_pick_click ; 已存在则删除, 否则追加; true = 新增, false = 删除
+# @AI:FN <=main_input.gd:_guide_pick_click ; 已存在则删除, 否则追加; true = 新增, false = 删除
 # @AI:SIG emit=main.gd:_on_graph_changed ; precedes=mark_node
 func toggle_junction_guide_override(nid: int, in_edge: int, in_lane: int, out_edge: int, out_lane: int) -> bool:
 	if not nodes.has(nid):
@@ -1065,7 +1065,7 @@ func nearest_node(pos: Vector3, max_dist: float) -> int:
 	return best
 
 
-# @AI:FN <=weld_nearby, main.gd:_attach_fresh_node, road_topology absorb flows ; collapse from_id into to_id in place
+# @AI:FN <=weld_nearby, main_input.gd:_attach_fresh_node, road_topology absorb flows ; collapse from_id into to_id in place
 # @AI:INVARIANT a welded edge keeps its per-end data: the physical end did not move
 # @AI:WHY 重复连线一律拒绝，禁止静默删除既有路段: a refused weld leaves the graph untouched
 # @AI:VAR allow_junction: reserved for an explicit merge tool, default refuses junction members
@@ -1109,7 +1109,7 @@ func weld_node(from_id: int, to_id: int, allow_junction := false) -> bool:
 	return true
 
 
-# @AI:FN <=main.gd:_build_click, main.gd merge tool ; collapse every close node pair
+# @AI:FN <=main_input.gd:_build_click, main.gd merge tool ; collapse every close node pair
 # @AI:WHY a junction beside an existing node leaves an untrimmable sliver: weld first
 # @AI:INVARIANT keep ids win: the pair always collapses into the kept node
 # @AI:VAR scope: non-empty restricts the pair to nodes of the current build, empty = whole graph
@@ -1368,7 +1368,7 @@ func explode_junction_node(nid: int, legacy := false) -> int:
 	return group.id
 
 
-# @AI:FN <=main.gd:_settle_junction_groups ; every plain degree >= 3 node of one build becomes a group
+# @AI:FN <=main_input.gd:_settle_junction_groups ; every plain degree >= 3 node of one build becomes a group
 # @AI:INVARIANT existing groups are skipped, so a protection rule never sees a nested split
 # @AI:WHY no emit and no mark: the caller rebuilds the whole graph right after the explosion
 func explode_pending_junctions() -> int:
@@ -1385,7 +1385,7 @@ func explode_pending_junctions() -> int:
 	return created
 
 
-# @AI:FN <=main.gd:_cancel_chain ; drop members that own no arm anymore
+# @AI:FN <=main_input.gd:_cancel_chain ; drop members that own no arm anymore
 # @AI:WHY cancel only: a fresh build anchor is legitimately armless until its chain edge lands
 func drop_bare_members() -> int:
 	var doomed := PackedInt32Array()
