@@ -11,9 +11,9 @@ extends RoadHUDLanePanel
 # @AI:BLOCK tags=props,tree,settings
 
 
-func _build_prop_panel(inspector_box: VBoxContainer) -> void:
+# @AI:FN <=hud.gd:_bind_inspector ; props tab body already bound from the scene
+func _build_prop_panel(props_page: VBoxContainer) -> void:
 	# @AI:VAR props tab: per-object tree settings, level with the surface and marking tabs
-	var props_page := _tab_page(inspector_box, Tab.PROPS)
 	var props_body := _collapsible_section(props_page, "人行道摆件")
 	_prop_enabled_check = CheckBox.new()
 	_prop_enabled_check.text = "生成树木"

@@ -183,7 +183,7 @@ func _build_junction_panel(junction_page: VBoxContainer) -> void:
 	_prop_card.panel.visible = false
 
 
-# @AI:FN <=hud.gd:_build_inspector ; phase timing editor + live monitor of every configured node
+# @AI:FN <=hud.gd:_bind_inspector ; phase timing editor + live monitor of every configured node
 # @AI:INVARIANT the section is the whole 红绿灯 tab page, it never writes road_graph
 func _build_signal_panel(junction_page: VBoxContainer) -> void:
 	_signal_section = VBoxContainer.new()

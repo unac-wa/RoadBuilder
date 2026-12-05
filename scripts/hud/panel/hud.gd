@@ -2,12 +2,13 @@ class_name RoadHUD
 extends RoadHUDPropPanel
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_part7_shell|extends=hud_prop_panel.gd|deps=hud_prop_panel.gd,hud_lane_panel.gd,hud_marking_panel.gd,hud_junction_panel.gd,hud_editor.gd,hud_base.gd,ui_theme.gd,ui_factory.gd|callers=main.gd,main_ui.gd,main_base.gd|next=none|risk=3
+#@ai:role=hud_part7_shell|extends=hud_prop_panel.gd|deps=hud_prop_panel.gd,hud_lane_panel.gd,hud_marking_panel.gd,hud_junction_panel.gd,hud_editor.gd,hud_base.gd,ui_theme.gd,hud.tscn,hud_main_card.tscn,hud_inspector_card.tscn,collapse_arrow.gd,save_confirm_button.gd|callers=main.gd,main_ui.gd,main_base.gd|next=none|risk=3
 #@ai:split=part7/7|next=none
-#@ai:tags=hud,panel,toolbar,selection,window,resolution,ui.scale,status.bar,help,history,measure,stats,ready,orchestrator
+#@ai:tags=hud,panel,scene.bind,toolbar,selection,window,resolution,ui.scale,status.bar,help,history,measure,stats,ready,orchestrator
 # @AI:CHAIN hud_base.gd -> hud_marking_panel.gd -> hud_junction_panel.gd -> hud_editor.gd -> hud_lane_panel.gd -> hud_prop_panel.gd -> hud.gd
 # @AI:INVARIANT full HUD invariant list + palette live in hud_base.gd (part 1)
-# @AI:CONSTRAINT _ready only orchestrates: builder order fixes node z-order and tab page order
+# @AI:INVARIANT hud.tscn owns every shell widget: this file binds nodes and wires signals only
+# @AI:CONSTRAINT _ready only orchestrates: bind scene, wire signals, then hand each page to its part
 # @AI:CONSTRAINT a part may call only itself or an earlier part; this shell may call them all
 
 # @AI:VAR display presets: canvas_items stretch rescales every preset uniformly
@@ -15,80 +16,68 @@ extends RoadHUDPropPanel
 const WINDOW_PRESETS: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
 const WINDOW_FULLSCREEN_INDEX := 3
 const WINDOW_MATCH_TOLERANCE := 8
-const HELP_TOGGLE_WIDTH := 34.0
 
-# @AI:VAR toolbar help foldout: hidden until the help toggle is pressed
+# @AI:VAR scene shell: root, stack, card content and the radial wheel come from hud.tscn
+var _root: Control
+var _main_card: HudCard
+var _main_content: VBoxContainer
+
+# @AI:VAR toolbar foldouts: shortcut cheatsheet and display section, both folded by default
 var _help_toggle: Button
 var _help_box: VBoxContainer
+var _display_header: HBoxContainer
+var _display_body: VBoxContainer
+var _display_arrow: CollapseArrow
 
 # @AI:VAR window size dropdown, mirrors the live window
 var _resolution_option: OptionButton
 
+# @AI:VAR inspector pages: one per Tab, each body stays empty until its owning part fills it
+var _surface_page: VBoxContainer
+var _markings_page: VBoxContainer
+var _props_page: VBoxContainer
+var _presets_page: VBoxContainer
+var _junction_page: VBoxContainer
+var _signal_page: VBoxContainer
+
 
 # @AI:BLOCK tags=ready,orchestrator
-# @AI:FN =>main.gd:_ready via add_child ; builds whole tree imperatively, no .tscn dependency
+# @AI:FN =>main.gd:_ready via the hud.tscn instance ; binds the scene, no tree building
 func _ready() -> void:
+	_bind_nodes()
 	# @AI:WHY default on: the scene must show street trees before the card is touched
 	prop_settings.enabled = true
 	prop_settings.left.species = PropSideSettings.Species.BROADLEAF
 	prop_settings.right.species = PropSideSettings.Species.BROADLEAF
 	# @AI:WHY root ignores mouse so 3D tools still receive orbit/wheel outside the panel
-	var root := Control.new()
-	root.name = "HUDRoot"
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.theme = UITheme.build()
-	add_child(root)
-
-	# @AI:WHY free-floating cards: no container layout, every card is drag-positioned
-	var stack := Control.new()
-	stack.name = "HUDStack"
-	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(stack)
-	_stack = stack
-
-	# @AI:VAR ZBrush style card: near-black glass, hairline border, soft drop shadow
-	var style := StyleBoxFlat.new()
-	style.bg_color = COLOR_CARD_BG
-	style.border_color = COLOR_CARD_BORDER
-	style.set_border_width_all(CARD_BORDER_WIDTH)
-	style.set_corner_radius_all(CARD_RADIUS)
-	style.set_content_margin_all(CARD_MARGIN)
-	style.shadow_color = COLOR_CARD_SHADOW
-	style.shadow_size = 12
-	style.shadow_offset = Vector2(0.0, 4.0)
-
-	var vbox := _card(stack, style, CARD_MAIN, "ROAD BUILDER")
-	_build_card_header(vbox)
-	_build_toolbar(vbox)
-	_build_help_box(vbox)
-	_build_build_options(vbox)
-	_build_actions(vbox)
-	# @AI:VAR save/load block: folded by default, it is a session action like clear/reset
-	_make_save_section(vbox)
-	_build_display_panel(vbox)
-
-	# @AI:VAR inspector card: tabs split the old stacked sections into one page each
-	var inspector := _card_panel(stack, style, CARD_ROAD, "属性检查器")
-	_prop_card = inspector
-	_build_inspector(inspector.content)
+	_root.theme = UITheme.build()
+	_main_card = _adopt_card(%MainCard as PanelContainer, CARD_MAIN)
+	_prop_card = _adopt_card(%InspectorCard as PanelContainer, CARD_ROAD)
+	_main_content = _main_card.content
+	_bind_inspector()
+	_wire_nodes()
+	# @AI:VAR display presets folded by default: canvas_items stretch scales every preset uniformly
+	_adopt_collapsible(_display_header, _display_body, _display_arrow, false)
 
 	# @AI:VAR bottom status pill: replaces the old info block inside the main card
-	_make_status_bar(stack)
+	_make_status_bar(_stack)
 	# @AI:VAR perf readout: fixed top right FPS + vehicle count
-	_make_perf_readout(stack)
+	_make_perf_readout(_stack)
 	# @AI:VAR bottom build bar: modes, constraints and preset cards, build tool only
-	_make_build_bar(stack)
+	_make_build_bar(_stack)
 	_fill_replace_presets()
 	# @AI:VAR eyedropper entry: round floating button bottom left, outside the hideable stack
-	_make_eyedropper_button(root)
+	_make_eyedropper_button(_root)
 	# @AI:VAR paint quick editor: smaller floating panel, drag it by its blank area
-	_build_marking_popup(stack, style)
-	# @AI:VAR hide toggle: always visible above the cards, collapses to a left edge strip
-	_build_hide_button(root)
+	_build_marking_popup(_stack, _card_style())
 	# @AI:VAR radial wheel: last child of root so it paints above every card
-	_build_radial_menu(root)
+	_root.move_child(radial_menu, -1)
+
+	# @AI:VAR save/load block: folded by default, it is a session action like clear/reset
+	_make_save_section(_main_content)
+	# @AI:WHY moved after the save block: the scene keeps the display section last, save sits above it
+	_main_content.move_child(_display_header, -1)
+	_main_content.move_child(_display_body, -1)
 
 	# @AI:WHY free cards have no container: seed each rect from its own content minimum
 	_update_card_scrolls()
@@ -99,68 +88,92 @@ func _ready() -> void:
 	_update_hud_scale()
 
 
+# @AI:BLOCK tags=scene.bind
+# @AI:FN <=_ready ; take every shell widget from hud.tscn, nothing is created here
+# @AI:WHY % inside a card scene: the unique node lookup runs from the card content, its owner scope
+func _bind_nodes() -> void:
+	_root = %HUDRoot as Control
+	_stack = %HUDStack as Control
+	_hide_button = %HideButton as Button
+	radial_menu = %RadialMenu as RoadRadialMenu
+
+	var main_box := (%MainCard as PanelContainer).get_node("Body/Scroll/Content")
+	_help_toggle = main_box.get_node("%HelpToggle") as Button
+	_help_box = main_box.get_node("%HelpBox") as VBoxContainer
+	_status_check = main_box.get_node("%StatusCheck") as CheckBox
+	_select_button = main_box.get_node("%SelectButton") as Button
+	_build_button = main_box.get_node("%BuildButton") as Button
+	_delete_button = main_box.get_node("%DeleteButton") as Button
+	_line_button = main_box.get_node("%LineButton") as Button
+	_split_button = main_box.get_node("%SplitButton") as Button
+	_merge_button = main_box.get_node("%MergeButton") as Button
+	_cross_button = main_box.get_node("%CrossButton") as Button
+	_undo_button = main_box.get_node("%UndoButton") as Button
+	_redo_button = main_box.get_node("%RedoButton") as Button
+	_measure_label = main_box.get_node("%MeasureLabel") as Label
+	_stats_label = main_box.get_node("%StatsLabel") as Label
+	_auto_junction_check = main_box.get_node("%AutoJunctionCheck") as CheckBox
+	_line_options_box = main_box.get_node("%LineOptions") as VBoxContainer
+	_line_form_option = main_box.get_node("%LineFormOption") as OptionButton
+	_line_pattern_option = main_box.get_node("%LinePatternOption") as OptionButton
+	_line_color_option = main_box.get_node("%LineColorOption") as OptionButton
+	_line_curve_value = main_box.get_node("%LineCurveValue") as Label
+	_line_curve_slider = main_box.get_node("%LineCurveSlider") as HSlider
+	_replace_check = main_box.get_node("%ReplaceCheck") as CheckBox
+	_replace_option = main_box.get_node("%ReplaceOption") as OptionButton
+	_replace_keep_check = main_box.get_node("%ReplaceKeepCheck") as CheckBox
+	_display_header = main_box.get_node("%DisplaySectionHeader") as HBoxContainer
+	_display_body = main_box.get_node("%DisplayBody") as VBoxContainer
+	_display_arrow = main_box.get_node("%DisplayArrow") as CollapseArrow
+	_resolution_option = main_box.get_node("%ResolutionOption") as OptionButton
+	_ui_scale_option = main_box.get_node("%UiScaleOption") as OptionButton
+
+	var inspector_box := (%InspectorCard as PanelContainer).get_node("Body/Scroll/Content")
+	_lane_width_lock = inspector_box.get_node("%LaneWidthLock") as LockButton
+	_width_field = inspector_box.get_node("%WidthField") as DragNumber
+	_sidewalk_left_field = inspector_box.get_node("%SidewalkLeftField") as DragNumber
+	_sidewalk_right_field = inspector_box.get_node("%SidewalkRightField") as DragNumber
+	_stop_solid_field = inspector_box.get_node("%StopSolidField") as DragNumber
+	_height_a_field = inspector_box.get_node("%HeightAField") as DragNumber
+	_height_b_field = inspector_box.get_node("%HeightBField") as DragNumber
+	_ramp_a_field = inspector_box.get_node("%RampAField") as DragNumber
+	_ramp_b_field = inspector_box.get_node("%RampBField") as DragNumber
+	_lane_offset_field = inspector_box.get_node("%LaneOffsetField") as DragNumber
+	_curve_reset = inspector_box.get_node("%CurveReset") as Button
+
+
 # @AI:FN <=_ready ; tab bar + one page per Tab, then each page builder in its owning part
 # @AI:WHY page order is fixed: road, lane, preset, marking, junction marking, junction, signal, props
-func _build_inspector(inspector_box: VBoxContainer) -> void:
-	_make_tabs(inspector_box)
-	var surface_page := _tab_page(inspector_box, Tab.SURFACE)
-	var marking_page := _tab_page(inspector_box, Tab.MARKINGS)
-	var preset_page := _tab_page(inspector_box, Tab.PRESETS)
-	var junction_page := _tab_page(inspector_box, Tab.JUNCTION)
-	var signal_page := _tab_page(inspector_box, Tab.SIGNAL)
-	_build_road_panel(surface_page)
-	_build_lane_panel(surface_page)
-	_build_preset_panel(preset_page)
-	_build_marking_panel(marking_page)
-	_build_junction_marking_panel(marking_page)
-	_build_junction_panel(junction_page)
-	_build_signal_panel(signal_page)
-	_build_prop_panel(inspector_box)
+func _bind_inspector() -> void:
+	var inspector_box := _prop_card.content
+	_adopt_tabs(inspector_box.get_node("TabRow") as HBoxContainer)
+	_surface_page = _bind_tab_page(inspector_box.get_node("SurfacePage") as VBoxContainer, Tab.SURFACE)
+	_markings_page = _bind_tab_page(inspector_box.get_node("MarkingsPage") as VBoxContainer, Tab.MARKINGS)
+	_props_page = _bind_tab_page(inspector_box.get_node("PropsPage") as VBoxContainer, Tab.PROPS)
+	_presets_page = _bind_tab_page(inspector_box.get_node("PresetsPage") as VBoxContainer, Tab.PRESETS)
+	_junction_page = _bind_tab_page(inspector_box.get_node("JunctionPage") as VBoxContainer, Tab.JUNCTION)
+	_signal_page = _bind_tab_page(inspector_box.get_node("SignalPage") as VBoxContainer, Tab.SIGNAL)
+	_adopt_collapsible(
+		inspector_box.get_node("SurfacePage/RoadHeader") as HBoxContainer,
+		inspector_box.get_node("SurfacePage/RoadBody") as VBoxContainer,
+		inspector_box.get_node("SurfacePage/RoadHeader/RoadArrow") as CollapseArrow)
+	_build_lane_panel(_surface_page)
+	_build_preset_panel(_presets_page)
+	_build_marking_panel(_markings_page)
+	_build_junction_marking_panel(_markings_page)
+	_build_junction_panel(_junction_page)
+	_build_signal_panel(_signal_page)
+	_build_prop_panel(_props_page)
 
 
-func _build_card_header(vbox: VBoxContainer) -> void:
-	# @AI:VAR subtitle row hosts the help toggle: the old 工具 header row is gone
-	var subtitle_row := HBoxContainer.new()
-	subtitle_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	vbox.add_child(subtitle_row)
-	var subtitle := HudUiFactory.label("道路建造器 · 曲线道路与逐车道编辑", FONT_SUBTITLE, COLOR_SUBTITLE)
-	subtitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	subtitle.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	subtitle_row.add_child(subtitle)
-	_help_toggle = Button.new()
-	_help_toggle.text = "?"
-	_help_toggle.toggle_mode = true
-	_help_toggle.focus_mode = Control.FOCUS_NONE
-	_help_toggle.theme_type_variation = &"GhostButton"
-	_help_toggle.tooltip_text = "展开快捷键与操作说明"
-	_help_toggle.custom_minimum_size = Vector2(HELP_TOGGLE_WIDTH, 0.0)
-	subtitle_row.add_child(_help_toggle)
+# @AI:FN <=_ready ; every connect of the scene widgets plus their non-constant initial values
+func _wire_nodes() -> void:
 	_help_toggle.pressed.connect(_on_help_toggled)
-
-	# @AI:VAR status toggle: the hint pill is top centred, this hides it entirely
-	_status_check = CheckBox.new()
-	_status_check.text = "显示提示信息"
-	_status_check.tooltip_text = "关闭后顶部提示框不再显示"
 	_status_check.toggled.connect(_on_status_check_toggled)
-	vbox.add_child(_status_check)
+	# @AI:VAR hide toggle: always visible above the cards, collapses to a left edge strip
+	_hide_button.pressed.connect(_toggle_hud_hidden)
 
-
-func _build_toolbar(vbox: VBoxContainer) -> void:
-	# @AI:VAR tool grid: row1 select/build/dozer, row2 marking, row3 topology tools
-	# @AI:WHY ButtonGroup makes tools mutually exclusive; ids are Tool.*
-	var group := ButtonGroup.new()
-	var tool_top := HudUiFactory.tool_strip(vbox, LANE_BUTTON_SEPARATION)
-	_select_button = HudUiFactory.tool_button(tool_top, "选择 [1]", group, "选择 · 快捷键 1\n点选节点/路段，拖动节点形成曲线", CONTROL_HEIGHT)
-	_build_button = HudUiFactory.tool_button(tool_top, "建造 [2]", group, "建造 · 快捷键 2\n左键连续放置节点，右键或 Esc 结束", CONTROL_HEIGHT)
-	_delete_button = HudUiFactory.tool_button(tool_top, "推土机 [3]", group, "推土机 · 快捷键 3\n删除节点或路段", CONTROL_HEIGHT)
-	var tool_middle := HudUiFactory.tool_strip(vbox, LANE_BUTTON_SEPARATION)
-	_line_button = HudUiFactory.tool_button(tool_middle, "设置标线 [4]", group, "设置标线 · 快捷键 4\n连接端点顶点绘制自定义标线", CONTROL_HEIGHT)
-	var tool_bottom := HudUiFactory.tool_strip(vbox, LANE_BUTTON_SEPARATION)
-	_split_button = HudUiFactory.tool_button(tool_bottom, "增节点 [5]", group, "增节点 · 快捷键 5\n在点击处插入节点", CONTROL_HEIGHT)
-	_merge_button = HudUiFactory.tool_button(tool_bottom, "删节点 [6]", group, "删节点 · 快捷键 6\n合并两段道路并删除中间节点", CONTROL_HEIGHT)
-	_cross_button = HudUiFactory.tool_button(tool_bottom, "成交口 [7]", group, "成交口 · 快捷键 7\n在两条道路交叉处生成路口", CONTROL_HEIGHT)
-	# @AI:WHY SELECT is the app default: build must be an explicit choice
-	_select_button.button_pressed = true
+	# @AI:WHY ButtonGroup lives in the scene: the seven tool buttons are already exclusive
 	_build_button.pressed.connect(func(): _emit_tool(Tool.BUILD))
 	_select_button.pressed.connect(func(): _emit_tool(Tool.SELECT))
 	_delete_button.pressed.connect(func(): _emit_tool(Tool.DELETE))
@@ -168,307 +181,88 @@ func _build_toolbar(vbox: VBoxContainer) -> void:
 	_cross_button.pressed.connect(func(): _emit_tool(Tool.CROSS))
 	_line_button.pressed.connect(func(): _emit_tool(Tool.LINE))
 	_merge_button.pressed.connect(func(): _emit_tool(Tool.MERGE))
-
-	# @AI:VAR history row: sits right under the tool grid, disabled until a step exists
 	# @AI:WHY plain buttons, not toggles: undo/redo fire once per click and keep no state
-	var history_row := HBoxContainer.new()
-	history_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	vbox.add_child(history_row)
-	_undo_button = Button.new()
-	_undo_button.text = "撤销 (Ctrl+Z)"
-	_undo_button.tooltip_text = "撤销上一步操作"
-	_undo_button.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
-	_undo_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_undo_button.disabled = true
-	history_row.add_child(_undo_button)
 	_undo_button.pressed.connect(func(): undo_requested.emit())
-	_redo_button = Button.new()
-	_redo_button.text = "重做 (Ctrl+Shift+Z)"
-	_redo_button.tooltip_text = "重做已撤销的操作 · Ctrl+Y"
-	_redo_button.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
-	_redo_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_redo_button.disabled = true
-	history_row.add_child(_redo_button)
 	_redo_button.pressed.connect(func(): redo_requested.emit())
 
-	# @AI:VAR measure row: one monospaced-ish small label, hidden until the build preview runs
-	_measure_label = HudUiFactory.label("", FONT_SMALL, COLOR_HINT)
-	_measure_label.visible = false
-	_measure_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(_measure_label)
-
-	# @AI:VAR stats row: always visible so an empty network still reports zero
-	_stats_label = HudUiFactory.label("", FONT_SMALL, COLOR_HINT)
-	_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(_stats_label)
-
-
-func _build_help_box(vbox: VBoxContainer) -> void:
-	# @AI:VAR help foldout: collapsed by default so the main card stays short
-	_help_box = VBoxContainer.new()
-	_help_box.visible = false
-	_help_box.add_theme_constant_override("separation", CARD_SEPARATION)
-	vbox.add_child(_help_box)
-	_help_box.add_child(HSeparator.new())
-	_help_box.add_child(HudUiFactory.label(
-		"左键 按当前工具操作 · 右键点击或 Esc 结束连续建造\n右键拖动 弹出工具轮盘, 松开执行: 上 设置标线 / 右 节点(再滑出 增节点·删节点)\n选择模式拖动节点形成曲线\n拖动蓝/红球调整贝塞尔控制点\n选中路口勾选道路，拖动黄/青球偏移端面\n属性检查器按 路面/标线/预设 分页，选路口切到交口页\n按住 Shift 建造时按 15° 吸附方向\n中键旋转  滚轮缩放  WASD 平移  Tab 隐藏界面",
-		FONT_SMALL, COLOR_HINT))
-
-
-func _build_build_options(vbox: VBoxContainer) -> void:
-	# @AI:WHY default on: crossing an existing road should become a junction without extra steps
-	_auto_junction_check = CheckBox.new()
-	_auto_junction_check.text = "自动生成路口"
-	_auto_junction_check.button_pressed = true
-	# @AI:WHY only the build tool creates roads: the checkbox is hidden until it is picked
-	_auto_junction_check.visible = false
-	vbox.add_child(_auto_junction_check)
 	_auto_junction_check.toggled.connect(_on_auto_junction_toggled)
 
-	# @AI:VAR line options: one compact block, form fills the row, pattern/colour stay narrow
-	_line_options_box = VBoxContainer.new()
-	_line_options_box.visible = false
-	_line_options_box.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
-	vbox.add_child(_line_options_box)
-	_line_options_box.add_child(HSeparator.new())
-	var line_row := HBoxContainer.new()
-	line_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	_line_options_box.add_child(line_row)
-	_line_form_option = OptionButton.new()
+	# @AI:VAR line options: form fills the row, pattern/colour stay narrow
 	_fill_marking_form_option(_line_form_option)
 	_line_form_option.select(RoadEdge.MarkingForm.SOLID)
-	_line_form_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_line_form_option.tooltip_text = "连线线型"
-	line_row.add_child(_line_form_option)
 	_line_form_option.item_selected.connect(_on_line_form_selected)
-	_line_pattern_option = OptionButton.new()
 	_fill_marking_pattern_option(_line_pattern_option)
 	_line_pattern_option.select(_line_pattern)
-	_line_pattern_option.custom_minimum_size = Vector2(MARKING_PATTERN_WIDTH, 0.0)
-	_line_pattern_option.tooltip_text = "线条组合"
-	line_row.add_child(_line_pattern_option)
 	_line_pattern_option.item_selected.connect(_on_line_pattern_selected)
-	_line_color_option = OptionButton.new()
 	_fill_marking_color_option(_line_color_option)
 	_line_color_option.select(_line_color)
-	_line_color_option.custom_minimum_size = Vector2(MARKING_COLOR_WIDTH, 0.0)
-	_line_color_option.tooltip_text = "标线颜色"
-	line_row.add_child(_line_color_option)
 	_line_color_option.item_selected.connect(_on_line_color_selected)
-	var line_curve_row := HBoxContainer.new()
-	_line_options_box.add_child(line_curve_row)
-	var curve_title := HudUiFactory.label("连线弧度", FONT_ROW, COLOR_ROW_LABEL)
-	curve_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	curve_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	line_curve_row.add_child(curve_title)
-	_line_curve_value = HudUiFactory.label("%d %%" % int(LINE_CURVE_DEFAULT), FONT_VALUE, COLOR_VALUE)
-	line_curve_row.add_child(_line_curve_value)
-	_line_curve_slider = HSlider.new()
-	_line_curve_slider.min_value = LINE_CURVE_MIN
-	_line_curve_slider.max_value = LINE_CURVE_MAX
-	_line_curve_slider.step = LINE_CURVE_STEP
-	_line_curve_slider.value = LINE_CURVE_DEFAULT
-	_line_curve_slider.custom_minimum_size = Vector2(0.0, SLIDER_HEIGHT)
-	_line_options_box.add_child(_line_curve_slider)
 	_bind_slider_reset(_line_curve_slider, LINE_CURVE_DEFAULT)
 	_line_curve_slider.value_changed.connect(_on_line_curve_slider)
-
-	# @AI:VAR replace sub-mode: configure the target once, then click or box select roads
-	# @AI:WHY inside the line block: the bottom build bar stays build-only, no extra panel
-	_line_options_box.add_child(HSeparator.new())
-	_replace_check = CheckBox.new()
-	_replace_check.text = "道路替换模式"
-	_replace_check.tooltip_text = "开启后点击道路直接替换,按住左键拖出选框批量替换\n只改类型与标线,位置和曲线保持不变"
 	_replace_check.toggled.connect(_on_replace_toggled)
-	_line_options_box.add_child(_replace_check)
-	var replace_row := HBoxContainer.new()
-	replace_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	_line_options_box.add_child(replace_row)
-	_replace_option = OptionButton.new()
-	_replace_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_replace_option.tooltip_text = "替换目标的道路类型"
-	replace_row.add_child(_replace_option)
 	_replace_option.item_selected.connect(_on_replace_preset_selected)
-	_replace_keep_check = CheckBox.new()
-	_replace_keep_check.text = "保留宽度"
-	_replace_keep_check.button_pressed = true
-	_replace_keep_check.tooltip_text = "保留原道路宽度,只替换车道与标线"
-	replace_row.add_child(_replace_keep_check)
 	_replace_keep_check.toggled.connect(_on_replace_keep_width_toggled)
 
-
-func _build_actions(vbox: VBoxContainer) -> void:
-	vbox.add_child(HSeparator.new())
-	# @AI:VAR actions: safe reset first, destructive clear last so a misclick cannot wipe the net
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	vbox.add_child(actions)
-	var reset_button := Button.new()
-	reset_button.text = "重置布局"
-	reset_button.tooltip_text = "恢复卡片默认位置与展开状态"
-	reset_button.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
-	reset_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_child(reset_button)
+	var reset_button := _main_content.get_node("%ResetButton") as Button
 	reset_button.pressed.connect(reset_layout)
 	# @AI:VAR clear: destructive, so it reuses the countdown + yes/no flow of the save delete button
-	var clear_button := SaveConfirmButton.new()
+	var clear_button := _main_content.get_node("%ClearButton") as SaveConfirmButton
 	clear_button.set_action("清空路网", true)
 	clear_button.set_action_tooltip("移除全部节点与路段")
-	clear_button.custom_minimum_size = Vector2(0.0, CLEAR_BUTTON_HEIGHT)
-	clear_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_child(clear_button)
 	clear_button.confirmed.connect(func(): clear_requested.emit())
 
-
-func _build_display_panel(vbox: VBoxContainer) -> void:
-	# @AI:VAR display presets folded by default: canvas_items stretch scales every preset uniformly
-	var display_body := _collapsible_section(vbox, "显示", null, false)
-	_resolution_option = OptionButton.new()
-	_resolution_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_resolution_option.tooltip_text = "切换窗口分辨率，HUD 会自动等比缩放"
 	for preset in WINDOW_PRESETS:
 		_resolution_option.add_item("%d × %d" % [preset.x, preset.y])
 	_resolution_option.add_item("全屏")
 	_resolution_option.item_selected.connect(_on_resolution_selected)
-	display_body.add_child(_resolution_option)
 	_sync_resolution_option()
 	# @AI:VAR ui zoom: 100% reproduces the 2560x1440 look, canvas scaled so text stays sharp
-	var scale_row := HBoxContainer.new()
-	scale_row.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
-	display_body.add_child(scale_row)
-	var scale_title := HudUiFactory.label("UI 缩放", FONT_ROW, COLOR_ROW_LABEL)
-	scale_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	scale_row.add_child(scale_title)
-	_ui_scale_option = OptionButton.new()
-	_ui_scale_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_ui_scale_option.tooltip_text = "界面整体缩放,默认 100% 即 2560 × 1440 下的大小\n更高分辨率保持该大小,更低分辨率按比例缩小"
 	for percent in UI_SCALE_OPTIONS:
 		_ui_scale_option.add_item("%d %%" % int(percent))
 	_ui_scale_option.select(UI_SCALE_OPTIONS.find(UI_SCALE_PERCENT_DEFAULT))
 	_ui_scale_option.item_selected.connect(_on_ui_scale_selected)
-	scale_row.add_child(_ui_scale_option)
 
-
-func _build_road_panel(surface_page: VBoxContainer) -> void:
-	var road_body := _collapsible_section(surface_page, "路面参数")
-	# @AI:VAR width row: lane-total lock sits immediately left of the width field
-	var width_row := HBoxContainer.new()
-	width_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	road_body.add_child(width_row)
-	var width_title := HudUiFactory.label("道路宽度", FONT_ROW, COLOR_ROW_LABEL)
-	width_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	width_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	width_row.add_child(width_title)
-	var width_lock_label := HudUiFactory.label("车道总宽", FONT_SMALL, COLOR_MUTED)
-	width_lock_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	width_row.add_child(width_lock_label)
-	_lane_width_lock = LockButton.new()
+	# @AI:VAR width lock: pressed = road width follows lane total deltas, field read-only
 	_lane_width_lock.color = COLOR_LOCK
 	_lane_width_lock.accent = COLOR_LOCK_ACTIVE
-	_lane_width_lock.tooltip_text = "车道总宽锁定\n开启后道路总宽随增删车道、修改车道宽度自动增减"
 	_lane_width_lock.toggled.connect(_on_lane_width_lock_toggled)
-	width_row.add_child(_lane_width_lock)
-	_width_field = _make_number_field(WIDTH_MIN, WIDTH_MAX, WIDTH_STEP, RoadEdge.DEFAULT_WIDTH, 2, false, false)
-	width_row.add_child(_width_field)
-	width_row.add_child(HudUiFactory.label("m", FONT_SMALL, COLOR_MUTED))
+
+	# @AI:VAR road param fields: drag-number inputs configured here, the nodes live in the scene
+	_bind_number_field(_width_field, WIDTH_MIN, WIDTH_MAX, WIDTH_STEP, RoadEdge.DEFAULT_WIDTH, 2, false, false)
 	_width_field.value_changed.connect(_on_width_slider)
-	# @AI:VAR sidewalks share one row: 左/右 tags keep the two fields unambiguous
-	var sidewalk_row := HBoxContainer.new()
-	sidewalk_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	road_body.add_child(sidewalk_row)
-	var sidewalk_title := HudUiFactory.label("人行道宽度", FONT_ROW, COLOR_ROW_LABEL)
-	sidewalk_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sidewalk_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	sidewalk_row.add_child(sidewalk_title)
-	sidewalk_row.add_child(HudUiFactory.label("左", FONT_SMALL, COLOR_MUTED))
-	_sidewalk_left_field = _make_number_field(SIDEWALK_MIN, SIDEWALK_MAX, SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK, 2)
+	_bind_number_field(_sidewalk_left_field, SIDEWALK_MIN, SIDEWALK_MAX, SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK, 2)
 	_sidewalk_left_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
 	_sidewalk_left_field.tooltip_text = "左人行道宽度\n直接输入，或按住左键左右拖动"
-	sidewalk_row.add_child(_sidewalk_left_field)
-	sidewalk_row.add_child(HudUiFactory.label("右", FONT_SMALL, COLOR_MUTED))
-	_sidewalk_right_field = _make_number_field(SIDEWALK_MIN, SIDEWALK_MAX, SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK, 2)
+	_sidewalk_left_field.value_changed.connect(_on_sidewalk_left_slider)
+	_bind_number_field(_sidewalk_right_field, SIDEWALK_MIN, SIDEWALK_MAX, SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK, 2)
 	_sidewalk_right_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
 	_sidewalk_right_field.tooltip_text = "右人行道宽度\n直接输入，或按住左键左右拖动"
-	sidewalk_row.add_child(_sidewalk_right_field)
-	sidewalk_row.add_child(HudUiFactory.label("m", FONT_SMALL, COLOR_MUTED))
-	_sidewalk_left_field.value_changed.connect(_on_sidewalk_left_slider)
 	_sidewalk_right_field.value_changed.connect(_on_sidewalk_right_slider)
-	_stop_solid_field = _number_row(road_body, "停止线前实线长度", STOP_SOLID_MIN, STOP_SOLID_MAX, STOP_SOLID_STEP, RoadEdge.DEFAULT_STOP_SOLID, 2)
+	_bind_number_field(_stop_solid_field, STOP_SOLID_MIN, STOP_SOLID_MAX, STOP_SOLID_STEP, RoadEdge.DEFAULT_STOP_SOLID, 2)
 	_stop_solid_field.value_changed.connect(_on_stop_solid_slider)
 	# @AI:VAR elevation row: node heights are shared by every incident road
-	var height_row := HBoxContainer.new()
-	height_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	road_body.add_child(height_row)
-	var height_title := HudUiFactory.label("节点高程", FONT_ROW, COLOR_ROW_LABEL)
-	height_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	height_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	height_row.add_child(height_title)
-	height_row.add_child(HudUiFactory.label("起", FONT_SMALL, COLOR_MUTED))
-	_height_a_field = _make_number_field(HEIGHT_MIN, HEIGHT_MAX, HEIGHT_STEP, 0.0, 2)
+	_bind_number_field(_height_a_field, HEIGHT_MIN, HEIGHT_MAX, HEIGHT_STEP, 0.0, 2)
 	_height_a_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
 	_height_a_field.tooltip_text = "起点节点高程\n高程由相连道路共享,改一处两边同步抬升"
-	height_row.add_child(_height_a_field)
-	height_row.add_child(HudUiFactory.label("终", FONT_SMALL, COLOR_MUTED))
-	_height_b_field = _make_number_field(HEIGHT_MIN, HEIGHT_MAX, HEIGHT_STEP, 0.0, 2)
+	_height_a_field.value_changed.connect(_on_height_a_changed)
+	_bind_number_field(_height_b_field, HEIGHT_MIN, HEIGHT_MAX, HEIGHT_STEP, 0.0, 2)
 	_height_b_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
 	_height_b_field.tooltip_text = "终点节点高程\n高程由相连道路共享,改一处两边同步抬升"
-	height_row.add_child(_height_b_field)
-	height_row.add_child(HudUiFactory.label("m", FONT_SMALL, COLOR_MUTED))
-	_height_a_field.value_changed.connect(_on_height_a_changed)
 	_height_b_field.value_changed.connect(_on_height_b_changed)
 	# @AI:VAR transition row: 0 = follow the auto shared grade, larger = flatter entry
-	var ramp_row := HBoxContainer.new()
-	ramp_row.add_theme_constant_override("separation", LANE_BUTTON_SEPARATION)
-	road_body.add_child(ramp_row)
-	var ramp_title := HudUiFactory.label("过渡段长度", FONT_ROW, COLOR_ROW_LABEL)
-	ramp_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ramp_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	ramp_row.add_child(ramp_title)
-	ramp_row.add_child(HudUiFactory.label("起", FONT_SMALL, COLOR_MUTED))
-	_ramp_a_field = _make_number_field(RAMP_MIN, RAMP_MAX, RAMP_STEP, 0.0, 2)
+	_bind_number_field(_ramp_a_field, RAMP_MIN, RAMP_MAX, RAMP_STEP, 0.0, 2)
 	_ramp_a_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
 	_ramp_a_field.tooltip_text = "起点竖曲线长度\n0 = 跟随相邻道路坡度,数值越大进出越平缓"
-	ramp_row.add_child(_ramp_a_field)
-	ramp_row.add_child(HudUiFactory.label("终", FONT_SMALL, COLOR_MUTED))
-	_ramp_b_field = _make_number_field(RAMP_MIN, RAMP_MAX, RAMP_STEP, 0.0, 2)
+	_ramp_a_field.value_changed.connect(_on_ramp_a_changed)
+	_bind_number_field(_ramp_b_field, RAMP_MIN, RAMP_MAX, RAMP_STEP, 0.0, 2)
 	_ramp_b_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
 	_ramp_b_field.tooltip_text = "终点竖曲线长度\n0 = 跟随相邻道路坡度,数值越大进出越平缓"
-	ramp_row.add_child(_ramp_b_field)
-	ramp_row.add_child(HudUiFactory.label("m", FONT_SMALL, COLOR_MUTED))
-	_ramp_a_field.value_changed.connect(_on_ramp_a_changed)
 	_ramp_b_field.value_changed.connect(_on_ramp_b_changed)
-	_lane_offset_field = _number_row(road_body, "车道组偏移", LANE_OFFSET_MIN, LANE_OFFSET_MAX, LANE_OFFSET_STEP, 0.0, 2, true, false)
+	_bind_number_field(_lane_offset_field, LANE_OFFSET_MIN, LANE_OFFSET_MAX, LANE_OFFSET_STEP, 0.0, 2, true, false)
 	_lane_offset_field.value_changed.connect(_on_lane_offset_slider)
 	# @AI:WHY extra hook: the bike row lives in the editor part, base cannot call it
 	_lane_offset_field.value_changed.connect(func(_value: float) -> void: _refresh_lane_total())
-	_curve_reset = Button.new()
-	_curve_reset.text = "重置曲线为平滑"
-	_curve_reset.custom_minimum_size = Vector2(0.0, CURVE_RESET_HEIGHT)
-	_curve_reset.disabled = true
-	road_body.add_child(_curve_reset)
 	_curve_reset.pressed.connect(func(): curve_reset_requested.emit())
-
-
-func _build_hide_button(root: Control) -> void:
-	# @AI:VAR hide toggle: always visible above the cards, collapses to a left edge strip
-	_hide_button = Button.new()
-	_hide_button.text = "隐藏"
-	_hide_button.theme_type_variation = &"GhostButton"
-	_hide_button.focus_mode = Control.FOCUS_NONE
-	_hide_button.tooltip_text = "隐藏界面 (Tab)"
-	_hide_button.custom_minimum_size = HIDE_BUTTON_SIZE
-	_hide_button.size = HIDE_BUTTON_SIZE
-	_hide_button.position = STACK_OFFSET
-	_hide_button.pressed.connect(_toggle_hud_hidden)
-	root.add_child(_hide_button)
-
-
-func _build_radial_menu(root: Control) -> void:
-	# @AI:VAR radial wheel: last child of root so it paints above every card
-	radial_menu = RoadRadialMenu.new()
-	radial_menu.name = "RadialMenu"
-	radial_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.add_child(radial_menu)
 
 
 # @AI:FN <=status check ; hide the top hint pill and persist the choice
@@ -518,7 +312,7 @@ func _on_resolution_selected(index: int) -> void:
 	_sync_resolution_option()
 
 
-# @AI:FN <=_ready, _on_window_resized ; mirror the live window size in the dropdown
+# @AI:FN <=_wire_nodes, _on_window_resized ; mirror the live window size in the dropdown
 func _sync_resolution_option() -> void:
 	if _resolution_option == null:
 		return

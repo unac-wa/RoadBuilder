@@ -35,8 +35,8 @@ signal transition_median_toggled(on: bool)  # @AI:SIG emit=hud_junction_panel.gd
 signal transition_median_pair_changed(edge: int, lane: int, mode: int, peer_edge: int, peer_lane: int)  # @AI:SIG emit=hud_junction_panel.gd:_on_transition_pair_selected ; connect=main.gd:_connect_hud
 signal signal_phase_saved(node_id: int, phase_index: int, green: float, yellow: float, red: float)  # @AI:SIG emit=hud_junction_panel.gd:_on_signal_phase_save ; connect=main.gd:_connect_hud
 signal auto_junction_toggled(on: bool)  # @AI:SIG emit=hud_junction_panel.gd:_on_auto_junction_toggled ; connect=main.gd:_connect_hud
-signal clear_requested  # @AI:SIG emit=hud.gd:_build_actions ; connect=main.gd:_connect_hud
-signal curve_reset_requested  # @AI:SIG emit=hud.gd:_build_road_panel ; connect=main.gd:_connect_hud
+signal clear_requested  # @AI:SIG emit=hud.gd:_wire_nodes ; connect=main.gd:_connect_hud
+signal curve_reset_requested  # @AI:SIG emit=hud.gd:_wire_nodes ; connect=main.gd:_connect_hud
 signal lane_selected(index: int)  # @AI:SIG emit=hud_lane_panel.gd:_on_lane_button_pressed ; connect=main.gd:_connect_hud
 signal lane_forward_changed(index: int, forward: bool)  # @AI:SIG emit=hud_lane_panel.gd:_on_lane_dir_selected ; connect=main.gd:_connect_hud
 signal lane_width_changed(index: int, width: float)  # @AI:SIG emit=hud_lane_panel.gd:_on_lane_width_changed ; connect=main.gd:_connect_hud
@@ -78,8 +78,8 @@ signal save_requested(slot: int, slot_name: String)  # @AI:SIG emit=hud_editor.g
 signal load_requested(slot: int)  # @AI:SIG emit=hud_editor.gd:_on_load_pressed ; connect=main.gd:_connect_hud
 signal slot_delete_requested(slot: int)  # @AI:SIG emit=hud_editor.gd:_on_slot_delete_pressed ; connect=main.gd:_connect_hud
 # @AI:VAR history buttons: part3 main.gd owns the stacks, the HUD only asks for a step
-signal undo_requested  # @AI:SIG emit=hud.gd:_build_toolbar ; connect=main.gd:_connect_hud
-signal redo_requested  # @AI:SIG emit=hud.gd:_build_toolbar ; connect=main.gd:_connect_hud
+signal undo_requested  # @AI:SIG emit=hud.gd:_wire_nodes ; connect=main.gd:_connect_hud
+signal redo_requested  # @AI:SIG emit=hud.gd:_wire_nodes ; connect=main.gd:_connect_hud
 
 # @AI:VAR build bar: modes, constraints, presets; every row leaves as one signal
 signal build_mode_changed(mode: int)  # @AI:SIG emit=hud_build_bar.gd:mode_changed ; connect=main.gd:_connect_hud
@@ -145,7 +145,6 @@ const CARD_SEPARATION := 10
 const CARD_MARGIN := 16
 const CARD_RADIUS := 8
 const CARD_BORDER_WIDTH := 1
-const CARD_HEADER_HEIGHT := 30.0
 const CARD_CLICK_SLOP := 4.0
 const COLOR_CARD_BG := Color(0.09, 0.09, 0.098, 0.95)
 const COLOR_CARD_BORDER := Color(0.28, 0.28, 0.3, 0.9)
@@ -282,8 +281,7 @@ const LAYOUT_PATH := "user://ui_layout.cfg"
 const CARD_MAIN := "main"
 const CARD_ROAD := "road"
 
-# @AI:VAR inspector tab bar: labels indexed by Tab, props sits next to surface and markings
-const TAB_LABELS: PackedStringArray = ["路面", "标线", "摆件", "预设", "交口", "红绿灯"]
+# @AI:VAR inspector tab bar metrics: tab labels live in hud_inspector_card.tscn
 const TAB_HEIGHT := 30.0
 const TAB_SEPARATION := 4
 
@@ -689,76 +687,48 @@ func _on_collapsible_header_input(event: InputEvent, body: VBoxContainer, arrow:
 		arrow.set_expanded(body.visible)
 
 
-# @AI:BLOCK tags=card,header,drag,collapse,persist
-# @AI:FN <=hud.gd:_ready ; shared card chrome, returns the inner content VBox
-func _card(stack: Control, style: StyleBoxFlat, id: String, title: String) -> VBoxContainer:
-	return _card_panel(stack, style, id, title).content
+# @AI:FN <=hud.gd:_bind_inspector ; adopt a section header + body pair built by the .tscn
+func _adopt_collapsible(header: HBoxContainer, body: VBoxContainer, arrow: CollapseArrow, expanded := true) -> VBoxContainer:
+	header.gui_input.connect(_on_collapsible_header_input.bind(body, arrow))
+	body.visible = expanded
+	arrow.set_expanded(expanded)
+	return body
 
 
-# @AI:FN <=_ready ; card = header + scrollable body, position seeded from its column
-# @AI:WHY column index seeds the offset: card 1 left, card 2 middle, card 3 right
-# @AI:WHY wrapped in a ScrollContainer: a tall card scrolls instead of leaving the screen
-func _card_panel(stack: Control, style: StyleBoxFlat, id: String, title: String) -> HudCard:
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(PANEL_WIDTH, 0.0)
-	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	panel.add_theme_stylebox_override("panel", style)
-	stack.add_child(panel)
-	var column := stack.get_child_count() - 1
-	var origin := STACK_OFFSET + Vector2(0.0, HUD_TOP_INSET)
-	panel.position = origin + Vector2(PANEL_WIDTH + PANEL_COLUMN_GAP, 0.0) * float(column)
+# @AI:BLOCK tags=card,style,adopt,drag,collapse,persist
+# @AI:FN <=hud.gd:_build_marking_popup ; card skin recipe, mirrors the StyleBoxFlat inside both card scenes
+# @AI:WHY one recipe: the paint popup must look identical to the .tscn cards without a second .tres
+func _card_style() -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = COLOR_CARD_BG
+	style.border_color = COLOR_CARD_BORDER
+	style.set_border_width_all(CARD_BORDER_WIDTH)
+	style.set_corner_radius_all(CARD_RADIUS)
+	style.set_content_margin_all(CARD_MARGIN)
+	style.shadow_color = COLOR_CARD_SHADOW
+	style.shadow_size = 12
+	style.shadow_offset = Vector2(0.0, 4.0)
+	return style
 
+
+# @AI:FN <=hud.gd:_ready ; bind a card chrome built by a .tscn instead of creating it
+# @AI:WHY fixed child paths: every card scene keeps Body/Header, Body/Scroll, Body/Scroll/Content
+func _adopt_card(panel: PanelContainer, id: String) -> HudCard:
+	# @AI:WHY runtime floor: the .tscn keeps the width for the editor, code keeps PANEL_WIDTH authoritative
+	panel.custom_minimum_size.x = PANEL_WIDTH
 	var card := HudCard.new()
 	card.id = id
 	card.panel = panel
-	var body := VBoxContainer.new()
-	body.add_theme_constant_override("separation", CARD_SEPARATION)
-	panel.add_child(body)
-
-	card.header = _card_header(title)
-	body.add_child(card.header)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	scroll.follow_focus = true
-	scroll.mouse_filter = Control.MOUSE_FILTER_PASS
-	body.add_child(scroll)
-	card.scroll = scroll
-	var box := VBoxContainer.new()
-	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_theme_constant_override("separation", CARD_SEPARATION)
-	scroll.add_child(box)
-	card.content = box
-
-	var collapse := Button.new()
-	collapse.flat = true
-	collapse.focus_mode = Control.FOCUS_NONE
-	collapse.theme_type_variation = &"GhostButton"
-	collapse.custom_minimum_size = Vector2(22.0, 22.0)
-	collapse.tooltip_text = "折叠 / 展开"
-	collapse.add_theme_font_size_override("font_size", FONT_SMALL)
-	collapse.pressed.connect(_toggle_card_collapsed.bind(card))
-	card.header.add_child(collapse)
-	card.collapse_button = collapse
-
+	card.header = panel.get_node("Body/Header") as HBoxContainer
+	card.scroll = panel.get_node("Body/Scroll") as ScrollContainer
+	card.content = panel.get_node("Body/Scroll/Content") as VBoxContainer
+	card.collapse_button = panel.get_node("Body/Header/CollapseButton") as Button
 	_cards.append(card)
 	_make_draggable(panel)
 	card.header.gui_input.connect(_on_card_header_input.bind(card))
+	card.collapse_button.pressed.connect(_toggle_card_collapsed.bind(card))
 	_set_card_collapsed(card, false)
 	return card
-
-
-# @AI:FN <=_card_panel ; accent bar + title, header doubles as the drag strip
-func _card_header(title: String) -> HBoxContainer:
-	var header := HBoxContainer.new()
-	header.custom_minimum_size = Vector2(0.0, CARD_HEADER_HEIGHT)
-	header.mouse_filter = Control.MOUSE_FILTER_PASS
-	header.add_theme_constant_override("separation", 8)
-	header.add_child(HudUiFactory.accent_bar(14.0, COLOR_ACCENT))
-	var title_label := HudUiFactory.label(title, FONT_TITLE_SMALL, COLOR_TITLE)
-	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(title_label)
-	return header
 
 
 # @AI:FN <=card header gui_input ; a short press folds the card, a drag moves it
@@ -802,33 +772,20 @@ func _set_card_collapsed(card: HudCard, folded: bool) -> void:
 
 
 # @AI:BLOCK tags=tab,inspector
-# @AI:FN <=hud.gd inspector card ; horizontal tab bar, one toggle per Tab id
-func _make_tabs(parent: VBoxContainer) -> void:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", TAB_SEPARATION)
-	parent.add_child(row)
-	var group := ButtonGroup.new()
-	for tab_id in TAB_LABELS.size():
-		var button := Button.new()
-		button.text = TAB_LABELS[tab_id]
-		button.toggle_mode = true
-		button.button_group = group
-		button.focus_mode = Control.FOCUS_NONE
-		button.theme_type_variation = &"TabButton"
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.custom_minimum_size = Vector2(0.0, TAB_HEIGHT)
-		button.add_theme_font_size_override("font_size", FONT_SMALL)
-		row.add_child(button)
-		button.pressed.connect(_switch_tab.bind(tab_id))
-		_tab_buttons[tab_id] = button
+# @AI:FN <=hud.gd:_bind_inspector ; tab bar comes from the scene, child index == Tab id
+func _adopt_tabs(row: HBoxContainer) -> void:
+	var index := 0
+	for child in row.get_children():
+		var button := child as Button
+		if button == null:
+			continue
+		button.pressed.connect(_switch_tab.bind(index))
+		_tab_buttons[index] = button
+		index += 1
 
 
-# @AI:FN <=hud.gd inspector card ; page body for one tab, hidden until switched in
-func _tab_page(parent: VBoxContainer, tab_id: int) -> VBoxContainer:
-	var page := VBoxContainer.new()
-	page.add_theme_constant_override("separation", CARD_SEPARATION)
-	page.visible = false
-	parent.add_child(page)
+# @AI:FN <=hud.gd:_bind_inspector ; register one page body per Tab id
+func _bind_tab_page(page: VBoxContainer, tab_id: int) -> VBoxContainer:
 	_tab_pages[tab_id] = page
 	return page
 
@@ -908,7 +865,7 @@ func reset_layout() -> void:
 	_save_layout()
 
 
-# @AI:FN <=_card_panel ; drag a card by its own background
+# @AI:FN <=_adopt_card ; drag a card by its own background
 # @AI:WHY children stop their own input: sliders, buttons and scroll never start a drag
 func _make_draggable(panel: Control) -> void:
 	panel.gui_input.connect(_on_panel_gui_input.bind(panel))
@@ -1352,9 +1309,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		_release_input_focus()
 
 
-# @AI:FN <=_number_row, sidewalk row ; configured drag-number field, no parent row
+# @AI:FN <=_number_row, hud.gd:_wire_nodes ; configured drag-number field, no parent row
 func _make_number_field(min_v: float, max_v: float, step_v: float, value: float, decimals: int, show_plus := false, clamp_range := true) -> DragNumber:
-	var field := DragNumber.new()
+	return _bind_number_field(DragNumber.new(), min_v, max_v, step_v, value, decimals, show_plus, clamp_range)
+
+
+# @AI:FN <=_make_number_field, hud.gd:_wire_nodes ; same config on a field that already exists
+func _bind_number_field(field: DragNumber, min_v: float, max_v: float, step_v: float, value: float, decimals: int, show_plus := false, clamp_range := true) -> DragNumber:
 	field.min_value = min_v
 	field.max_value = max_v
 	field.step = step_v
@@ -1454,28 +1415,28 @@ func _on_lane_offset_slider(value: float) -> void:
 	lane_offset_changed.emit(value)
 
 
-# @AI:FN <=_build_road_panel height field ; elevation lives on the shared node
+# @AI:FN <=hud.gd:_wire_nodes height field ; elevation lives on the shared node
 func _on_height_a_changed(value: float) -> void:
 	if _is_syncing:
 		return
 	node_height_changed.emit(false, value)
 
 
-# @AI:FN <=_build_road_panel height field ; elevation lives on the shared node
+# @AI:FN <=hud.gd:_wire_nodes height field ; elevation lives on the shared node
 func _on_height_b_changed(value: float) -> void:
 	if _is_syncing:
 		return
 	node_height_changed.emit(true, value)
 
 
-# @AI:FN <=_build_road_panel ramp field ; edge-scoped transition length
+# @AI:FN <=hud.gd:_wire_nodes ramp field ; edge-scoped transition length
 func _on_ramp_a_changed(value: float) -> void:
 	if _is_syncing:
 		return
 	vertical_curve_changed.emit(false, value)
 
 
-# @AI:FN <=_build_road_panel ramp field ; edge-scoped transition length
+# @AI:FN <=hud.gd:_wire_nodes ramp field ; edge-scoped transition length
 func _on_ramp_b_changed(value: float) -> void:
 	if _is_syncing:
 		return

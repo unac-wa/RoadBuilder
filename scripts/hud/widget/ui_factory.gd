@@ -20,7 +20,7 @@ static func label(text: String, size: int, color: Color) -> Label:
 	return label
 
 
-# @AI:FN <=hud_base.gd:_section_header, _card_header ; 3px accent bar marking a card or section title
+# @AI:FN <=hud_base.gd:_section_header ; 3px accent bar marking a card or section title
 static func accent_bar(height: float, color: Color) -> ColorRect:
 	var bar := ColorRect.new()
 	bar.color = color
@@ -30,7 +30,7 @@ static func accent_bar(height: float, color: Color) -> ColorRect:
 	return bar
 
 
-# @AI:FN <=hud.gd:_build_toolbar ; full-width tool strip, two rows total instead of one row per group
+# @AI:FN spare ; full-width tool strip, the live tool rows are static nodes in hud_main_card.tscn
 static func tool_strip(parent: VBoxContainer, separation: int) -> HBoxContainer:
 	var strip := HBoxContainer.new()
 	strip.add_theme_constant_override("separation", separation)
@@ -38,7 +38,7 @@ static func tool_strip(parent: VBoxContainer, separation: int) -> HBoxContainer:
 	return strip
 
 
-# @AI:FN <=hud.gd:_build_toolbar ; factory for the tool buttons; toggle+grow so they split width evenly
+# @AI:FN spare ; factory for the tool buttons; toggle+grow so they split width evenly
 # @AI:WHY shortcut lives in the tooltip: the 448px toolbar cannot fit two-line labels
 static func tool_button(parent: Container, text: String, group: ButtonGroup, tip: String, height: float) -> Button:
 	var button := Button.new()

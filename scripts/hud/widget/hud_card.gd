@@ -10,7 +10,7 @@ extends RefCounted
 # @AI:VAR persistence key, also the ConfigFile section name
 var id := ""
 
-# @AI:VAR card parts: filled by hud_base._card_panel, null before that
+# @AI:VAR card parts: filled by hud_base._adopt_card from the card scenes, null before that
 var panel: PanelContainer
 var header: HBoxContainer
 var scroll: ScrollContainer

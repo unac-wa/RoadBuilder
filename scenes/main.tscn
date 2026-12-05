@@ -7,7 +7,7 @@
 [ext_resource type="Script" uid="uid://c30pme1af1gk5" path="res://scripts/mesh/props/sidewalk_prop_builder.gd" id="5_prop"]
 [ext_resource type="Script" uid="uid://2c4hllsoii0p" path="res://scripts/game/app/sim_world.gd" id="6_sim"]
 [ext_resource type="Script" uid="uid://c5tkwe2ja524k" path="res://scripts/game/app/sim_view.gd" id="7_view"]
-[ext_resource type="Script" uid="uid://s0nikub4gare" path="res://scripts/hud/panel/hud.gd" id="8_hud"]
+[ext_resource type="PackedScene" path="res://scenes/hud/hud.tscn" id="8_hud"]
 [ext_resource type="Script" uid="uid://ctylfah2x6ub2" path="res://scripts/game/camera/camera_rig.gd" id="9_camera"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
@@ -86,9 +86,8 @@ far = 3100.0
 unique_name_in_owner = true
 script = ExtResource("2_graph")
 
-[node name="HUD" type="CanvasLayer" parent="." unique_id=922016692]
+[node name="HUD" parent="." instance=ExtResource("8_hud")]
 unique_name_in_owner = true
-script = ExtResource("8_hud")
 
 [node name="Builder" type="Node" parent="." unique_id=1504289213]
 

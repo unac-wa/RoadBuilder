@@ -8,7 +8,7 @@ extends HBoxContainer
 # @AI:INVARIANT a destructive action never commits on the first click: countdown then yes
 # @AI:WHY container min size follows the visible child: the row never jumps while states swap
 
-signal confirmed  # @AI:SIG emit=_on_action_pressed,_on_yes_pressed ; connect=hud.gd:_ready,hud_editor.gd:_make_save_section x2
+signal confirmed  # @AI:SIG emit=_on_action_pressed,_on_yes_pressed ; connect=hud.gd:_wire_nodes,hud_editor.gd:_make_save_section x2
 
 # @AI:VAR confirm timing + metrics; the countdown runs first, the choice waits for the user
 const CONFIRM_SECONDS := 1

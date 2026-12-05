@@ -7,7 +7,7 @@ extends LineEdit
 # @AI:INVARIANT set_value never emits: programmatic sync must not echo back to the graph
 # @AI:INVARIANT drag uses Node._input so the gesture survives leaving the field
 
-signal value_changed(value: float)  # @AI:SIG emit=set_value ; connect=hud.gd:_ready x14,hud_base.gd:_make_arm_row x2,hud_editor.gd:_rebuild_crosswalk_rows
+signal value_changed(value: float)  # @AI:SIG emit=set_value ; connect=hud.gd:_wire_nodes x9,hud_base.gd:_make_arm_row x2,hud_editor.gd:_rebuild_crosswalk_rows
 signal input_rejected(value: float)  # @AI:SIG emit=_commit_text ; connect=hud_junction_panel.gd:_make_signal_field
 
 # @AI:VAR numeric config: set these before the first set_value call
