@@ -2,7 +2,7 @@ extends SceneTree
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=logger_selftest|deps=logger.gd,log_file_sink.gd|callers=none|risk=2
-#@ai:tags=test,log,format,rotate,retention,async
+#@ai:tags=test,log,format,rotate,retention,async,switch
 # @AI:INVARIANT exits 0 only when every assertion passed
 # @AI:FN run: godot --headless --path <project> --script res://tests/test_logger.gd
 
@@ -16,8 +16,7 @@ var _failures := 0
 # @AI:FN engine entry ; runs every case, then quits with the verdict
 func _initialize() -> void:
 	_clean_dir(TEST_DIR)
-	var logger := RoadLogger.new()
-	logger.configure({
+	Log.configure({
 		"dir": TEST_DIR,
 		"async": false,
 		"console_level": "FATAL",
@@ -27,27 +26,27 @@ func _initialize() -> void:
 		"retention_days": 1,
 		"max_files": 8,
 	})
-	_test_levels(logger)
-	_test_trace(logger)
-	_test_rotation(logger)
-	var stats := logger.stats()
+	_test_levels()
+	_test_trace()
+	_test_rotation()
+	var stats := Log.stats()
 	_assert(int(stats["written"]) > 0, "sink wrote rows")
-	logger.shutdown()
+	Log.shutdown()
 	_test_async()
 	_test_retention()
+	_test_switch()
 	print("RESULT %s" % ("PASS" if _failures == 0 else "FAIL(%d)" % _failures))
 	quit(0 if _failures == 0 else 1)
 
 
 # @AI:FN <=_initialize ; five levels, format regex, error stack
-func _test_levels(logger: RoadLogger) -> void:
-	var probe := logger
-	probe.debug("debug row", "unit", "debug_case")
-	probe.info("info row", "unit", "info_case")
-	probe.warn("warn row", "unit", "warn_case")
-	probe.error("error row", "E_TEST", "unit", "error_case")
-	probe.fatal("fatal row", "E_TEST", "unit", "fatal_case")
-	probe.flush()
+func _test_levels() -> void:
+	Log.debug("debug row", "unit", "debug_case")
+	Log.info("info row", "unit", "info_case")
+	Log.warn("warn row", "unit", "warn_case")
+	Log.error("error row", "E_TEST", "unit", "error_case")
+	Log.fatal("fatal row", "E_TEST", "unit", "fatal_case")
+	Log.flush()
 	var text := _read_all(TEST_DIR)
 	var regex := RegEx.new()
 	regex.compile(FORMAT_PATTERN)
@@ -66,26 +65,26 @@ func _test_levels(logger: RoadLogger) -> void:
 
 
 # @AI:FN <=_initialize ; begin/end trace switches the tid column
-func _test_trace(logger: RoadLogger) -> void:
-	var session := logger.current_trace()
-	var trace := logger.begin_trace("unit_case")
+func _test_trace() -> void:
+	var session := Log.current_trace()
+	var trace := Log.begin_trace("unit_case")
 	_assert(trace.length() == 8, "trace id is 8 hex")
 	_assert(trace != session, "trace id differs from session")
-	logger.info("inside trace", "unit", "trace_case")
-	logger.end_trace()
-	_assert(logger.current_trace() == session, "end_trace restores session trace")
-	logger.flush()
+	Log.info("inside trace", "unit", "trace_case")
+	Log.end_trace()
+	_assert(Log.current_trace() == session, "end_trace restores session trace")
+	Log.flush()
 	var text := _read_all(TEST_DIR)
 	_assert(text.contains("inside trace"), "trace row written")
 
 
 # @AI:FN <=_initialize ; size rotation produces one backup
-func _test_rotation(logger: RoadLogger) -> void:
+func _test_rotation() -> void:
 	for i in range(60):
-		logger.debug("rotation filler %d %s" % [i, "x".repeat(40)], "unit", "rotation_case")
-	logger.flush()
+		Log.debug("rotation filler %d %s" % [i, "x".repeat(40)], "unit", "rotation_case")
+	Log.flush()
 	var key := _today_key()
-	var backup := "%s/%s-%s.log.1" % [TEST_DIR, LogFileSink.BASE_NAME, key]
+	var backup := "%s/%s-%s.log.1" % [TEST_DIR, LogFileSink.default_base_name(), key]
 	_assert(FileAccess.file_exists(backup), "size rotation created backup")
 
 
@@ -93,8 +92,7 @@ func _test_rotation(logger: RoadLogger) -> void:
 func _test_async() -> void:
 	var async_dir := "%s_async" % TEST_DIR
 	_clean_dir(async_dir)
-	var logger := RoadLogger.new()
-	logger.configure({
+	Log.configure({
 		"dir": async_dir,
 		"async": true,
 		"console_level": "FATAL",
@@ -104,13 +102,13 @@ func _test_async() -> void:
 		"retention_days": 1,
 		"max_files": 8,
 	})
-	_assert(bool(logger.stats()["async"]), "worker thread started")
+	_assert(bool(Log.stats()["async"]), "worker thread started")
 	var started := Time.get_ticks_msec()
 	for i in range(500):
-		logger.info("async filler %d" % i, "unit", "async_case")
+		Log.info("async filler %d" % i, "unit", "async_case")
 	var cost := Time.get_ticks_msec() - started
 	_assert(cost < 1500, "async enqueue cost_ms=%d" % cost)
-	logger.shutdown()
+	Log.shutdown()
 	var text := _read_all(async_dir)
 	var rows := text.count("async filler")
 	_assert(rows >= 500, "async rows flushed=%d" % rows)
@@ -119,7 +117,7 @@ func _test_async() -> void:
 
 # @AI:FN <=_initialize ; files past retention are purged
 func _test_retention() -> void:
-	var stale := "%s/%s-20000101.log" % [TEST_DIR, LogFileSink.BASE_NAME]
+	var stale := "%s/%s-20000101.log" % [TEST_DIR, LogFileSink.default_base_name()]
 	var file := FileAccess.open(stale, FileAccess.WRITE)
 	if file != null:
 		file.store_string("stale row\n")
@@ -129,6 +127,37 @@ func _test_retention() -> void:
 	sink.purge()
 	_assert(not FileAccess.file_exists(stale), "retention purged stale file")
 	_clean_dir(TEST_DIR)
+
+
+# @AI:FN <=_initialize ; master switch mutes console and file, then resumes
+func _test_switch() -> void:
+	var switch_dir := "%s_switch" % TEST_DIR
+	_clean_dir(switch_dir)
+	Log.configure({
+		"dir": switch_dir,
+		"async": false,
+		"console_level": "FATAL",
+		"file_level": "DEBUG",
+		"max_size_bytes": 65536,
+		"max_backups": 1,
+		"retention_days": 1,
+		"max_files": 4,
+	})
+	Log.info("switch row on", "unit", "switch_case")
+	Log.set_enabled(false)
+	_assert(not Log.is_enabled(), "switch reports disabled")
+	Log.info("switch row off", "unit", "switch_case")
+	Log.flush()
+	var text := _read_all(switch_dir)
+	_assert(text.contains("switch row on"), "row before disable written")
+	_assert(not text.contains("switch row off"), "row while disabled muted")
+	Log.set_enabled(true)
+	Log.info("switch row resumed", "unit", "switch_case")
+	Log.flush()
+	text = _read_all(switch_dir)
+	_assert(text.contains("switch row resumed"), "row after enable written")
+	Log.shutdown()
+	_clean_dir(switch_dir)
 
 
 # @AI:FN <=_initialize ; assertion sink
@@ -146,10 +175,11 @@ func _read_all(dir_path: String) -> String:
 	var dir := DirAccess.open(dir_path)
 	if dir == null:
 		return text
+	var prefix := LogFileSink.default_base_name()
 	dir.list_dir_begin()
 	var file_name := dir.get_next()
 	while not file_name.is_empty():
-		if not dir.current_is_dir() and file_name.begins_with(LogFileSink.BASE_NAME):
+		if not dir.current_is_dir() and file_name.begins_with(prefix):
 			var file := FileAccess.open("%s/%s" % [dir_path, file_name], FileAccess.READ)
 			if file != null:
 				text += file.get_as_text()

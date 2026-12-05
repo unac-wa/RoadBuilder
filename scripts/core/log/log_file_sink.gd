@@ -3,12 +3,12 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=log_file_sink|deps=none|callers=logger.gd|risk=2
-#@ai:tags=log,sink,file,rotate,retention
+#@ai:tags=log,sink,file,rotate,retention,name
 # @AI:INVARIANT writes happen on the logger worker thread only: no reentrancy
 # @AI:INVARIANT one file per day, size rotation appends .1 .. .N beside it
+# @AI:INVARIANT the file prefix comes from configuration or the project name, never hardcoded
 # @AI:HAZARD a failed write must return false and never throw: caller degrades to console
 
-const BASE_NAME := "roadbuilder"
 const EXT := ".log"
 
 const DEFAULT_DIR := "user://logs"
@@ -16,9 +16,11 @@ const DEFAULT_MAX_BYTES := 8 * 1024 * 1024
 const DEFAULT_MAX_BACKUPS := 3
 const DEFAULT_RETENTION_DAYS := 7
 const DEFAULT_MAX_FILES := 20
+const FALLBACK_NAME := "app"
 
 # @AI:VAR sink config: resolved once by logger.gd:configure
 var log_dir := DEFAULT_DIR
+var base_name := default_base_name()
 var max_bytes := DEFAULT_MAX_BYTES
 var max_backups := DEFAULT_MAX_BACKUPS
 var retention_days := DEFAULT_RETENTION_DAYS
@@ -31,10 +33,32 @@ var _size := 0
 var _closed := false
 
 
+# @AI:FN <=logger.gd:configure, tests ; sanitized project name as the default prefix
+static func default_base_name() -> String:
+	return _sanitize(String(ProjectSettings.get_setting("application/config/name", "")))
+
+
+# @AI:FN <=default_base_name, configure ; keep only a-z0-9 underscore, fallback when empty
+static func _sanitize(file_name: String) -> String:
+	var raw := file_name.strip_edges().to_lower()
+	var safe := ""
+	for index in raw.length():
+		var code := raw.unicode_at(index)
+		var is_digit := code >= 48 and code <= 57
+		var is_alpha := code >= 97 and code <= 122
+		if is_digit or is_alpha:
+			safe += char(code)
+		elif not safe.is_empty() and not safe.ends_with("_"):
+			safe += "_"
+	safe = safe.trim_suffix("_")
+	return safe if not safe.is_empty() else FALLBACK_NAME
+
+
 
 # @AI:FN <=logger.gd:configure ; size+retention knobs before open
-func configure(dir_path: String, size_limit: int, backups: int, days: int, file_limit: int) -> void:
+func configure(dir_path: String, size_limit: int, backups: int, days: int, file_limit: int, file_name: String = "") -> void:
 	log_dir = dir_path if not dir_path.is_empty() else DEFAULT_DIR
+	base_name = _sanitize(file_name) if not file_name.is_empty() else default_base_name()
 	max_bytes = maxi(size_limit, 1024)
 	max_backups = maxi(backups, 0)
 	retention_days = maxi(days, 1)
@@ -131,7 +155,7 @@ func purge() -> void:
 	dir.list_dir_begin()
 	var file_name := dir.get_next()
 	while not file_name.is_empty():
-		if not dir.current_is_dir() and file_name.begins_with(BASE_NAME) and file_name.ends_with(EXT):
+		if not dir.current_is_dir() and file_name.begins_with(base_name) and file_name.ends_with(EXT):
 			keep.append(file_name)
 		file_name = dir.get_next()
 	dir.list_dir_end()
@@ -152,18 +176,18 @@ func purge() -> void:
 
 # @AI:FN <=purge ; YYYYMMDD inside the file name, 0 when unparseable
 func _date_from_name(file_name: String) -> float:
-	var core := file_name.trim_prefix(BASE_NAME).trim_prefix("-")
+	var core := file_name.trim_prefix(base_name).trim_prefix("-")
 	var parts := core.split(".", false)
 	if parts.is_empty() or parts[0].length() != 8 or not parts[0].is_valid_int():
 		return 0.0
 	var raw := parts[0]
 	var dict := {
-		"year": int(raw.substr(0, 4)),
-		"month": int(raw.substr(4, 2)),
-		"day": int(raw.substr(6, 2)),
-		"hour": 0,
-		"minute": 0,
-		"second": 0,
+		&"year"  : int(raw.substr(0, 4)),
+		&"month" : int(raw.substr(4, 2)),
+		&"day"   : int(raw.substr(6, 2)),
+		&"hour"  : 0,
+		&"minute": 0,
+		&"second": 0,
 	}
 	return Time.get_unix_time_from_datetime_dict(dict)
 
@@ -176,7 +200,7 @@ func _today_key() -> String:
 
 # @AI:FN <=_rotate, _open_for_today ; one naming source for the current day
 func _path_for(date_key: String) -> String:
-	return "%s/%s-%s%s" % [log_dir, BASE_NAME, date_key, EXT]
+	return "%s/%s-%s%s" % [log_dir, base_name, date_key, EXT]
 
 
 # @AI:FN <=_rotate ; same-dir rename by relative name
