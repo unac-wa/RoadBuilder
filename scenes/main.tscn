@@ -1,6 +1,107 @@
 [gd_scene format=3 uid="uid://p13d6yfbajio"]
 
 [ext_resource type="Script" uid="uid://cssucidtnf3ot" path="res://scripts/game/app/main.gd" id="1_main"]
+[ext_resource type="Script" uid="uid://c83q52qhgoeew" path="res://scripts/core/road/road_graph.gd" id="2_graph"]
+[ext_resource type="Script" uid="uid://0irp6cx7g3qr" path="res://scripts/mesh/road/road_mesh_builder.gd" id="3_builder"]
+[ext_resource type="Script" uid="uid://7nyfs7ikipfg" path="res://scripts/game/area/road_area_builder.gd" id="4_area"]
+[ext_resource type="Script" uid="uid://c30pme1af1gk5" path="res://scripts/mesh/props/sidewalk_prop_builder.gd" id="5_prop"]
+[ext_resource type="Script" uid="uid://2c4hllsoii0p" path="res://scripts/game/app/sim_world.gd" id="6_sim"]
+[ext_resource type="Script" uid="uid://c5tkwe2ja524k" path="res://scripts/game/app/sim_view.gd" id="7_view"]
+[ext_resource type="Script" uid="uid://s0nikub4gare" path="res://scripts/hud/panel/hud.gd" id="8_hud"]
+[ext_resource type="Script" uid="uid://ctylfah2x6ub2" path="res://scripts/game/camera/camera_rig.gd" id="9_camera"]
 
-[node name="Main" type="Node3D" unique_id=1689719629]
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
+sky_top_color = Color(0.14, 0.25, 0.4, 1)
+sky_horizon_color = Color(0.52, 0.62, 0.72, 1)
+ground_bottom_color = Color(0.08, 0.1, 0.09, 1)
+ground_horizon_color = Color(0.27, 0.3, 0.29, 1)
+
+[sub_resource type="Sky" id="Sky_main"]
+sky_material = SubResource("ProceduralSkyMaterial_sky")
+
+[sub_resource type="Environment" id="Environment_main"]
+background_mode = 2
+sky = SubResource("Sky_main")
+ambient_light_source = 3
+ambient_light_sky_contribution = 0.9
+ambient_light_energy = 0.42
+tonemap_mode = 3
+tonemap_white = 6.0
+ssao_enabled = true
+ssao_radius = 1.6
+ssao_intensity = 2.1
+ssao_power = 2.0
+ssao_light_affect = 0.15
+ssil_enabled = true
+ssil_radius = 4.0
+ssil_intensity = 0.6
+glow_enabled = true
+glow_intensity = 0.35
+glow_hdr_threshold = 1.1
+adjustment_enabled = true
+adjustment_contrast = 1.04
+adjustment_saturation = 1.02
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_ground"]
+size = Vector2(900, 900)
+
+[node name="Main" type="Node3D" unique_id=1274985025]
 script = ExtResource("1_main")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=1415122257]
+environment = SubResource("Environment_main")
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=1032654949]
+transform = Transform3D(0.7880108, 0.4575257, -0.41195792, 0, 0.66913056, 0.74314487, 0.6156615, -0.58560616, 0.5272821, 0, 0, 0)
+light_color = Color(1, 0.97, 0.92, 1)
+light_energy = 1.55
+light_angular_distance = 0.6
+shadow_enabled = true
+shadow_bias = 0.06
+shadow_normal_bias = 1.5
+shadow_blur = 1.2
+directional_shadow_split_1 = 0.04
+directional_shadow_split_2 = 0.13
+directional_shadow_split_3 = 0.3
+directional_shadow_blend_splits = true
+directional_shadow_max_distance = 850.0
+
+[node name="Ground" type="MeshInstance3D" parent="." unique_id=142416396]
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_ground")
+
+[node name="CameraRig" type="Node3D" parent="." unique_id=1573540599]
+script = ExtResource("9_camera")
+target = Vector3(4, 0, 4)
+distance = 220.0
+
+[node name="Camera3D" type="Camera3D" parent="CameraRig" unique_id=1335723560]
+current = true
+fov = 50.0
+near = 0.5
+far = 3100.0
+
+[node name="RoadGraph" type="Node" parent="." unique_id=400749343]
+script = ExtResource("2_graph")
+
+[node name="RoadMeshBuilder" type="Node3D" parent="." unique_id=699933446]
+script = ExtResource("3_builder")
+
+[node name="RoadAreaBuilder" type="Node3D" parent="." unique_id=2116638547]
+script = ExtResource("4_area")
+
+[node name="SidewalkPropBuilder" type="Node3D" parent="." unique_id=493862745]
+script = ExtResource("5_prop")
+
+[node name="HUD" type="CanvasLayer" parent="." unique_id=922016692]
+script = ExtResource("8_hud")
+
+[node name="SimSystem" type="Node" parent="." unique_id=1574371989]
+
+[node name="SimWorld" type="Node" parent="SimSystem" unique_id=1386894944]
+unique_name_in_owner = true
+script = ExtResource("6_sim")
+
+[node name="SimView" type="Node3D" parent="SimSystem" unique_id=1887082247]
+unique_name_in_owner = true
+script = ExtResource("7_view")

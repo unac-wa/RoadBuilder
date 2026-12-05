@@ -3,7 +3,7 @@ extends RoadBuilderInput
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part7_bootstrap|extends=main_input.gd|deps=main_input.gd,sim_world.gd,sim_view.gd,signal_router.gd,build_mode.gd,build_constraint.gd,road_replace.gd,road_preset.gd,point_util.gd|callers=none_root_node3d|risk=4
 #@ai:split=part7/7|prev=main_input.gd|parts=gizmo/marker_factory.gd,main_base.gd,view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd,main_input.gd
-#@ai:tags=ready,bootstrap,process,preview,measure,hover,signal,phase,timing,monitor,junction.design,preset,replace,probe
+#@ai:tags=ready,scene.node,bootstrap,process,preview,measure,hover,signal,phase,timing,monitor,junction.design,preset,replace,probe
 # @AI:INVARIANT every interaction handler lives in main_input.gd (part 6); this part boots and ticks
 # @AI:INVARIANT _process order: autosave -> sim -> signal UI -> shadow range -> hover pick
 
@@ -20,11 +20,11 @@ extends RoadBuilderInput
 @export var signal_ui_interval := 0.25
 @export var perf_ui_interval := 0.25
 
-# @AI:VAR sim controller: owns the lane table and the fixed-step systems
-var sim_world: SimWorld = null
+# @AI:VAR sim controller from main.tscn: owns the lane table and the fixed-step systems
+@onready var sim_world: SimWorld = %SimWorld
 
-# @AI:VAR sim view: one MultiMesh of placeholder boxes, read only over the store
-var sim_view: SimView = null
+# @AI:VAR sim view from main.tscn: one MultiMesh of placeholder boxes, read only over the store
+@onready var sim_view: SimView = %SimView
 
 # @AI:VAR signal panel cache: last pushed node + timings, so an unchanged plan is never repushed
 var _signal_ui_timer := 0.0
@@ -44,40 +44,22 @@ var _probe_last_ms := 0
 var _preset_by_id: Dictionary[String, RoadPreset] = {}
 
 
-# @AI:BLOCK tags=ready,bootstrap
-# @AI:FN entry: build world -> graph -> builder -> hud -> markers -> demo -> initial sync
+# @AI:BLOCK tags=ready,bootstrap,scene.node
+# @AI:FN entry: node instances come from main.tscn -> graph setup -> builder -> markers -> demo -> initial sync
 # @AI:WHY builder.setup before hud.connect: rebuild must exist before any slider emit
 func _ready() -> void:
 	Log.set_enabled(log_enabled)
 	Log.info("app start", "main", "_ready")
 	# @AI:WHY before any save load: migration_enabled and the capture thresholds must exist first
 	JunctionConfig.load_from_disk()
-	_setup_world()
-	graph = RoadGraph.new()
-	graph.name = "RoadGraph"
-	add_child(graph)
-	builder = RoadMeshBuilder.new()
-	builder.name = "RoadMeshBuilder"
-	add_child(builder)
+	_setup_ground()
 	builder.setup(graph)
 	# @AI:WHY after builder.setup: the first mesh_rebuilt fills the curve cache the footprint samples
-	_area_builder = RoadAreaBuilder.new()
-	_area_builder.name = "RoadAreaBuilder"
-	add_child(_area_builder)
 	_area_builder.setup(graph, builder)
 	# @AI:WHY after the area builder: props sample the sidewalk footprint it publishes
-	_prop_builder = SidewalkPropBuilder.new()
-	_prop_builder.name = "SidewalkPropBuilder"
-	add_child(_prop_builder)
 	_prop_builder.setup(graph, builder)
 	# @AI:WHY after builder.setup: the curve cache must exist before the lane table is built
-	sim_world = SimWorld.new()
-	sim_world.name = "SimWorld"
-	add_child(sim_world)
 	sim_world.setup(graph, Callable(builder, "get_edge_curve"))
-	sim_view = SimView.new()
-	sim_view.name = "SimView"
-	add_child(sim_view)
 	sim_view.setup(sim_world)
 	# @AI:WHY topology reads the builder curve cache: one split path for auto junction and tools
 	_topology = RoadTopology.new(graph, Callable(builder, "get_edge_curve"), Callable(builder, "query_edges_near_segment"))
@@ -85,9 +67,6 @@ func _ready() -> void:
 	_eyedropper = EyedropperTool.new()
 	_eyedropper.registry = PickRegistry.road_defaults()
 	_eyedropper.setup(graph, builder)
-	hud = RoadHUD.new()
-	hud.name = "HUD"
-	add_child(hud)
 	_setup_markers()
 	_connect_hud()
 	graph.changed.connect(_on_graph_changed)

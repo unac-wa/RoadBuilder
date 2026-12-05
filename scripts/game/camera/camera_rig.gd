@@ -3,7 +3,7 @@ extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=camera_rig|deps=project.input_map|callers=main.gd|risk=2
-#@ai:tags=camera,orbit,input,zoom,focus,tween,jump,home,pan.limit,far.plane,map.extent
+#@ai:tags=camera,scene.node,orbit,input,zoom,focus,tween,jump,home,pan.limit,map.extent
 # @AI:INVARIANT orbit space is XZ only; pitch clamped so eye never dips below target
 # @AI:INVARIANT zoom clamps ZOOM_MIN..ZOOM_MAX ; pan clamps +-PAN_LIMIT, which is the ground half extent
 
@@ -24,27 +24,20 @@ const ZOOM_OUT_FACTOR := 1.14
 const PAN_SPEED := 0.85
 const ORBIT_YAW_SPEED := 0.006
 const ORBIT_PITCH_SPEED := 0.004
-const FOV := 50.0
-const NEAR := 0.5
-
-# @AI:VAR far plane: must clear the orbit radius plus the LOD ring the camera is allowed to look at
-# @AI:CONSTRAINT mirrors RoadMeshBuilder.LOD_VIEW_RADIUS and SidewalkPropBuilder.PROP_VIEW_RADIUS
-const LOD_VIEW_RADIUS := 1500.0
-const FAR_MARGIN := 400.0
-const FAR := ZOOM_MAX + LOD_VIEW_RADIUS + FAR_MARGIN
+# @AI:WHY fov, near and far live on the Camera3D child in main.tscn: they are scene tuning, not logic
 
 # @AI:VAR focus tween: exponential approach, arrival epsilon stops the per-frame writes
 const FOCUS_LERP_SPEED := 6.0
 const FOCUS_ARRIVE_EPS := 0.05
 
-# @AI:VAR pose state is public: main seeds target/distance before first frame
-var target := Vector3.ZERO
-var distance := DEFAULT_DISTANCE
+# @AI:VAR pose state is exported: main.tscn seeds target/distance, save load overrides them
+@export var target := Vector3.ZERO
+@export var distance := DEFAULT_DISTANCE
 var yaw := deg_to_rad(YAW_DEFAULT)
 var pitch := deg_to_rad(PITCH_DEFAULT)
 
 # @AI:VAR camera node + orbit hold flag
-var _camera: Camera3D
+@onready var _camera: Camera3D = $Camera3D
 var _orbiting := false
 
 # @AI:VAR focus tween state: active while the orbit centre travels to the requested point
@@ -53,15 +46,8 @@ var _focus_point := Vector3.ZERO
 var _focus_distance := DEFAULT_DISTANCE
 
 
-# @AI:FN =>main_base.gd:_setup_world via add_child ; builds child camera
+# @AI:FN scene node of main.tscn ; binds the authored Camera3D child and applies the seeded pose
 func _ready() -> void:
-	_camera = Camera3D.new()
-	_camera.name = "Camera3D"
-	_camera.fov = FOV
-	_camera.near = NEAR
-	_camera.far = FAR
-	add_child(_camera)
-	_camera.current = true
 	_apply()
 
 

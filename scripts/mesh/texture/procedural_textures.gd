@@ -105,7 +105,7 @@ static func sidewalk_material() -> ShaderMaterial:
 	return _sidewalk_material
 
 
-# @AI:FN =>main_base.gd:_setup_world ; caller overrides tile_uv_scale for the ground plane span
+# @AI:FN =>main_base.gd:_setup_ground ; caller overrides tile_uv_scale for the ground plane span
 static func ground_material() -> ShaderMaterial:
 	if _ground_material != null:
 		return _ground_material

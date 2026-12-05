@@ -4,7 +4,7 @@ extends MarkerFactory
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part2_foundation|extends=marker_factory.gd|deps=marker_factory.gd,ground_probe.gd,arm_pick.gd,chain_builder.gd,road_graph.gd,road_defaults.gd,road_edge.gd,lane.gd,road_mesh_builder.gd,road_topology.gd,hud.gd,camera_rig.gd,point_hit.gd,arm_handle_data.gd,junction_arm.gd,paint_mark.gd,undo_history.gd,sidewalk_prop_builder.gd|callers=view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd,main_input.gd,main.gd|risk=4
 #@ai:split=part2/7|next=view/selection_presenter.gd
-#@ai:tags=scene,state,build,chain,input.snap,undo,history,autosave,junction.drag,member.drag
+#@ai:tags=scene,scene.node,camera.node,state,build,chain,input.snap,undo,history,autosave,junction.drag,member.drag
 # @AI:INVARIANT actions come from ProjectSettings input map
 # @AI:INVARIANT first handle drag seeds both manual offsets from current auto controls
 # @AI:HAZARD selection ids validated on every graph.changed: deleted ids must not linger
@@ -32,11 +32,6 @@ extends MarkerFactory
 @export var angle_snap_step_deg := 15.0
 @export var angle_snap_min_length := 2.0
 
-# @AI:VAR camera: starting orbit target and distance of a fresh scene
-@export_group("camera")
-@export var camera_start_target := Vector3(4.0, 0.0, 4.0)
-@export var camera_start_distance := 220.0
-
 # @AI:VAR autosave: idle delay after the last edit, reserved slot id far from user slots
 @export_group("autosave")
 @export var autosave_idle_msec := 45000
@@ -49,47 +44,15 @@ extends MarkerFactory
 # @AI:VAR auto junction gate: build tool splits crossed roads only while true
 @export var auto_junction := true
 
-# @AI:VAR environment: sky palette, sun pose, ground tiling
-const SKY_TOP := Color(0.14, 0.25, 0.4)
-const SKY_HORIZON := Color(0.52, 0.62, 0.72)
-const SKY_GROUND_HORIZON := Color(0.27, 0.3, 0.29)
-const SKY_GROUND_BOTTOM := Color(0.08, 0.1, 0.09)
-const AMBIENT_ENERGY := 0.42
-const SUN_ROTATION := Vector3(-48.0, -38.0, 0.0)
-const SUN_COLOR := Color(1.0, 0.97, 0.92)
-const SUN_ENERGY := 1.55
-# @AI:VAR tonemap + ambient blend: exposure 1 keeps the paint levels the shaders were tuned for
-const AMBIENT_SKY_CONTRIBUTION := 0.9
-const TONEMAP_EXPOSURE := 1.0
-const TONEMAP_WHITE := 6.0
 # @AI:VAR sun shadows: near splits stay tight so curb and median shadows keep their contact
 # @AI:INVARIANT shadow range follows the orbit radius, so a wide overview keeps shadows instead of clipping them at a fixed 850 m
-const SUN_ANGULAR_DIAMETER := 0.6
 const SUN_SHADOW_DISTANCE := 850.0
 const SUN_SHADOW_DISTANCE_PER_ZOOM := 1.5
 const SUN_SHADOW_DISTANCE_MAX := 2200.0
 # @AI:WHY hysteresis: refitting the splits on every millimetre of wheel zoom would flicker for no visible gain
 const SUN_SHADOW_DISTANCE_STEP := 40.0
-const SUN_SHADOW_SPLIT_1 := 0.04
-const SUN_SHADOW_SPLIT_2 := 0.13
-const SUN_SHADOW_SPLIT_3 := 0.30
-const SUN_SHADOW_BIAS := 0.06
-const SUN_SHADOW_NORMAL_BIAS := 1.5
-const SUN_SHADOW_BLUR := 1.2
-# @AI:VAR SSAO: contact depth where curbs, medians and paint meet the asphalt
-const SSAO_RADIUS := 1.6
-const SSAO_INTENSITY := 2.1
-const SSAO_POWER := 2.0
-const SSAO_LIGHT_AFFECT := 0.15
-# @AI:VAR SSIL: screen-space one-bounce fill so asphalt beside a median is not pitch black
-const SSIL_RADIUS := 4.0
-const SSIL_INTENSITY := 0.6
-# @AI:VAR glow picks up the emissive signal lamps only; threshold keeps paint out of the bloom
-const GLOW_INTENSITY := 0.35
-const GLOW_THRESHOLD := 1.1
-# @AI:VAR mild grade: a hint of contrast and saturation, no brightness shift
-const ADJUST_CONTRAST := 1.04
-const ADJUST_SATURATION := 1.02
+
+# @AI:VAR ground plane span, authored in main.tscn: only the ground shader tiling still reads it here
 const GROUND_SIZE := 900.0
 
 # @AI:VAR junction paint reach: paint owned by a junction may sit this far past the edge end
@@ -109,20 +72,21 @@ const AUTOSAVE_BASE := "自动保存"
 # @AI:INVARIANT drag session record is arm_pick.gd:ArmDrag; it mirrors _sync_builder_dragging
 
 
-# @AI:VAR engine refs created in _ready; null until then (guards in _process/_update_markers)
-var graph: RoadGraph
-var builder: RoadMeshBuilder
-var camera_rig: CameraRig
-var hud: RoadHUD
+# @AI:VAR scene nodes authored in main.tscn; bound by @onready before _ready runs
+@onready var graph: RoadGraph = $RoadGraph
+@onready var builder: RoadMeshBuilder = $RoadMeshBuilder
+@onready var hud: RoadHUD = $HUD
+# @AI:VAR camera rig authored in main.tscn: the Camera3D child carries fov/near/far, target/distance are exported
+@onready var camera_rig: CameraRig = $CameraRig
 
-# @AI:VAR sun light: kept for the zoom adaptive shadow range in _sync_shadow_range
-var _sun: DirectionalLight3D
+# @AI:VAR sun light from main.tscn: kept for the zoom adaptive shadow range in _sync_shadow_range
+@onready var _sun: DirectionalLight3D = $Sun
 
 # @AI:VAR road footprint: one curved Area3D + static prism per edge, follows curve and edge width
-var _area_builder: RoadAreaBuilder
+@onready var _area_builder: RoadAreaBuilder = $RoadAreaBuilder
 
 # @AI:VAR sidewalk props: trees/props on both sidewalks, follows the HUD prop settings
-var _prop_builder: SidewalkPropBuilder
+@onready var _prop_builder: SidewalkPropBuilder = $SidewalkPropBuilder
 
 # @AI:VAR undo/redo history: one transaction per click, one merged step per slider drag
 var _history := UndoHistory.new()
@@ -247,85 +211,14 @@ var _arm_handle_data: Array[ArmHandleData] = []
 var _dragging_arm := ArmPick.ArmDrag.new()
 
 
-# @AI:BLOCK tags=world,setup,sky,camera
-# @AI:FN called from _ready only; environment+sun+ground+camera, all procedural
-func _setup_world() -> void:
-	# @AI:VAR sky + ACES tonemap; ambient from sky so unlit materials stay readable
-	var world := WorldEnvironment.new()
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = SKY_TOP
-	sky_mat.sky_horizon_color = SKY_HORIZON
-	sky_mat.ground_horizon_color = SKY_GROUND_HORIZON
-	sky_mat.ground_bottom_color = SKY_GROUND_BOTTOM
-	sky.sky_material = sky_mat
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = AMBIENT_ENERGY
-	# @AI:WHY sky contribution < 1: a touch of flat ambient lifts the shadow side without blowing paint
-	env.ambient_light_sky_contribution = AMBIENT_SKY_CONTRIBUTION
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = TONEMAP_EXPOSURE
-	env.tonemap_white = TONEMAP_WHITE
-	# @AI:WHY SSAO: flat road tops need contact darkening only where curbs, medians and paint meet
-	env.ssao_enabled = true
-	env.ssao_radius = SSAO_RADIUS
-	env.ssao_intensity = SSAO_INTENSITY
-	env.ssao_power = SSAO_POWER
-	env.ssao_light_affect = SSAO_LIGHT_AFFECT
-	# @AI:WHY SSIL needs Forward+ and SSAO: it reuses the same depth/normal buffers
-	env.ssil_enabled = true
-	env.ssil_radius = SSIL_RADIUS
-	env.ssil_intensity = SSIL_INTENSITY
-	env.glow_enabled = true
-	env.glow_intensity = GLOW_INTENSITY
-	env.glow_hdr_threshold = GLOW_THRESHOLD
-	env.adjustment_enabled = true
-	env.adjustment_contrast = ADJUST_CONTRAST
-	env.adjustment_saturation = ADJUST_SATURATION
-	world.environment = env
-	add_child(world)
-
-	var sun := DirectionalLight3D.new()
-	_sun = sun
-	sun.name = "Sun"
-	sun.rotation_degrees = SUN_ROTATION
-	sun.light_color = SUN_COLOR
-	sun.light_energy = SUN_ENERGY
-	# @AI:WHY angular diameter: gives the penumbra a physical size instead of a hard stencil edge
-	sun.light_angular_distance = SUN_ANGULAR_DIAMETER
-	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = SUN_SHADOW_DISTANCE
-	sun.directional_shadow_split_1 = SUN_SHADOW_SPLIT_1
-	sun.directional_shadow_split_2 = SUN_SHADOW_SPLIT_2
-	sun.directional_shadow_split_3 = SUN_SHADOW_SPLIT_3
-	sun.directional_shadow_blend_splits = true
-	sun.shadow_bias = SUN_SHADOW_BIAS
-	sun.shadow_normal_bias = SUN_SHADOW_NORMAL_BIAS
-	sun.shadow_blur = SUN_SHADOW_BLUR
-	add_child(sun)
-
-	# @AI:VAR ground plane; tile_uv_scale keeps one texture tile per GROUND_TILE_METRES
-	var ground := MeshInstance3D.new()
-	ground.name = "Ground"
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(GROUND_SIZE, GROUND_SIZE)
-	ground.mesh = plane
+# @AI:BLOCK tags=world,setup,scene.node,ground
+# @AI:FN called from main.gd:_ready only; the ground plane and the camera come from main.tscn
+func _setup_ground() -> void:
+	# @AI:VAR ground plane is scene authored; only its tiling material is built here
 	var ground_mat := ProceduralTextures.ground_material()
+	# @AI:WHY tile_uv_scale: one texture tile per GROUND_TILE_METRES keeps the asphalt scale independent of the plane span
 	ground_mat.set_shader_parameter("tile_uv_scale", GROUND_SIZE / ProceduralTextures.GROUND_TILE_METRES)
-	ground.material_override = ground_mat
-	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(ground)
-
-	# @AI:VAR camera seeded off-centre so demo network fills the frame
-	camera_rig = CameraRig.new()
-	camera_rig.name = "CameraRig"
-	camera_rig.target = camera_start_target
-	camera_rig.distance = camera_start_distance
-	add_child(camera_rig)
+	$Ground.material_override = ground_mat
 
 
 # @AI:FN <=main.gd:_process ; widen the shadow range with the orbit radius
