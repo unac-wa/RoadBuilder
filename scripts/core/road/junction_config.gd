@@ -13,21 +13,21 @@ const STORAGE_PATH := "user://junction_config.cfg"
 const SECTION := "junction"
 
 # @AI:VAR numeric bounds: single source of truth for every clamp
-const RANGES := {
-	"weld_radius": Vector2(0.5, 10.0),
-	"capture_margin": Vector2(0.0, 10.0),
-	"min_arm_angle_deg": Vector2(5.0, 90.0),
-	"min_arm_gap": Vector2(0.0, 10.0),
-	"short_stub_length": Vector2(2.0, 50.0),
-	"max_trim_ratio": Vector2(0.1, 0.8),
-	"corner_radius": Vector2(0.0, 20.0),
-	"large_angle_deg": Vector2(90.0, 179.0),
-	"nose_extension_ratio": Vector2(0.0, 2.0),
-	"min_hull_area": Vector2(0.0, 100.0),
+const RANGES: Dictionary[StringName, Vector2] = {
+	&"weld_radius": Vector2(0.5, 10.0),
+	&"capture_margin": Vector2(0.0, 10.0),
+	&"min_arm_angle_deg": Vector2(5.0, 90.0),
+	&"min_arm_gap": Vector2(0.0, 10.0),
+	&"short_stub_length": Vector2(2.0, 50.0),
+	&"max_trim_ratio": Vector2(0.1, 0.8),
+	&"corner_radius": Vector2(0.0, 20.0),
+	&"large_angle_deg": Vector2(90.0, 179.0),
+	&"nose_extension_ratio": Vector2(0.0, 2.0),
+	&"min_hull_area": Vector2(0.0, 100.0),
 }
 
 # @AI:VAR boolean keys: 1.0 = on, 0.0 = off when reached through set_value/get_value
-const BOOL_KEYS := ["migration_enabled", "debug_log"]
+const BOOL_KEYS: Array[StringName] = [&"migration_enabled", &"debug_log"]
 
 # @AI:VAR junction tuning: read by the capture rules, the hull builder and the migration switch
 static var weld_radius := 2.0
@@ -68,20 +68,20 @@ static func save_to_disk() -> void:
 
 
 # @AI:FN <=save_to_disk, tests ; every field in one flat dictionary
-static func to_dict() -> Dictionary:
+static func to_dict() -> Dictionary[StringName, Variant]:
 	return {
-		"weld_radius": weld_radius,
-		"capture_margin": capture_margin,
-		"min_arm_angle_deg": min_arm_angle_deg,
-		"min_arm_gap": min_arm_gap,
-		"short_stub_length": short_stub_length,
-		"max_trim_ratio": max_trim_ratio,
-		"corner_radius": corner_radius,
-		"large_angle_deg": large_angle_deg,
-		"nose_extension_ratio": nose_extension_ratio,
-		"min_hull_area": min_hull_area,
-		"migration_enabled": migration_enabled,
-		"debug_log": debug_log,
+		&"weld_radius": weld_radius,
+		&"capture_margin": capture_margin,
+		&"min_arm_angle_deg": min_arm_angle_deg,
+		&"min_arm_gap": min_arm_gap,
+		&"short_stub_length": short_stub_length,
+		&"max_trim_ratio": max_trim_ratio,
+		&"corner_radius": corner_radius,
+		&"large_angle_deg": large_angle_deg,
+		&"nose_extension_ratio": nose_extension_ratio,
+		&"min_hull_area": min_hull_area,
+		&"migration_enabled": migration_enabled,
+		&"debug_log": debug_log,
 	}
 
 
@@ -100,29 +100,29 @@ static func apply_dict(data: Dictionary) -> void:
 # @AI:FN <=apply_dict, HUD tuning fields ; numeric keys clamp into RANGES, bool keys use >= 0.5
 static func set_value(key: String, value: float) -> void:
 	match key:
-		"weld_radius":
+		&"weld_radius":
 			weld_radius = _clamped(key, value)
-		"capture_margin":
+		&"capture_margin":
 			capture_margin = _clamped(key, value)
-		"min_arm_angle_deg":
+		&"min_arm_angle_deg":
 			min_arm_angle_deg = _clamped(key, value)
-		"min_arm_gap":
+		&"min_arm_gap":
 			min_arm_gap = _clamped(key, value)
-		"short_stub_length":
+		&"short_stub_length":
 			short_stub_length = _clamped(key, value)
-		"max_trim_ratio":
+		&"max_trim_ratio":
 			max_trim_ratio = _clamped(key, value)
-		"corner_radius":
+		&"corner_radius":
 			corner_radius = _clamped(key, value)
-		"large_angle_deg":
+		&"large_angle_deg":
 			large_angle_deg = _clamped(key, value)
-		"nose_extension_ratio":
+		&"nose_extension_ratio":
 			nose_extension_ratio = _clamped(key, value)
-		"min_hull_area":
+		&"min_hull_area":
 			min_hull_area = _clamped(key, value)
-		"migration_enabled":
+		&"migration_enabled":
 			migration_enabled = value >= 0.5
-		"debug_log":
+		&"debug_log":
 			debug_log = value >= 0.5
 		_:
 			Log.warn("junction config unknown key=%s" % key, "junction", "set_value")
@@ -131,29 +131,29 @@ static func set_value(key: String, value: float) -> void:
 # @AI:FN <=HUD tuning fields, tests ; bool keys report 1.0/0.0, unknown keys report 0.0
 static func get_value(key: String) -> float:
 	match key:
-		"weld_radius":
+		&"weld_radius":
 			return weld_radius
-		"capture_margin":
+		&"capture_margin":
 			return capture_margin
-		"min_arm_angle_deg":
+		&"min_arm_angle_deg":
 			return min_arm_angle_deg
-		"min_arm_gap":
+		&"min_arm_gap":
 			return min_arm_gap
-		"short_stub_length":
+		&"short_stub_length":
 			return short_stub_length
-		"max_trim_ratio":
+		&"max_trim_ratio":
 			return max_trim_ratio
-		"corner_radius":
+		&"corner_radius":
 			return corner_radius
-		"large_angle_deg":
+		&"large_angle_deg":
 			return large_angle_deg
-		"nose_extension_ratio":
+		&"nose_extension_ratio":
 			return nose_extension_ratio
-		"min_hull_area":
+		&"min_hull_area":
 			return min_hull_area
-		"migration_enabled":
+		&"migration_enabled":
 			return 1.0 if migration_enabled else 0.0
-		"debug_log":
+		&"debug_log":
 			return 1.0 if debug_log else 0.0
 	Log.warn("junction config unknown key=%s" % key, "junction", "get_value")
 	return 0.0
