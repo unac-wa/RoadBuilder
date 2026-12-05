@@ -3,8 +3,10 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=prop_mesh_factory|deps=prop_side_settings.gd|callers=sidewalk_prop_builder.gd,tree_prop_generator.gd|risk=3
-#@ai:tags=tree,lod,billboard,fixed.y,far.lod,cluster.block,gltf,box
+#@ai:tags=tree,lod,billboard,fixed.y,far.lod,cluster.block,gltf,box,startup.load,cache.mode,scn.size,thread.preload
 # @AI:INVARIANT one ArrayMesh and one material per species and lod: every instance shares them
+# @AI:INVARIANT the scn loads with CACHE_MODE_IGNORE: only the four lod meshes stay resident
+# @AI:INVARIANT setup starts one worker thread: broadleaf draws nothing until the arrival poll
 # @AI:INVARIANT broadleaf draws the imported gltf lod set; conifer and shrub stay box meshes
 # @AI:INVARIANT BILLBOARD_LOD is a procedural quad block: the baked lod3 node is skipped
 # @AI:INVARIANT billboard foot sits on y=0: the far level needs no lod foot shift
@@ -50,6 +52,10 @@ const BILLBOARD_PARTS := 2
 # @AI:VAR box topology: 6 quads, corner order -t-b, +t-b, +t+b, -t+b per face
 const BOX_FACES := 6
 const MATERIAL_KEY := 0
+# @AI:VAR arrival codes reported to the builder once the worker finished the scn
+const ARRIVAL_NONE := 0
+const ARRIVAL_READY := 1
+const ARRIVAL_FAILED := 2
 
 # @AI:VAR static cache: species -> merged tree mesh, MATERIAL_KEY -> shared material
 static var _meshes: Dictionary[int, ArrayMesh] = {}
@@ -59,15 +65,23 @@ static var _lod_offsets: Array[Vector3] = []
 static var _lods_attempted := false
 static var _billboard: ArrayMesh = null
 static var _billboard_attempted := false
+# @AI:VAR worker state: the scn lands while the road builds, the builder polls the arrival per frame
+static var _thread: Thread = null
+static var _lods_pending := false
+static var _lods_failed := false
+static var _arrival := ARRIVAL_NONE
 
 
 # @AI:BLOCK tags=tree.mesh,gltf,lod,box,vertex.color
 # @AI:FN <=sidewalk_prop_builder._upload_bucket ; broadleaf uses the lod model, others box meshes
 # @AI:BOUNDARY an unknown species falls back to BROADLEAF, never crashes
-# @AI:BOUNDARY a failed billboard build falls back to the box tree, this never returns null
+# @AI:BOUNDARY null only while the worker parses: the batch stays unbuilt, the arrival re-uploads it
 static func tree_mesh(species: int, lod := 0) -> ArrayMesh:
 	var resolved := resolve_species(species)
 	if resolved == PropSideSettings.Species.BROADLEAF:
+		# @AI:WHY no box placeholder: a box tree would pop into a gltf tree as soon as the scn lands
+		if _lods_pending:
+			return null
 		if BILLBOARD_ENABLED and lod >= BILLBOARD_LOD:
 			var block := billboard_mesh(resolved)
 			if block != null:
@@ -110,16 +124,38 @@ static func lod_offset(level: int) -> Vector3:
 	return _lod_offsets[level]
 
 
-# @AI:FN <=lod_mesh,lod_offset ; load the gltf once and index every LODn mesh instance
-static func _ensure_lods() -> void:
-	if _lods_attempted:
+# @AI:FN <=sidewalk_prop_builder.setup ; parse the scn on a worker while the road builds
+# @AI:INVARIANT idempotent: a second call while the worker runs or after a sync extract is a no-op
+# @AI:WHY worker: the parse plus the material prepare would otherwise hitch the first frame
+static func preload_lods() -> void:
+	if _lods_attempted or _lods_pending:
 		return
-	_lods_attempted = true
-	if not ResourceLoader.exists(LOD_PATH):
-		return
-	var scene := ResourceLoader.load(LOD_PATH) as PackedScene
+	_lods_pending = true
+	_thread = Thread.new()
+	_thread.start(_thread_load)
+
+
+# @AI:FN <=preload_lods ; worker body: load, instantiate, index and prepare, all off the main thread
+# @AI:BOUNDARY a missing or broken resource parks the failure flag, the caller falls back to boxes
+static func _thread_load() -> void:
+	_finish_load(ResourceLoader.load(LOD_PATH, "", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene)
+
+
+# @AI:FN <=_thread_load ; one landing point so every failure path sets the same flags
+static func _finish_load(scene: PackedScene) -> void:
 	if scene == null:
-		return
+		_lods_failed = true
+		_arrival = ARRIVAL_FAILED
+	else:
+		_extract(scene)
+		_arrival = ARRIVAL_READY
+	_lods_attempted = true
+	_lods_pending = false
+
+
+# @AI:FN <=_finish_load,_ensure_lods ; index every LODn mesh, prepare its material, drop the scene
+# @AI:WHY CACHE_MODE_IGNORE: only the four lod meshes must survive the drop
+static func _extract(scene: PackedScene) -> void:
 	var root := scene.instantiate()
 	var meshes: Array[ArrayMesh] = []
 	var offsets: Array[Vector3] = []
@@ -129,6 +165,36 @@ static func _ensure_lods() -> void:
 	root.free()
 	_lod_meshes = meshes
 	_lod_offsets = offsets
+
+
+# @AI:FN <=sidewalk_prop_builder._poll_lods ; main thread hand over: joins the worker, clears the flag
+# @AI:INVARIANT one shot: only the first poll after the landing sees READY or FAILED
+static func take_lods_arrival() -> int:
+	var arrival := _arrival
+	if arrival == ARRIVAL_NONE:
+		return ARRIVAL_NONE
+	_arrival = ARRIVAL_NONE
+	if _thread != null:
+		_thread.wait_to_finish()
+		_thread = null
+	return arrival
+
+
+# @AI:FN <=lod_mesh,lod_offset ; blocking fallback when nobody started the worker
+# @AI:INVARIANT never blocks while the worker runs: the caller sees an empty lod set this frame
+static func _ensure_lods() -> void:
+	if _lods_attempted or _lods_pending:
+		return
+	_lods_attempted = true
+	if not ResourceLoader.exists(LOD_PATH):
+		_lods_failed = true
+		return
+	var scene := ResourceLoader.load(LOD_PATH, "", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	if scene == null:
+		_lods_failed = true
+		return
+	_extract(scene)
+	_arrival = ARRIVAL_READY
 
 
 # @AI:FN <=_ensure_lods ; depth first walk, each LODn node owns one mesh and one local offset
@@ -330,9 +396,10 @@ static func mesh_offset(species: int, level: int) -> Vector3:
 	return lod_offset(resolved_level)
 
 
-# @AI:FN <=tree_prop_generator.instance_scale ; 1.0 when the model is missing, the box tree keeps its size
+# @AI:FN <=tree_prop_generator.instance_scale ; 1.0 only when the model definitively failed
+# @AI:WHY arrival independent: the placement bakes this scale, a late arrival must not resize the forest
 static func model_scale() -> float:
-	if lod_mesh(0) == null:
+	if _lods_failed:
 		return 1.0
 	return MODEL_SCALE
 

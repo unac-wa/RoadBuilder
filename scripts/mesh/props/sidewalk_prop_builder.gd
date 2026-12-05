@@ -117,6 +117,9 @@ func setup(p_graph: RoadGraph, p_mesh_builder: RoadMeshBuilder) -> void:
 	var trees := TreePropGenerator.new()
 	_generators.append(trees)
 	_by_kind[trees.kind()] = trees
+	# @AI:WHY deferred: the worker must not start inside _ready and fight the first frame for
+	# the resource cache; the world is already playable while the gltf parses in the background
+	PropMeshFactory.preload_lods.call_deferred()
 	if p_mesh_builder != null:
 		_curve_source = Callable(p_mesh_builder, "get_edge_curve")
 		if not p_mesh_builder.mesh_rebuilt.is_connected(request_rebuild):
@@ -155,6 +158,7 @@ func _process(_delta: float) -> void:
 
 # @AI:FN <=_process ; throttled rebuild, then the staggered visibility refresh
 func _process_frame(_delta: float) -> void:
+	_poll_lods()
 	var now := Time.get_ticks_msec()
 	if _dirty:
 		if now - _last_rebuild_msec < REBUILD_MIN_INTERVAL_MSEC:
@@ -171,6 +175,21 @@ func _process_frame(_delta: float) -> void:
 	# @AI:WHY no refill: generation is no longer gated by the visible plan, so every cell is cached
 	# on the first pass; regenerating to look for "missing" cells only re-scattered the whole graph
 	_refresh_visibility()
+
+
+# @AI:FN <=_process_frame ; the scn lands after startup, the cached placements re-upload with it
+# @AI:WHY no rebuild: placements and scale are load independent, only the lod signature went stale
+# @AI:WHY refill: every cached cell is queued again, the upload budget spreads them over frames
+func _poll_lods() -> void:
+	match PropMeshFactory.take_lods_arrival():
+		PropMeshFactory.ARRIVAL_READY:
+			_cell_lod.clear()
+			_pending_cells.clear()
+			_pending_seen.clear()
+			for cell: Vector2i in _cell_buckets:
+				_pending_cells.append(cell)
+		PropMeshFactory.ARRIVAL_FAILED:
+			request_rebuild()
 
 
 # @AI:BLOCK tags=rebuild,bucket,upload,lod,dirty.cell,recycle,cull
