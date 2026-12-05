@@ -73,20 +73,14 @@ const AUTOSAVE_BASE := "自动保存"
 
 
 # @AI:VAR scene nodes authored in main.tscn; bound by @onready before _ready runs
-@onready var graph: RoadGraph = $RoadGraph
-@onready var builder: RoadMeshBuilder = $RoadMeshBuilder
-@onready var hud: RoadHUD = $HUD
+@onready var graph: RoadGraph = %RoadGraph
+@onready var builder: RoadMeshBuilder = %RoadMeshBuilder
+@onready var hud: RoadHUD = %HUD
 # @AI:VAR camera rig authored in main.tscn: the Camera3D child carries fov/near/far, target/distance are exported
-@onready var camera_rig: CameraRig = $CameraRig
+@onready var camera_rig: CameraRig = %CameraRig
 
 # @AI:VAR sun light from main.tscn: kept for the zoom adaptive shadow range in _sync_shadow_range
 @onready var _sun: DirectionalLight3D = $Sun
-
-# @AI:VAR road footprint: one curved Area3D + static prism per edge, follows curve and edge width
-@onready var _area_builder: RoadAreaBuilder = $RoadAreaBuilder
-
-# @AI:VAR sidewalk props: trees/props on both sidewalks, follows the HUD prop settings
-@onready var _prop_builder: SidewalkPropBuilder = $SidewalkPropBuilder
 
 # @AI:VAR undo/redo history: one transaction per click, one merged step per slider drag
 var _history := UndoHistory.new()

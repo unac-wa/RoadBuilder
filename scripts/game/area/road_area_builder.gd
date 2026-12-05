@@ -42,7 +42,19 @@ var _pending_edges: Dictionary[int, bool] = {}
 var _needs_full := true
 
 
-# @AI:FN <=main.gd:_ready ; wire the settled mesh pass then wait for it
+# @AI:FN scene node of main.tscn ; self-wires to %RoadGraph + %RoadMeshBuilder
+# @AI:WHY scene order: RoadMeshBuilder sits before this node under Builder, so its setup already ran
+func _ready() -> void:
+	if get_owner() == null:
+		return
+	var source := get_node_or_null("%RoadGraph") as RoadGraph
+	var mesh := get_node_or_null("%RoadMeshBuilder") as RoadMeshBuilder
+	if source == null or mesh == null:
+		return
+	setup(source, mesh)
+
+
+# @AI:FN <=_ready ; wire the settled mesh pass then wait for it
 # @AI:WHY not graph.changed: a rebuild inside the staged job would read a half merged curve cache,
 # @AI:WHY the mesh signal already fires once per job with every sample settled
 func setup(p_graph: RoadGraph, p_builder: RoadMeshBuilder) -> void:

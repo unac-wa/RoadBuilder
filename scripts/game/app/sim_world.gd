@@ -96,7 +96,18 @@ var _pending_dirty := {}
 var _in_advance := false
 
 
-# @AI:FN <=main._ready ; store the road source, the first build waits for the first step
+# @AI:FN scene node of main.tscn ; self-wires to %RoadGraph + the builder curve cache
+func _ready() -> void:
+	if get_owner() == null:
+		return
+	var source := get_node_or_null("%RoadGraph") as RoadGraph
+	var mesh := get_node_or_null("%RoadMeshBuilder") as RoadMeshBuilder
+	if source == null or mesh == null:
+		return
+	setup(source, Callable(mesh, "get_edge_curve"))
+
+
+# @AI:FN <=_ready ; store the road source, the first build waits for the first step
 func setup(p_graph, p_curves: Callable) -> void:
 	graph = p_graph
 	curves = p_curves

@@ -1155,20 +1155,20 @@ func set_build_constraints(constraint: BuildConstraint) -> void:
 		_build_bar.set_constraints(constraint)
 
 
-# @AI:FN <=main.gd:_on_preserve_curves_toggled ; mirror the curve protection switch
+# @AI:FN <=main_ui.gd:_on_preserve_curves_toggled ; mirror the curve protection switch
 func set_preserve_curves(on: bool) -> void:
 	if _build_bar != null:
 		_build_bar.set_preserve_curves(on)
 
 
-# @AI:FN <=main.gd:_find_preset ; live preset list owned by the bar
+# @AI:FN <=main_ui.gd:_find_preset ; live preset list owned by the bar
 func build_presets() -> Array[RoadPreset]:
 	if _build_bar == null:
 		return []
 	return _build_bar.presets()
 
 
-# @AI:FN <=main.gd:_on_road_preset_save_requested ; persist a new card and refresh the replace list
+# @AI:FN <=main_ui.gd:_on_road_preset_save_requested ; persist a new card and refresh the replace list
 func add_build_preset(preset: RoadPreset) -> void:
 	if _build_bar == null:
 		return
@@ -1208,7 +1208,7 @@ func _on_replace_keep_width_toggled(on: bool) -> void:
 	replace_keep_width_toggled.emit(on)
 
 
-# @AI:FN <=main.gd:_on_replace_mode_toggled ; mirror the check without an echo
+# @AI:FN <=main_ui.gd:_on_replace_mode_toggled ; mirror the check without an echo
 func set_replace_mode(on: bool) -> void:
 	if _replace_check == null:
 		return

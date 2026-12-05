@@ -117,7 +117,17 @@ class LaneGeom extends RefCounted:
 	var hop_d3 := Vector3.ZERO
 
 
-# @AI:FN <=main._ready ; build the MultiMesh, sync fills it per frame
+# @AI:FN scene node of main.tscn ; self-wires to %SimWorld, scene order keeps it after SimWorld._ready
+func _ready() -> void:
+	if get_owner() == null:
+		return
+	var world := get_node_or_null("%SimWorld") as SimWorld
+	if world == null:
+		return
+	setup(world)
+
+
+# @AI:FN <=_ready ; build the MultiMesh, sync fills it per frame
 func setup(p_sim: SimWorld) -> void:
 	sim = p_sim
 	_multimesh = MultiMesh.new()

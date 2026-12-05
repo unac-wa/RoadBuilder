@@ -93,8 +93,20 @@ var _pending_seen: Dictionary[Vector3i, bool] = {}
 var _probe_rebuilt := false
 
 
+# @AI:FN scene node of main.tscn ; self-wires to %RoadGraph + %RoadMeshBuilder
+# @AI:WHY scene order: RoadMeshBuilder sits before this node under Builder, so its setup already ran
+func _ready() -> void:
+	if get_owner() == null:
+		return
+	var source := get_node_or_null("%RoadGraph") as RoadGraph
+	var mesh := get_node_or_null("%RoadMeshBuilder") as RoadMeshBuilder
+	if source == null or mesh == null:
+		return
+	setup(source, mesh)
+
+
 # @AI:BLOCK tags=api,setup,signal.wiring
-# @AI:FN <=main.gd:_ready ; one-time wiring, then wait for the settled mesh pass
+# @AI:FN <=_ready ; one-time wiring, then wait for the settled mesh pass
 # @AI:WHY not graph.changed: a curve read during a staged job would see half merged samples
 func setup(p_graph: RoadGraph, p_mesh_builder: RoadMeshBuilder) -> void:
 	graph = p_graph

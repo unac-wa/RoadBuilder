@@ -2,11 +2,14 @@ class_name RoadBuilderUI
 extends MarkingPopup
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=scene_part5_ui_handlers|extends=marking_popup.gd|deps=marking_popup.gd,selection_presenter.gd,save_slot.gd,session_snapshot.gd,lane_preset.gd,paint_mark.gd|callers=main_input.gd,main.gd|risk=3
+#@ai:role=scene_part5_ui_handlers|extends=marking_popup.gd|deps=marking_popup.gd,selection_presenter.gd,save_slot.gd,session_snapshot.gd,lane_preset.gd,paint_mark.gd,road_preset.gd,build_mode.gd,build_constraint.gd|callers=main_input.gd,main.gd|risk=3
 #@ai:split=part5/7|prev=view/marking_popup.gd|next=main_input.gd
-#@ai:tags=handlers,graph.changed,save.slot,autosave,lane.ops,props,toggles,ui.sync,junction.drag
+#@ai:tags=handlers,build.mode,preset,replace,lane.ops,autosave,junction.design,graph.changed
 # @AI:INVARIANT presentation and paint popup live in parts 3-4; this part only wires HUD edits to graph writes
 # @AI:HAZARD every handler here assumes the selection ids were validated by _on_graph_changed
+
+# @AI:VAR preset lookup cache: id -> card, rebuilt lazily and dropped when a card is added
+var _preset_by_id: Dictionary[String, RoadPreset] = {}
 
 
 # @AI:BLOCK tags=autosave,timer,dirty
@@ -195,6 +198,155 @@ func _on_graph_changed() -> void:
 	_dirty_at_msec = Time.get_ticks_msec()
 	_update_markers()
 	_refresh_network_stats()
+
+
+# @AI:BLOCK tags=build.mode,constraint,preset,replace,chain.cancel
+# @AI:FN <=main_ui handlers, main_input.gd ; drops the chain and any pending split preview
+func _cancel_chain() -> void:
+	_chain_anchor = -1
+	_chain_pending_edge = -1
+	_transition_first = {}
+	_curve_points.clear()
+	_preview.visible = false
+	_hide_curve_preview()
+	# @AI:WHY the capture anchor owns no arm yet: cancelling must not leave it inside the group
+	graph.drop_bare_members()
+
+
+# @AI:FN <=hud.build_mode_changed ; switching mode drops the pending transition pick
+func _on_build_mode_changed(mode: int) -> void:
+	_build_mode = clampi(mode, 0, BuildMode.COUNT - 1)
+	_hover_dirty = true
+	_transition_first = {}
+	_cancel_chain()
+	_update_info()
+	hud.set_info("建造模式: %s\n%s" % [BuildMode.LABELS[_build_mode], BuildMode.TIPS[_build_mode]])
+
+
+# @AI:FN <=hud.build_constraint_toggled ; live toggle, the next preview already honours it
+func _on_build_constraint_toggled(kind: int, on: bool) -> void:
+	_hover_dirty = true
+	_build_constraints.set_on(kind, on)
+	var hint := _build_constraints.hint()
+	hud.set_info(hint if not hint.is_empty() else "约束已全部关闭,落点自由")
+
+
+# @AI:FN <=hud.build_constraint_value_changed ; angle and spacing live values
+func _on_build_constraint_value_changed(kind: int, value: float) -> void:
+	_hover_dirty = true
+	if kind == BuildConstraint.Kind.FIXED_ANGLE:
+		_build_constraints.set_angle(value)
+	else:
+		_build_constraints.set_distance(value)
+
+
+# @AI:FN <=hud.preserve_curves_toggled ; off restores the legacy nearby-node weld only
+# @AI:WHY short arm absorb is no longer gated: this switch only protects a road from being bent
+func _on_preserve_curves_toggled(on: bool) -> void:
+	preserve_curves = on
+	if on:
+		hud.set_info("已开启曲线保护: 新建道路只做精确切分,不改动现有道路走向")
+	else:
+		hud.set_info("已关闭曲线保护: 路口会把相近节点焊接在一起")
+
+
+# @AI:FN <=hud.road_preset_selected ; the chosen card becomes the next road template
+func _on_road_preset_selected(preset_id: String) -> void:
+	var preset := _find_preset(preset_id)
+	if preset == null:
+		return
+	_set_build_preset(preset)
+	_hover_dirty = true
+	hud.set_values(preset.width, preset.sidewalk_left, preset.sidewalk_right)
+	_update_info()
+	hud.set_info("已选用 %s · %s\n左键放置同参数道路" % [preset.name, preset.summary()])
+
+
+# @AI:FN <=_on_road_preset_selected, _on_replace_preset_selected ; id lookup over a lazy cache
+# @AI:WHY cache: the bar list is stable between card edits, a rescan per dropdown pick is wasted work
+func _find_preset(preset_id: String) -> RoadPreset:
+	if _preset_by_id.is_empty():
+		for preset in hud.build_presets():
+			_preset_by_id[preset.id] = preset
+	return _preset_by_id.get(preset_id, null)
+
+
+# @AI:FN <=hud.road_preset_save_requested ; current selection or defaults become a card
+func _on_road_preset_save_requested() -> void:
+	var stamp := "自定义 %d" % (Time.get_ticks_msec() % 1000)
+	var preset: RoadPreset
+	if _selected_edge != -1 and graph.edges.has(_selected_edge):
+		preset = RoadPreset.from_edge(graph.edges[_selected_edge], stamp, RoadPreset.CATEGORY_CUSTOM)
+	else:
+		preset = RoadPreset.from_defaults(_road_defaults, null, stamp, RoadPreset.CATEGORY_CUSTOM)
+	hud.add_build_preset(preset)
+	# @AI:WHY invalidate: the new card must be visible to the next dropdown pick
+	_preset_by_id.clear()
+	_set_build_preset(preset)
+	hud.set_info("已保存预设 %s,并设为当前道路类型" % preset.name)
+
+
+# @AI:FN <=hud.replace_mode_toggled ; arms click and box replacement, drops line picks
+func _on_replace_mode_toggled(on: bool) -> void:
+	_replace_active = on
+	_line_first = {}
+	_popup_mark = null
+	hud.close_marking_popup()
+	# @AI:WHY seed the first card: arming the mode must not require a dropdown pick first
+	if on and _replace_preset == null:
+		var presets := hud.build_presets()
+		if not presets.is_empty():
+			_replace_preset = presets[0]
+	if builder != null:
+		builder.set_pending_anchor({})
+		builder.set_hover_anchor({})
+	_update_info()
+
+
+# @AI:FN <=hud.replace_preset_selected ; target type applied by every replacement
+func _on_replace_preset_selected(preset_id: String) -> void:
+	var preset := _find_preset(preset_id)
+	if preset == null:
+		return
+	_replace_preset = preset
+	hud.set_info("替换目标: %s · %s" % [preset.name, preset.summary()])
+
+
+# @AI:FN <=hud.replace_keep_width_toggled ; width policy of the replacement
+func _on_replace_keep_width_toggled(on: bool) -> void:
+	_replace_keep_width = on
+	hud.set_info("替换时保留原道路宽度" if on else "替换时按目标类型改写宽度")
+
+
+# @AI:BLOCK tags=junction.channel,wait.area
+# @AI:FN <=hud.junction_channel_changed ; right-turn channelization of one arm
+func _on_junction_channel_changed(edge: int, enabled: bool, lane_width: float, taper: float, island_width: float) -> void:
+	if _selected_node == -1 or not graph.nodes.has(_selected_node):
+		return
+	_begin_edit()
+	var design := graph.get_or_create_junction_design(_selected_node)
+	if design == null:
+		_end_edit("junction.design")
+		return
+	design.set_channelization(edge, enabled, lane_width, taper, island_width)
+	graph.set_junction_design(_selected_node, design)
+	_end_edit("junction.design")
+	_update_info()
+
+
+# @AI:FN <=hud.junction_wait_changed ; wait area kind + depth + offset of one arm
+func _on_junction_wait_changed(edge: int, kind: int, length: float, offset: float) -> void:
+	if _selected_node == -1 or not graph.nodes.has(_selected_node):
+		return
+	_begin_edit()
+	var design := graph.get_or_create_junction_design(_selected_node)
+	if design == null:
+		_end_edit("junction.design")
+		return
+	design.set_wait_area(edge, kind, length, offset)
+	graph.set_junction_design(_selected_node, design)
+	_end_edit("junction.design")
+	_update_info()
 
 
 # @AI:FN <=hud.lane_add_requested ; inserts a lane, the selection follows the returned index

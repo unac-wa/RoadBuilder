@@ -446,18 +446,6 @@ func _begin_anchor(point: Vector3) -> int:
 	return _build_target(point)
 
 
-# @AI:FN <=right click, Esc, tool switch ; drops the chain and any pending split preview
-func _cancel_chain() -> void:
-	_chain_anchor = -1
-	_chain_pending_edge = -1
-	_transition_first = {}
-	_curve_points.clear()
-	_preview.visible = false
-	_hide_curve_preview()
-	# @AI:WHY the capture anchor owns no arm yet: cancelling must not leave it inside the group
-	graph.drop_bare_members()
-
-
 # @AI:FN <=_build_click ; existing node > capture into a junction group > split road under cursor > fresh node
 # @AI:WHY clicking asphalt turns into a T junction: the capture or the split node becomes the chain end
 # @AI:WHY the group capture runs before the split: cutting an arm inside the body would free a member

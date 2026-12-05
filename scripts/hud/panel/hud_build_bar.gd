@@ -219,12 +219,12 @@ func _current_category() -> String:
 
 
 # @AI:BLOCK tags=bar.api,state
-# @AI:FN <=main.gd:_find_preset ; live preset list for id lookups
+# @AI:FN <=main_ui.gd:_find_preset ; live preset list for id lookups
 func presets() -> Array[RoadPreset]:
 	return _presets
 
 
-# @AI:FN <=main.gd:_on_road_preset_save_requested ; append one row and persist it
+# @AI:FN <=main_ui.gd:_on_road_preset_save_requested ; append one row and persist it
 func add_preset(preset: RoadPreset) -> void:
 	if preset == null:
 		return

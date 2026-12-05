@@ -1,10 +1,10 @@
 extends RoadBuilderInput
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=scene_part7_bootstrap|extends=main_input.gd|deps=main_input.gd,sim_world.gd,sim_view.gd,signal_router.gd,build_mode.gd,build_constraint.gd,road_replace.gd,road_preset.gd,point_util.gd|callers=none_root_node3d|risk=4
+#@ai:role=scene_part7_bootstrap|extends=main_input.gd|deps=main_input.gd,sim_world.gd,sim_view.gd,signal_router.gd,point_util.gd|callers=none_root_node3d|risk=4
 #@ai:split=part7/7|prev=main_input.gd|parts=gizmo/marker_factory.gd,main_base.gd,view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd,main_input.gd
-#@ai:tags=ready,scene.node,bootstrap,process,preview,measure,hover,signal,phase,timing,monitor,junction.design,preset,replace,probe
-# @AI:INVARIANT every interaction handler lives in main_input.gd (part 6); this part boots and ticks
+#@ai:tags=ready,scene.node,bootstrap,process,preview,measure,hover,signal,phase,timing,monitor,junction.design,probe
+# @AI:INVARIANT interaction handlers live in parts 5-6; this part boots, ticks, and owns the sim panel
 # @AI:INVARIANT _process order: autosave -> sim -> signal UI -> shadow range -> hover pick
 
 # @AI:VAR exported scene tuning; the main.tscn root is the only instance
@@ -40,29 +40,18 @@ var _probe_sim_usec := 0
 var _probe_frames := 0
 var _probe_last_ms := 0
 
-# @AI:VAR preset lookup cache: id -> card, rebuilt lazily and dropped when a card is added
-var _preset_by_id: Dictionary[String, RoadPreset] = {}
-
 
 # @AI:BLOCK tags=ready,bootstrap,scene.node
-# @AI:FN entry: node instances come from main.tscn -> graph setup -> builder -> markers -> demo -> initial sync
-# @AI:WHY builder.setup before hud.connect: rebuild must exist before any slider emit
+# @AI:FN entry: scene children self-initialize in their own _ready -> topology -> markers -> hud wiring -> demo -> initial sync
+# @AI:WHY hud.connect last: the children own their setup now, main only wires hud after they finished
 func _ready() -> void:
 	Log.set_enabled(log_enabled)
 	Log.info("app start", "main", "_ready")
 	# @AI:WHY before any save load: migration_enabled and the capture thresholds must exist first
 	JunctionConfig.load_from_disk()
 	_setup_ground()
-	builder.setup(graph)
-	# @AI:WHY after builder.setup: the first mesh_rebuilt fills the curve cache the footprint samples
-	_area_builder.setup(graph, builder)
-	# @AI:WHY after the area builder: props sample the sidewalk footprint it publishes
-	_prop_builder.setup(graph, builder)
-	# @AI:WHY after builder.setup: the curve cache must exist before the lane table is built
-	sim_world.setup(graph, Callable(builder, "get_edge_curve"))
-	sim_view.setup(sim_world)
 	# @AI:WHY topology reads the builder curve cache: one split path for auto junction and tools
-	_topology = RoadTopology.new(graph, Callable(builder, "get_edge_curve"), Callable(builder, "query_edges_near_segment"))
+	_topology = RoadTopology.new(graph, builder.get_edge_curve, builder.query_edges_near_segment)
 	# @AI:VAR eyedropper: road only registry today, other object types just register_target
 	_eyedropper = EyedropperTool.new()
 	_eyedropper.registry = PickRegistry.road_defaults()
@@ -262,112 +251,7 @@ func _update_measure(from: Vector3, to: Vector3) -> void:
 	hud.set_measure("长度 %.1f m  ·  方位 %.1f°%s" % [length, bearing, suffix])
 
 
-# @AI:FN <=hud.build_mode_changed ; switching mode drops the pending transition pick
-func _on_build_mode_changed(mode: int) -> void:
-	_build_mode = clampi(mode, 0, BuildMode.COUNT - 1)
-	_hover_dirty = true
-	_transition_first = {}
-	_cancel_chain()
-	_update_info()
-	hud.set_info("建造模式: %s\n%s" % [BuildMode.LABELS[_build_mode], BuildMode.TIPS[_build_mode]])
-
-
-# @AI:FN <=hud.build_constraint_toggled ; live toggle, the next preview already honours it
-func _on_build_constraint_toggled(kind: int, on: bool) -> void:
-	_hover_dirty = true
-	_build_constraints.set_on(kind, on)
-	var hint := _build_constraints.hint()
-	hud.set_info(hint if not hint.is_empty() else "约束已全部关闭,落点自由")
-
-
-# @AI:FN <=hud.build_constraint_value_changed ; angle and spacing live values
-func _on_build_constraint_value_changed(kind: int, value: float) -> void:
-	_hover_dirty = true
-	if kind == BuildConstraint.Kind.FIXED_ANGLE:
-		_build_constraints.set_angle(value)
-	else:
-		_build_constraints.set_distance(value)
-
-
-# @AI:FN <=hud.preserve_curves_toggled ; off restores the legacy nearby-node weld only
-# @AI:WHY short arm absorb is no longer gated: this switch only protects a road from being bent
-func _on_preserve_curves_toggled(on: bool) -> void:
-	preserve_curves = on
-	if on:
-		hud.set_info("已开启曲线保护: 新建道路只做精确切分,不改动现有道路走向")
-	else:
-		hud.set_info("已关闭曲线保护: 路口会把相近节点焊接在一起")
-
-
-# @AI:FN <=hud.road_preset_selected ; the chosen card becomes the next road template
-func _on_road_preset_selected(preset_id: String) -> void:
-	var preset := _find_preset(preset_id)
-	if preset == null:
-		return
-	_set_build_preset(preset)
-	_hover_dirty = true
-	hud.set_values(preset.width, preset.sidewalk_left, preset.sidewalk_right)
-	_update_info()
-	hud.set_info("已选用 %s · %s\n左键放置同参数道路" % [preset.name, preset.summary()])
-
-
-# @AI:FN <=_on_road_preset_selected, _on_replace_preset_selected ; id lookup over a lazy cache
-# @AI:WHY cache: the bar list is stable between card edits, a rescan per dropdown pick is wasted work
-func _find_preset(preset_id: String) -> RoadPreset:
-	if _preset_by_id.is_empty():
-		for preset in hud.build_presets():
-			_preset_by_id[preset.id] = preset
-	return _preset_by_id.get(preset_id, null)
-
-
-# @AI:FN <=hud.road_preset_save_requested ; current selection or defaults become a card
-func _on_road_preset_save_requested() -> void:
-	var stamp := "自定义 %d" % (Time.get_ticks_msec() % 1000)
-	var preset: RoadPreset
-	if _selected_edge != -1 and graph.edges.has(_selected_edge):
-		preset = RoadPreset.from_edge(graph.edges[_selected_edge], stamp, RoadPreset.CATEGORY_CUSTOM)
-	else:
-		preset = RoadPreset.from_defaults(_road_defaults, null, stamp, RoadPreset.CATEGORY_CUSTOM)
-	hud.add_build_preset(preset)
-	# @AI:WHY invalidate: the new card must be visible to the next dropdown pick
-	_preset_by_id.clear()
-	_set_build_preset(preset)
-	hud.set_info("已保存预设 %s,并设为当前道路类型" % preset.name)
-
-
-# @AI:FN <=hud.replace_mode_toggled ; arms click and box replacement, drops line picks
-func _on_replace_mode_toggled(on: bool) -> void:
-	_replace_active = on
-	_line_first = {}
-	_popup_mark = null
-	hud.close_marking_popup()
-	# @AI:WHY seed the first card: arming the mode must not require a dropdown pick first
-	if on and _replace_preset == null:
-		var presets := hud.build_presets()
-		if not presets.is_empty():
-			_replace_preset = presets[0]
-	if builder != null:
-		builder.set_pending_anchor({})
-		builder.set_hover_anchor({})
-	_update_info()
-
-
-# @AI:FN <=hud.replace_preset_selected ; target type applied by every replacement
-func _on_replace_preset_selected(preset_id: String) -> void:
-	var preset := _find_preset(preset_id)
-	if preset == null:
-		return
-	_replace_preset = preset
-	hud.set_info("替换目标: %s · %s" % [preset.name, preset.summary()])
-
-
-# @AI:FN <=hud.replace_keep_width_toggled ; width policy of the replacement
-func _on_replace_keep_width_toggled(on: bool) -> void:
-	_replace_keep_width = on
-	hud.set_info("替换时保留原道路宽度" if on else "替换时按目标类型改写宽度")
-
-
-# @AI:BLOCK tags=junction.design,guide.line,channelization,wait.area
+# @AI:BLOCK tags=junction.design,guide.line
 # @AI:FN <=hud.junction_guide_edit_toggled ; arms the 3D lane endpoint dots of this junction
 func _on_junction_guide_edit_toggled(on: bool) -> void:
 	_cancel_guide_click()
@@ -402,36 +286,6 @@ func _on_junction_guide_clear_requested() -> void:
 	_cancel_guide_click()
 	_update_info()
 	hud.set_info("已清除本交口全部导向连线")
-
-
-# @AI:FN <=hud.junction_channel_changed ; right-turn channelization of one arm
-func _on_junction_channel_changed(edge: int, enabled: bool, lane_width: float, taper: float, island_width: float) -> void:
-	if _selected_node == -1 or not graph.nodes.has(_selected_node):
-		return
-	_begin_edit()
-	var design := graph.get_or_create_junction_design(_selected_node)
-	if design == null:
-		_end_edit("junction.design")
-		return
-	design.set_channelization(edge, enabled, lane_width, taper, island_width)
-	graph.set_junction_design(_selected_node, design)
-	_end_edit("junction.design")
-	_update_info()
-
-
-# @AI:FN <=hud.junction_wait_changed ; wait area kind + depth + offset of one arm
-func _on_junction_wait_changed(edge: int, kind: int, length: float, offset: float) -> void:
-	if _selected_node == -1 or not graph.nodes.has(_selected_node):
-		return
-	_begin_edit()
-	var design := graph.get_or_create_junction_design(_selected_node)
-	if design == null:
-		_end_edit("junction.design")
-		return
-	design.set_wait_area(edge, kind, length, offset)
-	graph.set_junction_design(_selected_node, design)
-	_end_edit("junction.design")
-	_update_info()
 
 
 # @AI:BLOCK tags=signal,phase,timing,monitor

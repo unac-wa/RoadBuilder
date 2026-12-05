@@ -38,9 +38,18 @@ func get_junction_guide_points(nid: int) -> Array:
 	return _guide_points.get(nid, [])
 
 
+# @AI:FN scene node of main.tscn ; self-wires to %RoadGraph, standalone instances keep calling setup()
+func _ready() -> void:
+	if get_owner() == null:
+		return
+	var source := get_node_or_null("%RoadGraph") as RoadGraph
+	if source == null:
+		return
+	setup(source)
+
 
 # @AI:BLOCK tags=api,setup
-# @AI:FN <=main.gd:_ready ; one-time wiring; all meshes rebuilt here first time
+# @AI:FN <=_ready ; one-time wiring, main.gd no longer calls it, all meshes rebuilt here first time
 func setup(g: RoadGraph) -> void:
 	graph = g
 	snap = null
