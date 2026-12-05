@@ -21,7 +21,7 @@ extends RoadMeshJunctionDesign
 # @AI:SYNC sector_lod.gd:LAYER_FULL ; layer names must match LAYER_ORDER below
 
 # @AI:FN <=_finish_rebuild ; one emit per completed staged job, after caches and selection settle
-# @AI:SIG emit=_finish_rebuild ; connect=road_area_builder.gd:setup,sidewalk_prop_builder.gd:setup,tests/test_mesh_hash.gd:_ready
+# @AI:SIG emit=_finish_rebuild ; connect=road_area_builder.gd:setup,sidewalk_prop_builder.gd:_on_road_rebuilt,tests/test_mesh_hash.gd:_ready
 signal mesh_rebuilt
 
 # @AI:VAR node info reuse: pick/gizmo paths must not recompute the whole graph per call

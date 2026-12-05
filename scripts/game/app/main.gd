@@ -6,6 +6,7 @@ extends RoadBuilderInput
 #@ai:tags=ready,scene.node,bootstrap,process,preview,measure,hover,signal,phase,timing,monitor,junction.design,probe
 # @AI:INVARIANT interaction handlers live in parts 5-6; this part boots, ticks, and owns the sim panel
 # @AI:INVARIANT _process order: autosave -> sim -> signal UI -> shadow range -> hover pick
+# @AI:INVARIANT _ready renders one frame of ground and sky before any graph is built
 
 # @AI:VAR exported scene tuning; the main.tscn root is the only instance
 @export_group("Debug")
@@ -26,6 +27,8 @@ extends RoadBuilderInput
 # @AI:VAR sim view from main.tscn: one MultiMesh of placeholder boxes, read only over the store
 @onready var sim_view: SimView = %SimView
 
+# @AI:VAR boot gate: false while _ready waits for the first rendered frame
+var _boot_done := false
 # @AI:VAR signal panel cache: last pushed node + timings, so an unchanged plan is never repushed
 var _signal_ui_timer := 0.0
 var _perf_ui_timer := 0.0
@@ -42,7 +45,7 @@ var _probe_last_ms := 0
 
 
 # @AI:BLOCK tags=ready,bootstrap,scene.node
-# @AI:FN entry: scene children self-initialize in their own _ready -> topology -> markers -> hud wiring -> demo -> initial sync
+# @AI:FN entry: children self-init -> ground/topology/markers/hud -> one rendered frame -> graph build
 # @AI:WHY hud.connect last: the children own their setup now, main only wires hud after they finished
 func _ready() -> void:
 	Log.set_enabled(log_enabled)
@@ -59,6 +62,9 @@ func _ready() -> void:
 	_setup_markers()
 	_connect_hud()
 	graph.changed.connect(_on_graph_changed)
+	# @AI:WHY yield: ground, sky and camera reach the screen one frame before the graph is built,
+	# a black window would otherwise cover the whole boot
+	await get_tree().process_frame
 	# @AI:WHY boot slot first: a saved default scene must win over the demo network
 	if not _try_load_default_slot() and spawn_demo_network:
 		_create_demo_network()
@@ -66,6 +72,7 @@ func _ready() -> void:
 	_update_markers()
 	_update_info()
 	_sync_history_buttons()
+	_boot_done = true
 	Log.info("app ready nodes=%d edges=%d" % [graph.nodes.size(), graph.edges.size()], "main", "_ready")
 
 
@@ -118,6 +125,9 @@ func _probe_flush() -> void:
 # @AI:WHY gui_get_hovered_control gates the ray: mouse over HUD must not move 3D preview
 func _process_frame(_delta: float) -> void:
 	if hud == null or camera_rig == null:
+		return
+	# @AI:WHY gate: the first rendered frame runs before the graph exists, tools must not read it
+	if not _boot_done:
 		return
 	# @AI:WHY first: autosave keeps ticking even while the cursor is over the HUD
 	_tick_autosave()

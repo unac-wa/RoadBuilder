@@ -75,6 +75,8 @@ var _cell_lod: Dictionary[Vector2i, PackedByteArray] = {}
 var _cell_keys: Dictionary[Vector2i, Array] = {}
 
 # @AI:VAR throttle state: dirty flag set by signals, flushed in _process
+# @AI:VAR road gate: false until the mesh builder finished its first job, the forest must not land first
+var _road_ready := false
 var _dirty := false
 var _last_visibility_msec := 0
 var _last_refill_msec := 0
@@ -111,6 +113,8 @@ func _ready() -> void:
 func setup(p_graph: RoadGraph, p_mesh_builder: RoadMeshBuilder) -> void:
 	graph = p_graph
 	_mesh_builder = p_mesh_builder
+	# @AI:WHY no builder: a standalone prop pass has no road to wait for, the gate opens at once
+	_road_ready = p_mesh_builder == null
 	_curve_source = Callable()
 	_generators.clear()
 	_by_kind.clear()
@@ -122,8 +126,8 @@ func setup(p_graph: RoadGraph, p_mesh_builder: RoadMeshBuilder) -> void:
 	PropMeshFactory.preload_lods.call_deferred()
 	if p_mesh_builder != null:
 		_curve_source = Callable(p_mesh_builder, "get_edge_curve")
-		if not p_mesh_builder.mesh_rebuilt.is_connected(request_rebuild):
-			p_mesh_builder.mesh_rebuilt.connect(request_rebuild)
+		if not p_mesh_builder.mesh_rebuilt.is_connected(_on_road_rebuilt):
+			p_mesh_builder.mesh_rebuilt.connect(_on_road_rebuilt)
 	request_rebuild()
 
 
@@ -159,6 +163,10 @@ func _process(_delta: float) -> void:
 # @AI:FN <=_process ; throttled rebuild, then the staggered visibility refresh
 func _process_frame(_delta: float) -> void:
 	_poll_lods()
+	# @AI:WHY gate: the road and its paint must own the first visible frames, the forest follows
+	# @AI:WHY correctness too: a curve read mid job sees half merged samples
+	if not _road_ready:
+		return
 	var now := Time.get_ticks_msec()
 	if _dirty:
 		if now - _last_rebuild_msec < REBUILD_MIN_INTERVAL_MSEC:
@@ -175,6 +183,13 @@ func _process_frame(_delta: float) -> void:
 	# @AI:WHY no refill: generation is no longer gated by the visible plan, so every cell is cached
 	# on the first pass; regenerating to look for "missing" cells only re-scattered the whole graph
 	_refresh_visibility()
+
+
+# @AI:FN <=road_mesh_builder._finish_rebuild ; the road settled, its curves and bands are readable now
+# @AI:WHY not request_rebuild directly: the first job must finish before a single tree is placed
+func _on_road_rebuilt() -> void:
+	_road_ready = true
+	request_rebuild()
 
 
 # @AI:FN <=_process_frame ; the scn lands after startup, the cached placements re-upload with it
