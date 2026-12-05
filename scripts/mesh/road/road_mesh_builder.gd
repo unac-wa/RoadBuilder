@@ -199,6 +199,16 @@ func last_job_all() -> bool:
 enum RebuildPhase { IDLE, COLLECT, MESH, UPLOAD_BASE, CUSTOM, UPLOAD_MARKINGS, DETAIL }
 
 const REBUILD_BUDGET_USEC := 5000
+# @AI:VAR 尖峰探针: 本节点单帧超过阈值就打印一行, 用于定位卡顿来源
+const PERF_SPIKE := false
+const PERF_SPIKE_USEC := 3000
+# @AI:VAR compose uv rebase: cache parts are built with uv_origin 0, so a chunk only copies them
+# @AI:WHY off: the per vertex rebase was a 3~8ms GDScript loop per chunk, the 900m map keeps
+# @AI:WHY float32 uv precise without it, and every chunk ends up with the same world uv grid
+const COMPOSE_UV_REBASE := false
+# @AI:VAR compose 与 overlay 的每帧预算: 相机移动时它们每帧都在跑, 共用 5ms 会把帧预算吃满
+# @AI:WHY 900: the drain now resumes per layer, so a slice costs a fraction of a chunk
+const COMPOSE_BUDGET_USEC := 900
 const REBUILD_DELAY_MAX := 0.2
 const REBUILD_CONTINUOUS_MS := 700
 const REBUILD_SLOW_MS := 2000
@@ -328,6 +338,10 @@ var _dirty_chunks: Dictionary[Vector3i, bool] = {}
 var _dirty_all_cells := false
 var _compose_queue: Array[Vector3i] = []
 var _compose_cursor := 0
+# @AI:VAR layer cursor inside the current chunk: the drain resumes at the next layer, not the next chunk
+var _compose_layer := 0
+# @AI:VAR reused per-layer visibility probe: SectorLayer.hide_others only reads it, never keeps it
+var _wanted_scratch: Dictionary[Vector3i, bool] = {}
 
 # @AI:VAR resumable chunk upload: one layer may own hundreds of chunks across frames
 var _upload_layer_name := ""
@@ -373,13 +387,33 @@ func _on_graph_changed() -> void:
 
 
 # @AI:FN engine loop ; drives the staged rebuild, one budget slice per frame
+# @AI:WHY probe wrapper: a spike line names the subsystem that broke the frame budget
 func _process(delta: float) -> void:
+	if not PERF_SPIKE:
+		_process_frame(delta)
+		return
+	var start := Time.get_ticks_usec()
+	_process_frame(delta)
+	var elapsed := Time.get_ticks_usec() - start
+	if elapsed >= PERF_SPIKE_USEC:
+		print("PERF SPIKE road_mesh %.2fms phase=%d queue=%d" % [elapsed / 1000.0, _phase, _compose_queue.size()])
+
+
+# @AI:FN <=_process ; one rebuild slice or the visible plan drain
+func _process_frame(delta: float) -> void:
 	if _phase != RebuildPhase.IDLE:
 		_step_rebuild()
 		return
+	var probe_start := Time.get_ticks_usec() if PERF_SPIKE else 0
 	_tick_lod()
+	var probe_lod := Time.get_ticks_usec() if PERF_SPIKE else 0
 	_drain_compose()
+	var probe_compose := Time.get_ticks_usec() if PERF_SPIKE else 0
 	_drain_overlay()
+	if PERF_SPIKE:
+		var done := Time.get_ticks_usec()
+		if done - probe_start >= 2000:
+			print("PERF IDLE lod=%.2fms compose=%.2fms overlay=%.2fms queue=%d" % [(probe_lod - probe_start) / 1000.0, (probe_compose - probe_lod) / 1000.0, (done - probe_compose) / 1000.0, _compose_queue.size()])
 	if _pending_delay < 0.0:
 		return
 	_pending_delay -= delta
@@ -1101,6 +1135,7 @@ func _clear_sector_index() -> void:
 	_dirty_chunks.clear()
 	_compose_queue.clear()
 	_compose_cursor = 0
+	_compose_layer = 0
 	_overlay_queue.clear()
 	_overlay_queued.clear()
 	_visible_chunks.clear()
@@ -1184,26 +1219,49 @@ func _upload_chunk_cell(layer: String, chunk_size: float, key: Vector2i) -> void
 	var sector: SectorLayer = _sector_layers.get(layer)
 	if sector == null:
 		return
+	var probe := Time.get_ticks_usec() if PERF_SPIKE else 0
 	var surface := _compose_cell(layer, chunk_size, key)
+	if PERF_SPIKE:
+		var composed := Time.get_ticks_usec()
+		if composed - probe >= 1000:
+			print("PERF CHUNK compose layer=%s size=%.0f key=%s verts=%d cost=%.2fms" % [layer, chunk_size, str(key), surface._verts.size(), (composed - probe) / 1000.0])
 	if surface.is_empty():
 		sector.clear_cell(chunk_size, key)
 	else:
 		sector.upload_cell(chunk_size, key, surface)
+	if PERF_SPIKE:
+		var done := Time.get_ticks_usec()
+		if done - probe >= 1000:
+			print("PERF CHUNK upload layer=%s size=%.0f cost=%.2fms" % [layer, chunk_size, (done - probe) / 1000.0])
 
 
 # @AI:FN <=_upload_chunk_cell ; the parts this chunk owns, seen dedup over the crossed base cells
 # @AI:WHY owner filter: a part is indexed in every cell it crosses AND a subdivided cell hands its
 # whole bucket to each leaf chunk, so membership alone pasted one part into 2..16 chunk meshes
 # @AI:INVARIANT one part reaches one chunk mesh only, the chunk holding its _part_slot
-# @AI:INVARIANT uv rebased on the chunk origin: two neighbouring chunks share one world grid
+# @AI:INVARIANT uv grid: with COMPOSE_UV_REBASE off every chunk keeps the part world uv, which is
+# the same world grid the rebase produced, only without the per vertex shift
 # @AI:CONSTRAINT SurfaceBuilder.append_from copies buffers, no triangle is recomputed
 func _compose_cell(layer: String, chunk_size: float, key: Vector2i) -> SurfaceBuilder:
 	var result := SurfaceBuilder.new(_layer_uv_scale(layer))
 	var origin := Vector2(key.x, key.y) * chunk_size
 	result.uv_origin = origin
-	var shift := origin / result.uv_scale
+	var shift := Vector2.ZERO
+	if COMPOSE_UV_REBASE:
+		shift = origin / result.uv_scale
+	var cells := _base_cells_for(chunk_size, key)
+	if cells.size() == 1:
+		# @AI:WHY single base cell: handles are unique inside one bucket, so seen dedup is dead weight
+		var only_bucket: Dictionary = _cell_index.get(cells[0], {})
+		for handle in only_bucket:
+			var id2: int = handle
+			if not _chunk_owns(_part_slot[id2], chunk_size, key):
+				continue
+			var only_parts: Dictionary = only_bucket[id2]
+			result.append_from(only_parts.get(layer), shift)
+		return result
 	var seen: Dictionary[int, bool] = {}
-	for base_key in _base_cells_for(chunk_size, key):
+	for base_key in cells:
 		var bucket: Dictionary = _cell_index.get(base_key, {})
 		for handle in bucket:
 			var id: int = handle
@@ -1358,16 +1416,17 @@ func _apply_visibility() -> void:
 		if sector == null:
 			continue
 		var bit := MeshChunkMath.layer_bit(layer)
-		var wanted: Dictionary[Vector3i, bool] = {}
+		# @AI:WHY one scratch probe: a fresh dictionary per layer allocated 9 times per plan refresh
+		_wanted_scratch.clear()
 		for chunk in _visible_chunks:
 			var cell: Vector3i = chunk
 			if (_visible_chunks[cell] & bit) == 0:
 				continue
-			wanted[cell] = true
+			_wanted_scratch[cell] = true
 			# @AI:WHY invalidated index: a full job rebuilt every part, so a kept chunk mesh is stale
 			if _dirty_all_cells or not sector.has_cell(float(cell.x), Vector2i(cell.y, cell.z)):
 				_enqueue_compose(cell)
-		sector.hide_others(wanted)
+		sector.hide_others(_wanted_scratch)
 	_queue_overlay_visibility()
 
 
@@ -1379,32 +1438,33 @@ func _enqueue_compose(chunk: Vector3i) -> void:
 
 
 # @AI:FN <=_process ; compose visible chunks that carry no mesh yet, one budget slice
+# @AI:WHY layer cursor: one chunk spans up to 9 layers, draining a whole chunk cost 1~2ms per frame
 func _drain_compose() -> void:
 	if _compose_cursor >= _compose_queue.size():
 		_compose_queue.clear()
 		_compose_cursor = 0
+		_compose_layer = 0
 		return
-	var deadline := Time.get_ticks_usec() + REBUILD_BUDGET_USEC
+	var deadline := Time.get_ticks_usec() + COMPOSE_BUDGET_USEC
 	while _compose_cursor < _compose_queue.size():
 		var chunk: Vector3i = _compose_queue[_compose_cursor]
+		var mask: int = _visible_chunks.get(chunk, 0)
+		if mask == 0:
+			_compose_cursor += 1
+			_compose_layer = 0
+			continue
+		while _compose_layer < LAYER_ORDER.size():
+			var index := _compose_layer
+			_compose_layer += 1
+			if (mask & (1 << index)) == 0:
+				continue
+			_upload_chunk_cell(LAYER_ORDER[index], float(chunk.x), Vector2i(chunk.y, chunk.z))
+			if Time.get_ticks_usec() >= deadline:
+				return
 		_compose_cursor += 1
-		if _visible_chunks.has(chunk):
-			_compose_chunk(chunk)
-		if Time.get_ticks_usec() >= deadline:
-			return
+		_compose_layer = 0
 	_compose_queue.clear()
 	_compose_cursor = 0
-
-
-# @AI:FN <=_drain_compose ; one chunk, every layer its tier keeps
-func _compose_chunk(chunk: Vector3i) -> void:
-	var mask: int = _visible_chunks.get(chunk, 0)
-	if mask == 0:
-		return
-	for index in LAYER_ORDER.size():
-		if (mask & (1 << index)) == 0:
-			continue
-		_upload_chunk_cell(LAYER_ORDER[index], float(chunk.x), Vector2i(chunk.y, chunk.z))
 
 
 # @AI:BLOCK tags=overlay,chunk,sector,upload
@@ -1413,7 +1473,7 @@ func _compose_chunk(chunk: Vector3i) -> void:
 func _drain_overlay() -> void:
 	if _overlay_queue.is_empty():
 		return
-	var deadline := Time.get_ticks_usec() + REBUILD_BUDGET_USEC
+	var deadline := Time.get_ticks_usec() + COMPOSE_BUDGET_USEC
 	while not _overlay_queue.is_empty():
 		var cell: Vector2i = _overlay_queue.pop_back()
 		_overlay_queued.erase(cell)

@@ -255,8 +255,12 @@ func _collect(context: PropContext, result: Array[SidewalkProp], sign: float, sw
 	# @AI:BOUNDARY NaN, inf and near-zero spacing must not reach the station loop
 	if not is_finite(spacing) or spacing < MIN_SPACING:
 		return
+	var total := curve.total
+	# @AI:WHY locals: a property lookup per station dominated the scatter on a long edge
+	var lateral_offset := settings.lateral_offset_m
+	var lateral_range := settings.lateral_range_m
 	var start := curve.trim_a + settings.margin_start_m
-	var end := curve.total - curve.trim_b - settings.margin_end_m
+	var end := total - curve.trim_b - settings.margin_end_m
 	if sign > 0.0:
 		start += curve.inset_left_a
 		end -= curve.inset_left_b
@@ -270,12 +274,15 @@ func _collect(context: PropContext, result: Array[SidewalkProp], sign: float, sw
 	var s := start + spacing * 0.5
 	# @AI:WHY count stations, not accepted props: a non-finite curve point must still advance the cap
 	var station := 0
+	# @AI:WHY hint: s never decreases, so the previous segment index is the answer or one step behind
+	var seg_hint := 0
 	while s <= end and station < MAX_TREES_PER_EDGE:
 		station += 1
 		var dir := _direction_at(curve, s)
 		var lat := RoadGeometry.lateral(dir)
-		var t := clampf(settings.lateral_offset_m + rng.randf_range(-settings.lateral_range_m, settings.lateral_range_m), MIN_CLEARANCE, sw - MIN_CLEARANCE)
-		var pos := RoadGeometry.point_at_station(curve, s) + lat * (curve.offset_at(s) + (curve.half_width + t) * sign)
+		var t := clampf(lateral_offset + rng.randf_range(-lateral_range, lateral_range), MIN_CLEARANCE, sw - MIN_CLEARANCE)
+		seg_hint = RoadGeometry.station_index_from(curve.cum, s, seg_hint)
+		var pos := RoadGeometry.point_at_station_from(curve, s, seg_hint) + lat * (curve.offset_at(s) + (curve.half_width + t) * sign)
 		pos = RoadGeometry.at_height(pos, SIDEWALK_TOP_Y)
 		var yaw := atan2(dir.x, dir.z)
 		# @AI:BOUNDARY a NaN station or heading skips the tree; the loop still advances

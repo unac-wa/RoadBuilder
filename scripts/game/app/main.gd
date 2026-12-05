@@ -22,6 +22,15 @@ var _perf_ui_timer := 0.0
 var _signal_last_node := -2
 var _signal_last_phases := PackedVector3Array()
 
+# @AI:VAR 帧耗时探针: 打开后每 2 秒打印一行分段耗时, 用来定位卡顿来源
+const PERF_PROBE := false
+const PERF_PROBE_INTERVAL_MS := 2000
+const PERF_SPIKE_USEC := 3000
+var _probe_main_usec := 0
+var _probe_sim_usec := 0
+var _probe_frames := 0
+var _probe_last_ms := 0
+
 # @AI:VAR lane link click: first click picks the source endpoint, the second one connects or deletes
 # @AI:SCHEMA _guide_click_row: edge:int ; lane:int ; pos:Vector3 ; dir:Vector3 ; in:bool ; 状态在 SelectionPresenter 里, 与视图共用一份
 
@@ -220,22 +229,67 @@ func _focus_network() -> void:
 
 
 
+# @AI:FN <=engine loop ; probe wrapper: the frame body keeps its early returns
+func _process(delta: float) -> void:
+	var start := Time.get_ticks_usec()
+	_process_frame(delta)
+	if PERF_PROBE:
+		var elapsed := Time.get_ticks_usec() - start
+		_probe_main_usec += elapsed
+		_probe_frames += 1
+		if elapsed >= PERF_SPIKE_USEC:
+			print("PERF SPIKE main %.2fms tool=%d orbit=%s" % [elapsed / 1000.0, _tool, str(camera_rig.is_orbiting())])
+		_probe_flush()
+
+
+# @AI:FN <=_process ; 2 秒一行: 本脚本 / sim / 引擎 process / 绘制量, 判断 CPU 还是 GPU 受限
+func _probe_flush() -> void:
+	var now := Time.get_ticks_msec()
+	if now - _probe_last_ms < PERF_PROBE_INTERVAL_MS:
+		return
+	var frames := maxi(_probe_frames, 1)
+	var main_ms := float(_probe_main_usec) / float(frames) / 1000.0
+	var sim_ms := float(_probe_sim_usec) / float(frames) / 1000.0
+	print("PERF fps=%d main=%.2fms sim=%.2fms process=%.2fms draws=%d prims=%d" % [
+		Engine.get_frames_per_second(),
+		main_ms,
+		sim_ms,
+		Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))])
+	_probe_last_ms = now
+	_probe_main_usec = 0
+	_probe_sim_usec = 0
+	_probe_frames = 0
+
+
 # @AI:BLOCK tags=process,preview,hover,measure
-# @AI:FN per-frame hover + build preview (no graph writes)
+# @AI:FN <=_process ; per-frame hover + build preview (no graph writes)
 # @AI:WHY gui_get_hovered_control gates the ray: mouse over HUD must not move 3D preview
-func _process(_delta: float) -> void:
+func _process_frame(_delta: float) -> void:
 	if hud == null or camera_rig == null:
 		return
 	# @AI:WHY first: autosave keeps ticking even while the cursor is over the HUD
 	_tick_autosave()
 	# @AI:WHY before the hover gate: the sim clock must keep running while the cursor rests
 	if sim_world != null:
+		var sim_start := Time.get_ticks_usec()
 		sim_world.advance(_delta)
 		sim_view.sync(_delta)
+		if PERF_PROBE:
+			var sim_usec := Time.get_ticks_usec() - sim_start
+			_probe_sim_usec += sim_usec
+			if sim_usec >= PERF_SPIKE_USEC:
+				print("PERF SPIKE sim %.2fms cars=%d" % [sim_usec / 1000.0, sim_world.vehicles.count()])
 	# @AI:WHY before the hover early return: the signal panel must refresh while the cursor rests
 	_tick_signal_ui(_delta)
 	# @AI:WHY before the hover gate: wheel zoom must refit the shadow range while the cursor stands still
 	_sync_shadow_range()
+	# @AI:WHY 中键旋转时光标是拖拽手柄, 每帧拾取是鼠标驱动相机移动的主要开销
+	if camera_rig.is_orbiting():
+		if _hover_marker.visible:
+			_hover_marker.visible = false
+		return
 	# @AI:WHY idle gate: a still cursor over a still camera must not sweep every polyline each frame
 	if not _hover_stale():
 		return
@@ -367,7 +421,9 @@ func _update_measure(from: Vector3, to: Vector3) -> void:
 # @AI:FN input hub: mouse buttons -> clicks/drag; keys -> tool/selection commands
 # @AI:WHY handle drag takes priority over node drag: handles sit on top of the edge
 func _unhandled_input(event: InputEvent) -> void:
-	_hover_dirty = true
+	# @AI:WHY orbit drags own the cursor: no hover repick is needed for them
+	if not (event is InputEventMouseMotion and camera_rig != null and camera_rig.is_orbiting()):
+		_hover_dirty = true
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:

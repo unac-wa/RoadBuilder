@@ -91,6 +91,34 @@ static func point_at_station(curve: CurveSample, s: float) -> Vector3:
 	return _lerp_station(points, curve.cum, station_index(curve.cum, s), s)
 
 
+# @AI:FN <=tree scatter and other monotonic samplers ; binary search bounded by a hint
+static func station_index_from(cum: PackedFloat32Array, s: float, hint: int) -> int:
+	var last := maxi(cum.size() - 2, 0)
+	if last <= 0:
+		return 0
+	var i := clampi(hint, 0, last)
+	while i > 0 and cum[i] > s:
+		i -= 1
+	while i < last and cum[i + 1] <= s:
+		i += 1
+	return i
+
+
+# @AI:FN <=TreePropGenerator._collect ; point at s using a caller kept segment hint
+# @AI:INVARIANT identical result to point_at_station, the hint only narrows the search
+static func point_at_station_from(curve: CurveSample, s: float, hint: int) -> Vector3:
+	var points := curve.points
+	var cum := curve.cum
+	if points.is_empty() or cum.size() != points.size():
+		return point_at_station(curve, s)
+	if s <= 0.0:
+		return points[0]
+	var last := points.size() - 1
+	if s >= cum[last]:
+		return points[last]
+	return _lerp_station(points, cum, station_index_from(cum, s, hint), s)
+
+
 # @AI:FN <=point_at_station, clip_curve ; linear interpolation inside one station span
 static func _lerp_station(points: PackedVector3Array, cum: PackedFloat32Array, i: int, s: float) -> Vector3:
 	var span := cum[i + 1] - cum[i]

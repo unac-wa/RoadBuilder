@@ -26,15 +26,20 @@ var _normals := PackedVector3Array()
 var _uvs := PackedVector2Array()
 # @AI:VAR per-vertex uv kind: 1 = planar world projection (rebased on compose), 0 = local
 var _uv_planar := PackedByteArray()
+# @AI:VAR planar uv vertex count: lets append_from skip the per vertex shift for walls
+var _planar_count := 0
 # @AI:VAR geometry bounds, accumulated on append; drives the sector part index
 var _bounds := AABB()
 var _has_bounds := false
+# @AI:VAR reused surface array: resizing it per upload allocated one array per chunk per frame
+var _arrays: Array = []
 
 
 # @AI:BLOCK tags=mesh.accumulate,winding,uv
 # @AI:FN <=road_mesh_builder.rebuild (SurfaceBuilder.new(scale))
 func _init(scale: float = ASPHALT_UV_SCALE) -> void:
 	uv_scale = scale
+	_arrays.resize(Mesh.ARRAY_MAX)
 
 
 # @AI:FN <=road_mesh_builder._store_part, _index_part, _upload_chunk_cell, sector_layer.upload_cell ; empty parts never enter the cache
@@ -106,6 +111,8 @@ func _append_tri(a: Vector3, b: Vector3, c: Vector3, normal: Vector3, ua: Vector
 	_uv_planar[base] = flag
 	_uv_planar[base + 1] = flag
 	_uv_planar[base + 2] = flag
+	if world_uv:
+		_planar_count += 3
 	# @AI:WHY inline min/max: AABB(a, ZERO) plus two expand plus one merge built four boxes per triangle
 	# @AI:INVARIANT arithmetic mirrors expand_to/merge_with exactly: same float ops, no AABB allocation
 	var lo := a.min(b)
@@ -132,14 +139,22 @@ func append_from(other: SurfaceBuilder, uv_shift := Vector2.ZERO) -> void:
 	_verts.append_array(other._verts)
 	_normals.append_array(other._normals)
 	# @AI:WHY append then fix the tail in place: duplicating the whole uv buffer copied it twice
-	var start := _uvs.size()
-	_uvs.append_array(other._uvs)
-	if not uv_shift.is_zero_approx():
-		var stop := start + other._uvs.size()
-		for i in range(start, stop):
-			if other._uv_planar[i - start] != 0:
+	# @AI:WHY pure-wall parts skip the tail walk: no planar vertex means no uv to rebase
+	if not uv_shift.is_zero_approx() and other._planar_count > 0:
+		var start := _uvs.size()
+		_uvs.append_array(other._uvs)
+		var flags := other._uv_planar
+		var i := start
+		var stop := start + flags.size()
+		while i < stop:
+			if flags[i - start] != 0:
 				_uvs[i] = _uvs[i] - uv_shift
+			i += 1
+	else:
+		_uvs.append_array(other._uvs)
 	_uv_planar.append_array(other._uv_planar)
+	# @AI:INVARIANT the planar counter follows the uv flags appended above
+	_planar_count += other._planar_count
 	if other._has_bounds:
 		if _has_bounds:
 			_bounds = _bounds.merge(other._bounds)
@@ -168,11 +183,10 @@ func build_into(mesh: ArrayMesh, material: Material) -> void:
 	mesh.clear_surfaces()
 	if _verts.is_empty():
 		return
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = _verts
-	arrays[Mesh.ARRAY_NORMAL] = _normals
-	arrays[Mesh.ARRAY_TEX_UV] = _uvs
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	# @AI:WHY reuse _arrays: a fresh array plus resize per upload churned one allocation per chunk
+	_arrays[Mesh.ARRAY_VERTEX] = _verts
+	_arrays[Mesh.ARRAY_NORMAL] = _normals
+	_arrays[Mesh.ARRAY_TEX_UV] = _uvs
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arrays)
 	if material != null:
 		mesh.surface_set_material(0, material)

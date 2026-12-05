@@ -70,6 +70,11 @@ func get_camera() -> Camera3D:
 	return _camera
 
 
+# @AI:FN <=main.gd:_process, _unhandled_input ; true while the middle button drag owns the cursor
+func is_orbiting() -> bool:
+	return _orbiting
+
+
 # @AI:FN keyboard pan; movement scaled by distance so screen speed stays constant
 func _process(delta: float) -> void:
 	# @AI:WHY before the panic early-return: an active focus tween must advance every frame
@@ -103,17 +108,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		# @AI:WHY cancel: a manual zoom is a deliberate override of the focus framing
 		_cancel_focus()
 		_apply()
+		# @AI:WHY consume: main.gd must not reprocess the wheel event as a hover invalidation
+		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("camera_zoom_out"):
 		distance = clampf(distance * ZOOM_OUT_FACTOR, ZOOM_MIN, ZOOM_MAX)
 		_cancel_focus()
 		_apply()
+		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("camera_orbit"):
 		_orbiting = true
+		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_released("camera_orbit"):
 		_orbiting = false
+		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventMouseMotion and _orbiting:
 		var motion := event as InputEventMouseMotion
@@ -121,6 +131,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		var next_pitch := pitch - motion.relative.y * ORBIT_PITCH_SPEED
 		pitch = clampf(next_pitch, deg_to_rad(PITCH_MIN), deg_to_rad(PITCH_MAX))
 		_apply()
+		# @AI:WHY consume: a drag motion is owned by the orbit, the hover pick would be stale anyway
+		get_viewport().set_input_as_handled()
 
 
 # @AI:FN <=camera_pose.gd:apply_to ; restore a saved orbit pose, every field clamped

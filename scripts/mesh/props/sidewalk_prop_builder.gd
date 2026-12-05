@@ -30,6 +30,11 @@ const VISIBILITY_REFRESH_MSEC := 150
 const REFILL_INTERVAL_MSEC := 500
 const CAM_STEP := 8.0
 const CAM_TURN_DOT := 0.999
+# @AI:VAR per refresh upload budget: one pan must not re-upload dozens of cells inside one frame
+const UPLOAD_BUDGET_USEC := 1500
+# @AI:VAR 尖峰探针: 本节点单帧超过阈值就打印一行, 用于定位卡顿来源
+const PERF_SPIKE := false
+const PERF_SPIKE_USEC := 3000
 
 # @AI:VAR lod band ends, metres: god view keeps the near ring tight, the baked far than the billboard
 const LOD_DISTANCES: PackedFloat32Array = [20.0, 200.0, 1000.0]
@@ -80,6 +85,13 @@ var _last_rebuild_msec := 0
 var _last_good_cam := Vector3.ZERO
 var _has_cam := false
 
+# @AI:VAR 错峰上传队列: 本次刷新没来得及处理的 cell, 下一帧继续
+# @AI:SCHEMA _pending_seen: batch key:Vector3i -> true, the deferred cell batch must survive the recycle
+var _pending_cells: Array[Vector2i] = []
+var _pending_seen: Dictionary[Vector3i, bool] = {}
+# @AI:VAR probe: set inside rebuild so the spike line can tell a regeneration from a visibility pass
+var _probe_rebuilt := false
+
 
 # @AI:BLOCK tags=api,setup,signal.wiring
 # @AI:FN <=main.gd:_ready ; one-time wiring, then wait for the settled mesh pass
@@ -116,22 +128,37 @@ func request_rebuild() -> void:
 
 # @AI:FN <=request_rebuild, camera move ; rebuild at most once per REBUILD_MIN_INTERVAL_MSEC
 # @AI:WHY two paths: a graph edit regenerates, a camera move only re-selects cached cells
+# @AI:WHY probe wrapper: a spike line names the prop side as the frame budget breaker
 func _process(_delta: float) -> void:
+	if not PERF_SPIKE:
+		_process_frame(_delta)
+		return
+	var start := Time.get_ticks_usec()
+	_process_frame(_delta)
+	var elapsed := Time.get_ticks_usec() - start
+	if elapsed >= PERF_SPIKE_USEC:
+		print("PERF SPIKE props %.2fms pending=%d cells=%d rebuild=%s" % [elapsed / 1000.0, _pending_cells.size(), _cell_buckets.size(), str(_probe_rebuilt)])
+		_probe_rebuilt = false
+
+
+# @AI:FN <=_process ; throttled rebuild, then the staggered visibility refresh
+func _process_frame(_delta: float) -> void:
 	var now := Time.get_ticks_msec()
 	if _dirty:
 		if now - _last_rebuild_msec < REBUILD_MIN_INTERVAL_MSEC:
 			return
 		rebuild()
 		return
-	if now - _last_visibility_msec < VISIBILITY_REFRESH_MSEC:
-		return
-	if not _camera_changed():
-		return
+	# @AI:WHY queue: a staggered upload must drain even while the camera stands still
+	if _pending_cells.is_empty():
+		if now - _last_visibility_msec < VISIBILITY_REFRESH_MSEC:
+			return
+		if not _camera_changed():
+			return
 	_last_visibility_msec = now
-	# @AI:WHY refill: a pan reveals cells that were skipped, their batches exist nowhere yet
-	if _refresh_visibility() and now - _last_refill_msec >= REFILL_INTERVAL_MSEC:
-		_last_refill_msec = now
-		rebuild(true)
+	# @AI:WHY no refill: generation is no longer gated by the visible plan, so every cell is cached
+	# on the first pass; regenerating to look for "missing" cells only re-scattered the whole graph
+	_refresh_visibility()
 
 
 # @AI:BLOCK tags=rebuild,bucket,upload,lod,dirty.cell,recycle,cull
@@ -139,6 +166,8 @@ func _process(_delta: float) -> void:
 # @AI:INVARIANT a bucket is created only when at least one prop landed in it
 # @AI:WHY refill_only: a camera reveal keeps the existing cache and only generates the missing cells
 func rebuild(refill_only := false) -> void:
+	if PERF_SPIKE:
+		_probe_rebuilt = true
 	_dirty = false
 	_last_rebuild_msec = Time.get_ticks_msec()
 	if not refill_only:
@@ -197,10 +226,14 @@ func _reset_cell_cache() -> void:
 
 # @AI:FN <=rebuild, _process ; upload cached cells the road plan keeps, recycle the rest
 # @AI:WHY cached: a camera move must not regenerate, only re-select
+# @AI:WHY budget: a pan that changes dozens of cells would re-upload them all inside one frame, the tail is deferred
 # @AI:RETURN true when a visible cell has no cached batches yet, the caller may refill
 func _refresh_visibility() -> bool:
 	var cull := _mesh_builder != null and _mesh_builder.has_visible_plan()
 	var seen: Dictionary[Vector3i, bool] = {}
+	var cells: Array[Vector2i] = []
+	var wanted: Dictionary[Vector2i, bool] = {}
+	var queued: Dictionary[Vector2i, bool] = {}
 	var missing := false
 	var cam := get_viewport().get_camera_3d()
 	if cam != null:
@@ -212,13 +245,36 @@ func _refresh_visibility() -> bool:
 			if not _cell_buckets.has(cell):
 				missing = true
 				continue
-			_upload_cell(cell, seen, _last_good_cam)
+			cells.append(cell)
 	else:
 		for cell: Vector2i in _cell_buckets:
-			_upload_cell(cell, seen, _last_good_cam)
+			cells.append(cell)
+	# @AI:WHY queue: a cell skipped by the budget stays wanted until it uploaded, the recycle below must skip it
+	for cell: Vector2i in _pending_cells:
+		queued[cell] = true
+	for cell: Vector2i in cells:
+		wanted[cell] = true
+		if not queued.has(cell):
+			_pending_cells.append(cell)
+			queued[cell] = true
+	var deadline := Time.get_ticks_usec() + UPLOAD_BUDGET_USEC
+	var cursor := 0
+	while cursor < _pending_cells.size():
+		var cell: Vector2i = _pending_cells[cursor]
+		# @AI:BOUNDARY a pending cell that left the view is dropped, its batches fall to the recycle loop
+		if not wanted.has(cell):
+			_pending_cells.remove_at(cursor)
+			continue
+		if Time.get_ticks_usec() >= deadline:
+			break
+		_pending_cells.remove_at(cursor)
+		_upload_cell(cell, seen, _last_good_cam)
+	# @AI:WHY replay: a deferred cell keeps its live batches, its keys must be marked before the recycle loop
+	for cell: Vector2i in _pending_cells:
+		_replay_cell_keys(cell, _pending_seen)
 	# @AI:WHY iterate the registry: a batch whose cell left the plan must disappear
 	for key: Vector3i in _active.keys():
-		if seen.has(key):
+		if seen.has(key) or _pending_seen.has(key):
 			continue
 		_recycle(key)
 	var stale_shadows: Array[Vector3i] = []
@@ -227,20 +283,27 @@ func _refresh_visibility() -> bool:
 			stale_shadows.append(key)
 	for key: Vector3i in stale_shadows:
 		_recycle_shadow(key)
+	_pending_seen.clear()
 	return missing
 
 
 # @AI:FN <=_refresh_visibility ; one cell: recompute the lod signature, upload only when it changed
 # @AI:INVARIANT lod is a function of distance only: the cached placements never change on a pan
 func _upload_cell(cell: Vector2i, seen: Dictionary[Vector3i, bool], cam_pos: Vector3) -> void:
+	var probe := Time.get_ticks_usec() if PERF_SPIKE else 0
 	var buckets: Array = _cell_buckets[cell]
 	var known: PackedByteArray = _cell_lod.get(cell, PackedByteArray())
 	var lods := _assign_cell_lod(buckets, known, cam_pos)
 	# @AI:WHY signature: a pan that keeps every tree inside its band must not touch a single buffer
 	if lods == known and _replay_cell_keys(cell, seen):
 		return
+	var assign_done := Time.get_ticks_usec() if PERF_SPIKE else 0
 	_upload_cell_batches(cell, buckets, lods, seen)
 	_cell_lod[cell] = lods
+	if PERF_SPIKE:
+		var done := Time.get_ticks_usec()
+		if done - probe >= 2000:
+			print("PERF CELL cell=%s instances=%d lod=%.2fms batch=%.2fms" % [str(cell), lods.size(), (assign_done - probe) / 1000.0, (done - assign_done) / 1000.0])
 
 
 # @AI:FN <=_upload_cell ; one byte of lod per cached instance, hysteresis keeps a boundary camera quiet
@@ -261,7 +324,9 @@ func _assign_cell_lod(buckets: Array, previous: PackedByteArray, cam_pos: Vector
 		var lod_supported := generator != null and generator.supports_lod(bucket.species)
 		for i in bucket.instance_count():
 			if lod_supported:
-				var origin := bucket.transform_at(i).origin
+				# @AI:WHY flat columns: transform_at packs a whole Transform3D per instance, the origin is 3 float reads
+				var row := i * PropBucket.FLOATS_PER_TRANSFORM
+				var origin := Vector3(bucket.data[row + 3], bucket.data[row + 7], bucket.data[row + 11])
 				var prev_lod := previous[cursor] if has_previous else 0
 				lods[cursor] = _lod_for_distance(sqrt(origin.distance_squared_to(cam_pos)), prev_lod)
 			cursor += 1
@@ -419,8 +484,9 @@ func _collect_props(context: PropContext, buckets: Array[PropBucket], bucket_ind
 				continue
 			var origin := prop.transform.origin
 			var cell := _cell_of(origin)
-			# @AI:WHY generation filter: per prop placement is the dominant cost, an off-screen tree is skipped
-			if not _cell_wanted(cell):
+			# @AI:WHY cached cell: a refill must not append the same placement twice, and a visible plan
+			# @AI:WHY no longer gates generation, so a pan re-uses the cache instead of regenerating
+			if _cell_buckets.has(cell):
 				continue
 			# @AI:WHY generation time: scale and tint only depend on the origin, a re-selection must not hash them again
 			var scale := generator.instance_scale(prop.species, 0, origin)
@@ -432,7 +498,7 @@ func _collect_props(context: PropContext, buckets: Array[PropBucket], bucket_ind
 	return placed
 
 
-# @AI:FN <=_collect_props ; true when a cell still needs batches: uncached and inside the road plan
+# @AI:FN <=no in-app caller today: kept for a future selective filter ; true when a cell still needs batches: uncached and inside the road plan
 func _cell_wanted(cell: Vector2i) -> bool:
 	if _cell_buckets.has(cell):
 		return false
