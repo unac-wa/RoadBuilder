@@ -1,395 +1,880 @@
 class_name RoadHUD
-extends RoadHUDPropPanel
+extends CanvasLayer
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_part7_shell|extends=hud_prop_panel.gd|deps=hud_prop_panel.gd,hud_lane_panel.gd,hud_marking_panel.gd,hud_junction_panel.gd,hud_editor.gd,hud_base.gd,ui_theme.gd,hud.tscn,hud_main_card.tscn,hud_inspector_card.tscn,collapse_arrow.gd,save_confirm_button.gd|callers=main.gd,main_ui.gd,main_base.gd|next=none|risk=3
-#@ai:split=part7/7|next=none
-#@ai:tags=hud,panel,scene.bind,toolbar,selection,window,resolution,ui.scale,status.bar,help,history,measure,stats,ready,orchestrator
-# @AI:CHAIN hud_base.gd -> hud_marking_panel.gd -> hud_junction_panel.gd -> hud_editor.gd -> hud_lane_panel.gd -> hud_prop_panel.gd -> hud.gd
-# @AI:INVARIANT full HUD invariant list + palette live in hud_base.gd (part 1)
-# @AI:INVARIANT hud.tscn owns every shell widget: this file binds nodes and wires signals only
-# @AI:CONSTRAINT _ready only orchestrates: bind scene, wire signals, then hand each page to its part
-# @AI:CONSTRAINT a part may call only itself or an earlier part; this shell may call them all
+#@ai:role=hud_shell|extends=CanvasLayer|deps=bus/*.gd,hud_style.gd,block_base.gd,hud_card.gd,ui_theme.gd,hud.tscn,hud_main_card.tscn,hud_inspector_card.tscn,radial_menu.gd,eyedropper_button.gd,save_confirm_button.gd|callers=main.gd,main_ui.gd,main_base.gd,main_input.gd|next=none|risk=3
+#@ai:tags=hud,shell,assembly,bus,card,tab,layout,ui.scale,hide,window,status,eyedropper,radial,wheel,facade
+# @AI:INVARIANT shell owns the eight region buses: blocks never reference each other
+# @AI:INVARIANT every public set_* turns into one bus emission, no widget is touched here
+# @AI:INVARIANT cards, tabs and layout persistence stay in this file: they are view policy
+# @AI:CHAIN blocks: build_block -> main_card_block -> surface_page -> lane_page -> marking_page -> junction_markings -> junction_page -> signal_page -> presets_page -> props_page -> marking_popup -> status_panel -> perf_readout
 
 # @AI:VAR display presets: canvas_items stretch rescales every preset uniformly
-# @AI:VAR ui scale row: percent slider x auto fit, 100% == the 2560x1440 look
 const WINDOW_PRESETS: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
 const WINDOW_FULLSCREEN_INDEX := 3
 const WINDOW_MATCH_TOLERANCE := 8
 
-# @AI:VAR scene shell: root, stack, card content and the radial wheel come from hud.tscn
+# @AI:VAR shared tool ids; main.gd compares against RoadHUD.Tool
+enum Tool {
+	BUILD,
+	SELECT,
+	DELETE,
+	SPLIT,
+	CROSS,
+	LINE,
+	MERGE,
+	# @AI:VAR appended last so stored tool ids stay valid
+	EYEDROPPER,
+}
+
+# @AI:VAR card visibility modes; main.gd passes RoadHUD.SelectionMode
+enum SelectionMode {
+	NONE,
+	ROAD,
+	JUNCTION,
+}
+
+# @AI:VAR add lane / median insertion spot relative to the selected lane
+enum InsertPos {
+	HEAD,
+	ABOVE,
+	BELOW,
+	TAIL,
+}
+
+# @AI:VAR inspector tabs: road 路面/标线/摆件/预设, junction 交口/红绿灯/标线/摆件
+enum Tab {
+	SURFACE,
+	MARKINGS,
+	PROPS,
+	PRESETS,
+	JUNCTION,
+	SIGNAL,
+}
+
+# @AI:VAR region buses: one per big logic block, created before any child ready
+var session_bus := HudSessionBus.new()
+var surface_bus := HudSurfaceBus.new()
+var lane_bus := HudLaneBus.new()
+var marking_bus := HudMarkingBus.new()
+var junction_bus := HudJunctionBus.new()
+var signal_bus := HudSignalBus.new()
+var prop_bus := HudPropBus.new()
+var build_bus := HudBuildBus.new()
+
+# @AI:VAR scene shell: root, stack, hide toggle and the radial wheel come from hud.tscn
+var radial_menu: RoadRadialMenu
 var _root: Control
+var _stack: Control
+var _hide_button: Button
+
+# @AI:VAR cards: chrome and drag state, content is filled by its own block
 var _main_card: HudCard
-var _main_content: VBoxContainer
+var _prop_card: HudCard
+var _cards: Array[HudCard] = []
+var _last_content_size := Vector2.ZERO
 
-# @AI:VAR toolbar foldouts: shortcut cheatsheet and display section, both folded by default
-var _help_toggle: Button
-var _help_box: VBoxContainer
-var _display_header: HBoxContainer
-var _display_body: VBoxContainer
-var _display_arrow: CollapseArrow
+# @AI:VAR tabs: surface/markings/props/presets/junction/signal
+var _tab_buttons: Dictionary[int, Button] = {}
+var _tab_pages: Dictionary[int, Control] = {}
+var _tab_current := -1
 
-# @AI:VAR window size dropdown, mirrors the live window
-var _resolution_option: OptionButton
+# @AI:VAR blocks: attached in dependency order, floating ones also get layout calls
+var _blocks: Array[Node] = []
+var _main_block: Node
+var _surface_page: Node
+var _lane_page: Node
+var _marking_page: Node
+var _junction_markings: Node
+var _junction_page: Node
+var _signal_page: Node
+var _presets_page: Node
+var _props_page: Node
+var _marking_popup: Node
+var _status_block: Node
+var _perf_block: Node
+var _build_block: Node
 
-# @AI:VAR inspector pages: one per Tab, each body stays empty until its owning part fills it
-var _surface_page: VBoxContainer
-var _markings_page: VBoxContainer
-var _props_page: VBoxContainer
-var _presets_page: VBoxContainer
-var _junction_page: VBoxContainer
-var _signal_page: VBoxContainer
+# @AI:VAR card drag session: press pos decides collapse vs drag on release
+var _drag_panel: Control
+var _header_card: HudCard
+var _header_press := Vector2.ZERO
+var _header_moved := false
+
+# @AI:VAR responsive shell: canvas content scale, user zoom, hidden state
+var _ui_scale_percent := HudStyle.UI_SCALE_PERCENT_DEFAULT
+var _hud_canvas_scale := 1.0
+var _hud_hidden := false
+var _status_visible := true
+var _eyedropper_button: EyedropperButton
 
 
-# @AI:BLOCK tags=ready,orchestrator
-# @AI:FN =>main.gd:_ready via the hud.tscn instance ; binds the scene, no tree building
+# @AI:BLOCK tags=ready,assembly
+# @AI:FN =>main.gd:_ready via the hud.tscn instance ; adopts cards, attaches blocks, loads layout
 func _ready() -> void:
-	_bind_nodes()
-	# @AI:WHY default on: the scene must show street trees before the card is touched
-	prop_settings.enabled = true
-	prop_settings.left.species = PropSideSettings.Species.BROADLEAF
-	prop_settings.right.species = PropSideSettings.Species.BROADLEAF
+	_bind_scene()
 	# @AI:WHY root ignores mouse so 3D tools still receive orbit/wheel outside the panel
 	_root.theme = UITheme.build()
-	_main_card = _adopt_card(%MainCard as PanelContainer, CARD_MAIN)
-	_prop_card = _adopt_card(%InspectorCard as PanelContainer, CARD_ROAD)
-	_main_content = _main_card.content
-	_bind_inspector()
-	_wire_nodes()
-	# @AI:VAR display presets folded by default: canvas_items stretch scales every preset uniformly
-	_adopt_collapsible(_display_header, _display_body, _display_arrow, false)
-
-	# @AI:VAR bottom status pill: replaces the old info block inside the main card
-	_make_status_bar(_stack)
-	# @AI:VAR perf readout: fixed top right FPS + vehicle count
-	_make_perf_readout(_stack)
-	# @AI:VAR bottom build bar: modes, constraints and preset cards, build tool only
-	_make_build_bar(_stack)
-	_fill_replace_presets()
+	_main_card = _adopt_card(%MainCard as PanelContainer, HudStyle.CARD_MAIN)
+	_prop_card = _adopt_card(%InspectorCard as PanelContainer, HudStyle.CARD_ROAD)
+	# @AI:WHY hidden until a selection: the inspector card has nothing to show at boot
+	_prop_card.panel.visible = false
+	_collect_blocks()
+	_adopt_tabs()
+	_attach_blocks()
+	# @AI:VAR shell intent: layout reset and status visibility are pure view actions
+	session_bus.layout_reset_requested.connect(reset_layout)
+	session_bus.status_visible_changed.connect(_on_status_visible)
+	session_bus.tool_state_changed.connect(_sync_eyedropper)
+	# @AI:VAR hide toggle: always visible above the cards, collapses to a left edge strip
+	_hide_button.pressed.connect(_toggle_hud_hidden)
 	# @AI:VAR eyedropper entry: round floating button bottom left, outside the hideable stack
 	_make_eyedropper_button(_root)
-	# @AI:VAR paint quick editor: smaller floating panel, drag it by its blank area
-	_build_marking_popup(_stack, _card_style())
 	# @AI:VAR radial wheel: last child of root so it paints above every card
 	_root.move_child(radial_menu, -1)
 
-	# @AI:VAR save/load block: folded by default, it is a session action like clear/reset
-	_make_save_section(_main_content)
-	# @AI:WHY moved after the save block: the scene keeps the display section last, save sits above it
-	_main_content.move_child(_display_header, -1)
-	_main_content.move_child(_display_body, -1)
-
-	# @AI:WHY free cards have no container: seed each rect from its own content minimum
-	_update_card_scrolls()
 	_load_layout()
-	_layout_status()
-
+	_update_card_scrolls()
+	_layout_floats()
 	get_window().size_changed.connect(_on_window_resized)
 	_update_hud_scale()
 
 
 # @AI:BLOCK tags=scene.bind
-# @AI:FN <=_ready ; take every shell widget from hud.tscn, nothing is created here
-# @AI:WHY % inside a card scene: the unique node lookup runs from the card content, its owner scope
-func _bind_nodes() -> void:
+# @AI:FN <=_ready ; take the shell widgets from hud.tscn, nothing is created here
+func _bind_scene() -> void:
 	_root = %HUDRoot as Control
 	_stack = %HUDStack as Control
 	_hide_button = %HideButton as Button
 	radial_menu = %RadialMenu as RoadRadialMenu
-
-	var main_box := (%MainCard as PanelContainer).get_node("Body/Scroll/Content")
-	_help_toggle = main_box.get_node("%HelpToggle") as Button
-	_help_box = main_box.get_node("%HelpBox") as VBoxContainer
-	_status_check = main_box.get_node("%StatusCheck") as CheckBox
-	_select_button = main_box.get_node("%SelectButton") as Button
-	_build_button = main_box.get_node("%BuildButton") as Button
-	_delete_button = main_box.get_node("%DeleteButton") as Button
-	_line_button = main_box.get_node("%LineButton") as Button
-	_split_button = main_box.get_node("%SplitButton") as Button
-	_merge_button = main_box.get_node("%MergeButton") as Button
-	_cross_button = main_box.get_node("%CrossButton") as Button
-	_undo_button = main_box.get_node("%UndoButton") as Button
-	_redo_button = main_box.get_node("%RedoButton") as Button
-	_measure_label = main_box.get_node("%MeasureLabel") as Label
-	_stats_label = main_box.get_node("%StatsLabel") as Label
-	_auto_junction_check = main_box.get_node("%AutoJunctionCheck") as CheckBox
-	_line_options_box = main_box.get_node("%LineOptions") as VBoxContainer
-	_line_form_option = main_box.get_node("%LineFormOption") as OptionButton
-	_line_pattern_option = main_box.get_node("%LinePatternOption") as OptionButton
-	_line_color_option = main_box.get_node("%LineColorOption") as OptionButton
-	_line_curve_value = main_box.get_node("%LineCurveValue") as Label
-	_line_curve_slider = main_box.get_node("%LineCurveSlider") as HSlider
-	_replace_check = main_box.get_node("%ReplaceCheck") as CheckBox
-	_replace_option = main_box.get_node("%ReplaceOption") as OptionButton
-	_replace_keep_check = main_box.get_node("%ReplaceKeepCheck") as CheckBox
-	_display_header = main_box.get_node("%DisplaySectionHeader") as HBoxContainer
-	_display_body = main_box.get_node("%DisplayBody") as VBoxContainer
-	_display_arrow = main_box.get_node("%DisplayArrow") as CollapseArrow
-	_resolution_option = main_box.get_node("%ResolutionOption") as OptionButton
-	_ui_scale_option = main_box.get_node("%UiScaleOption") as OptionButton
-
-	var inspector_box := (%InspectorCard as PanelContainer).get_node("Body/Scroll/Content")
-	_lane_width_lock = inspector_box.get_node("%LaneWidthLock") as LockButton
-	_width_field = inspector_box.get_node("%WidthField") as DragNumber
-	_sidewalk_left_field = inspector_box.get_node("%SidewalkLeftField") as DragNumber
-	_sidewalk_right_field = inspector_box.get_node("%SidewalkRightField") as DragNumber
-	_stop_solid_field = inspector_box.get_node("%StopSolidField") as DragNumber
-	_height_a_field = inspector_box.get_node("%HeightAField") as DragNumber
-	_height_b_field = inspector_box.get_node("%HeightBField") as DragNumber
-	_ramp_a_field = inspector_box.get_node("%RampAField") as DragNumber
-	_ramp_b_field = inspector_box.get_node("%RampBField") as DragNumber
-	_lane_offset_field = inspector_box.get_node("%LaneOffsetField") as DragNumber
-	_curve_reset = inspector_box.get_node("%CurveReset") as Button
+	_status_block = %StatusBar
+	_perf_block = %PerfReadout
+	_build_block = %BuildBar
+	_marking_popup = %MarkingPopup
 
 
-# @AI:FN <=_ready ; tab bar + one page per Tab, then each page builder in its owning part
-# @AI:WHY page order is fixed: road, lane, preset, marking, junction marking, junction, signal, props
-func _bind_inspector() -> void:
+# @AI:FN <=_ready ; resolve every block node from the two card instances
+# @AI:WHY get_node paths: unique names inside an instanced card scene belong to that scene
+func _collect_blocks() -> void:
 	var inspector_box := _prop_card.content
-	_adopt_tabs(inspector_box.get_node("TabRow") as HBoxContainer)
-	_surface_page = _bind_tab_page(inspector_box.get_node("SurfacePage") as VBoxContainer, Tab.SURFACE)
-	_markings_page = _bind_tab_page(inspector_box.get_node("MarkingsPage") as VBoxContainer, Tab.MARKINGS)
-	_props_page = _bind_tab_page(inspector_box.get_node("PropsPage") as VBoxContainer, Tab.PROPS)
-	_presets_page = _bind_tab_page(inspector_box.get_node("PresetsPage") as VBoxContainer, Tab.PRESETS)
-	_junction_page = _bind_tab_page(inspector_box.get_node("JunctionPage") as VBoxContainer, Tab.JUNCTION)
-	_signal_page = _bind_tab_page(inspector_box.get_node("SignalPage") as VBoxContainer, Tab.SIGNAL)
-	_adopt_collapsible(
-		inspector_box.get_node("SurfacePage/RoadHeader") as HBoxContainer,
-		inspector_box.get_node("SurfacePage/RoadBody") as VBoxContainer,
-		inspector_box.get_node("SurfacePage/RoadHeader/RoadArrow") as CollapseArrow)
-	_build_lane_panel(_surface_page)
-	_build_preset_panel(_presets_page)
-	_build_marking_panel(_markings_page)
-	_build_junction_marking_panel(_markings_page)
-	_build_junction_panel(_junction_page)
-	_build_signal_panel(_signal_page)
-	_build_prop_panel(_props_page)
+	_main_block = _main_card.content
+	_surface_page = inspector_box.get_node("SurfacePage")
+	_lane_page = _surface_page.get_node("LanePage")
+	_marking_page = inspector_box.get_node("MarkingsPage/RoadMarkings")
+	_junction_markings = inspector_box.get_node("MarkingsPage/JunctionMarkings")
+	_presets_page = inspector_box.get_node("PresetsPage")
+	_props_page = inspector_box.get_node("PropsPage")
+	_junction_page = inspector_box.get_node("JunctionPage")
+	_signal_page = inspector_box.get_node("SignalPage")
+	# @AI:WHY build first: the main card fills its replace dropdown from the preset list
+	_blocks = [
+		_build_block, _main_block, _surface_page, _lane_page, _marking_page,
+		_junction_markings, _junction_page, _signal_page, _presets_page, _props_page,
+		_marking_popup, _status_block, _perf_block,
+	]
 
 
-# @AI:FN <=_ready ; every connect of the scene widgets plus their non-constant initial values
-func _wire_nodes() -> void:
-	_help_toggle.pressed.connect(_on_help_toggled)
-	_status_check.toggled.connect(_on_status_check_toggled)
-	# @AI:VAR hide toggle: always visible above the cards, collapses to a left edge strip
-	_hide_button.pressed.connect(_toggle_hud_hidden)
-
-	# @AI:WHY ButtonGroup lives in the scene: the seven tool buttons are already exclusive
-	_build_button.pressed.connect(func(): _emit_tool(Tool.BUILD))
-	_select_button.pressed.connect(func(): _emit_tool(Tool.SELECT))
-	_delete_button.pressed.connect(func(): _emit_tool(Tool.DELETE))
-	_split_button.pressed.connect(func(): _emit_tool(Tool.SPLIT))
-	_cross_button.pressed.connect(func(): _emit_tool(Tool.CROSS))
-	_line_button.pressed.connect(func(): _emit_tool(Tool.LINE))
-	_merge_button.pressed.connect(func(): _emit_tool(Tool.MERGE))
-	# @AI:WHY plain buttons, not toggles: undo/redo fire once per click and keep no state
-	_undo_button.pressed.connect(func(): undo_requested.emit())
-	_redo_button.pressed.connect(func(): redo_requested.emit())
-
-	_auto_junction_check.toggled.connect(_on_auto_junction_toggled)
-
-	# @AI:VAR line options: form fills the row, pattern/colour stay narrow
-	_fill_marking_form_option(_line_form_option)
-	_line_form_option.select(RoadEdge.MarkingForm.SOLID)
-	_line_form_option.item_selected.connect(_on_line_form_selected)
-	_fill_marking_pattern_option(_line_pattern_option)
-	_line_pattern_option.select(_line_pattern)
-	_line_pattern_option.item_selected.connect(_on_line_pattern_selected)
-	_fill_marking_color_option(_line_color_option)
-	_line_color_option.select(_line_color)
-	_line_color_option.item_selected.connect(_on_line_color_selected)
-	_bind_slider_reset(_line_curve_slider, LINE_CURVE_DEFAULT)
-	_line_curve_slider.value_changed.connect(_on_line_curve_slider)
-	_replace_check.toggled.connect(_on_replace_toggled)
-	_replace_option.item_selected.connect(_on_replace_preset_selected)
-	_replace_keep_check.toggled.connect(_on_replace_keep_width_toggled)
-
-	var reset_button := _main_content.get_node("%ResetButton") as Button
-	reset_button.pressed.connect(reset_layout)
-	# @AI:VAR clear: destructive, so it reuses the countdown + yes/no flow of the save delete button
-	var clear_button := _main_content.get_node("%ClearButton") as SaveConfirmButton
-	clear_button.set_action("清空路网", true)
-	clear_button.set_action_tooltip("移除全部节点与路段")
-	clear_button.confirmed.connect(func(): clear_requested.emit())
-
-	for preset in WINDOW_PRESETS:
-		_resolution_option.add_item("%d × %d" % [preset.x, preset.y])
-	_resolution_option.add_item("全屏")
-	_resolution_option.item_selected.connect(_on_resolution_selected)
-	_sync_resolution_option()
-	# @AI:VAR ui zoom: 100% reproduces the 2560x1440 look, canvas scaled so text stays sharp
-	for percent in UI_SCALE_OPTIONS:
-		_ui_scale_option.add_item("%d %%" % int(percent))
-	_ui_scale_option.select(UI_SCALE_OPTIONS.find(UI_SCALE_PERCENT_DEFAULT))
-	_ui_scale_option.item_selected.connect(_on_ui_scale_selected)
-
-	# @AI:VAR width lock: pressed = road width follows lane total deltas, field read-only
-	_lane_width_lock.color = COLOR_LOCK
-	_lane_width_lock.accent = COLOR_LOCK_ACTIVE
-	_lane_width_lock.toggled.connect(_on_lane_width_lock_toggled)
-
-	# @AI:VAR road param fields: drag-number inputs configured here, the nodes live in the scene
-	_bind_number_field(_width_field, WIDTH_MIN, WIDTH_MAX, WIDTH_STEP, RoadEdge.DEFAULT_WIDTH, 2, false, false)
-	_width_field.value_changed.connect(_on_width_slider)
-	_bind_number_field(_sidewalk_left_field, SIDEWALK_MIN, SIDEWALK_MAX, SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK, 2)
-	_sidewalk_left_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
-	_sidewalk_left_field.tooltip_text = "左人行道宽度\n直接输入，或按住左键左右拖动"
-	_sidewalk_left_field.value_changed.connect(_on_sidewalk_left_slider)
-	_bind_number_field(_sidewalk_right_field, SIDEWALK_MIN, SIDEWALK_MAX, SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK, 2)
-	_sidewalk_right_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
-	_sidewalk_right_field.tooltip_text = "右人行道宽度\n直接输入，或按住左键左右拖动"
-	_sidewalk_right_field.value_changed.connect(_on_sidewalk_right_slider)
-	_bind_number_field(_stop_solid_field, STOP_SOLID_MIN, STOP_SOLID_MAX, STOP_SOLID_STEP, RoadEdge.DEFAULT_STOP_SOLID, 2)
-	_stop_solid_field.value_changed.connect(_on_stop_solid_slider)
-	# @AI:VAR elevation row: node heights are shared by every incident road
-	_bind_number_field(_height_a_field, HEIGHT_MIN, HEIGHT_MAX, HEIGHT_STEP, 0.0, 2)
-	_height_a_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
-	_height_a_field.tooltip_text = "起点节点高程\n高程由相连道路共享,改一处两边同步抬升"
-	_height_a_field.value_changed.connect(_on_height_a_changed)
-	_bind_number_field(_height_b_field, HEIGHT_MIN, HEIGHT_MAX, HEIGHT_STEP, 0.0, 2)
-	_height_b_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
-	_height_b_field.tooltip_text = "终点节点高程\n高程由相连道路共享,改一处两边同步抬升"
-	_height_b_field.value_changed.connect(_on_height_b_changed)
-	# @AI:VAR transition row: 0 = follow the auto shared grade, larger = flatter entry
-	_bind_number_field(_ramp_a_field, RAMP_MIN, RAMP_MAX, RAMP_STEP, 0.0, 2)
-	_ramp_a_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
-	_ramp_a_field.tooltip_text = "起点竖曲线长度\n0 = 跟随相邻道路坡度,数值越大进出越平缓"
-	_ramp_a_field.value_changed.connect(_on_ramp_a_changed)
-	_bind_number_field(_ramp_b_field, RAMP_MIN, RAMP_MAX, RAMP_STEP, 0.0, 2)
-	_ramp_b_field.custom_minimum_size.x = SIDEWALK_FIELD_WIDTH
-	_ramp_b_field.tooltip_text = "终点竖曲线长度\n0 = 跟随相邻道路坡度,数值越大进出越平缓"
-	_ramp_b_field.value_changed.connect(_on_ramp_b_changed)
-	_bind_number_field(_lane_offset_field, LANE_OFFSET_MIN, LANE_OFFSET_MAX, LANE_OFFSET_STEP, 0.0, 2, true, false)
-	_lane_offset_field.value_changed.connect(_on_lane_offset_slider)
-	# @AI:WHY extra hook: the bike row lives in the editor part, base cannot call it
-	_lane_offset_field.value_changed.connect(func(_value: float) -> void: _refresh_lane_total())
-	_curve_reset.pressed.connect(func(): curve_reset_requested.emit())
+# @AI:FN <=_collect_blocks ; hand the shell services to every block in dependency order
+func _attach_blocks() -> void:
+	for block in _blocks:
+		if block != null and block.has_method("attach"):
+			block.call("attach", self)
+	# @AI:WHY push once: the main card attached after the build bar, it missed the first emit
+	if _build_block != null and _build_block.has_method("presets"):
+		build_bus.road_presets_changed.emit(_build_block.call("presets"))
 
 
-# @AI:FN <=status check ; hide the top hint pill and persist the choice
-func _on_status_check_toggled(on: bool) -> void:
-	set_status_visible(on)
-	_save_layout()
+# @AI:BLOCK tags=tab,inspector
+# @AI:FN <=_ready ; tab bar comes from the scene, child index == Tab id
+func _adopt_tabs() -> void:
+	var inspector_box := _prop_card.content
+	var row := inspector_box.get_node("TabRow") as HBoxContainer
+	var index := 0
+	for child in row.get_children():
+		var button := child as Button
+		if button == null:
+			continue
+		button.pressed.connect(_switch_tab.bind(index))
+		_tab_buttons[index] = button
+		index += 1
+	_tab_pages[Tab.SURFACE] = inspector_box.get_node("SurfacePage") as Control
+	_tab_pages[Tab.MARKINGS] = inspector_box.get_node("MarkingsPage") as Control
+	_tab_pages[Tab.PROPS] = inspector_box.get_node("PropsPage") as Control
+	_tab_pages[Tab.PRESETS] = inspector_box.get_node("PresetsPage") as Control
+	_tab_pages[Tab.JUNCTION] = inspector_box.get_node("JunctionPage") as Control
+	_tab_pages[Tab.SIGNAL] = inspector_box.get_node("SignalPage") as Control
 
 
-# @AI:FN <=help toggle button ; fold the shortcut cheatsheet in and out
-func _on_help_toggled() -> void:
-	_help_box.visible = _help_toggle.button_pressed
+# @AI:FN <=blocks ; open one inspector tab without echoing a button press
+func show_tab(tab_id: int) -> void:
+	_switch_tab(tab_id)
+
+
+# @AI:FN <=tab press, set_selection_mode ; swap the visible page
+func _switch_tab(tab_id: int) -> void:
+	if not _tab_pages.has(tab_id):
+		return
+	_tab_current = tab_id
+	for id in _tab_pages:
+		_tab_pages[id].visible = id == tab_id
+	for id in _tab_buttons:
+		_tab_buttons[id].set_pressed_no_signal(id == tab_id)
 	_update_card_scrolls()
 
 
-# @AI:FN <=ui scale dropdown ; canvas rescale plus a card offset fix so nothing drifts
-# @AI:WHY offsets divided by the zoom ratio: the design space shrinks by that ratio, keeping
-# every card on the same physical pixels while its content grows
-func _on_ui_scale_selected(index: int) -> void:
-	if index < 0 or index >= UI_SCALE_OPTIONS.size():
+# @AI:FN <=selection mode change ; tabs follow the selection type
+func _rebuild_tabs(mode: int) -> void:
+	if mode == SelectionMode.NONE:
 		return
-	var percent := UI_SCALE_OPTIONS[index]
-	_scale_card_positions(_ui_scale_percent / maxf(percent, 1.0))
-	_set_ui_scale_percent(percent)
+	var wanted: Array[int] = []
+	if mode == SelectionMode.ROAD:
+		wanted = [Tab.SURFACE, Tab.MARKINGS, Tab.PROPS, Tab.PRESETS]
+	elif mode == SelectionMode.JUNCTION:
+		wanted = [Tab.JUNCTION, Tab.SIGNAL, Tab.MARKINGS, Tab.PROPS]
+	for id in _tab_buttons:
+		_tab_buttons[id].visible = wanted.has(id)
+	if not wanted.has(_tab_current):
+		_switch_tab(Tab.SURFACE if mode == SelectionMode.ROAD else Tab.JUNCTION)
+
+
+# @AI:BLOCK tags=card,adopt,drag,collapse,persist
+# @AI:FN <=_ready ; bind a card chrome built by a .tscn instead of creating it
+func _adopt_card(panel: PanelContainer, id: String) -> HudCard:
+	panel.custom_minimum_size.x = HudStyle.PANEL_WIDTH
+	var card := HudCard.new()
+	card.id = id
+	card.panel = panel
+	card.header = panel.get_node("Body/Header") as HBoxContainer
+	card.scroll = panel.get_node("Body/Scroll") as ScrollContainer
+	card.content = panel.get_node("Body/Scroll/Content") as VBoxContainer
+	card.collapse_button = panel.get_node("Body/Header/CollapseButton") as Button
+	_cards.append(card)
+	_make_draggable(panel)
+	card.header.gui_input.connect(_on_card_header_input.bind(card))
+	card.collapse_button.pressed.connect(_toggle_card_collapsed.bind(card))
+	_set_card_collapsed(card, false)
+	return card
+
+
+# @AI:FN <=card header gui_input ; a short press folds the card, a drag moves it
+func _on_card_header_input(event: InputEvent, card: HudCard) -> void:
+	if event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.button_index != MOUSE_BUTTON_LEFT:
+			return
+		if button.pressed:
+			_header_card = card
+			_header_press = button.global_position
+			_header_moved = false
+			return
+		if _header_card == card:
+			var clicked := not _header_moved and button.global_position.distance_to(_header_press) <= HudStyle.CARD_CLICK_SLOP
+			_header_card = null
+			if clicked:
+				_toggle_card_collapsed(card)
+		return
+	if event is InputEventMouseMotion and _header_card == card:
+		var motion := event as InputEventMouseMotion
+		if (motion.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+			return
+		if motion.global_position.distance_to(_header_press) > HudStyle.CARD_CLICK_SLOP:
+			_header_moved = true
+
+
+# @AI:FN <=header click, collapse arrow ; fold + persist
+func _toggle_card_collapsed(card: HudCard) -> void:
+	_set_card_collapsed(card, not card.collapsed)
+	_save_layout()
+
+
+# @AI:FN <=_toggle_card_collapsed, _load_layout, reset_layout ; arrow + body visibility
+func _set_card_collapsed(card: HudCard, folded: bool) -> void:
+	card.collapsed = folded
+	card.scroll.visible = not folded
+	if card.collapse_button != null:
+		card.collapse_button.text = "▸" if folded else "▾"
+	_update_card_scrolls()
+
+
+# @AI:FN <=_adopt_card ; drag a card by its own background
+func _make_draggable(panel: Control) -> void:
+	panel.gui_input.connect(_on_panel_gui_input.bind(panel))
+
+
+# @AI:FN <=panel gui_input ; relative motion moves the card, release saves layout
+# @AI:HAZARD PASS children forward their press: a stale drag made the card follow the mouse
+func _on_panel_gui_input(event: InputEvent, panel: Control) -> void:
+	if event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.button_index != MOUSE_BUTTON_LEFT:
+			return
+		if button.pressed:
+			var hovered := get_viewport().gui_get_hovered_control()
+			if hovered != null and hovered != panel and panel.is_ancestor_of(hovered) and _is_interactive(hovered):
+				return
+			_release_input_focus()
+			_drag_panel = panel
+		else:
+			var dragged := _drag_panel == panel
+			_drag_panel = null
+			_header_card = null
+			if dragged:
+				_save_layout()
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMouseMotion and _drag_panel == panel:
+		var motion := event as InputEventMouseMotion
+		if (motion.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+			_drag_panel = null
+			return
+		if _header_card != null and motion.global_position.distance_to(_header_press) > HudStyle.CARD_CLICK_SLOP:
+			_header_moved = true
+		panel.position += motion.relative
+		_clamp_panel(panel)
+		get_viewport().set_input_as_handled()
+
+
+# @AI:FN <=_on_panel_gui_input ; widgets keep their clicks, every other area drags the card
+func _is_interactive(control: Control) -> bool:
+	return control is BaseButton or control is Range or control is LineEdit or control is TextEdit
+
+
+# @AI:FN <=_on_panel_gui_input ; keep a grab strip on screen after a drag
+func _clamp_panel(panel: Control) -> void:
+	var view := hud_view_size()
+	var min_pos := HudStyle.DRAG_KEEP_VISIBLE - Vector2(HudStyle.PANEL_WIDTH, panel.size.y)
+	var max_pos := view - HudStyle.DRAG_KEEP_VISIBLE
+	panel.position = panel.position.clamp(min_pos, max_pos)
+
+
+# @AI:FN <=_clamp_panel, _update_hud_scale ; visible canvas area in HUD design units
+func hud_view_size() -> Vector2:
+	return Vector2(get_window().size) / maxf(_hud_canvas_scale, 0.01)
+
+
+# @AI:BLOCK tags=layout,persist,reset
+# @AI:FN <=_update_card_scrolls end, reset button ; restore saved drag positions + folded states
+func _load_layout() -> void:
+	var config := ConfigFile.new()
+	if config.load(HudStyle.LAYOUT_PATH) != OK:
+		return
+	for card in _cards:
+		if not config.has_section(card.id):
+			continue
+		card.panel.position = Vector2(
+			float(config.get_value(card.id, "x", card.panel.position.x)),
+			float(config.get_value(card.id, "y", card.panel.position.y)))
+		_set_card_collapsed(card, bool(config.get_value(card.id, "collapsed", false)))
+		_clamp_panel(card.panel)
+	_apply_ui_scale_percent(float(config.get_value(HudStyle.LAYOUT_DISPLAY_SECTION, "ui_scale", HudStyle.UI_SCALE_PERCENT_DEFAULT)))
+	set_status_visible(bool(config.get_value(HudStyle.LAYOUT_DISPLAY_SECTION, "status_visible", true)))
+
+
+# @AI:FN <=drag release, collapse toggle, ui scale drag end ; write positions + folded flags
+func _save_layout() -> void:
+	var config := ConfigFile.new()
+	for card in _cards:
+		config.set_value(card.id, "x", card.panel.position.x)
+		config.set_value(card.id, "y", card.panel.position.y)
+		config.set_value(card.id, "collapsed", card.collapsed)
+	config.set_value(HudStyle.LAYOUT_DISPLAY_SECTION, "ui_scale", _ui_scale_percent)
+	config.set_value(HudStyle.LAYOUT_DISPLAY_SECTION, "status_visible", _status_visible)
+	config.save(HudStyle.LAYOUT_PATH)
+
+
+# @AI:FN <=main_card_block.gd, status toggle ; persist the current view state
+func persist_layout() -> void:
+	_save_layout()
+
+
+# @AI:FN <=session_bus.layout_reset_requested ; back to default columns, everything expanded
+func reset_layout() -> void:
+	_header_card = null
+	_drag_panel = null
+	_header_moved = false
+	var origin := HudStyle.STACK_OFFSET + Vector2(0.0, HudStyle.HUD_TOP_INSET)
+	for i in _cards.size():
+		var card := _cards[i]
+		card.panel.position = origin + Vector2(HudStyle.PANEL_WIDTH + HudStyle.PANEL_COLUMN_GAP, 0.0) * float(i)
+		_set_card_collapsed(card, false)
+	_save_layout()
+
+
+# @AI:BLOCK tags=responsive,scale,hide
+# @AI:FN <=window size_changed, _ready, apply_ui_scale ; canvas scale = fit x user percent
+# @AI:WHY content scale: node scale blurs fonts and icons, the window content transform keeps
+# every glyph rasterized at its final pixel size; the 2560x1440 fit is the ceiling
+func _update_hud_scale() -> void:
+	var window := get_window()
+	var pixels := Vector2(window.size)
+	var fit := minf(pixels.x / HudStyle.HUD_REF_SIZE.x, pixels.y / HudStyle.HUD_REF_SIZE.y)
+	var ceiling := minf(HudStyle.HUD_BASE_RESOLUTION.x / HudStyle.HUD_REF_SIZE.x, HudStyle.HUD_BASE_RESOLUTION.y / HudStyle.HUD_REF_SIZE.y)
+	var target := clampf(minf(fit, ceiling) * (_ui_scale_percent / 100.0), HudStyle.HUD_SCALE_MIN, HudStyle.HUD_SCALE_MAX)
+	var factor := clampf(target / maxf(fit, 0.001), 0.05, 8.0)
+	_hud_canvas_scale = fit * factor
+	# @AI:WHY guard: writing an equal value still re-emits size_changed and would loop
+	if window.content_scale_size != Vector2i(HudStyle.HUD_REF_SIZE):
+		window.content_scale_size = Vector2i(HudStyle.HUD_REF_SIZE)
+	if not is_equal_approx(window.content_scale_factor, factor):
+		window.content_scale_factor = factor
+	_update_card_scrolls()
+	for card in _cards:
+		_clamp_panel(card.panel)
+	_layout_floats()
+
+
+# @AI:FN <=_update_hud_scale ; floating blocks own their own anchoring
+func _layout_floats() -> void:
+	var view := hud_view_size()
+	for block in _blocks:
+		if block != null and block.has_method("layout"):
+			block.call("layout", view)
+	_layout_eyedropper()
+
+
+# @AI:FN <=main_card_block.gd ui scale row ; card offsets follow the zoom ratio
+func apply_ui_scale(percent: float) -> void:
+	var ratio := _ui_scale_percent / maxf(percent, 1.0)
+	for card in _cards:
+		card.panel.position *= ratio
+	_apply_ui_scale_percent(percent)
 	_update_hud_scale()
 	_save_layout()
 
 
-# @AI:FN <=window size_changed ; stretch rescales the pixels, HUD units stay on 1080p
+# @AI:FN <=_load_layout, apply_ui_scale ; clamp + mirror the percent into the main card
+func _apply_ui_scale_percent(percent: float) -> void:
+	_ui_scale_percent = clampf(percent, HudStyle.UI_SCALE_OPTIONS[0], HudStyle.UI_SCALE_OPTIONS[HudStyle.UI_SCALE_OPTIONS.size() - 1])
+	var best := 0
+	for i in HudStyle.UI_SCALE_OPTIONS.size():
+		if absf(HudStyle.UI_SCALE_OPTIONS[i] - _ui_scale_percent) < absf(HudStyle.UI_SCALE_OPTIONS[best] - _ui_scale_percent):
+			best = i
+	_ui_scale_percent = HudStyle.UI_SCALE_OPTIONS[best]
+	if _main_block != null and _main_block.has_method("set_ui_scale_percent"):
+		_main_block.call("set_ui_scale_percent", _ui_scale_percent)
+
+
+# @AI:FN <=window size_changed ; mirror the live window size in the resolution dropdown
 func _on_window_resized() -> void:
 	_update_hud_scale()
-	_sync_resolution_option()
+	if _main_block != null and _main_block.has_method("sync_resolution"):
+		_main_block.call("sync_resolution")
 
 
-# @AI:FN <=resolution dropdown ; resize + centre, the last entry is full screen
-func _on_resolution_selected(index: int) -> void:
-	var window := get_window()
-	if index >= WINDOW_PRESETS.size():
-		window.mode = Window.MODE_FULLSCREEN
-		_sync_resolution_option()
+# @AI:FN engine loop ; re-fit cards only when their content minimum actually changed
+func _process(_delta: float) -> void:
+	var total := Vector2.ZERO
+	for card in _cards:
+		total += card.content.get_combined_minimum_size()
+	if total == _last_content_size:
 		return
-	if window.mode != Window.MODE_WINDOWED:
-		window.mode = Window.MODE_WINDOWED
-	var target := WINDOW_PRESETS[index]
-	DisplayServer.window_set_size(target)
-	var screen := DisplayServer.screen_get_size()
-	DisplayServer.window_set_position((screen - target) / 2)
-	_sync_resolution_option()
+	_last_content_size = total
+	_update_card_scrolls()
 
 
-# @AI:FN <=_wire_nodes, _on_window_resized ; mirror the live window size in the dropdown
-func _sync_resolution_option() -> void:
-	if _resolution_option == null:
+# @AI:FN <=_update_hud_scale, _process ; card height = content, capped above the status bar
+func _update_card_scrolls() -> void:
+	var limit := maxf(hud_view_size().y - HudStyle.STACK_OFFSET.y * 2.0 - HudStyle.HUD_TOP_INSET - HudStyle.STATUS_RESERVE, 160.0)
+	for card in _cards:
+		var height := card.content.get_combined_minimum_size().y
+		card.scroll.custom_minimum_size.y = 0.0 if card.collapsed else minf(height, limit)
+		card.panel.size = card.panel.get_combined_minimum_size()
+	_layout_floats()
+
+
+# @AI:FN <=_hide_button ; collapse every card into the edge strip and back
+func _toggle_hud_hidden() -> void:
+	_set_hud_hidden(not _hud_hidden)
+
+
+# @AI:FN <=_toggle_hud_hidden, Tab ; hidden state keeps one slim restore button at the left edge
+func _set_hud_hidden(hidden: bool) -> void:
+	_hud_hidden = hidden
+	if _stack != null:
+		_stack.visible = not hidden
+	if _marking_popup != null:
+		_marking_popup.visible = false
+	if _hide_button == null:
 		return
-	if get_window().mode == Window.MODE_FULLSCREEN:
-		_resolution_option.select(WINDOW_FULLSCREEN_INDEX)
+	_hide_button.text = "显" if hidden else "隐藏"
+	_hide_button.custom_minimum_size = HudStyle.HIDE_STRIP_SIZE if hidden else HudStyle.HIDE_BUTTON_SIZE
+	_hide_button.size = HudStyle.HIDE_STRIP_SIZE if hidden else HudStyle.HIDE_BUTTON_SIZE
+	_hide_button.position = HudStyle.HIDE_STRIP_POSITION if hidden else HudStyle.STACK_OFFSET
+	_hide_button.modulate = Color(1.0, 1.0, 1.0, 0.55) if hidden else Color.WHITE
+
+
+# @AI:FN engine key filter ; Tab toggles the whole HUD without touching 3D tools
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not (event is InputEventKey):
 		return
-	var window_size := DisplayServer.window_get_size()
-	for i in WINDOW_PRESETS.size():
-		var preset := WINDOW_PRESETS[i]
-		if absi(window_size.x - preset.x) <= WINDOW_MATCH_TOLERANCE and absi(window_size.y - preset.y) <= WINDOW_MATCH_TOLERANCE:
-			_resolution_option.select(i)
-			return
-	_resolution_option.select(-1)
+	var key := event as InputEventKey
+	if key.pressed and not key.echo and key.keycode == KEY_TAB:
+		_toggle_hud_hidden()
+		get_viewport().set_input_as_handled()
 
 
-# @AI:BLOCK tags=tool,api
-# @AI:FN <=main_input.gd:_set_tool (keyboard shortcuts) ; guarded to avoid tool_changed echo
+# @AI:FN <=panel press, 3D click ; leave text edit mode when clicking HUD blank space
+func _release_input_focus() -> void:
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused is LineEdit:
+		focused.release_focus()
+
+
+# @AI:FN engine ; clicks that miss every HUD control also commit an active input field
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var button := event as InputEventMouseButton
+	if button.button_index == MOUSE_BUTTON_LEFT and button.pressed:
+		_release_input_focus()
+
+
+# @AI:FN <=blocks ; leave text edit mode before a view change steals the field
+func release_input_focus() -> void:
+	_release_input_focus()
+
+
+# @AI:BLOCK tags=eyedropper,radial
+# @AI:FN <=_ready ; round eyedropper entry, bottom left, mouse opaque
+func _make_eyedropper_button(root: Control) -> void:
+	var button := EyedropperButton.new()
+	button.name = "EyedropperButton"
+	button.tooltip_text = "吸管 · 吸取道路参数\n吸取后自动进入建造模式"
+	button.custom_minimum_size = Vector2(HudStyle.EYEDROPPER_SIZE, HudStyle.EYEDROPPER_SIZE)
+	button.size = Vector2(HudStyle.EYEDROPPER_SIZE, HudStyle.EYEDROPPER_SIZE)
+	root.add_child(button)
+	button.toggled.connect(_on_eyedropper_toggled)
+	_eyedropper_button = button
+	_layout_eyedropper()
+
+
+# @AI:FN <=_make_eyedropper_button, _update_hud_scale ; anchor the button to the design bottom left
+func _layout_eyedropper() -> void:
+	if _eyedropper_button == null:
+		return
+	var view := hud_view_size()
+	_eyedropper_button.position = Vector2(
+		HudStyle.EYEDROPPER_MARGIN,
+		view.y - HudStyle.EYEDROPPER_MARGIN - HudStyle.EYEDROPPER_SIZE)
+
+
+# @AI:FN <=eyedropper_button.toggled ; on = absorb mode, off = back to select
+func _on_eyedropper_toggled(on: bool) -> void:
+	session_bus.tool_changed.emit(Tool.EYEDROPPER if on else Tool.SELECT)
+
+
+# @AI:FN <=session_bus.tool_state_changed ; keep the round entry in sync without an echo
+func _sync_eyedropper(tool: int) -> void:
+	if _eyedropper_button != null:
+		_eyedropper_button.set_pressed_no_signal(tool == Tool.EYEDROPPER)
+
+
+# @AI:FN <=main.gd right press ; centre the wheel on the press point
+func radial_open(view_pos: Vector2) -> void:
+	if radial_menu != null:
+		radial_menu.open(view_pos)
+
+
+# @AI:FN <=main.gd right motion ; highlight the slot under the cursor
+func radial_move(view_pos: Vector2) -> void:
+	if radial_menu != null:
+		radial_menu.set_cursor(view_pos)
+
+
+# @AI:FN <=main.gd right release ; hide the wheel
+func radial_close() -> void:
+	if radial_menu != null:
+		radial_menu.close()
+
+
+# @AI:FN <=main.gd right release ; action id of the current ring state, NONE when nothing armed
+func radial_action() -> int:
+	if radial_menu == null:
+		return RoadRadialMenu.Action.NONE
+	return radial_menu.current_action()
+
+
+# @AI:BLOCK tags=facade,session
+# @AI:FN <=main_input.gd:_set_tool ; mirror the active tool into every block
 func set_tool(tool: int) -> void:
-	_is_syncing = true
-	_sync_tool_visuals(tool)
-	_is_syncing = false
+	session_bus.tool_state_changed.emit(tool)
 
 
-# @AI:FN <=main_base.gd:_push_default_params ; <=selection_presenter.gd:_update_info ; pushes edge/default params
+# @AI:FN <=main_base.gd:_push_default_params ; pushes edge/default road parameters
 func set_values(width: float, sidewalk_left: float, sidewalk_right: float) -> void:
-	_is_syncing = true
-	_width_field.set_value(width)
-	_sidewalk_left_field.set_value(sidewalk_left)
-	_sidewalk_right_field.set_value(sidewalk_right)
-	_road_width = width
-	_is_syncing = false
-	_refresh_lane_total()
+	surface_bus.values_changed.emit(width, sidewalk_left, sidewalk_right)
 
 
-# @AI:FN <=selection_presenter.gd:_update_info ; node elevations + transition lengths of the selected road
+# @AI:FN <=selection_presenter.gd ; pushes node elevations of the selected edge
 func set_elevation(height_a: float, height_b: float, ramp_a: float, ramp_b: float) -> void:
-	_is_syncing = true
-	_height_a_field.set_value(height_a)
-	_height_b_field.set_value(height_b)
-	_ramp_a_field.set_value(ramp_a)
-	_ramp_b_field.set_value(ramp_b)
-	_is_syncing = false
+	surface_bus.elevation_changed.emit(height_a, height_b, ramp_a, ramp_b)
 
 
-# @AI:FN <=selection_presenter.gd:_update_info ; card visibility + tab set from SelectionMode
+# @AI:FN <=selection_presenter.gd ; road vs junction decides the visible tabs
 func set_selection_mode(mode: int) -> void:
-	var changed := mode != _selection_mode
-	_selection_mode = mode
 	_prop_card.panel.visible = mode != SelectionMode.NONE
 	_rebuild_tabs(mode)
-	if not changed:
-		return
-	# @AI:WHY switch only on mode change: manual tab picks survive repeated _update_info
-	if mode == SelectionMode.ROAD:
-		_switch_tab(Tab.SURFACE)
-	elif mode == SelectionMode.JUNCTION:
-		_switch_tab(Tab.JUNCTION)
+	# @AI:VAR blocks toggle their own sections: road markings vs junction markings
+	session_bus.selection_mode_changed.emit(mode)
 
 
-# @AI:FN <=main_base.gd:_sync_history_buttons ; the history stacks own the button state
+# @AI:FN <=main_base.gd:history ; undo/redo availability
 func set_history_state(can_undo: bool, can_redo: bool) -> void:
-	_undo_button.disabled = not can_undo
-	_redo_button.disabled = not can_redo
+	session_bus.history_state_changed.emit(can_undo, can_redo)
 
 
-# @AI:FN <=main.gd:_update_measure ; empty text hides the readout, same text is skipped
+# @AI:FN <=main.gd hover ; live length/bearing readout
 func set_measure(text: String) -> void:
-	if _measure_label == null:
-		return
-	_measure_label.visible = not text.is_empty()
-	if _measure_label.text != text:
-		_measure_label.text = text
+	session_bus.measure_changed.emit(text)
 
 
-# @AI:FN <=selection_presenter.gd:_refresh_network_stats ; same text is skipped, empty never hides
+# @AI:FN <=main.gd:_refresh_network_stats ; node/edge counts
 func set_network_stats(text: String) -> void:
-	if _stats_label == null:
-		return
-	if _stats_label.text != text:
-		_stats_label.text = text
+	session_bus.stats_changed.emit(text)
+
+
+# @AI:FN <=selection_presenter.gd:_update_info ; status pill text
+func set_info(text: String) -> void:
+	session_bus.info_changed.emit(text)
+
+
+# @AI:FN <=main.gd perf timer ; one line, never reflows while the numbers grow
+func set_perf_stats(fps: int, vehicles: int) -> void:
+	session_bus.perf_changed.emit(fps, vehicles)
+
+
+# @AI:FN <=status check, _load_layout ; show or hide the hint pill
+func set_status_visible(on: bool) -> void:
+	session_bus.status_visible_changed.emit(on)
+
+
+# @AI:FN <=session_bus.status_visible_changed ; remember the choice for layout persistence
+func _on_status_visible(on: bool) -> void:
+	_status_visible = on
+
+
+# @AI:BLOCK tags=facade,road
+# @AI:FN <=main_base.gd:_apply_selected_edge ; lane group of the selected edge
+func set_lanes(group: LaneGroup, selected_index: int = 0) -> void:
+	lane_bus.lanes_changed.emit(group, selected_index)
+
+
+# @AI:FN <=main_base.gd:_apply_selected_edge ; no road selected
+func clear_lanes() -> void:
+	lane_bus.lanes_cleared.emit()
+
+
+# @AI:FN <=main_base.gd:_apply_selected_edge ; bike strip retreat per side
+func set_bike_setbacks(left: float, right: float) -> void:
+	lane_bus.bike_setbacks_changed.emit(left, right)
+
+
+# @AI:FN <=main_base.gd width lock ; mirror the current road width
+func set_road_width(width: float) -> void:
+	surface_bus.road_width_state_changed.emit(width)
+
+
+# @AI:FN <=main_ui.gd:_on_setting_changed ; mirror the stop line solid length
+func set_stop_solid_length(value: float) -> void:
+	surface_bus.stop_solid_state_changed.emit(value)
+
+
+# @AI:FN <=main_ui.gd:_on_setting_changed ; mirror the lane group lateral offset
+func set_lane_offset(value: float) -> void:
+	surface_bus.lane_offset_state_changed.emit(value)
+
+
+# @AI:FN <=selection_presenter.gd ; curve reset availability follows the selected edge
+func set_curve_reset_enabled(on: bool) -> void:
+	surface_bus.curve_reset_enabled_changed.emit(on)
+
+
+# @AI:FN <=main_base.gd lane ops ; true = road width follows lane total deltas
+func is_lane_width_locked() -> bool:
+	if _surface_page != null and _surface_page.has_method("is_lane_width_locked"):
+		return bool(_surface_page.call("is_lane_width_locked"))
+	return false
+
+
+# @AI:BLOCK tags=facade,marking
+# @AI:FN <=main_base.gd:_apply_selected_edge ; road slot markings
+func set_markings(forms: Dictionary, patterns: Dictionary, colors: Dictionary, lane_count: int, crosswalk_a: bool = false, crosswalk_b: bool = false) -> void:
+	marking_bus.markings_changed.emit(forms, patterns, colors, lane_count, crosswalk_a, crosswalk_b)
+
+
+# @AI:FN <=main_base.gd ; line tool curve percent
+func set_line_curve(percent: float) -> void:
+	marking_bus.line_curve_state_changed.emit(percent)
+
+
+# @AI:FN <=view/marking_popup.gd ; open the floating paint editor
+func open_marking_popup(pos: Vector2, title: String, form: int, pattern: int, color: int, percent: float, can_delete := true, is_crosswalk := false, length := RoadEdge.DEFAULT_CROSSWALK_LENGTH) -> void:
+	marking_bus.popup_requested.emit(pos, title, form, pattern, color, percent, can_delete, is_crosswalk, length)
+
+
+# @AI:FN <=main_input.gd, main_ui.gd ; close the floating paint editor
+func close_marking_popup() -> void:
+	marking_bus.popup_closed.emit()
+
+
+# @AI:FN <=main_base.gd hover ; highlight one road marking row
+func highlight_marking_row(slot: int) -> void:
+	if _marking_page != null and _marking_page.has_method("highlight_row"):
+		_marking_page.call("highlight_row", slot)
+
+
+# @AI:FN <=main_base.gd hover ; AUTO spec of one slot, x=form y=color z=pattern
+func auto_marking_spec(lanes: Array[Lane], slot: int) -> Vector3i:
+	if _marking_page != null and _marking_page.has_method("auto_marking_spec"):
+		return _marking_page.call("auto_marking_spec", lanes, slot)
+	return Vector3i(-1, -1, -1)
+
+
+# @AI:FN <=main_base.gd popup ; short label of one road slot
+func marking_label(slot: int) -> String:
+	if _marking_page != null and _marking_page.has_method("marking_label"):
+		return str(_marking_page.call("marking_label", slot))
+	return ""
+
+
+# @AI:BLOCK tags=facade,junction
+# @AI:FN <=selection_presenter.gd ; junction design rows
+func set_junction_design(design: JunctionDesign) -> void:
+	junction_bus.junction_design_changed.emit(design)
+
+
+# @AI:FN <=selection_presenter.gd ; no junction design to edit
+func clear_junction_design() -> void:
+	junction_bus.junction_design_cleared.emit()
+
+
+# @AI:FN <=selection_presenter.gd ; incident arm rows
+func set_junction_arms(arms: Array[JunctionArm]) -> void:
+	junction_bus.junction_arms_changed.emit(arms)
+
+
+# @AI:FN <=selection_presenter.gd ; no junction selected
+func clear_junction_arms() -> void:
+	junction_bus.junction_arms_cleared.emit()
+
+
+# @AI:FN <=main_ui.gd load ; mirror junction flags
+func set_crosswalks(on: bool) -> void:
+	junction_bus.crosswalks_state_changed.emit(on)
+
+
+# @AI:FN <=main_ui.gd load ; mirror traffic light flag
+func set_lights(on: bool) -> void:
+	junction_bus.lights_state_changed.emit(on)
+
+
+# @AI:FN <=main_ui.gd load ; mirror transition median flag
+func set_transition_median(on: bool) -> void:
+	junction_bus.transition_median_state_changed.emit(on)
+
+
+# @AI:FN <=selection_presenter.gd ; median pairing rows of a transition node
+func set_transition_median_pairs(entries: Array[MedianPairEntry]) -> void:
+	junction_bus.transition_median_pairs_changed.emit(entries)
+
+
+# @AI:FN <=main_ui.gd load ; mirror the auto junction flag
+func set_auto_junction(on: bool) -> void:
+	junction_bus.auto_junction_state_changed.emit(on)
+
+
+# @AI:FN <=selection_presenter.gd ; junction marking rows
+func set_junction_markings(entries: Array[JunctionMarkingEntry]) -> void:
+	junction_bus.junction_markings_changed.emit(entries)
+
+
+# @AI:FN <=selection_presenter.gd ; no junction markings
+func clear_junction_markings() -> void:
+	junction_bus.junction_markings_cleared.emit()
+
+
+# @AI:FN <=selection_presenter.gd ; crosswalk rows per arm
+func set_crosswalk_rows(entries: Array[CrosswalkEntry]) -> void:
+	junction_bus.crosswalk_rows_changed.emit(entries)
+
+
+# @AI:FN <=selection_presenter.gd ; no crosswalk rows
+func clear_crosswalk_rows() -> void:
+	junction_bus.crosswalk_rows_cleared.emit()
+
+
+# @AI:FN <=main_base.gd hover ; highlight one junction marking row
+func highlight_junction_marking_row(key: String) -> void:
+	if _junction_markings != null and _junction_markings.has_method("highlight_row"):
+		_junction_markings.call("highlight_row", key)
+
+
+# @AI:BLOCK tags=facade,signal
+# @AI:FN <=main.gd signal plan ; editable timing table of one node
+func set_signal_plan(node_id: int, timings: PackedVector3Array) -> void:
+	signal_bus.signal_plan_changed.emit(node_id, timings)
+
+
+# @AI:FN <=main.gd sim tick ; live signal monitor rows
+func set_signal_monitor(rows: Array[Dictionary]) -> void:
+	signal_bus.signal_monitor_changed.emit(rows)
+
+
+# @AI:BLOCK tags=facade,prop,build
+# @AI:FN <=main_ui.gd selection ; props override of the selected edge
+func set_prop_context(override: SidewalkPropSettings, has_edge: bool) -> void:
+	prop_bus.prop_context_changed.emit(override, has_edge)
+
+
+# @AI:FN <=main_base.gd:get_prop_edge_settings ; current override, null = global defaults
+func get_prop_edge_settings() -> SidewalkPropSettings:
+	if _props_page != null and _props_page.has_method("get_prop_edge_settings"):
+		return _props_page.call("get_prop_edge_settings")
+	return null
+
+
+# @AI:FN <=selection_presenter.gd:_update_info ; mirror the active build mode
+func set_build_mode(mode: int) -> void:
+	build_bus.build_mode_state_changed.emit(mode)
+
+
+# @AI:FN <=selection_presenter.gd:_update_info ; mirror constraint switches
+func set_build_constraints(constraint: BuildConstraint) -> void:
+	build_bus.build_constraints_changed.emit(constraint)
+
+
+# @AI:FN <=main_ui.gd:_on_preserve_curves_toggled ; mirror the curve protection switch
+func set_preserve_curves(on: bool) -> void:
+	build_bus.preserve_curves_state_changed.emit(on)
+
+
+# @AI:FN <=main_ui.gd:_on_replace_mode_toggled ; mirror the check without an echo
+func set_replace_mode(on: bool) -> void:
+	build_bus.replace_mode_state_changed.emit(on)
+
+
+# @AI:FN <=main_ui.gd:_find_preset ; live preset list owned by the build bar
+func build_presets() -> Array[RoadPreset]:
+	if _build_block != null and _build_block.has_method("presets"):
+		return _build_block.call("presets")
+	return []
+
+
+# @AI:FN <=main_ui.gd:_on_road_preset_save_requested ; persist a new card
+func add_build_preset(preset: RoadPreset) -> void:
+	if _build_block != null and _build_block.has_method("add_preset"):
+		_build_block.call("add_preset", preset)
+
+
+# @AI:BLOCK tags=facade,session.slots
+# @AI:FN <=main_ui.gd save/load ; refresh the slot rows
+func reload_saves(select_index: int = -1) -> void:
+	if _main_block != null and _main_block.has_method("reload_saves"):
+		_main_block.call("reload_saves", select_index)
+
+
+# @AI:FN <=lane page API ; insertion spot picked by the row buttons
+func lane_insert_index() -> int:
+	if _lane_page != null and _lane_page.has_method("lane_insert_index"):
+		return int(_lane_page.call("lane_insert_index"))
+	return InsertPos.BELOW

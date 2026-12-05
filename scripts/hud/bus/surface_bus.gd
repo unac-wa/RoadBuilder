@@ -1,0 +1,30 @@
+class_name HudSurfaceBus
+extends RefCounted
+
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+#@ai:role=hud_surface_bus|deps=none|callers=hud.gd,surface_page.gd,lane_page.gd,main.gd|risk=2
+#@ai:tags=hud,bus,signal,road.width,sidewalk,stop.solid,elevation,ramp,offset,curve
+# @AI:INVARIANT region bus: shell owns one instance, blocks only emit or listen
+# @AI:INVARIANT plain signals carry UI intent; *_state_* signals carry data layer state back
+
+# @AI:VAR UI intent: road surface parameters of the selected edge
+signal width_changed(value: float)  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
+signal sidewalk_left_changed(value: float)  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
+signal sidewalk_right_changed(value: float)  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
+signal stop_solid_changed(value: float)  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
+signal node_height_changed(at_b: bool, value: float)  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
+signal vertical_curve_changed(at_b: bool, value: float)  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
+signal lane_offset_changed(value: float)  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
+signal curve_reset_requested  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
+
+# @AI:VAR view state kept inside the HUD: width lock is a UI preference, lanes react to it
+signal lane_width_lock_changed(on: bool)  # @AI:SIG emit=surface_page.gd ; connect=lane_page.gd
+
+# @AI:VAR data layer state: mirrored into the fields without echoing back
+signal values_changed(width: float, sidewalk_left: float, sidewalk_right: float)  # @AI:SIG emit=hud.gd:set_values ; connect=surface_page.gd
+signal elevation_changed(height_a: float, height_b: float, ramp_a: float, ramp_b: float)  # @AI:SIG emit=hud.gd:set_elevation ; connect=surface_page.gd
+signal stop_solid_state_changed(value: float)  # @AI:SIG emit=hud.gd:set_stop_solid_length ; connect=surface_page.gd
+signal lane_offset_state_changed(value: float)  # @AI:SIG emit=hud.gd:set_lane_offset ; connect=surface_page.gd
+signal road_width_state_changed(value: float)  # @AI:SIG emit=hud.gd:set_road_width ; connect=surface_page.gd,lane_page.gd
+signal curve_reset_enabled_changed(on: bool)  # @AI:SIG emit=hud.gd:set_curve_reset_enabled ; connect=surface_page.gd
+signal width_lock_state_changed(on: bool)  # @AI:SIG emit=hud.gd:set_lane_width_locked ; connect=surface_page.gd

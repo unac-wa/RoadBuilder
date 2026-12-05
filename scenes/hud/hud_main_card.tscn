@@ -1,7 +1,8 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://scripts/hud/widget/collapse_arrow.gd" id="1_arrow"]
 [ext_resource type="Script" path="res://scripts/hud/widget/save_confirm_button.gd" id="2_confirm"]
+[ext_resource type="Script" path="res://scripts/hud/block/main_card_block.gd" id="3_main_block"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_card"]
 content_margin_left = 16.0
@@ -77,6 +78,7 @@ mouse_filter = 1
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 10
+script = ExtResource("3_main_block")
 
 [node name="SubtitleRow" type="HBoxContainer" parent="Body/Scroll/Content"]
 layout_mode = 2
