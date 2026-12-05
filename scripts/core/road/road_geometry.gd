@@ -2,7 +2,7 @@ class_name RoadGeometry
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=xz_geometry_utils|deps=point_hit.gd|callers=road_graph.gd,road_mesh_builder.gd,traffic_light_system.gd,main.gd|risk=3
+#@ai:role=xz_geometry_utils|deps=point_hit.gd,point_util.gd|callers=road_graph.gd,road_mesh_builder.gd,traffic_light_system.gd,main.gd|risk=3
 #@ai:tags=geometry,intersection,polyline,angle,distance
 # @AI:INVARIANT helpers ignore y except at_height/bezier; node positions stay planar (y = 0)
 # @AI:INVARIANT sampled curve points carry elevation in y; at_height ADDS the layer lift
@@ -164,7 +164,7 @@ static func distance_to_segment(p: Vector3, a: Vector3, b: Vector3) -> float:
 
 # @AI:FN <=main.gd picks ; XZ distance, ignores marker lift
 static func flat_distance(a: Vector3, b: Vector3) -> float:
-	return Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z))
+	return PointUtil.point_to_xz(a).distance_to(PointUtil.point_to_xz(b))
 
 
 # @AI:FN <=tangent setters ; y forced 0, near-zero stays ZERO

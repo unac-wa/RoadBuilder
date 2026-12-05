@@ -2,7 +2,7 @@ class_name RoadMeshBase
 extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_core_state|deps=road_graph.gd,road_edge.gd,lane.gd,curve_sample.gd,node_info.gd,mesh_snapshot.gd,mesh_layer.gd,sector_layer.gd,surface_builder.gd,road_spatial_index.gd,marking_row.gd,slot_geometry.gd,paint_mark.gd|callers=paint/road_mesh_edge_paint.gd|next=paint/road_mesh_edge_paint.gd|risk=5
+#@ai:role=mesh_core_state|deps=road_graph.gd,road_edge.gd,lane.gd,curve_sample.gd,node_info.gd,mesh_snapshot.gd,mesh_layer.gd,sector_layer.gd,surface_builder.gd,road_spatial_index.gd,marking_row.gd,slot_geometry.gd,paint_mark.gd,math_util.gd,mesh_util.gd,point_util.gd|callers=paint/road_mesh_edge_paint.gd|next=paint/road_mesh_edge_paint.gd|risk=5
 #@ai:tags=mesh,paint,marking.style,slot.geometry,dash,solid,lane.tint,sidewalk.curve,spatial.hash,curve.trim,sector,snapshot
 # @AI:INVARIANT arm asphalt overlaps the junction by 1.2m; hull lift 0.004 covers the seam
 # @AI:INVARIANT degree-2 marking pads=0; dashed lines get 1.2m stubs only without a seam band
@@ -1019,23 +1019,21 @@ func _fill_loop(ring: PackedVector2Array, y: float, builder: SurfaceBuilder, ele
 		poly.reverse()
 		if not ys.is_empty():
 			ys.reverse()
-	var tri := Geometry2D.triangulate_polygon(poly)
-	if tri.is_empty():
-		poly = Geometry2D.convex_hull(poly)
+	var tri := MeshUtil.triangulate(poly)
+	if bool(tri["hull"]):
 		# @AI:WHY dropped: the hull reorders vertices, so the elevation track no longer matches
 		ys = PackedFloat32Array()
-		if poly.size() < 3:
-			return
-		if RoadGeometry.signed_area(poly) < 0.0:
-			poly.reverse()
-		tri = Geometry2D.triangulate_polygon(poly)
-	for i in range(0, tri.size(), 3):
-		var a := poly[tri[i]]
-		var b := poly[tri[i + 1]]
-		var c := poly[tri[i + 2]]
-		var ya := ys[tri[i]] if not ys.is_empty() else y
-		var yb := ys[tri[i + 1]] if not ys.is_empty() else y
-		var yc := ys[tri[i + 2]] if not ys.is_empty() else y
+	poly = tri["polygon"]
+	var indices: PackedInt32Array = tri["indices"]
+	if indices.is_empty():
+		return
+	for i in range(0, indices.size(), 3):
+		var a := poly[indices[i]]
+		var b := poly[indices[i + 1]]
+		var c := poly[indices[i + 2]]
+		var ya := ys[indices[i]] if not ys.is_empty() else y
+		var yb := ys[indices[i + 1]] if not ys.is_empty() else y
+		var yc := ys[indices[i + 2]] if not ys.is_empty() else y
 		builder.add_tri(Vector3(a.x, ya, a.y), Vector3(b.x, yb, b.y), Vector3(c.x, yc, c.y), UP)
 
 
@@ -1078,7 +1076,7 @@ func _arc_outward(p: Vector3, p0: Vector3, p1: Vector3, p2: Vector3, t: float, c
 # @AI:FN <=_build_junction_loop, _append_corner_arc ; skip near-duplicate neighbours
 # @AI:FN <=_build_junction_loop ; append a loop vertex plus its track elevation
 func _loop_append(loop: PackedVector2Array, elevations: PackedFloat32Array, p: Vector3) -> void:
-	var q := Vector2(p.x, p.z)
+	var q := PointUtil.point_to_xz(p)
 	if loop.size() > 0 and loop[loop.size() - 1].distance_to(q) < MIN_CAP_LENGTH:
 		return
 	loop.append(q)
@@ -1104,12 +1102,6 @@ func _polyline_length(points: PackedVector3Array) -> float:
 	return total
 
 
-# @AI:FN <=corner band width, transition paint fraction ; 0..1 ease
-func _smoothstep(t: float) -> float:
-	var x := clampf(t, 0.0, 1.0)
-	return x * x * (3.0 - 2.0 * x)
-
-
 # @AI:FN <=_draw_transition_mark ; seam polyline, lateral offset given in metres
 func _transition_band_points(left_points: PackedVector3Array, right_points: PackedVector3Array, f0: float, f1: float, offset: float) -> PackedVector3Array:
 	var points: PackedVector3Array = []
@@ -1117,7 +1109,7 @@ func _transition_band_points(left_points: PackedVector3Array, right_points: Pack
 	if count < 2:
 		return points
 	for i in count:
-		var f := lerpf(f0, f1, _smoothstep(float(i) / float(count - 1)))
+		var f := lerpf(f0, f1, MathUtil.smoothstep01(float(i) / float(count - 1)))
 		if not is_zero_approx(offset):
 			# @AI:WHY f spans -1..1 across the band: metres -> fraction doubles the shift
 			var band := maxf((right_points[i] - left_points[i]).length(), 0.001)

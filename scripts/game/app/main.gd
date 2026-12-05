@@ -1,7 +1,7 @@
 extends RoadBuilderUI
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=scene_part6_fsm|extends=main_ui.gd|deps=main_ui.gd,signal_router.gd,paint_mark.gd,build_mode.gd,build_constraint.gd,road_replace.gd,road_preset.gd|callers=none_root_node3d|risk=4
+#@ai:role=scene_part6_fsm|extends=main_ui.gd|deps=main_ui.gd,signal_router.gd,paint_mark.gd,build_mode.gd,build_constraint.gd,road_replace.gd,road_preset.gd,point_util.gd,curve_util.gd|callers=none_root_node3d|risk=4
 #@ai:split=part6/6|prev=main_ui.gd|parts=gizmo/marker_factory.gd,main_base.gd,view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd
 #@ai:tags=input,tool.fsm,build,select,preview,measure,history,radial.wheel,junction.design,guide.line,guide.edit,channelization,wait.area,signal,phase,timing,monitor,junction.drag,member.drag
 # @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 2)
@@ -31,6 +31,7 @@ var _signal_last_phases := PackedVector3Array()
 # @AI:FN entry: build world -> graph -> builder -> hud -> markers -> demo -> initial sync
 # @AI:WHY builder.setup before hud.connect: rebuild must exist before any slider emit
 func _ready() -> void:
+	Log.set_enabled(false)
 	Log.info("app start", "main", "_ready")
 	# @AI:WHY before any save load: migration_enabled and the capture thresholds must exist first
 	JunctionConfig.load_from_disk()
@@ -206,11 +207,10 @@ func _focus_network() -> void:
 	if graph.nodes.is_empty():
 		hud.set_info("路网为空,无内容可聚焦")
 		return
-	var first: Vector3 = graph.nodes.values()[0]
-	var bounds := Rect2(Vector2(first.x, first.z), Vector2.ZERO)
+	var points := PackedVector2Array()
 	for nid in graph.nodes:
-		var point: Vector3 = graph.nodes[nid]
-		bounds = bounds.expand(Vector2(point.x, point.z))
+		points.append(PointUtil.point_to_xz(graph.nodes[nid]))
+	var bounds := PointUtil.compute_aabb_2d(points)
 	var flat_center := bounds.get_center()
 	var centre := Vector3(flat_center.x, 0.0, flat_center.y)
 	var radius := maxf(bounds.size.x, bounds.size.y) * 0.5
@@ -807,18 +807,9 @@ func _nearest_other_node(node_id: int, placed: Vector3, radius: float) -> int:
 
 # @AI:FN <=_attach_fresh_node ; XZ nearest point on the sampled centreline
 func _nearest_centerline_point(curve: CurveSample, point: Vector3) -> Vector3:
-	var best := point
-	var best_distance := INF
-	for i in range(curve.points.size() - 1):
-		var a := curve.points[i]
-		var ab := curve.points[i + 1] - a
-		var frac := clampf((point - a).dot(ab) / maxf(ab.length_squared(), 0.000001), 0.0, 1.0)
-		var candidate := a + ab * frac
-		var distance := point.distance_to(candidate)
-		if distance < best_distance:
-			best_distance = distance
-			best = candidate
-	return best
+	if curve.points.size() < 2:
+		return point
+	return CurveUtil.nearest_point_on_polyline_3d(curve.points, point)
 
 
 # @AI:FN <=_build_target, _attach_fresh_node ; direction the coming leg uses at the capture point

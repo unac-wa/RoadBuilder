@@ -2,7 +2,7 @@ class_name JunctionHull
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=junction_hull|deps=arm_info.gd|callers=road_mesh_junction.gd|risk=3
+#@ai:role=junction_hull|deps=arm_info.gd,curve_util.gd,point_util.gd|callers=road_mesh_junction.gd|risk=3
 #@ai:tags=junction.hull,convex.hull,nose,large.angle,simple.polygon,height.blend,arm.face
 # @AI:INVARIANT pure functions only: no node, no graph, no mesh, no log access
 # @AI:INVARIANT loop results are planar XZ; convex_hull is CCW and keeps no collinear point
@@ -75,13 +75,17 @@ static func is_simple(loop: PackedVector2Array) -> bool:
 # @AI:INVARIANT the tip never passes the miter apex and never exceeds extension
 # @AI:WHY clamped: an unbounded ramp wedge would shoot a spike across the neighbouring road
 static func nose_polygon(arm_a: ArmInfo, arm_b: ArmInfo, extension: float) -> PackedVector2Array:
-	var a0 := Vector2(arm_a.c_left.x, arm_a.c_left.z)
-	var b0 := Vector2(arm_b.c_right.x, arm_b.c_right.z)
+	var a0 := PointUtil.point_to_xz(arm_a.c_left)
+	var b0 := PointUtil.point_to_xz(arm_b.c_right)
 	var mid := (a0 + b0) * 0.5
-	var apex := _line_hit(a0, Vector2(arm_a.dir.x, arm_a.dir.z), b0, Vector2(arm_b.dir.x, arm_b.dir.z))
+	var apex := CurveUtil.line_hit_2d(
+		a0, PointUtil.point_to_xz(arm_a.dir),
+		b0, PointUtil.point_to_xz(arm_b.dir),
+		EPS
+	)
 	var reach := apex - mid
 	if reach.length() < EPS:
-		reach = Vector2(arm_a.dir.x, arm_a.dir.z).normalized() + Vector2(arm_b.dir.x, arm_b.dir.z).normalized()
+		reach = PointUtil.point_to_xz(arm_a.dir).normalized() + PointUtil.point_to_xz(arm_b.dir).normalized()
 	if reach.length() < EPS:
 		return PackedVector2Array([a0, mid, b0])
 	var limit := maxf(extension, 0.0)
@@ -93,8 +97,8 @@ static func nose_polygon(arm_a: ArmInfo, arm_b: ArmInfo, extension: float) -> Pa
 # @AI:FN <=road_mesh_junction._append_nose ; inverse distance weight of both arm heights
 # @AI:INVARIANT w = 1 / (d + 1e-4): a tip on one face returns that face height exactly
 static func blend_height(point: Vector3, center_a: Vector3, height_a: float, center_b: Vector3, height_b: float) -> float:
-	var d_a := Vector2(point.x - center_a.x, point.z - center_a.z).length()
-	var d_b := Vector2(point.x - center_b.x, point.z - center_b.z).length()
+	var d_a := (PointUtil.point_to_xz(point) - PointUtil.point_to_xz(center_a)).length()
+	var d_b := (PointUtil.point_to_xz(point) - PointUtil.point_to_xz(center_b)).length()
 	var w_a := 1.0 / (d_a + 1e-4)
 	var w_b := 1.0 / (d_b + 1e-4)
 	return (w_a * height_a + w_b * height_b) / (w_a + w_b)
@@ -121,12 +125,3 @@ static func _segments_cross(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vector2) 
 	var split_a := (d1 > EPS and d2 < -EPS) or (d1 < -EPS and d2 > EPS)
 	var split_b := (d3 > EPS and d4 < -EPS) or (d3 < -EPS and d4 > EPS)
 	return split_a and split_b
-
-
-# @AI:FN <=nose_polygon ; infinite line hit in XZ, INF when parallel
-static func _line_hit(p: Vector2, d: Vector2, q: Vector2, e: Vector2) -> Vector2:
-	var denom := d.x * e.y - d.y * e.x
-	if absf(denom) < EPS:
-		return Vector2.INF
-	var diff := q - p
-	return p + d * ((diff.x * e.y - diff.y * e.x) / denom)

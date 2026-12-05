@@ -2,7 +2,7 @@ class_name RoadMeshJunction
 extends RoadMeshCustomPaint
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_junction|extends=road_mesh_custom_paint.gd|deps=road_mesh_custom_paint.gd,side_face.gd,arm_info.gd,node_info.gd,surface_builder.gd,junction_design.gd,junction_hull.gd,junction_config.gd,junction_group.gd|next=junction/road_mesh_junction_design.gd|risk=5
+#@ai:role=mesh_junction|extends=road_mesh_custom_paint.gd|deps=road_mesh_custom_paint.gd,side_face.gd,arm_info.gd,node_info.gd,surface_builder.gd,junction_design.gd,junction_hull.gd,junction_config.gd,junction_group.gd,math_util.gd,point_util.gd|next=junction/road_mesh_junction_design.gd|risk=5
 #@ai:tags=junction,transition.band,corners,fillet,curb,hermite,trim,arm.face,junction.prop,node.band,sidewalk.band,prop.band,junction.design,hull,nose,large.angle
 
 # @AI:VAR node prop bands: flat pairs [inner0, outer0, inner1, outer1, ...] of every node
@@ -356,12 +356,12 @@ func _junction_corners(node: NodeInfo) -> PackedVector3Array:
 # @AI:INVARIANT the arm end, not the info key, decides the curve side: a group arm leaves a member
 func _junction_trim(node: NodeInfo, corners: PackedVector3Array, arm: ArmInfo, curve: CurveSample) -> float:
 	var proj := arm.half_width
-	var origin := Vector2(node.pos.x, node.pos.z)
-	var dir := Vector2(arm.dir.x, arm.dir.z)
+	var origin := PointUtil.point_to_xz(node.pos)
+	var dir := PointUtil.point_to_xz(arm.dir)
 	for corner in corners:
 		if not corner.is_finite():
 			continue
-		var point := Vector2(corner.x, corner.z)
+		var point := PointUtil.point_to_xz(corner)
 		proj = maxf(proj, (point - origin).dot(dir) + CORNER_RADIUS)
 	return _arc_reach(curve, arm.at_a, node.pos, arm.dir, proj)
 
@@ -587,7 +587,7 @@ func _append_corner_arc(loop: PackedVector2Array, elevations: PackedFloat32Array
 		if not has_band or step == CORNER_ARC_STEPS:
 			continue
 		var outward := _arc_outward(p, q0, corner, q2, t, node.pos)
-		var width := lerpf(sw_a, sw_b, _smoothstep(t))
+		var width := lerpf(sw_a, sw_b, MathUtil.smoothstep01(t))
 		inner.append(p)
 		outer.append(p + outward * width)
 	if has_band:
@@ -623,10 +623,10 @@ func _append_straight_band(node: NodeInfo, arm: ArmInfo, next: ArmInfo) -> void:
 func _corner_usable(node: NodeInfo, corner: Vector3, arm: ArmInfo, next: ArmInfo) -> bool:
 	if not corner.is_finite():
 		return false
-	var point := Vector2(corner.x, corner.z)
-	var origin := Vector2(node.pos.x, node.pos.z)
-	var dir_a := Vector2(arm.dir.x, arm.dir.z)
-	var dir_b := Vector2(next.dir.x, next.dir.z)
+	var point := PointUtil.point_to_xz(corner)
+	var origin := PointUtil.point_to_xz(node.pos)
+	var dir_a := PointUtil.point_to_xz(arm.dir)
+	var dir_b := PointUtil.point_to_xz(next.dir)
 	# @AI:WHY apex behind a face (or inside the pocket) bends the fillet across the asphalt
 	if (point - origin).dot(dir_a) <= CORNER_MIN_GAP:
 		return false

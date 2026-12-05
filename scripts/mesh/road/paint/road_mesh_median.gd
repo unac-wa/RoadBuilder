@@ -2,7 +2,7 @@ class_name RoadMeshMedian
 extends RoadMeshEdgePaint
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_paint_median|extends=road_mesh_edge_paint.gd|deps=road_mesh_edge_paint.gd,arm_info.gd,curve_sample.gd,surface_builder.gd|next=road_mesh_transition_paint.gd|risk=5
+#@ai:role=mesh_paint_median|extends=road_mesh_edge_paint.gd|deps=road_mesh_edge_paint.gd,arm_info.gd,curve_sample.gd,surface_builder.gd,math_util.gd|next=road_mesh_transition_paint.gd|risk=5
 #@ai:tags=mesh,median,strip,rail,transition.median,run.pairing,cap
 
 
@@ -209,7 +209,7 @@ func _build_median_band(left_points: PackedVector3Array, right_points: PackedVec
 	var lo_points: PackedVector3Array = []
 	var hi_points: PackedVector3Array = []
 	for i in count:
-		var t := _smoothstep(float(i) / float(count - 1))
+		var t := MathUtil.smoothstep01(float(i) / float(count - 1))
 		var lo_f := lerpf(lo0, lo1, t)
 		var hi_f := lerpf(hi0, hi1, t)
 		# @AI:WHY same mapping as _transition_band_points: f spans -1..1 across the band

@@ -2,7 +2,7 @@ class_name CurveSample
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=edge_curve_sample|deps=none|callers=road_mesh_builder.gd|risk=4
+#@ai:role=edge_curve_sample|deps=math_util.gd|callers=road_mesh_builder.gd|risk=4
 #@ai:tags=curve,sample,offset,dash,length
 # @AI:INVARIANT trim_* = arc hidden under junction hull; total includes both trims
 # @AI:INVARIANT offset_* stay constant at the face and ramp to 0 over OFFSET_BLEND
@@ -60,5 +60,4 @@ func _ramp(d: float, blend: float) -> float:
 		return 1.0
 	if blend < MIN_SPAN or d >= blend:
 		return 0.0
-	var t := d / blend
-	return 1.0 - t * t * (3.0 - 2.0 * t)
+	return 1.0 - MathUtil.smoothstep01(d / blend)

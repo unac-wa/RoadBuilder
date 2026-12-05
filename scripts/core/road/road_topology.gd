@@ -2,7 +2,7 @@ class_name RoadTopology
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=road_topology_surgery|deps=road_graph.gd,road_edge.gd,curve_sample.gd,road_geometry.gd,point_hit.gd,junction_config.gd|callers=main.gd,chain_builder.gd|risk=4
+#@ai:role=road_topology_surgery|deps=road_graph.gd,road_edge.gd,curve_sample.gd,road_geometry.gd,point_hit.gd,junction_config.gd,curve_util.gd,point_util.gd|callers=main.gd,chain_builder.gd|risk=4
 #@ai:tags=topology,split,cross,junction.auto,merge,body.reach,curve.cross,absorb.guard,weld.guard,junction.capture,group.reach,leg.attach,seam.pair,member.guard
 # @AI:INVARIANT a split keeps every painted attribute: the road reads identical through the new node
 # @AI:INVARIANT the new node gets explicit face tangents: deg-2 seams stay smooth, junctions stay square
@@ -1033,22 +1033,18 @@ func _inside_body(point: Vector3) -> bool:
 # @AI:FN <=_collect_crossings, edge_crossing ; XZ segment intersection, {} when none
 # @AI:SCHEMA seg_hit: t:float (0..1 along a->b) ; u:float (0..1 along c->d)
 func _segment_hit(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> Dictionary:
-	var rx := b.x - a.x
-	var rz := b.z - a.z
-	var sx := d.x - c.x
-	var sz := d.z - c.z
-	var denom := rx * sz - rz * sx
-	if absf(denom) < PARALLEL_EPS:
+	var params := CurveUtil.segment_params_2d(
+		PointUtil.point_to_xz(a), PointUtil.point_to_xz(b),
+		PointUtil.point_to_xz(c), PointUtil.point_to_xz(d),
+		PARALLEL_EPS
+	)
+	if not params.is_finite():
 		return {}
-	var qx := c.x - a.x
-	var qz := c.z - a.z
-	var t := (qx * sz - qz * sx) / denom
-	if t <= 0.0 or t >= 1.0:
+	if params.x <= 0.0 or params.x >= 1.0:
 		return {}
-	var u := (qx * rz - qz * rx) / denom
-	if u <= 0.0 or u >= 1.0:
+	if params.y <= 0.0 or params.y >= 1.0:
 		return {}
-	return {"t": t, "u": u}
+	return {"t": params.x, "u": params.y}
 
 
 # @AI:FN <=segment_crossings, apply_crossings ; nearest to the leg start first

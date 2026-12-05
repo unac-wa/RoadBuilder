@@ -2,7 +2,7 @@ class_name SurfaceBuilder
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_accumulator|deps=none|callers=road_mesh_builder.gd,mesh_layer.gd,sector_layer.gd|risk=3
+#@ai:role=mesh_accumulator|deps=point_util.gd|callers=road_mesh_builder.gd,mesh_layer.gd,sector_layer.gd|risk=3
 #@ai:tags=mesh,surface.builder,vertex,triangle,bounds.minmax,buffer.reuse
 # @AI:INVARIANT winding normalized so geo normal opposes requested normal; prevents backface artifacts
 # @AI:INVARIANT unindexed triangles: no ARRAY_INDEX, vertex order IS the triangle order
@@ -44,7 +44,7 @@ func is_empty() -> bool:
 
 # @AI:FN planar uv: XZ projection keeps texture continuous across swept quads
 func _uv(p: Vector3) -> Vector2:
-	return (Vector2(p.x, p.z) - uv_origin) / uv_scale
+	return (PointUtil.point_to_xz(p) - uv_origin) / uv_scale
 
 
 # @AI:FN <=hull/fillet flat polygons
