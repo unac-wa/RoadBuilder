@@ -2,19 +2,26 @@ class_name HudMarkingPage
 extends HudBlock
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_marking_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,ui_factory.gd,marking_bus.gd,session_bus.gd,lane_bus.gd|callers=hud.gd,main_base.gd|risk=3
-#@ai:tags=hud,marking,marking.row,road.paint,highlight,hover,auto.spec,lane.count,row.pool
+#@ai:role=hud_marking_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,marking_bus.gd,session_bus.gd,lane_bus.gd,marking_pick_row.gd|callers=hud.gd,main_base.gd|risk=3
+#@ai:tags=hud,marking,marking.row,road.paint,highlight,hover,auto.spec,lane.count,row.pool,scene.template
 # @AI:INVARIANT marking row index == RoadEdge slot id; option index == enum value
 # @AI:INVARIANT _is_syncing guards every programmatic write: mirroring never echoes intent
 # @AI:WHY pool: creating dozens of controls per click cost ~50ms; now only visibility changes
 # @AI:BLOCK tags=marking,paint,row
 
-# @AI:VAR scene nodes: the page body lives in hud_inspector_card.tscn
-var _section: VBoxContainer
-var _box: VBoxContainer
+# @AI:VAR scene chrome: the section header, body and fold arrow are static nodes of marking_page.tscn
+@onready var _section: VBoxContainer = %Section
+@onready var _header: HBoxContainer = %MarkingHeader
+@onready var _arrow: CollapseArrow = %MarkingArrow
+@onready var _body: VBoxContainer = %MarkingBody
+@onready var _scroll: ScrollContainer = %MarkingScroll
+@onready var _box: VBoxContainer = %MarkingBox
+
+# @AI:VAR row template: every size and theme of a row lives in marking_row.tscn
+const ROW_SCENE := preload("res://scenes/hud/rows/marking_row.tscn")
 
 # @AI:VAR pooled rows and their pickers, keyed by slot
-var _row_pool: Dictionary[int, HBoxContainer] = {}
+var _row_pool: Dictionary[int, MarkingPickRow] = {}
 var _rows: Dictionary[int, OptionButton] = {}
 var _pattern_rows: Dictionary[int, OptionButton] = {}
 var _color_rows: Dictionary[int, OptionButton] = {}
@@ -33,20 +40,10 @@ var _hover := 0
 
 
 # @AI:BLOCK tags=build,section
-# @AI:FN <=hud.gd:_attach_blocks ; build the road paint list, then listen to the buses
+# @AI:FN <=hud.gd:_attach_blocks ; adopt the scene section, then listen to the buses
+# @AI:BUS connect=hud.marking_bus.markings_changed->_on_markings_changed,hud.session_bus.selection_mode_changed->_on_selection_mode,hud.lane_bus.lanes_changed->_on_lanes_changed
 func build() -> void:
-	_section = VBoxContainer.new()
-	_section.add_theme_constant_override("separation", HudStyle.LANE_ROW_SEPARATION)
-	add_child(_section)
-	var body := HudStyle.collapsible_section(_section, "路段标线")
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(0.0, HudStyle.MARKING_SCROLL_HEIGHT)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	body.add_child(scroll)
-	_box = VBoxContainer.new()
-	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_box.add_theme_constant_override("separation", HudStyle.LANE_ROW_SEPARATION)
-	scroll.add_child(_box)
+	HudStyle.adopt_collapsible(_header, _body, _arrow, true)
 	hud.marking_bus.markings_changed.connect(_on_markings_changed)
 	hud.session_bus.selection_mode_changed.connect(_on_selection_mode)
 	# @AI:WHY lane bus: AUTO items resolve against the selected edge lane list
@@ -101,11 +98,10 @@ func _rebuild_rows() -> void:
 	var slots := _slots()
 	var order := 0
 	for slot in slots:
-		var row: HBoxContainer = _row_pool.get(slot)
+		var row: MarkingPickRow = _row_pool.get(slot)
 		if row == null:
 			row = _create_row(slot)
 			_row_pool[slot] = row
-			_box.add_child(row)
 		_box.move_child(row, order)
 		row.visible = true
 		order += 1
@@ -136,61 +132,35 @@ func _slots() -> PackedInt32Array:
 	return slots
 
 
-# @AI:FN <=_create_row ; one shared form + pattern + colour picker row
-# @AI:RETURN [form, pattern, colour] so callers only wire their own signals
-func _make_pickers(row: HBoxContainer, form: int, pattern: int, color: int) -> Array[OptionButton]:
-	var form_option := OptionButton.new()
-	# @AI:INVARIANT option index == RoadEdge.MarkingForm
-	HudStyle.fill_marking_form_option(form_option)
-	form_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	form_option.custom_minimum_size = Vector2(HudStyle.MARKING_FORM_MIN_WIDTH, 0.0)
-	form_option.select(clampi(form, 0, RoadEdge.MARKING_FORM_COUNT - 1))
-	# @AI:WHY PASS: the dropdown keeps clicks but must not swallow row hover
-	form_option.mouse_filter = Control.MOUSE_FILTER_PASS
-	row.add_child(form_option)
-	var pattern_option := OptionButton.new()
-	# @AI:INVARIANT option index == RoadEdge.MarkingPattern
-	HudStyle.fill_marking_pattern_option(pattern_option)
-	pattern_option.custom_minimum_size = Vector2(HudStyle.MARKING_PATTERN_WIDTH, 0.0)
-	pattern_option.select(clampi(pattern, 0, RoadEdge.MARKING_PATTERN_COUNT - 1))
-	pattern_option.mouse_filter = Control.MOUSE_FILTER_PASS
-	row.add_child(pattern_option)
-	var color_option := OptionButton.new()
-	# @AI:INVARIANT option index == RoadEdge.MarkingColor
-	HudStyle.fill_marking_color_option(color_option)
-	color_option.custom_minimum_size = Vector2(HudStyle.MARKING_COLOR_WIDTH, 0.0)
-	color_option.select(clampi(color, 0, RoadEdge.MARKING_COLOR_COUNT - 1))
-	color_option.mouse_filter = Control.MOUSE_FILTER_PASS
-	row.add_child(color_option)
-	var pickers: Array[OptionButton] = [form_option, pattern_option, color_option]
-	return pickers
-
-
-# @AI:FN <=_rebuild_rows first sight of a slot ; shared pickers + hover/click wiring
-func _create_row(slot: int) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", HudStyle.LANE_ROW_SEPARATION)
-	var pickers := _make_pickers(row,
-		_forms.get(slot, RoadEdge.MarkingForm.AUTO),
-		_patterns.get(slot, RoadEdge.MarkingPattern.AUTO),
-		_colors.get(slot, RoadEdge.MarkingColor.AUTO))
-	var option := pickers[0]
-	option.item_selected.connect(_on_form_selected.bind(slot))
-	option.mouse_entered.connect(_on_hover.bind(slot))
-	option.mouse_exited.connect(_on_unhover.bind(slot))
+# @AI:FN <=_rebuild_rows first sight of a slot ; template row + hover/click wiring
+# @AI:WHY hide the delete button: road paint rows are not removable, only junction rows are
+# @AI:WHY add hidden first: the row must be inside the tree before its @onready pickers resolve
+func _create_row(slot: int) -> MarkingPickRow:
+	var row := ROW_SCENE.instantiate() as MarkingPickRow
+	row.visible = false
+	_box.add_child(row)
+	# @AI:INVARIANT option index == RoadEdge.MarkingForm / MarkingPattern / MarkingColor
+	HudStyle.fill_marking_form_option(row.form)
+	row.form.select(clampi(_forms.get(slot, RoadEdge.MarkingForm.AUTO), 0, RoadEdge.MARKING_FORM_COUNT - 1))
+	HudStyle.fill_marking_pattern_option(row.pattern)
+	row.pattern.select(clampi(_patterns.get(slot, RoadEdge.MarkingPattern.AUTO), 0, RoadEdge.MARKING_PATTERN_COUNT - 1))
+	HudStyle.fill_marking_color_option(row.color)
+	row.color.select(clampi(_colors.get(slot, RoadEdge.MarkingColor.AUTO), 0, RoadEdge.MARKING_COLOR_COUNT - 1))
+	row.remove.visible = false
+	row.form.item_selected.connect(_on_form_selected.bind(slot))
+	row.form.mouse_entered.connect(_on_hover.bind(slot))
+	row.form.mouse_exited.connect(_on_unhover.bind(slot))
 	row.mouse_entered.connect(_on_hover.bind(slot))
 	row.mouse_exited.connect(_on_unhover.bind(slot))
-	_rows[slot] = option
-	var pattern_option := pickers[1]
-	pattern_option.item_selected.connect(_on_pattern_selected.bind(slot))
-	pattern_option.mouse_entered.connect(_on_hover.bind(slot))
-	pattern_option.mouse_exited.connect(_on_unhover.bind(slot))
-	_pattern_rows[slot] = pattern_option
-	var color_option := pickers[2]
-	color_option.item_selected.connect(_on_color_selected.bind(slot))
-	color_option.mouse_entered.connect(_on_hover.bind(slot))
-	color_option.mouse_exited.connect(_on_unhover.bind(slot))
-	_color_rows[slot] = color_option
+	_rows[slot] = row.form
+	row.pattern.item_selected.connect(_on_pattern_selected.bind(slot))
+	row.pattern.mouse_entered.connect(_on_hover.bind(slot))
+	row.pattern.mouse_exited.connect(_on_unhover.bind(slot))
+	_pattern_rows[slot] = row.pattern
+	row.color.item_selected.connect(_on_color_selected.bind(slot))
+	row.color.mouse_entered.connect(_on_hover.bind(slot))
+	row.color.mouse_exited.connect(_on_unhover.bind(slot))
+	_color_rows[slot] = row.color
 	return row
 
 
@@ -213,11 +183,9 @@ func _on_unhover(slot: int) -> void:
 func _drop_hover(slot: int) -> void:
 	if _hover != slot:
 		return
-	var option := _rows.get(slot) as OptionButton
-	if option != null:
-		var row := option.get_parent() as Control
-		if row != null and row.get_global_rect().has_point(row.get_global_mouse_position()):
-			return
+	var row: MarkingPickRow = _row_pool.get(slot)
+	if row != null and row.get_global_rect().has_point(row.get_global_mouse_position()):
+		return
 	_hover = 0
 	_apply_hover()
 	hud.marking_bus.marking_hovered.emit(0)
@@ -244,23 +212,19 @@ func _tint_option(option: OptionButton, active: bool) -> void:
 	option.modulate = HudStyle.COLOR_ROW_ACTIVE_TINT if active else Color.WHITE
 
 
-# @AI:FN <=_apply_hover ; label colour + option tint mark the active slot
+# @AI:FN <=_apply_hover ; the three pickers tint together, the row owns no label cell
 func _style_row(slot: int, active: bool) -> void:
-	var option := _rows.get(slot) as OptionButton
-	if option == null:
+	var row: MarkingPickRow = _row_pool.get(slot)
+	if row == null:
 		return
-	var row := option.get_parent() as Control
-	if row != null and row.get_child_count() > 0:
-		var name_label := row.get_child(0) as Label
-		if name_label != null:
-			name_label.add_theme_color_override("font_color", HudStyle.COLOR_ROW_ACTIVE if active else HudStyle.COLOR_ROW_LABEL)
-	_tint_option(option, active)
-	_tint_option(_pattern_rows.get(slot) as OptionButton, active)
-	_tint_option(_color_rows.get(slot) as OptionButton, active)
+	_tint_option(row.form, active)
+	_tint_option(row.pattern, active)
+	_tint_option(row.color, active)
 
 
 # @AI:BLOCK tags=marking.emit
 # @AI:FN <=form dropdown ; index == RoadEdge.MarkingForm
+# @AI:BUS emit=hud.marking_bus.marking_form_changed
 func _on_form_selected(index: int, slot: int) -> void:
 	if _is_syncing:
 		return
@@ -269,6 +233,7 @@ func _on_form_selected(index: int, slot: int) -> void:
 
 
 # @AI:FN <=pattern dropdown ; index == RoadEdge.MarkingPattern
+# @AI:BUS emit=hud.marking_bus.marking_pattern_changed
 func _on_pattern_selected(index: int, slot: int) -> void:
 	if _is_syncing:
 		return
@@ -277,6 +242,7 @@ func _on_pattern_selected(index: int, slot: int) -> void:
 
 
 # @AI:FN <=colour dropdown ; index == RoadEdge.MarkingColor
+# @AI:BUS emit=hud.marking_bus.marking_color_changed
 func _on_color_selected(index: int, slot: int) -> void:
 	if _is_syncing:
 		return

@@ -362,6 +362,84 @@ size_flags_horizontal = 3
 theme_override_constants/separation = 5
 script = ExtResource("2_confirm")
 
+[node name="SaveHeader" type="HBoxContainer" parent="Body/Scroll/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_override_constants/separation = 6
+
+[node name="SaveAccentBar" type="ColorRect" parent="Body/Scroll/Content/SaveHeader"]
+layout_mode = 2
+custom_minimum_size = Vector2(3, 12)
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(0.945, 0.49, 0.125, 1)
+
+[node name="SaveTitle" type="Label" parent="Body/Scroll/Content/SaveHeader"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
+theme_override_font_sizes/font_size = 14
+text = "存档 / 读档"
+
+[node name="SaveSpacer" type="Control" parent="Body/Scroll/Content/SaveHeader"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="SaveArrow" type="Control" parent="Body/Scroll/Content/SaveHeader"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+script = ExtResource("1_arrow")
+tint = Color(0.52, 0.52, 0.55, 1)
+
+[node name="SaveBody" type="VBoxContainer" parent="Body/Scroll/Content"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SaveNameRow" type="HBoxContainer" parent="Body/Scroll/Content/SaveBody"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SaveName" type="LineEdit" parent="Body/Scroll/Content/SaveBody/SaveNameRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "存档名称"
+
+[node name="SaveAction" type="HBoxContainer" parent="Body/Scroll/Content/SaveBody/SaveNameRow"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 5
+script = ExtResource("2_confirm")
+
+[node name="SaveSlotRow" type="HBoxContainer" parent="Body/Scroll/Content/SaveBody"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SaveOption" type="OptionButton" parent="Body/Scroll/Content/SaveBody/SaveSlotRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+fit_to_longest_item = false
+clip_text = true
+
+[node name="SaveLoad" type="Button" parent="Body/Scroll/Content/SaveBody/SaveSlotRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+text = "读取"
+
+[node name="SaveDelete" type="HBoxContainer" parent="Body/Scroll/Content/SaveBody/SaveSlotRow"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 5
+script = ExtResource("2_confirm")
+
 [node name="DisplaySectionHeader" type="HBoxContainer" parent="Body/Scroll/Content"]
 unique_name_in_owner = true
 layout_mode = 2

@@ -1,0 +1,54 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/row/channel_row.gd" id="1_row"]
+
+[node name="ChannelRow" type="HBoxContainer"]
+theme_override_constants/separation = 8
+script = ExtResource("1_row")
+
+[node name="Check" type="CheckBox" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(26, 0)
+
+[node name="Title" type="Label" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 13
+clip_text = true
+
+[node name="Lane" type="SpinBox" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(84, 0)
+tooltip_text = "渠化车道宽 3~6 m"
+min_value = 3.0
+max_value = 6.0
+step = 0.25
+value = 3.0
+suffix = "m"
+
+[node name="Taper" type="SpinBox" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(84, 0)
+tooltip_text = "渐变段长 5~40 m"
+min_value = 5.0
+max_value = 40.0
+step = 0.25
+value = 5.0
+suffix = "m"
+
+[node name="Island" type="SpinBox" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(84, 0)
+tooltip_text = "导流岛宽 0.5~2 m"
+min_value = 0.5
+max_value = 2.0
+step = 0.25
+value = 0.5
+suffix = "m"

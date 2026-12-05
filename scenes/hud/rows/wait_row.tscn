@@ -1,0 +1,42 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/row/wait_row.gd" id="1_row"]
+
+[node name="WaitRow" type="HBoxContainer"]
+theme_override_constants/separation = 8
+script = ExtResource("1_row")
+
+[node name="Title" type="Label" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 13
+clip_text = true
+
+[node name="Kind" type="OptionButton" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(102, 0)
+
+[node name="Length" type="SpinBox" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(84, 0)
+tooltip_text = "待行区深度 3~15 m"
+min_value = 3.0
+max_value = 15.0
+step = 0.25
+value = 3.0
+suffix = "m"
+
+[node name="Offset" type="SpinBox" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(84, 0)
+tooltip_text = "距停止线退让 0~6 m"
+min_value = 0.0
+max_value = 6.0
+step = 0.25
+suffix = "m"

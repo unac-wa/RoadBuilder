@@ -1,0 +1,111 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/block/marking_popup.gd" id="1_popup"]
+[ext_resource type="Script" path="res://scripts/hud/widget/drag_number.gd" id="2_number"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_popup"]
+content_margin_left = 7.0
+content_margin_top = 7.0
+content_margin_right = 7.0
+content_margin_bottom = 7.0
+bg_color = Color(0.09, 0.09, 0.098, 0.95)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.28, 0.28, 0.3, 0.9)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+shadow_color = Color(0, 0, 0, 0.5)
+shadow_size = 12
+shadow_offset = Vector2(0, 4)
+
+[node name="MarkingPopup" type="PanelContainer"]
+visible = false
+custom_minimum_size = Vector2(176, 0)
+mouse_filter = 0
+theme_override_styles/panel = SubResource("StyleBoxFlat_popup")
+script = ExtResource("1_popup")
+
+[node name="PopupBox" type="VBoxContainer" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 1
+theme_override_constants/separation = 6
+
+[node name="Form" type="OptionButton" parent="PopupBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 30)
+layout_mode = 2
+
+[node name="Pattern" type="OptionButton" parent="PopupBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 30)
+layout_mode = 2
+
+[node name="Color" type="OptionButton" parent="PopupBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 30)
+layout_mode = 2
+
+[node name="LengthRow" type="HBoxContainer" parent="PopupBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="LengthField" type="LineEdit" parent="PopupBox/LengthRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "斑马线条带长度(行人左右方向)"
+script = ExtResource("2_number")
+min_value = 2.0
+max_value = 6.0
+step = 0.25
+decimals = 2
+
+[node name="Unit" type="Label" parent="PopupBox/LengthRow"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
+theme_override_font_sizes/font_size = 13
+text = "m"
+vertical_alignment = 1
+
+[node name="CurveHead" type="HBoxContainer" parent="PopupBox"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="CurveTitle" type="Label" parent="PopupBox/CurveHead"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 13
+text = "连线弧度"
+
+[node name="CurveValue" type="Label" parent="PopupBox/CurveHead"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 0.64, 0.25, 1)
+theme_override_font_sizes/font_size = 13
+text = "50 %"
+
+[node name="Curve" type="HSlider" parent="PopupBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 14)
+layout_mode = 2
+min_value = 0.0
+max_value = 100.0
+step = 5.0
+value = 50.0
+
+[node name="Delete" type="Button" parent="PopupBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 30)
+layout_mode = 2
+theme_type_variation = &"DangerButton"
+text = "删除标线"

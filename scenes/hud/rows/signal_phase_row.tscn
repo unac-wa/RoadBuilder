@@ -1,0 +1,80 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/row/signal_phase_row.gd" id="1_row"]
+[ext_resource type="Script" path="res://scripts/hud/widget/drag_number.gd" id="2_number"]
+
+[node name="SignalPhaseRow" type="HBoxContainer"]
+theme_override_constants/separation = 6
+script = ExtResource("1_row")
+
+[node name="Title" type="Label" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 13
+clip_text = true
+
+[node name="Red" type="LineEdit" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(52, 30)
+layout_mode = 2
+tooltip_text = "红灯时长(s) 0~600 · 本相位全红窗口"
+script = ExtResource("2_number")
+min_value = 0.0
+max_value = 600.0
+step = 1.0
+decimals = 1
+
+[node name="Yellow" type="LineEdit" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(52, 30)
+layout_mode = 2
+tooltip_text = "黄灯时长(s) 0~600"
+script = ExtResource("2_number")
+min_value = 0.0
+max_value = 600.0
+step = 1.0
+decimals = 1
+
+[node name="Green" type="LineEdit" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(52, 30)
+layout_mode = 2
+tooltip_text = "绿灯时长(s) 0~600"
+script = ExtResource("2_number")
+min_value = 0.0
+max_value = 600.0
+step = 1.0
+decimals = 1
+
+[node name="Copy" type="Button" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(26, 0)
+layout_mode = 2
+focus_mode = 0
+theme_type_variation = &"GhostButton"
+theme_override_font_sizes/font_size = 13
+tooltip_text = "复制本相位时长"
+text = "复"
+
+[node name="Paste" type="Button" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(26, 0)
+layout_mode = 2
+focus_mode = 0
+theme_type_variation = &"GhostButton"
+theme_override_font_sizes/font_size = 13
+tooltip_text = "粘贴到本相位(需再保存)"
+text = "粘"
+
+[node name="Save" type="Button" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(26, 0)
+layout_mode = 2
+focus_mode = 0
+theme_type_variation = &"GhostButton"
+theme_override_font_sizes/font_size = 13
+tooltip_text = "保存本相位时长"
+text = "存"

@@ -4,13 +4,13 @@
 [ext_resource type="Script" uid="uid://b4yjgkh1idhnc" path="res://scripts/hud/widget/lock_button.gd" id="2_lock"]
 [ext_resource type="Script" uid="uid://ipdqknl2wqp8" path="res://scripts/hud/widget/collapse_arrow.gd" id="3_arrow"]
 [ext_resource type="Script" path="res://scripts/hud/block/surface_page.gd" id="4_surface"]
-[ext_resource type="Script" path="res://scripts/hud/block/lane_page.gd" id="5_lane"]
-[ext_resource type="Script" path="res://scripts/hud/block/marking_page.gd" id="6_marking"]
-[ext_resource type="Script" path="res://scripts/hud/block/junction_markings.gd" id="7_junction_marking"]
-[ext_resource type="Script" path="res://scripts/hud/block/presets_page.gd" id="8_presets"]
-[ext_resource type="Script" path="res://scripts/hud/block/props_page.gd" id="9_props"]
-[ext_resource type="Script" path="res://scripts/hud/block/junction_page.gd" id="10_junction"]
-[ext_resource type="Script" path="res://scripts/hud/block/signal_page.gd" id="11_signal"]
+[ext_resource type="PackedScene" path="res://scenes/hud/pages/lane_page.tscn" id="5_lane"]
+[ext_resource type="PackedScene" path="res://scenes/hud/pages/marking_page.tscn" id="6_marking"]
+[ext_resource type="PackedScene" path="res://scenes/hud/pages/junction_markings_page.tscn" id="7_junction_marking"]
+[ext_resource type="PackedScene" path="res://scenes/hud/pages/presets_page.tscn" id="8_presets"]
+[ext_resource type="PackedScene" path="res://scenes/hud/pages/props_page.tscn" id="9_props"]
+[ext_resource type="PackedScene" path="res://scenes/hud/pages/junction_page.tscn" id="10_junction"]
+[ext_resource type="PackedScene" path="res://scenes/hud/pages/signal_page.tscn" id="11_signal"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_card"]
 content_margin_left = 16.0
@@ -401,11 +401,9 @@ layout_mode = 2
 disabled = true
 text = "重置曲线为平滑"
 
-[node name="LanePage" type="VBoxContainer" parent="Body/Scroll/Content/SurfacePage"]
+[node name="LanePage" parent="Body/Scroll/Content/SurfacePage" instance=ExtResource("5_lane")]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_constants/separation = 10
-script = ExtResource("5_lane")
 
 [node name="MarkingsPage" type="VBoxContainer" parent="Body/Scroll/Content" unique_id=1588500621]
 unique_name_in_owner = true
@@ -413,42 +411,30 @@ visible = false
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="RoadMarkings" type="VBoxContainer" parent="Body/Scroll/Content/MarkingsPage"]
+[node name="RoadMarkings" parent="Body/Scroll/Content/MarkingsPage" instance=ExtResource("6_marking")]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_constants/separation = 10
-script = ExtResource("6_marking")
 
-[node name="JunctionMarkings" type="VBoxContainer" parent="Body/Scroll/Content/MarkingsPage"]
+[node name="JunctionMarkings" parent="Body/Scroll/Content/MarkingsPage" instance=ExtResource("7_junction_marking")]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_constants/separation = 10
-script = ExtResource("7_junction_marking")
 
-[node name="PropsPage" type="VBoxContainer" parent="Body/Scroll/Content" unique_id=214757685]
+[node name="PropsPage" parent="Body/Scroll/Content" instance=ExtResource("9_props")]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
-theme_override_constants/separation = 10
-script = ExtResource("9_props")
 
-[node name="PresetsPage" type="VBoxContainer" parent="Body/Scroll/Content" unique_id=690773700]
+[node name="PresetsPage" parent="Body/Scroll/Content" instance=ExtResource("8_presets")]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
-theme_override_constants/separation = 10
-script = ExtResource("8_presets")
 
-[node name="JunctionPage" type="VBoxContainer" parent="Body/Scroll/Content" unique_id=85596864]
+[node name="JunctionPage" parent="Body/Scroll/Content" instance=ExtResource("10_junction")]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
-theme_override_constants/separation = 10
-script = ExtResource("10_junction")
 
-[node name="SignalPage" type="VBoxContainer" parent="Body/Scroll/Content" unique_id=686867257]
+[node name="SignalPage" parent="Body/Scroll/Content" instance=ExtResource("11_signal")]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
-theme_override_constants/separation = 10
-script = ExtResource("11_signal")

@@ -1,0 +1,16 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/block/perf_readout.gd" id="1_perf"]
+
+[node name="PerfReadout" type="PanelContainer"]
+mouse_filter = 2
+theme_type_variation = &"StatusPanel"
+script = ExtResource("1_perf")
+
+[node name="Label" type="Label" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(150, 0)
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
+theme_override_font_sizes/font_size = 13

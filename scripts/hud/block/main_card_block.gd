@@ -2,8 +2,8 @@ class_name HudMainCardBlock
 extends HudBlock
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_main_card_block|extends=HudBlock|deps=block_base.gd,hud_style.gd,session_bus.gd,marking_bus.gd,build_bus.gd,junction_bus.gd,save_slot.gd,save_confirm_button.gd|callers=hud.gd:reload_saves,hud.gd:set_ui_scale_percent,hud.gd:sync_resolution,hud_main_card.tscn|risk=3
-#@ai:tags=hud,main.card,toolbar,tool,help,history,measure,stats,line.options,replace,save.slot,display,resolution,ui.scale,layout.reset
+#@ai:role=hud_main_card_block|extends=HudBlock|deps=block_base.gd,hud_style.gd,session_bus.gd,marking_bus.gd,build_bus.gd,junction_bus.gd,save_slot.gd,save_confirm_button.gd,collapse_arrow.gd|callers=hud.gd:reload_saves,hud.gd:set_ui_scale_percent,hud.gd:sync_resolution,hud_main_card.tscn|risk=3
+#@ai:tags=hud,main.card,toolbar,tool,help,history,measure,stats,line.options,replace,save.slot,save.header,display,resolution,ui.scale,layout.reset
 # @AI:INVARIANT the card never writes the graph: every intent leaves through a region bus
 # @AI:INVARIANT programmatic widget writes keep _is_syncing set, so mirrors never echo as intent
 # @AI:WHY scene bound: hud_main_card.tscn owns every toolbar widget, this block wires and mirrors
@@ -55,12 +55,17 @@ const WINDOW_MATCH_TOLERANCE := 8
 @onready var _reset_button: Button = %ResetButton
 @onready var _clear_button: SaveConfirmButton = %ClearButton
 
-# @AI:VAR save slots: built here, name + save, then slot pick + load/delete
-var _save_name: LineEdit
-var _save_action: SaveConfirmButton
-var _save_option: OptionButton
-var _save_load_button: Button
-var _save_delete: SaveConfirmButton
+# @AI:VAR save slots: scene rows, name + save, then slot pick + load/delete
+@onready var _save_header: HBoxContainer = %SaveHeader
+@onready var _save_body: VBoxContainer = %SaveBody
+@onready var _save_arrow: CollapseArrow = %SaveArrow
+@onready var _save_name: LineEdit = %SaveName
+@onready var _save_action: SaveConfirmButton = %SaveAction
+@onready var _save_option: OptionButton = %SaveOption
+@onready var _save_load_button: Button = %SaveLoad
+@onready var _save_delete: SaveConfirmButton = %SaveDelete
+
+# @AI:VAR slot cache: dropdown index -> SaveSlot, rebuilt by reload_saves
 var _slots: Array[SaveSlot] = []
 
 # @AI:VAR replace preset ids: dropdown index -> stable preset id
@@ -68,7 +73,7 @@ var _replace_ids: PackedStringArray = []
 
 
 # @AI:BLOCK tags=build,wiring
-# @AI:FN <=attach ; wire the scene widgets, then create the save block and reorder display last
+# @AI:FN <=attach ; wire the scene widgets, the save block sits above the display section
 func build() -> void:
 	_wire_toolbar()
 	_wire_line_options()
@@ -76,10 +81,7 @@ func build() -> void:
 	_wire_actions()
 	_wire_display()
 	# @AI:VAR save/load block: folded by default, it is a session action like clear/reset
-	_make_save_section(self)
-	# @AI:WHY moved after the save block: the scene keeps the display section last, save sits above it
-	move_child(_display_header, -1)
-	move_child(_display_body, -1)
+	_wire_save()
 	_connect_buses()
 
 
@@ -373,45 +375,22 @@ func sync_resolution() -> void:
 
 
 # @AI:BLOCK tags=save.slot,storage
-# @AI:FN <=build ; collapsible slot block: name + save, then slot pick + load/delete
-func _make_save_section(parent: Control) -> void:
-	var body := HudStyle.collapsible_section(parent, "存档 / 读档", null, false)
-	var name_row := HBoxContainer.new()
-	name_row.add_theme_constant_override("separation", HudStyle.LANE_ROW_SEPARATION)
-	body.add_child(name_row)
-	_save_name = LineEdit.new()
-	_save_name.placeholder_text = "存档名称"
-	_save_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_row.add_child(_save_name)
+# @AI:FN <=build ; adopt the scene slot block, then wire its confirm flows
+func _wire_save() -> void:
+	HudStyle.adopt_collapsible(_save_header, _save_body, _save_arrow, false)
 	# @AI:VAR save/overwrite: plain save commits at once, overwrite asks for the confirm flow
-	_save_action = SaveConfirmButton.new()
 	_save_action.set_action_tooltip("保存为新档位\n选中已有档位时变为覆盖")
-	name_row.add_child(_save_action)
 	_save_action.confirmed.connect(_on_save_pressed)
-	var slot_row := HBoxContainer.new()
-	slot_row.add_theme_constant_override("separation", HudStyle.LANE_ROW_SEPARATION)
-	body.add_child(slot_row)
-	_save_option = OptionButton.new()
-	_save_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_save_option.fit_to_longest_item = false
-	_save_option.clip_text = true
-	slot_row.add_child(_save_option)
 	_save_option.item_selected.connect(_on_save_option_selected)
-	_save_load_button = Button.new()
-	_save_load_button.text = "读取"
-	_save_load_button.custom_minimum_size = Vector2(HudStyle.PRESET_BUTTON_WIDTH, 0.0)
-	slot_row.add_child(_save_load_button)
 	_save_load_button.pressed.connect(_on_load_pressed)
 	# @AI:VAR delete: countdown then yes/no, the first click never deletes
-	_save_delete = SaveConfirmButton.new()
 	_save_delete.set_action("删除", true)
 	_save_delete.set_action_tooltip("删除选中档位")
-	slot_row.add_child(_save_delete)
 	_save_delete.confirmed.connect(_on_slot_delete_pressed)
 	reload_saves()
 
 
-# @AI:FN <=_make_save_section, main_ui save/delete handlers ; rebuild the dropdown, item 0 = new slot
+# @AI:FN <=_wire_save, main_ui save/delete handlers ; rebuild the dropdown, item 0 = new slot
 # @AI:INVARIANT dropdown item 0 is the create entry: saving never needs a free slot in advance
 func reload_saves(select_index: int = -1) -> void:
 	if _save_option == null:

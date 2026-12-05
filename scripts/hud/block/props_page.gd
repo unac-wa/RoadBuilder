@@ -2,12 +2,28 @@ class_name HudPropsPage
 extends HudBlock
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_props_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,ui_factory.gd,prop_bus.gd,sidewalk_prop_settings.gd,prop_side_settings.gd|callers=hud.gd|risk=2
-#@ai:tags=hud,props,sidewalk,tree,species,scope,override,settings
+#@ai:role=hud_props_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,prop_bus.gd,sidewalk_prop_settings.gd,prop_side_settings.gd|callers=hud.gd|risk=2
+#@ai:tags=hud,props,sidewalk,tree,species,scope,override,settings,scene
 # @AI:INVARIANT _is_syncing guards programmatic widget writes: they never reach the bus
 # @AI:INVARIANT the props tab is shared by road and junction selections
+# @AI:INVARIANT every widget is a node of props_page.tscn: build() only fills options and wires
 # @AI:WHY no global scope: the inspector edits one edge or node, defaults only seed a fresh draft
 # @AI:BLOCK tags=props,build,settings,handlers
+
+# @AI:VAR scene chrome: collapsible body and fold arrow come from props_page.tscn
+@onready var _body: VBoxContainer = %PropsBody
+@onready var _arrow: CollapseArrow = %PropsArrow
+
+# @AI:VAR widgets: one tree switch, two species dropdowns and the layout fields
+@onready var _prop_enabled_check: CheckBox = %PropEnabledCheck
+@onready var _prop_species_left: OptionButton = %PropSpeciesLeft
+@onready var _prop_species_right: OptionButton = %PropSpeciesRight
+@onready var _prop_spacing_field: DragNumber = %PropSpacingField
+@onready var _prop_offset_field: DragNumber = %PropOffsetField
+@onready var _prop_range_field: DragNumber = %PropRangeField
+@onready var _prop_margin_start_field: DragNumber = %PropMarginStartField
+@onready var _prop_margin_end_field: DragNumber = %PropMarginEndField
+@onready var _prop_edge_clear_button: Button = %PropEdgeClear
 
 # @AI:VAR global defaults owned by this page: seed a fresh draft, fallback without a bound edge
 var prop_settings := SidewalkPropSettings.new()
@@ -16,85 +32,34 @@ var prop_settings := SidewalkPropSettings.new()
 var _prop_edge_settings: SidewalkPropSettings = null
 var _prop_edge_has_override := false
 
-# @AI:VAR widgets: one tree switch, two species dropdowns and the layout fields
-var _prop_enabled_check: CheckBox
-var _prop_species_left: OptionButton
-var _prop_species_right: OptionButton
-var _prop_spacing_field: DragNumber
-var _prop_offset_field: DragNumber
-var _prop_range_field: DragNumber
-var _prop_margin_start_field: DragNumber
-var _prop_margin_end_field: DragNumber
-var _prop_edge_clear_button: Button
 
-
-# @AI:FN <=block_base.gd:attach ; seed the defaults, build the card, then listen to the bus
+# @AI:FN <=block_base.gd:attach ; seed the defaults, adopt the scene card, then listen to the bus
 func build() -> void:
 	# @AI:WHY defaults: a fresh session starts with trees on both sidewalks
 	prop_settings.enabled = true
 	prop_settings.left.species = PropSideSettings.Species.BROADLEAF
 	prop_settings.right.species = PropSideSettings.Species.BROADLEAF
-	_build_prop_panel()
+	HudStyle.adopt_collapsible(_arrow.get_parent() as HBoxContainer, _body, _arrow, true)
+	_bind_widgets()
+	_refresh_prop_controls()
 	hud.prop_bus.prop_context_changed.connect(set_prop_context)
 
 
-# @AI:FN <=build ; per-object tree settings, level with the surface and marking tabs
-func _build_prop_panel() -> void:
-	var props_body := HudStyle.collapsible_section(self, "人行道摆件")
-	_prop_enabled_check = CheckBox.new()
-	_prop_enabled_check.text = "生成树木"
-	_prop_enabled_check.tooltip_text = "关闭后该对象的人行道不再摆放树木"
-	props_body.add_child(_prop_enabled_check)
+# @AI:FN <=build ; species item list plus every widget signal, index == PropSideSettings.Species
+# @AI:INVARIANT item index == PropSideSettings.Species: the label table keeps the order
+func _bind_widgets() -> void:
+	for species: int in PropSideSettings.SPECIES_COUNT:
+		_prop_species_left.add_item(HudStyle.PROP_SPECIES_LABELS[species])
+		_prop_species_right.add_item(HudStyle.PROP_SPECIES_LABELS[species])
 	_prop_enabled_check.toggled.connect(_on_prop_enabled_toggled)
-	_prop_species_left = _prop_species_row(props_body, "左侧树种", true)
-	_prop_species_right = _prop_species_row(props_body, "右侧树种", false)
-	_prop_spacing_field = HudStyle.number_row(props_body, "间距 (m)",
-		SidewalkPropSettings.SPACING_MIN, SidewalkPropSettings.SPACING_MAX, 0.25,
-		SidewalkPropSettings.SPACING_DEFAULT, 2)
-	_prop_offset_field = HudStyle.number_row(props_body, "横向偏移 (m)",
-		SidewalkPropSettings.LATERAL_OFFSET_MIN, SidewalkPropSettings.LATERAL_OFFSET_MAX, 0.25,
-		SidewalkPropSettings.LATERAL_OFFSET_DEFAULT, 2)
-	_prop_range_field = HudStyle.number_row(props_body, "横向范围 (m)",
-		SidewalkPropSettings.LATERAL_RANGE_MIN, SidewalkPropSettings.LATERAL_RANGE_MAX, 0.25,
-		SidewalkPropSettings.LATERAL_RANGE_DEFAULT, 2)
-	_prop_margin_start_field = HudStyle.number_row(props_body, "起点余量 (m)",
-		SidewalkPropSettings.MARGIN_MIN, SidewalkPropSettings.MARGIN_MAX, 0.5,
-		SidewalkPropSettings.MARGIN_DEFAULT, 1)
-	_prop_margin_end_field = HudStyle.number_row(props_body, "终点余量 (m)",
-		SidewalkPropSettings.MARGIN_MIN, SidewalkPropSettings.MARGIN_MAX, 0.5,
-		SidewalkPropSettings.MARGIN_DEFAULT, 1)
+	_prop_species_left.item_selected.connect(_on_prop_species_selected.bind(true))
+	_prop_species_right.item_selected.connect(_on_prop_species_selected.bind(false))
 	_prop_spacing_field.value_changed.connect(_on_prop_spacing_changed)
 	_prop_offset_field.value_changed.connect(_on_prop_offset_changed)
 	_prop_range_field.value_changed.connect(_on_prop_range_changed)
 	_prop_margin_start_field.value_changed.connect(_on_prop_margin_start_changed)
 	_prop_margin_end_field.value_changed.connect(_on_prop_margin_end_changed)
-	_prop_edge_clear_button = Button.new()
-	_prop_edge_clear_button.text = "恢复全局默认"
-	_prop_edge_clear_button.tooltip_text = "该对象恢复使用默认摆件参数"
-	_prop_edge_clear_button.custom_minimum_size = Vector2(0.0, HudStyle.CLEAR_BUTTON_HEIGHT)
-	_prop_edge_clear_button.visible = false
-	props_body.add_child(_prop_edge_clear_button)
 	_prop_edge_clear_button.pressed.connect(_on_prop_clear_pressed)
-	_refresh_prop_controls()
-
-
-# @AI:FN <=_build_prop_panel ; one species dropdown, item index == PropSideSettings.Species
-func _prop_species_row(parent: VBoxContainer, title: String, left: bool) -> OptionButton:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", HudStyle.LANE_ROW_SEPARATION)
-	parent.add_child(row)
-	var title_label := HudUiFactory.label(title, HudStyle.FONT_ROW, HudStyle.COLOR_ROW_LABEL)
-	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(title_label)
-	var option := OptionButton.new()
-	# @AI:INVARIANT item index == PropSideSettings.Species: the label table keeps the order
-	for species: int in PropSideSettings.SPECIES_COUNT:
-		option.add_item(HudStyle.PROP_SPECIES_LABELS[species])
-	option.custom_minimum_size = Vector2(HudStyle.PROP_SPECIES_WIDTH, 0.0)
-	row.add_child(option)
-	option.item_selected.connect(_on_prop_species_selected.bind(left))
-	return option
 
 
 # @AI:FN <=props enabled checkbox ; writes the draft then publishes

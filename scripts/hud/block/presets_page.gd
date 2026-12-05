@@ -2,12 +2,25 @@ class_name HudPresetsPage
 extends HudBlock
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_presets_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,ui_factory.gd,lane_bus.gd,marking_bus.gd,lane_preset.gd,save_confirm_button.gd|callers=hud.gd|risk=2
-#@ai:tags=hud,preset,lane.preset,storage,save,apply,delete,overwrite,confirm
+#@ai:role=hud_presets_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,lane_bus.gd,marking_bus.gd,lane_preset.gd,save_confirm_button.gd|callers=hud.gd|risk=2
+#@ai:tags=hud,preset,lane.preset,storage,save,apply,delete,overwrite,confirm,scene
 # @AI:INVARIANT dropdown item 0 is the create entry: saving never needs a free slot in advance
 # @AI:INVARIANT a delete is a two-step countdown, the first click never deletes
+# @AI:INVARIANT the whole card lives in presets_page.tscn: build() only labels, wires and reloads
 # @AI:WHY no lane page reference: lanes, speeds and markings arrive through the two region buses
 # @AI:BLOCK tags=lane.preset,build,storage,handlers,state
+
+# @AI:VAR scene chrome: section header, collapsible body and fold arrow come from presets_page.tscn
+@onready var _header: HBoxContainer = %PresetHeader
+@onready var _body: VBoxContainer = %PresetBody
+@onready var _arrow: CollapseArrow = %PresetArrow
+
+# @AI:VAR widgets: preset name + save, then preset dropdown + apply / delete
+@onready var _preset_name: LineEdit = %PresetName
+@onready var _preset_save: SaveConfirmButton = %PresetSave
+@onready var _preset_option: OptionButton = %PresetOption
+@onready var _preset_apply: Button = %PresetApply
+@onready var _preset_delete: SaveConfirmButton = %PresetDelete
 
 # @AI:VAR stored preset list: persistence lives in LanePreset, the page keeps the list
 var _presets: Array[LanePreset] = []
@@ -19,62 +32,22 @@ var _forms: Dictionary = {}
 var _patterns: Dictionary = {}
 var _colors: Dictionary = {}
 
-# @AI:VAR widgets: preset name + save, then preset dropdown + apply / delete
-var _preset_name: LineEdit
-var _preset_save: SaveConfirmButton
-var _preset_option: OptionButton
-var _preset_apply: Button
-var _preset_delete: SaveConfirmButton
 
-
-# @AI:FN <=block_base.gd:attach ; build the card, then wire the two source buses
+# @AI:FN <=block_base.gd:attach ; adopt the scene section, label the two confirms, then wire the two source buses
 func build() -> void:
-	var preset_body := HudStyle.collapsible_section(self, "车道组预设")
-	_build_name_row(preset_body)
-	_build_list_row(preset_body)
+	HudStyle.adopt_collapsible(_header, _body, _arrow, true)
+	_preset_save.set_action_tooltip("保存为新预设\n选中已有预设时变为覆盖")
+	_preset_delete.set_action("删除", true)
+	_preset_delete.set_action_tooltip("删除选中预设")
+	_preset_option.item_selected.connect(_on_preset_option_selected)
+	_preset_apply.pressed.connect(_on_preset_apply_pressed)
+	_preset_save.confirmed.connect(_on_preset_save_pressed)
+	_preset_delete.confirmed.connect(_on_preset_delete_pressed)
 	_reload_presets()
 	hud.lane_bus.lanes_changed.connect(_on_lanes_changed)
 	hud.lane_bus.lanes_cleared.connect(_on_lanes_cleared)
 	hud.lane_bus.lane_speeds_changed.connect(_on_lane_speeds_changed)
 	hud.marking_bus.markings_changed.connect(_on_markings_changed)
-
-
-# @AI:FN <=build ; name field plus the save/overwrite button
-func _build_name_row(parent: VBoxContainer) -> void:
-	var name_row := HBoxContainer.new()
-	name_row.add_theme_constant_override("separation", HudStyle.LANE_ROW_SEPARATION)
-	parent.add_child(name_row)
-	_preset_name = LineEdit.new()
-	_preset_name.placeholder_text = "预设名称"
-	_preset_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_row.add_child(_preset_name)
-	_preset_save = SaveConfirmButton.new()
-	_preset_save.set_action_tooltip("保存为新预设\n选中已有预设时变为覆盖")
-	name_row.add_child(_preset_save)
-	_preset_save.confirmed.connect(_on_preset_save_pressed)
-
-
-# @AI:FN <=build ; preset dropdown + apply + confirmed delete
-func _build_list_row(parent: VBoxContainer) -> void:
-	var preset_row := HBoxContainer.new()
-	preset_row.add_theme_constant_override("separation", HudStyle.LANE_ROW_SEPARATION)
-	parent.add_child(preset_row)
-	_preset_option = OptionButton.new()
-	_preset_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_preset_option.fit_to_longest_item = false
-	_preset_option.clip_text = true
-	preset_row.add_child(_preset_option)
-	_preset_option.item_selected.connect(_on_preset_option_selected)
-	_preset_apply = Button.new()
-	_preset_apply.text = "应用"
-	_preset_apply.custom_minimum_size = Vector2(HudStyle.PRESET_BUTTON_WIDTH, 0.0)
-	preset_row.add_child(_preset_apply)
-	_preset_delete = SaveConfirmButton.new()
-	_preset_delete.set_action("删除", true)
-	_preset_delete.set_action_tooltip("删除选中预设")
-	preset_row.add_child(_preset_delete)
-	_preset_apply.pressed.connect(_on_preset_apply_pressed)
-	_preset_delete.confirmed.connect(_on_preset_delete_pressed)
 
 
 # @AI:FN <=build, save/delete, option switch ; reload the stored list, item 0 = new preset

@@ -2,26 +2,23 @@ class_name HudStatusPanel
 extends HudBlock
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_status_panel|extends=HudBlock|deps=block_base.gd,hud_style.gd,ui_factory.gd|callers=hud.gd|risk=1
+#@ai:role=hud_status_panel|extends=HudBlock|deps=block_base.gd,hud_style.gd|callers=hud.gd|risk=1
 #@ai:tags=hud,status,pill,info,flash,layout
 # @AI:INVARIANT read only block: it renders session_bus text and never writes data
 # @AI:WHY mouse ignore: the pill floats over the 3D view, clicks must reach the tools
+# @AI:WHY scene bound: status_panel.tscn owns the panel skin and the hint label
 
 # @AI:VAR single line hint label, width fixed so the pill never jitters
-var _label: Label
+@onready var _label: Label = %Label
+
+# @AI:VAR flash tween and last mirrored text keep identical pushes from re-triggering
 var _tween: Tween
 var _last := ""
 
 
 # @AI:BLOCK tags=build,status
-# @AI:FN <=attach ; skin the panel, then listen to the session bus
+# @AI:FN <=attach ; the scene supplies the chrome, only the session bus stays here
 func build() -> void:
-	theme_type_variation = &"StatusPanel"
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_label = HudUiFactory.label("", HudStyle.FONT_SMALL, HudStyle.COLOR_BODY)
-	_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_label.custom_minimum_size = Vector2(HudStyle.STATUS_TEXT_WIDTH, 0.0)
-	add_child(_label)
 	hud.session_bus.info_changed.connect(_on_info)
 	hud.session_bus.status_visible_changed.connect(_on_visible)
 

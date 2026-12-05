@@ -1,0 +1,256 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/block/props_page.gd" id="1_page"]
+[ext_resource type="Script" path="res://scripts/hud/widget/collapse_arrow.gd" id="2_arrow"]
+[ext_resource type="Script" path="res://scripts/hud/widget/drag_number.gd" id="3_number"]
+
+[node name="PropsPage" type="VBoxContainer"]
+script = ExtResource("1_page")
+theme_override_constants/separation = 8
+
+[node name="Header" type="HBoxContainer" parent="."]
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_override_constants/separation = 6
+
+[node name="AccentBar" type="ColorRect" parent="Header"]
+custom_minimum_size = Vector2(3, 12)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(0.945, 0.49, 0.125, 1)
+
+[node name="Title" type="Label" parent="Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
+theme_override_font_sizes/font_size = 14
+text = "人行道摆件"
+
+[node name="Spacer" type="Control" parent="Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="PropsArrow" type="Control" parent="Header"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+script = ExtResource("2_arrow")
+tint = Color(0.52, 0.52, 0.55, 1)
+
+[node name="PropsBody" type="VBoxContainer" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="PropEnabledCheck" type="CheckBox" parent="PropsBody"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "关闭后该对象的人行道不再摆放树木"
+text = "生成树木"
+
+[node name="LeftSpeciesRow" type="HBoxContainer" parent="PropsBody"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="PropsBody/LeftSpeciesRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+vertical_alignment = 1
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 16
+text = "左侧树种"
+
+[node name="PropSpeciesLeft" type="OptionButton" parent="PropsBody/LeftSpeciesRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+
+[node name="RightSpeciesRow" type="HBoxContainer" parent="PropsBody"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="PropsBody/RightSpeciesRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+vertical_alignment = 1
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 16
+text = "右侧树种"
+
+[node name="PropSpeciesRight" type="OptionButton" parent="PropsBody/RightSpeciesRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+
+[node name="SpacingRow" type="HBoxContainer" parent="PropsBody"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="PropsBody/SpacingRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+vertical_alignment = 1
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 16
+text = "间距 (m)"
+
+[node name="PropSpacingField" type="LineEdit" parent="PropsBody/SpacingRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(108, 30)
+layout_mode = 2
+tooltip_text = "直接输入数值\n按住左键左右拖动可调整"
+script = ExtResource("3_number")
+min_value = 2.0
+max_value = 40.0
+step = 0.25
+decimals = 2
+
+[node name="Unit" type="Label" parent="PropsBody/SpacingRow"]
+layout_mode = 2
+vertical_alignment = 1
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
+theme_override_font_sizes/font_size = 13
+text = "m"
+
+[node name="OffsetRow" type="HBoxContainer" parent="PropsBody"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="PropsBody/OffsetRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+vertical_alignment = 1
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 16
+text = "横向偏移 (m)"
+
+[node name="PropOffsetField" type="LineEdit" parent="PropsBody/OffsetRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(108, 30)
+layout_mode = 2
+tooltip_text = "直接输入数值\n按住左键左右拖动可调整"
+script = ExtResource("3_number")
+min_value = 0.0
+max_value = 10.0
+step = 0.25
+decimals = 2
+
+[node name="Unit" type="Label" parent="PropsBody/OffsetRow"]
+layout_mode = 2
+vertical_alignment = 1
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
+theme_override_font_sizes/font_size = 13
+text = "m"
+
+[node name="RangeRow" type="HBoxContainer" parent="PropsBody"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="PropsBody/RangeRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+vertical_alignment = 1
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 16
+text = "横向范围 (m)"
+
+[node name="PropRangeField" type="LineEdit" parent="PropsBody/RangeRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(108, 30)
+layout_mode = 2
+tooltip_text = "直接输入数值\n按住左键左右拖动可调整"
+script = ExtResource("3_number")
+min_value = 0.0
+max_value = 5.0
+step = 0.25
+decimals = 2
+
+[node name="Unit" type="Label" parent="PropsBody/RangeRow"]
+layout_mode = 2
+vertical_alignment = 1
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
+theme_override_font_sizes/font_size = 13
+text = "m"
+
+[node name="MarginStartRow" type="HBoxContainer" parent="PropsBody"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="PropsBody/MarginStartRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+vertical_alignment = 1
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 16
+text = "起点余量 (m)"
+
+[node name="PropMarginStartField" type="LineEdit" parent="PropsBody/MarginStartRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(108, 30)
+layout_mode = 2
+tooltip_text = "直接输入数值\n按住左键左右拖动可调整"
+script = ExtResource("3_number")
+min_value = 0.0
+max_value = 50.0
+step = 0.5
+decimals = 1
+
+[node name="Unit" type="Label" parent="PropsBody/MarginStartRow"]
+layout_mode = 2
+vertical_alignment = 1
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
+theme_override_font_sizes/font_size = 13
+text = "m"
+
+[node name="MarginEndRow" type="HBoxContainer" parent="PropsBody"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="PropsBody/MarginEndRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+vertical_alignment = 1
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 16
+text = "终点余量 (m)"
+
+[node name="PropMarginEndField" type="LineEdit" parent="PropsBody/MarginEndRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(108, 30)
+layout_mode = 2
+tooltip_text = "直接输入数值\n按住左键左右拖动可调整"
+script = ExtResource("3_number")
+min_value = 0.0
+max_value = 50.0
+step = 0.5
+decimals = 1
+
+[node name="Unit" type="Label" parent="PropsBody/MarginEndRow"]
+layout_mode = 2
+vertical_alignment = 1
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
+theme_override_font_sizes/font_size = 13
+text = "m"
+
+[node name="PropEdgeClear" type="Button" parent="PropsBody"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 34)
+layout_mode = 2
+tooltip_text = "该对象恢复使用默认摆件参数"
+text = "恢复全局默认"

@@ -2,23 +2,19 @@ class_name HudPerfReadout
 extends HudBlock
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_perf_readout|extends=HudBlock|deps=block_base.gd,hud_style.gd,ui_factory.gd|callers=hud.gd|risk=1
+#@ai:role=hud_perf_readout|extends=HudBlock|deps=block_base.gd,hud_style.gd|callers=hud.gd|risk=1
 #@ai:tags=hud,perf,fps,vehicle.count,readout,layout
 # @AI:INVARIANT read only block: it mirrors session_bus.perf_changed
 # @AI:WHY fixed width: the panel must not slide when the digits change
+# @AI:WHY scene bound: perf_readout.tscn owns the panel skin and the readout label
 
 # @AI:VAR single line readout, top right
-var _label: Label
+@onready var _label: Label = %Label
 
 
 # @AI:BLOCK tags=build,perf
-# @AI:FN <=attach ; skin the panel, then listen to the session bus
+# @AI:FN <=attach ; the scene supplies the chrome, only the session bus stays here
 func build() -> void:
-	theme_type_variation = &"StatusPanel"
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_label = HudUiFactory.label("", HudStyle.FONT_SMALL, HudStyle.COLOR_MUTED)
-	_label.custom_minimum_size = Vector2(HudStyle.PERF_READOUT_WIDTH, 0.0)
-	add_child(_label)
 	hud.session_bus.perf_changed.connect(_on_perf)
 	_on_perf(0, 0)
 

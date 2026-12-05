@@ -1,0 +1,33 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/row/lane_row.gd" id="1_row"]
+
+[node name="LaneRow" type="HBoxContainer"]
+script = ExtResource("1_row")
+theme_override_constants/separation = 6
+
+[node name="RemoveButton" type="Button" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(26, 32)
+layout_mode = 2
+theme_type_variation = &"DangerButton"
+theme_override_font_sizes/font_size = 13
+tooltip_text = "删除该车道"
+text = "x"
+
+[node name="LaneButton" type="Button" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+size_flags_horizontal = 3
+alignment = 0
+theme_override_font_sizes/font_size = 14
+toggle_mode = true
+
+[node name="ArrowOption" type="OptionButton" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(100, 32)
+layout_mode = 2
+fit_to_longest_item = false
+clip_text = true
+tooltip_text = "该车道的导向箭头"

@@ -72,7 +72,8 @@ var _hide_button: Button
 var _main_card: HudCard
 var _prop_card: HudCard
 var _cards: Array[HudCard] = []
-var _last_content_size := Vector2.ZERO
+# @AI:VAR one deferred card refit per frame, minimum_size_changed can fire many times
+var _resize_queued := false
 
 # @AI:VAR tabs: surface/markings/props/presets/junction/signal
 var _tab_buttons: Dictionary[int, Button] = {}
@@ -249,6 +250,8 @@ func _adopt_card(panel: PanelContainer, id: String) -> HudCard:
 	card.content = panel.get_node("Body/Scroll/Content") as VBoxContainer
 	card.collapse_button = panel.get_node("Body/Header/CollapseButton") as Button
 	_cards.append(card)
+	# @AI:WHY event driven: a per-frame min-size poll cost one full layout query every idle frame
+	card.content.minimum_size_changed.connect(_on_card_content_resized)
 	_make_draggable(panel)
 	card.header.gui_input.connect(_on_card_header_input.bind(card))
 	card.collapse_button.pressed.connect(_toggle_card_collapsed.bind(card))
@@ -461,14 +464,17 @@ func _on_window_resized() -> void:
 		_main_block.call("sync_resolution")
 
 
-# @AI:FN engine loop ; re-fit cards only when their content minimum actually changed
-func _process(_delta: float) -> void:
-	var total := Vector2.ZERO
-	for card in _cards:
-		total += card.content.get_combined_minimum_size()
-	if total == _last_content_size:
+# @AI:FN <=card content minimum_size_changed ; coalesce a burst into one deferred refit
+func _on_card_content_resized() -> void:
+	if _resize_queued:
 		return
-	_last_content_size = total
+	_resize_queued = true
+	_refit_cards_deferred.call_deferred()
+
+
+# @AI:FN <=_on_card_content_resized ; the deferred half of the coalesced refit
+func _refit_cards_deferred() -> void:
+	_resize_queued = false
 	_update_card_scrolls()
 
 

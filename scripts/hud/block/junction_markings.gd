@@ -2,21 +2,35 @@ class_name HudJunctionMarkings
 extends HudBlock
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_junction_markings|extends=HudBlock|deps=block_base.gd,hud_style.gd,ui_factory.gd,junction_bus.gd,session_bus.gd,junction_marking_entry.gd,crosswalk_entry.gd,save_confirm_button.gd|callers=hud.gd,main_base.gd|risk=3
-#@ai:tags=hud,junction,junction.marking,crosswalk,row,row.pool,row.budget,highlight,hover,clear.all,auto.label
+#@ai:role=hud_junction_markings|extends=HudBlock|deps=block_base.gd,hud_style.gd,ui_factory.gd,junction_bus.gd,session_bus.gd,junction_marking_entry.gd,crosswalk_entry.gd,save_confirm_button.gd,marking_pick_row.gd,crosswalk_row.gd|callers=hud.gd,main_base.gd|risk=3
+#@ai:tags=hud,junction,junction.marking,crosswalk,row,row.pool,row.budget,highlight,hover,clear.all,auto.label,scene.template
 # @AI:INVARIANT junction row key is "x:edge:slot" for crosswalks, "c:id" / "t:..." for custom and seam links
-# @AI:INVARIANT row children: 0 form, 1 pattern, 2 colour, 3 remove
+# @AI:INVARIANT row widgets come from marking_row.tscn: form, pattern, colour, remove
 # @AI:INVARIANT _is_syncing guards every programmatic write: mirroring never echoes intent as user intent
 # @AI:BUS emit=junction_bus.junction_marking_form_changed,junction_marking_pattern_changed,junction_marking_color_changed,junction_marking_hovered,junction_marking_remove_requested,junction_markings_clear_requested,crosswalk_length_changed,crosswalk_color_changed
 # @AI:BUS listen=junction_bus.junction_markings_changed,junction_markings_cleared,crosswalk_rows_changed,crosswalk_rows_cleared ; session_bus.selection_mode_changed
 # @AI:WHY pool + budget: one row owns three OptionButtons with static item lists, creating dozens in one frame froze the HUD for ~150ms
 
-# @AI:VAR section body: the whole card section lives here, hidden outside a junction
-var _section: VBoxContainer
+# @AI:VAR scene chrome: both section headers, bodies, fold arrows and the clear button live in junction_markings_page.tscn
+@onready var _section: VBoxContainer = %Section
+@onready var _header: HBoxContainer = %MarkingHeader
+@onready var _arrow: CollapseArrow = %MarkingArrow
+@onready var _body: VBoxContainer = %MarkingBody
+@onready var _scroll: ScrollContainer = %MarkingScroll
+@onready var _marking_box: VBoxContainer = %MarkingBox
+@onready var _clear: SaveConfirmButton = %ClearButton
+@onready var _crosswalk_section: VBoxContainer = %CrosswalkSection
+@onready var _crosswalk_header: HBoxContainer = %CrosswalkHeader
+@onready var _crosswalk_arrow: CollapseArrow = %CrosswalkArrow
+@onready var _crosswalk_body: VBoxContainer = %CrosswalkBody
+@onready var _crosswalk_box: GridContainer = %CrosswalkGrid
+
+# @AI:VAR row templates: every size and theme of both row kinds lives in the row scenes
+const MARKING_ROW_SCENE := preload("res://scenes/hud/rows/marking_row.tscn")
+const CROSSWALK_ROW_SCENE := preload("res://scenes/hud/rows/crosswalk_row.tscn")
 
 # @AI:VAR paint list: pooled rows inside a fixed height scroll, key order follows the entry list
-var _marking_box: VBoxContainer
-var _pool: Array[HBoxContainer] = []
+var _pool: Array[MarkingPickRow] = []
 var _rows: Dictionary[String, OptionButton] = {}
 var _pattern_rows: Dictionary[String, OptionButton] = {}
 var _color_rows: Dictionary[String, OptionButton] = {}
@@ -31,11 +45,7 @@ var _build_token := 0
 # @AI:VAR pending flag: rows are still landing, a refresh must re-bind instead of trusting keys
 var _build_pending := false
 
-# @AI:VAR clear-all button: outside the scroll so it never scrolls away with the rows
-var _clear: SaveConfirmButton
-
 # @AI:VAR crosswalk rows: key -> widgets, two arms per grid row
-var _crosswalk_box: GridContainer
 var _crosswalk_rows: Dictionary[String, Control] = {}
 var _crosswalk_length_rows: Dictionary[String, DragNumber] = {}
 var _crosswalk_color_rows: Dictionary[String, OptionButton] = {}
@@ -46,40 +56,15 @@ const ROW_BUILD_BUDGET_US := 4000
 
 
 # @AI:BLOCK tags=build,section
-# @AI:FN <=hud.gd:_attach_blocks ; build the junction paint + crosswalk lists, then listen to the buses
+# @AI:FN <=hud.gd:_attach_blocks ; adopt the two scene sections, then listen to the buses
+# @AI:BUS connect=hud.junction_bus.junction_markings_changed->_on_markings_changed,hud.junction_bus.junction_markings_cleared->_on_markings_cleared,hud.junction_bus.crosswalk_rows_changed->_on_crosswalk_changed,hud.junction_bus.crosswalk_rows_cleared->_on_crosswalk_cleared,hud.session_bus.selection_mode_changed->_on_selection_mode
 func build() -> void:
-	_section = VBoxContainer.new()
-	_section.add_theme_constant_override("separation", HudStyle.LANE_ROW_SEPARATION)
-	add_child(_section)
+	HudStyle.adopt_collapsible(_header, _body, _arrow, true)
 	# @AI:WHY per arm slots: junction paint is stored on each connected edge, like road paint
-	var body := HudStyle.collapsible_section(_section, "路口标线")
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(0.0, HudStyle.MARKING_SCROLL_HEIGHT)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	body.add_child(scroll)
-	_marking_box = VBoxContainer.new()
-	_marking_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_marking_box.add_theme_constant_override("separation", HudStyle.LANE_ROW_SEPARATION)
-	scroll.add_child(_marking_box)
-	_clear = SaveConfirmButton.new()
+	HudStyle.adopt_collapsible(_crosswalk_header, _crosswalk_body, _crosswalk_arrow, true)
 	_clear.set_action("清除所有", true)
 	_clear.set_action_tooltip("清除本节点全部路口/过渡段标线,斑马线不受影响")
-	_clear.custom_minimum_size = Vector2(0.0, HudStyle.CLEAR_BUTTON_HEIGHT)
-	_clear.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_clear.visible = false
-	body.add_child(_clear)
 	_clear.confirmed.connect(func() -> void: hud.junction_bus.junction_markings_clear_requested.emit())
-	# @AI:VAR crosswalk rows: child menu of 路口标线, per arm band length + colour
-	var crosswalk_section := VBoxContainer.new()
-	crosswalk_section.add_theme_constant_override("separation", HudStyle.LANE_ROW_SEPARATION)
-	body.add_child(crosswalk_section)
-	var crosswalk_body := HudStyle.collapsible_section(crosswalk_section, "斑马线")
-	_crosswalk_box = GridContainer.new()
-	_crosswalk_box.columns = 2
-	_crosswalk_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_crosswalk_box.add_theme_constant_override("h_separation", HudStyle.LANE_ROW_SEPARATION)
-	_crosswalk_box.add_theme_constant_override("v_separation", HudStyle.LANE_ROW_SEPARATION)
-	crosswalk_body.add_child(_crosswalk_box)
 	hud.junction_bus.junction_markings_changed.connect(_on_markings_changed)
 	hud.junction_bus.junction_markings_cleared.connect(_on_markings_cleared)
 	hud.junction_bus.crosswalk_rows_changed.connect(_on_crosswalk_changed)
@@ -215,16 +200,16 @@ func _build_rows_deferred(entries: Array, from: int, token: int) -> void:
 
 # @AI:FN <=_build_rows_budgeted ; reuse the pooled row at this index or create it once
 func _bind_row(entry: JunctionMarkingEntry, index: int) -> void:
-	var row: HBoxContainer = null
+	var row: MarkingPickRow = null
 	if index < _pool.size():
 		row = _pool[index]
 	else:
 		row = _create_row(index)
 		_pool.append(row)
-	var option := row.get_child(0) as OptionButton
-	var pattern_option := row.get_child(1) as OptionButton
-	var color_option := row.get_child(2) as OptionButton
-	var remove := row.get_child(3) as Button
+	var option := row.form
+	var pattern_option := row.pattern
+	var color_option := row.color
+	var remove := row.remove
 	option.select(clampi(entry.form, 0, RoadEdge.MARKING_FORM_COUNT - 1))
 	pattern_option.select(clampi(entry.pattern, 0, RoadEdge.MARKING_PATTERN_COUNT - 1))
 	color_option.select(clampi(entry.color, 0, RoadEdge.MARKING_COLOR_COUNT - 1))
@@ -244,61 +229,33 @@ func _bind_row(entry: JunctionMarkingEntry, index: int) -> void:
 	_color_rows[entry.key] = color_option
 
 
-# @AI:FN <=_bind_row first use of an index ; pickers + row + remove button
-# @AI:WHY add the row last: children built outside the tree never trigger a layout sort
-func _create_row(index: int) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", HudStyle.LANE_ROW_SEPARATION)
-	var pickers := _make_pickers(row)
+# @AI:FN <=_bind_row first use of an index ; template row + picker/remove wiring
+# @AI:WHY add hidden first: the row must be inside the tree before its @onready pickers resolve,
+# a hidden row is skipped by the container sort so filling items costs no layout pass
+func _create_row(index: int) -> MarkingPickRow:
+	var row := MARKING_ROW_SCENE.instantiate() as MarkingPickRow
+	row.visible = false
+	_marking_box.add_child(row)
+	HudStyle.fill_marking_form_option(row.form)
+	HudStyle.fill_marking_pattern_option(row.pattern)
+	HudStyle.fill_marking_color_option(row.color)
+	row.form.select(RoadEdge.MarkingForm.AUTO)
+	row.pattern.select(RoadEdge.MarkingPattern.AUTO)
+	row.color.select(RoadEdge.MarkingColor.AUTO)
 	# @AI:WHY per-picker signals: index == form/pattern/colour slot of the same row
-	pickers[0].item_selected.connect(_on_form_selected.bind(index))
-	pickers[1].item_selected.connect(_on_pattern_selected.bind(index))
-	pickers[2].item_selected.connect(_on_color_selected.bind(index))
-	for picker in pickers:
-		picker.mouse_entered.connect(_on_row_hover.bind(index))
-		picker.mouse_exited.connect(_on_row_unhover.bind(index))
+	row.form.item_selected.connect(_on_form_selected.bind(index))
+	row.pattern.item_selected.connect(_on_pattern_selected.bind(index))
+	row.color.item_selected.connect(_on_color_selected.bind(index))
+	row.form.mouse_entered.connect(_on_row_hover.bind(index))
+	row.form.mouse_exited.connect(_on_row_unhover.bind(index))
+	row.pattern.mouse_entered.connect(_on_row_hover.bind(index))
+	row.pattern.mouse_exited.connect(_on_row_unhover.bind(index))
+	row.color.mouse_entered.connect(_on_row_hover.bind(index))
+	row.color.mouse_exited.connect(_on_row_unhover.bind(index))
 	row.mouse_entered.connect(_on_row_hover.bind(index))
 	row.mouse_exited.connect(_on_row_unhover.bind(index))
-	var remove := Button.new()
-	remove.text = "×"
-	remove.theme_type_variation = &"DangerButton"
-	remove.add_theme_font_size_override("font_size", HudStyle.FONT_SMALL)
-	remove.custom_minimum_size = Vector2(HudStyle.MARKING_REMOVE_WIDTH, 0.0)
-	remove.mouse_filter = Control.MOUSE_FILTER_PASS
-	remove.pressed.connect(_on_remove_pressed.bind(index))
-	row.add_child(remove)
-	_marking_box.add_child(row)
+	row.remove.pressed.connect(_on_remove_pressed.bind(index))
 	return row
-
-
-# @AI:FN <=_create_row ; one shared form + pattern + colour picker row
-# @AI:RETURN [form, pattern, colour] so callers only wire their own signals
-func _make_pickers(row: HBoxContainer) -> Array[OptionButton]:
-	var form_option := OptionButton.new()
-	# @AI:INVARIANT option index == RoadEdge.MarkingForm
-	HudStyle.fill_marking_form_option(form_option)
-	form_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	form_option.custom_minimum_size = Vector2(HudStyle.MARKING_FORM_MIN_WIDTH, 0.0)
-	form_option.select(RoadEdge.MarkingForm.AUTO)
-	# @AI:WHY PASS: the dropdown keeps clicks but must not swallow row hover
-	form_option.mouse_filter = Control.MOUSE_FILTER_PASS
-	row.add_child(form_option)
-	var pattern_option := OptionButton.new()
-	# @AI:INVARIANT option index == RoadEdge.MarkingPattern
-	HudStyle.fill_marking_pattern_option(pattern_option)
-	pattern_option.custom_minimum_size = Vector2(HudStyle.MARKING_PATTERN_WIDTH, 0.0)
-	pattern_option.select(RoadEdge.MarkingPattern.AUTO)
-	pattern_option.mouse_filter = Control.MOUSE_FILTER_PASS
-	row.add_child(pattern_option)
-	var color_option := OptionButton.new()
-	# @AI:INVARIANT option index == RoadEdge.MarkingColor
-	HudStyle.fill_marking_color_option(color_option)
-	color_option.custom_minimum_size = Vector2(HudStyle.MARKING_COLOR_WIDTH, 0.0)
-	color_option.select(RoadEdge.MarkingColor.AUTO)
-	color_option.mouse_filter = Control.MOUSE_FILTER_PASS
-	row.add_child(color_option)
-	var pickers: Array[OptionButton] = [form_option, pattern_option, color_option]
-	return pickers
 
 
 # @AI:BLOCK tags=junction.marking.hover,highlight
@@ -355,16 +312,11 @@ func _style_crosswalk_row(key: String, active: bool) -> void:
 	row.modulate = HudStyle.COLOR_ROW_ACTIVE_TINT if active else Color.WHITE
 
 
-# @AI:FN <=_apply_hover ; same label colour + tint as the road rows
+# @AI:FN <=_apply_hover ; the three pickers tint together, the row owns no label cell
 func _style_marking_row(key: String, active: bool) -> void:
 	var option := _rows.get(key) as OptionButton
 	if option == null:
 		return
-	var row := option.get_parent() as Control
-	if row != null and row.get_child_count() > 0:
-		var name_label := row.get_child(0) as Label
-		if name_label != null:
-			name_label.add_theme_color_override("font_color", HudStyle.COLOR_ROW_ACTIVE if active else HudStyle.COLOR_ROW_LABEL)
 	_tint_option(option, active)
 	_tint_option(_pattern_rows.get(key) as OptionButton, active)
 	_tint_option(_color_rows.get(key) as OptionButton, active)
@@ -400,6 +352,7 @@ func _on_row_unhover(row_index: int) -> void:
 
 # @AI:BLOCK tags=junction.marking.emit
 # @AI:FN <=junction marking dropdown ; index == RoadEdge.MarkingForm
+# @AI:BUS emit=hud.junction_bus.junction_marking_form_changed
 func _on_form_selected(index: int, row_index: int) -> void:
 	if _is_syncing:
 		return
@@ -410,6 +363,7 @@ func _on_form_selected(index: int, row_index: int) -> void:
 
 
 # @AI:FN <=junction pattern dropdown ; index == RoadEdge.MarkingPattern
+# @AI:BUS emit=hud.junction_bus.junction_marking_pattern_changed
 func _on_pattern_selected(index: int, row_index: int) -> void:
 	if _is_syncing:
 		return
@@ -420,6 +374,7 @@ func _on_pattern_selected(index: int, row_index: int) -> void:
 
 
 # @AI:FN <=junction colour dropdown ; index == RoadEdge.MarkingColor
+# @AI:BUS emit=hud.junction_bus.junction_marking_color_changed
 func _on_color_selected(index: int, row_index: int) -> void:
 	if _is_syncing:
 		return
@@ -430,6 +385,7 @@ func _on_color_selected(index: int, row_index: int) -> void:
 
 
 # @AI:FN <=junction row delete button ; main removes the custom link or resets the crosswalk
+# @AI:BUS emit=hud.junction_bus.junction_marking_remove_requested
 func _on_remove_pressed(row_index: int) -> void:
 	var key := _key_at(row_index)
 	if key == "":
@@ -466,7 +422,7 @@ func _on_crosswalk_cleared() -> void:
 	HudUiFactory.free_children(_crosswalk_box)
 
 
-# @AI:FN <=_on_crosswalk_changed ; length field + unit + colour dropdown, two arms per grid row
+# @AI:FN <=_on_crosswalk_changed ; one template row per arm: length field + unit + colour
 func _rebuild_crosswalk_rows(entries: Array) -> void:
 	HudUiFactory.free_children(_crosswalk_box)
 	_crosswalk_length_rows.clear()
@@ -474,38 +430,27 @@ func _rebuild_crosswalk_rows(entries: Array) -> void:
 	_crosswalk_rows.clear()
 	for entry: CrosswalkEntry in entries:
 		var key := entry.key
-		var row := HBoxContainer.new()
-		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_theme_constant_override("separation", HudStyle.LANE_ROW_SEPARATION)
+		var row := CROSSWALK_ROW_SCENE.instantiate() as CrosswalkRowItem
 		_crosswalk_box.add_child(row)
-		var field := HudStyle.make_number_field(
-			RoadEdge.CROSSWALK_LENGTH_MIN, RoadEdge.CROSSWALK_LENGTH_MAX, 0.25, entry.length, 2)
-		field.tooltip_text = "斑马线条带长度(行人左右方向)"
-		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var field := row.length_field
+		field.set_value(entry.length)
 		field.value_changed.connect(_on_crosswalk_length_changed.bind(key))
-		row.add_child(field)
-		var unit := HudUiFactory.label("m", HudStyle.FONT_SMALL, HudStyle.COLOR_MUTED)
-		unit.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		row.add_child(unit)
-		var color_option := OptionButton.new()
-		HudStyle.fill_marking_color_option(color_option)
-		color_option.custom_minimum_size = Vector2(HudStyle.CROSSWALK_COLOR_WIDTH, 0.0)
-		color_option.select(clampi(entry.color, 0, RoadEdge.MARKING_COLOR_COUNT - 1))
-		color_option.mouse_filter = Control.MOUSE_FILTER_PASS
-		color_option.item_selected.connect(_on_crosswalk_color_selected.bind(key))
-		color_option.mouse_entered.connect(_on_hover.bind(key))
-		color_option.mouse_exited.connect(_on_unhover.bind(key))
-		row.add_child(color_option)
+		HudStyle.fill_marking_color_option(row.color)
+		row.color.select(clampi(entry.color, 0, RoadEdge.MARKING_COLOR_COUNT - 1))
+		row.color.item_selected.connect(_on_crosswalk_color_selected.bind(key))
+		row.color.mouse_entered.connect(_on_hover.bind(key))
+		row.color.mouse_exited.connect(_on_unhover.bind(key))
 		row.mouse_entered.connect(_on_hover.bind(key))
 		row.mouse_exited.connect(_on_unhover.bind(key))
 		_crosswalk_length_rows[key] = field
-		_crosswalk_color_rows[key] = color_option
+		_crosswalk_color_rows[key] = row.color
 		_crosswalk_rows[key] = row
 	if _hover != "" and not _crosswalk_rows.has(_hover) and not _rows.has(_hover):
 		_hover = ""
 
 
 # @AI:FN <=crosswalk length field ; gated emit, one graph write per change
+# @AI:BUS emit=hud.junction_bus.crosswalk_length_changed
 func _on_crosswalk_length_changed(value: float, key: String) -> void:
 	if _is_syncing:
 		return
@@ -513,6 +458,7 @@ func _on_crosswalk_length_changed(value: float, key: String) -> void:
 
 
 # @AI:FN <=crosswalk colour dropdown ; gated emit
+# @AI:BUS emit=hud.junction_bus.crosswalk_color_changed
 func _on_crosswalk_color_selected(index: int, key: String) -> void:
 	if _is_syncing:
 		return
