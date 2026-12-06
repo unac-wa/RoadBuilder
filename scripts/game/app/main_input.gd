@@ -186,6 +186,8 @@ func _unhandled_input(event: InputEvent) -> void:
 						if box_from.distance_to(box_to) > RoadReplace.MIN_RECT_SIZE:
 							var rect := RoadReplace.ground_rect(box_from, box_to)
 							_apply_replace(RoadReplace.edges_in_rect(graph, Callable(builder, "get_edge_curve"), rect))
+				# @AI:WHY release-side surgery: replace and box pick build roads after the press seed
+				graph.seed_pending_transition_guides()
 				_end_edit("mouse")
 				_sync_history_buttons()
 				_refresh_network_stats()

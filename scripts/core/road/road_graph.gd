@@ -337,8 +337,7 @@ func add_node(pos: Vector3, height := 0.0) -> int:
 	if not is_zero_approx(height):
 		node_heights[id] = clampf(height, HEIGHT_MIN, HEIGHT_MAX)
 	Log.debug("node add id=%d pos=(%.1f, %.1f) height=%.2f" % [id, pos.x, pos.z, get_node_height(id)], "road_graph", "add_node")
-	if not _pending_guide_nodes.has(id):
-		_pending_guide_nodes.append(id)
+	_queue_guide_node(id)
 	# @AI:WHY no emit: a node without edges has no mesh, so the first build click stays free
 	return id
 
@@ -483,6 +482,9 @@ func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: LaneGr
 	edge.lane_group = lane_source.copy() if lane_source != null else LaneGroup.make_default()
 	edges[id] = edge
 	_adjacency.invalidate()
+	# @AI:WHY endpoints: an old dead end joined by this edge becomes a new degree-2 transition
+	_queue_guide_node(a)
+	_queue_guide_node(b)
 	Log.info("edge add id=%d %d-%d width=%.2f lanes=%d" % [id, a, b, edge.width, edge.lane_group.lane_count()], "road_graph", "add_edge")
 	mark_all()
 	changed.emit()
@@ -514,6 +516,8 @@ func add_edge_from_template(a: int, b: int, template: RoadEdge) -> int:
 	edge.b = b
 	edges[id] = edge
 	_adjacency.invalidate()
+	_queue_guide_node(a)
+	_queue_guide_node(b)
 	Log.info("edge add from template id=%d %d-%d width=%.2f lanes=%d" % [id, a, b, edge.width, edge.lane_group.lane_count()], "road_graph", "add_edge_from_template")
 	mark_all()
 	changed.emit()
@@ -648,7 +652,16 @@ func toggle_junction_guide_override(nid: int, in_edge: int, in_lane: int, out_ed
 	return added
 
 
-# @AI:FN <=main.gd press branch ; 新生成 deg-2 节点两端同向车道数均衡时写入默认对齐对接
+# @AI:FN <=add_node, add_edge, add_edge_from_template ; 候选节点去重登记, 拓扑完成后统一判定
+func _queue_guide_node(nid: int) -> void:
+	if nid < 0 or not nodes.has(nid):
+		return
+	if not _pending_guide_nodes.has(nid):
+		_pending_guide_nodes.append(nid)
+
+
+# @AI:FN <=main.gd press branch ; 新生成或新成为 deg-2 的节点两端同向车道数均衡时写入默认对齐对接
+# @AI:SIG emit=main.gd:_on_graph_changed ; precedes=main_input.gd:_end_edit commit
 func seed_pending_transition_guides() -> void:
 	if _pending_guide_nodes.is_empty():
 		return

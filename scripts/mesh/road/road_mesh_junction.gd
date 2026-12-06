@@ -30,6 +30,9 @@ func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asph
 		_build_junction_design(nid, node, asphalt, sidewalk, white, yellow, sink)
 		return
 	if not node.is_junction():
+		# @AI:WHY 普通 deg-2 接缝没有过渡带, 但仍需导向端点, 否则默认/手动对接无法画线
+		if node.arms.size() == DEGREE_PASS_THROUGH:
+			_build_junction_design(nid, node, asphalt, sidewalk, white, yellow, sink)
 		return
 	#@!begin critical (reason=hull_y_must_beat_arm_jitter)
 	# @AI:INVARIANT one triangulate call covers asphalt + fillets: no sub-patch seams
