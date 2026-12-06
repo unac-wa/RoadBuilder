@@ -3,7 +3,7 @@ extends Node
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd,custom_marking_store.gd,transition_override_store.gd,junction_design.gd,graph_adjacency.gd|callers=main.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,adjacency,incident,seam.key,dirty.set,id.alloc,weld.guard,scope,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration
+#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,junction.height.gate,adjacency,incident,seam.key,dirty.set,id.alloc,weld.guard,scope,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration
 # @AI:INVARIANT road width independent of lane widths; lane widths only drive markings
 # @AI:INVARIANT node positions stay planar(y=0); elevation lives in node_heights only
 # @AI:INVARIANT every mutation emits changed; mesh builder rebuilds via deferred flush
@@ -23,6 +23,9 @@ const DEFAULT_CUSTOM_CURVE := 50.0
 # @AI:VAR node elevation range: HUD fields share the same window
 const HEIGHT_MIN := -50.0
 const HEIGHT_MAX := 200.0
+
+# @AI:VAR junction height gate: two decks farther apart than this never fuse into one junction
+const JUNCTION_HEIGHT_THRESHOLD := 2.0
 
 # @AI:VAR manual median link modes: shared by the HUD dropdown and set_transition_median_link
 # @AI:SYNC transition_override_store.gd:MedianLink
@@ -1076,6 +1079,10 @@ func weld_node(from_id: int, to_id: int, allow_junction := false) -> bool:
 	# @AI:WHY one arm per member: welding two members would merge two arms into one port
 	if not allow_junction and (is_junction_member(from_id) or is_junction_member(to_id)):
 		Log.warn("weld refused: %d-%d touches a junction member" % [from_id, to_id], "road_graph", "weld_node")
+		return false
+	# @AI:WHY height gate: welding two decks far apart would fold a ramp into a cliff
+	if absf(get_node_height(from_id) - get_node_height(to_id)) > JUNCTION_HEIGHT_THRESHOLD:
+		Log.warn("weld refused: %d-%d height gap too large" % [from_id, to_id], "road_graph", "weld_node")
 		return false
 	var moved := incident_edges(from_id)
 	# @AI:WHY pre-pass: every arm is validated before any rewrite, a refusal must not half weld

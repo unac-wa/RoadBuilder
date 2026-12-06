@@ -4,7 +4,7 @@ extends RoadBuilderUI
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part6_input|extends=main_ui.gd|deps=main_ui.gd,ground_probe.gd,arm_pick.gd,chain_builder.gd,road_topology.gd,build_mode.gd,build_constraint.gd,road_replace.gd,road_preset.gd,point_util.gd,curve_util.gd,paint_mark.gd|callers=main.gd|risk=4
 #@ai:split=part6/7|prev=main_ui.gd|next=main.gd
-#@ai:tags=input,tool.fsm,input.radial,junction.drag,member.drag,guide.edit,guide.line,lane.arrow,split,merge,cross,line.tool,delete,eyedropper,curve.build,transition,replace,measure,focus
+#@ai:tags=input,tool.fsm,input.radial,junction.drag,member.drag,guide.edit,guide.line,lane.arrow,split,merge,cross,line.tool,delete,eyedropper,curve.build,transition,replace,measure,focus,build.height,height.gate
 # @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 2)
 # @AI:INVARIANT one click = one history transaction: _unhandled_input opens it before the tool dispatch
 # @AI:INVARIANT arm gizmo drag outranks member drag, member drag outranks node drag
@@ -408,7 +408,7 @@ func _build_click(point: Vector3) -> void:
 	# @AI:WHY deferred split: the confirming click performs the surgery the preview announced
 	# @AI:WHY the confirming click already shows the leg: it feeds the junction arm reach test
 	if _chain_pending_edge != -1:
-		var start := _build_target(_chain_pending_point, point)
+		var start := _build_target(_chain_pending_point, point, _build_height_a)
 		_chain_pending_edge = -1
 		if start == -1:
 			return
@@ -418,11 +418,14 @@ func _build_click(point: Vector3) -> void:
 		Log.info("build anchor=%d" % _chain_anchor, "main", "_build_click")
 		_update_info()
 		return
-	var target := _build_target(point)
+	var target := _build_target(point, Vector3.ZERO, _build_height_b)
 	if target == -1:
 		Log.warn("build target rejected at (%.1f, %.1f)" % [point.x, point.z], "main", "_build_click")
 		return
 	if target != _chain_anchor:
+		# @AI:WHY before the chain: the height decides which crossings become junctions
+		_apply_build_height(_chain_anchor, _build_height_a)
+		_apply_build_height(target, _build_height_b)
 		var reach := _create_chain(_chain_anchor, target)
 		Log.info("chain built -> node=%d" % reach, "main", "_build_click")
 		# @AI:WHY drop the anchor: straight mode builds one road per click pair, never chains
@@ -434,7 +437,7 @@ func _build_click(point: Vector3) -> void:
 # @AI:WHY no graph surgery here: splitting on the first click deformed the road before confirm
 # @AI:WHY a junction member is routed through _build_target: the group gains a leg, the member keeps one arm
 func _begin_anchor(point: Vector3) -> int:
-	var node_id := _snap_target(point)
+	var node_id := _snap_target(point, _build_height_a)
 	if node_id != -1 and graph.junction_of(node_id) < 0:
 		return node_id
 	if auto_junction and builder != null:
@@ -443,15 +446,15 @@ func _begin_anchor(point: Vector3) -> int:
 			_chain_pending_edge = edge_id
 			_chain_pending_point = point
 			return -1
-	return _build_target(point)
+	return _build_target(point, Vector3.ZERO, _build_height_a)
 
 
 # @AI:FN <=_build_click ; existing node > capture into a junction group > split road under cursor > fresh node
 # @AI:WHY clicking asphalt turns into a T junction: the capture or the split node becomes the chain end
 # @AI:WHY the group capture runs before the split: cutting an arm inside the body would free a member
 # @AI:VAR leg_hint: the confirming click of a chain, the only direction known before the leg exists
-func _build_target(point: Vector3, leg_hint: Vector3 = Vector3.ZERO) -> int:
-	var node_id := _snap_target(point)
+func _build_target(point: Vector3, leg_hint: Vector3 = Vector3.ZERO, target_height := 0.0) -> int:
+	var node_id := _snap_target(point, target_height)
 	if node_id != -1:
 		var snapped_group := graph.junction_of(node_id)
 		if snapped_group < 0:
@@ -465,6 +468,9 @@ func _build_target(point: Vector3, leg_hint: Vector3 = Vector3.ZERO) -> int:
 	if auto_junction and builder != null:
 		var edge_id := builder.pick_edge_at(point, edge_pick)
 		if edge_id != -1:
+			# @AI:WHY height gate: a deck far from this leg never fuses, the node stays a separate level
+			if not _edge_height_allows(edge_id, point, target_height):
+				return graph.add_node(_snap_point(point), target_height)
 			var jid := _topology.junction_at_point(point)
 			if jid >= 0:
 				var member := _topology.junction_add_leg_node(point, jid, _junction_leg_dir(point, leg_hint), _build_width() * 0.5)
@@ -496,16 +502,16 @@ func _build_target(point: Vector3, leg_hint: Vector3 = Vector3.ZERO) -> int:
 				if not graph.nodes.has(split_node):
 					return _chain_anchor
 				return split_node
-	var fresh := graph.add_node(_snap_point(point))
+	var fresh := graph.add_node(_snap_point(point), target_height)
 	if auto_junction and builder != null:
-		fresh = _attach_fresh_node(fresh)
+		fresh = _attach_fresh_node(fresh, target_height)
 	return fresh
 
 
 # @AI:FN <=_build_target ; weld into a nearby node, else capture into a group, else pull onto the road it touches
 # @AI:WHY pick radius already covers the half width: touching the asphalt is enough for a T
 # @AI:INVARIANT the fresh node never splits a group: on refusal it stays a plain dead end
-func _attach_fresh_node(node_id: int) -> int:
+func _attach_fresh_node(node_id: int, target_height := 0.0) -> int:
 	if graph.degree(node_id) > 0:
 		return node_id
 	var placed := graph.nodes[node_id]
@@ -513,10 +519,13 @@ func _attach_fresh_node(node_id: int) -> int:
 	if not preserve_curves:
 		var neighbour := _nearest_other_node(node_id, placed, RoadTopology.AUTO_WELD_RADIUS)
 		# @AI:WHY only a completed weld returns the neighbour: a refused weld keeps the fresh node alive
-		if neighbour != -1 and graph.weld_node(node_id, neighbour):
+		if neighbour != -1 and absf(graph.get_node_height(neighbour) - target_height) <= RoadGraph.JUNCTION_HEIGHT_THRESHOLD and graph.weld_node(node_id, neighbour):
 			return neighbour
 	var jid := _topology.junction_at_point(placed)
 	if jid >= 0:
+		var group := graph.junction_group(jid)
+		if group == null or absf(graph.get_node_height(group.rep) - target_height) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
+			return node_id
 		var member := _topology.junction_add_leg_node(placed, jid, _junction_leg_dir(placed, Vector3.ZERO), _build_width() * 0.5)
 		if member != -1:
 			return member
@@ -524,6 +533,9 @@ func _attach_fresh_node(node_id: int) -> int:
 		return node_id
 	var edge_id := builder.pick_edge_at(placed, edge_pick)
 	if edge_id == -1 or not graph.edges.has(edge_id):
+		return node_id
+	# @AI:WHY height gate: a deck far from this leg never splits, the node stays a separate level
+	if not _edge_height_allows(edge_id, placed, target_height):
 		return node_id
 	# @AI:WHY skip the leg just built: splitting it would fold the chain back on itself
 	if _chain_anchor != -1 and graph.edges[edge_id].has_node(_chain_anchor):
@@ -1114,12 +1126,15 @@ func _curve_click(point: Vector3) -> void:
 	_hide_curve_preview()
 	# @AI:WHY _build_target on both ends: it splits exactly, _begin_anchor would defer a split
 	_chain_pending_edge = -1
-	var from_node := _build_target(start)
-	var to_node := _build_target(end)
+	var from_node := _build_target(start, Vector3.ZERO, _build_height_a)
+	var to_node := _build_target(end, Vector3.ZERO, _build_height_b)
 	if from_node == -1 or to_node == -1 or from_node == to_node:
 		hud.set_info("%s: 起点与终点无效,请重新点击" % BuildMode.LABELS[_build_mode])
 		_update_info()
 		return
+	# @AI:WHY before the crossings: the leg height decides which road it fuses with
+	_apply_build_height(from_node, _build_height_a)
+	_apply_build_height(to_node, _build_height_b)
 	var ends := _cleanup_junction_ends(from_node, to_node)
 	if ends.size() < 2:
 		hud.set_info("%s: 端点被路口吸收,请换一个位置" % BuildMode.LABELS[_build_mode])
@@ -1134,13 +1149,13 @@ func _curve_click(point: Vector3) -> void:
 		var from_pos := graph.nodes[int(ends[0])]
 		var to_pos := graph.nodes[int(ends[1])]
 		var samples := BuildMode.sample_curve(from_pos, from_pos + offsets[0], to_pos + offsets[1], to_pos, BuildMode.TRANSITION_SAMPLE)
-		var crossings := _topology.curve_crossings(samples, skip)
+		var crossings := _topology.curve_crossings(samples, skip, graph.get_node_height(int(ends[0])), graph.get_node_height(int(ends[1])))
 		# @AI:WHY apply_crossings writes node into every surviving record: both sources merge into one list
 		_topology.apply_crossings(crossings, skip)
 		for record in crossings:
 			if record.has("node") and graph.nodes.has(int(record["node"])):
 				targets.append({"ta": float(record["ta"]), "node": int(record["node"])})
-		targets.append_array(_topology.node_hits_on_curve(samples, skip))
+		targets.append_array(_topology.node_hits_on_curve(samples, skip, graph.get_node_height(int(ends[0])), graph.get_node_height(int(ends[1]))))
 		_topology.sort_targets_by_ta(targets)
 	var edge_id := _add_edge(int(ends[0]), int(ends[1]))
 	if edge_id == -1:

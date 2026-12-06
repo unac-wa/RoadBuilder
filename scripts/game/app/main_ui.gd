@@ -240,6 +240,16 @@ func _on_build_constraint_value_changed(kind: int, value: float) -> void:
 		_build_constraints.set_distance(value)
 
 
+# @AI:FN <=hud.build_height_changed ; elevation of the next leg start and end
+func _on_build_height_changed(at_b: bool, value: float) -> void:
+	if at_b:
+		_build_height_b = value
+	else:
+		_build_height_a = value
+	_hover_dirty = true
+	hud.set_info("建造高度: 起点 %.1f m · 终点 %.1f m" % [_build_height_a, _build_height_b])
+
+
 # @AI:FN <=hud.preserve_curves_toggled ; off restores the legacy nearby-node weld only
 # @AI:WHY short arm absorb is no longer gated: this switch only protects a road from being bent
 func _on_preserve_curves_toggled(on: bool) -> void:

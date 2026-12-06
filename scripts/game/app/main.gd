@@ -3,7 +3,7 @@ extends RoadBuilderInput
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part7_bootstrap|extends=main_input.gd|deps=main_input.gd,sim_world.gd,sim_view.gd,signal_router.gd,point_util.gd|callers=none_root_node3d|risk=4
 #@ai:split=part7/7|prev=main_input.gd|parts=gizmo/marker_factory.gd,main_base.gd,view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd,main_input.gd
-#@ai:tags=ready,scene.node,bootstrap,process,preview,measure,hover,signal,phase,timing,monitor,junction.design,probe
+#@ai:tags=ready,scene.node,bootstrap,process,preview,preview.camera,measure,hover,signal,phase,timing,monitor,junction.design,probe
 # @AI:INVARIANT interaction handlers live in parts 5-6; this part boots, ticks, and owns the sim panel
 # @AI:INVARIANT _process order: autosave -> sim -> signal UI -> shadow range -> hover pick
 # @AI:INVARIANT _ready renders one frame of ground and sky before any graph is built
@@ -41,6 +41,7 @@ const PERF_SPIKE_USEC := 3000
 var _probe_main_usec := 0
 var _probe_sim_usec := 0
 var _probe_frames := 0
+
 var _probe_last_ms := 0
 
 
@@ -145,36 +146,29 @@ func _process_frame(_delta: float) -> void:
 	_tick_signal_ui(_delta)
 	# @AI:WHY before the hover gate: wheel zoom must refit the shadow range while the cursor stands still
 	_sync_shadow_range()
-	# @AI:WHY middle-drag turns the cursor into a drag handle: a pick sweep per frame is the main cost
-	if camera_rig.is_orbiting():
+	# @AI:WHY camera motion and orbit both own the view: the hover readout is unreadable while the view
+	# @AI:WHY glides, and the pick sweep is the only per-frame cost that mouse motion added to a pan
+	var cam := camera_rig.get_camera()
+	var cam_xf := cam.global_transform if cam != null else Transform3D()
+	var cam_moving := cam_xf != _hover_cam_seen
+	_hover_cam_seen = cam_xf
+	if camera_rig.is_orbiting() or cam_moving:
+		# @AI:WHY dirty: the first frame the view settles must repick at the new pose
+		_hover_dirty = true
 		if _hover_marker.visible:
 			_hover_marker.visible = false
+		# @AI:WHY ghost follows the view: the same cursor lands on new ground while the camera glides
+		if _tool == RoadHUD.Tool.BUILD:
+			var moving_blocked := get_viewport().gui_get_hovered_control() != null
+			_refresh_build_ghost(PointHit.miss() if moving_blocked else _mouse_ground_point())
 		return
-	# @AI:WHY idle gate: a still cursor over a still camera must not sweep every polyline each frame
+	# @AI:WHY idle gate: a still cursor over a settled view must not sweep every polyline each frame
 	if not _hover_stale():
 		return
 	var blocked := get_viewport().gui_get_hovered_control() != null
 	var hit := PointHit.miss() if blocked else _mouse_ground_point()
 	# @AI:VAR preview start: staged curve head, chain anchor, pending split or the first transition arm
-	var preview_from := _preview_origin() if _tool == RoadHUD.Tool.BUILD else Vector3.INF
-	if hit.is_hit() and preview_from.is_finite():
-		var target := _snap_target(hit.point)
-		# @AI:WHY one resolver: the ghost and the landed click share the same snap and constraints
-		var destination := graph.nodes[target] if target != -1 else _settle_build_point(hit.point, target)
-		var ghost := _build_preview_points(preview_from, destination)
-		if ghost.is_empty():
-			_hide_curve_preview()
-			_update_preview(preview_from, destination)
-		else:
-			# @AI:WHY curved ghost: an arc must not be previewed as a straight box
-			_preview.visible = false
-			_update_curve_preview(ghost, _build_width())
-			# @AI:WHY curve modes measure the chord: the cursor is the running end point
-			_update_measure(preview_from, destination)
-	else:
-		_preview.visible = false
-		_hide_curve_preview()
-		hud.set_measure("")
+	_refresh_build_ghost(hit)
 	if _tool == RoadHUD.Tool.LINE and builder != null and not blocked:
 		# @AI:WHY every frame: the vertex under the cursor must follow the mouse like a handle
 		var anchor: Dictionary = {}
@@ -206,35 +200,44 @@ func _process_frame(_delta: float) -> void:
 		builder.set_selected_edge(_eyedropper.probe_edge(hit.point) if hit.is_hit() and _eyedropper != null else -1)
 
 
-# @AI:VAR orbit cadence: while the camera moves the cursor stands still, so the pick sweep runs every second frame
-const HOVER_ORBIT_STRIDE := 2
-
-
-# @AI:FN <=_process ; repick gate: cursor, camera pose, view size, shift and graph edits invalidate
+# @AI:FN <=_process ; repick gate: a still cursor with a clean dirty flag reuses the last pick
 # @AI:WHY a full pick sweep per idle frame costs more than the whole hover readout is worth
+# @AI:WHY camera motion is not tested here: the caller stands the whole hover pass down while the view moves
 func _hover_stale() -> bool:
-	var camera := camera_rig.get_camera()
-	var cam_xf := camera.global_transform if camera != null else Transform3D()
 	var view := get_viewport().get_visible_rect().size
 	var px := get_viewport().get_mouse_position()
 	var shift := Input.is_key_pressed(KEY_SHIFT)
-	var still := not _hover_dirty and px == _hover_px and shift == _hover_shift and view == _hover_view
-	if still and cam_xf == _hover_cam:
-		_hover_orbit_skip = 0
+	if not _hover_dirty and px == _hover_px and shift == _hover_shift and view == _hover_view:
 		return false
-	# @AI:WHY camera only: on a skipped frame the last pick is still in range, so reuse it
-	if still:
-		_hover_orbit_skip += 1
-		_hover_cam = cam_xf
-		if _hover_orbit_skip % HOVER_ORBIT_STRIDE != 0:
-			return false
-	_hover_orbit_skip = 0
 	_hover_dirty = false
 	_hover_px = px
 	_hover_shift = shift
 	_hover_view = view
-	_hover_cam = cam_xf
 	return true
+
+
+# @AI:FN <=_process_frame ; straight or curved build ghost from the staged origin to the cursor
+# @AI:WHY shared: the ghost must update both while the view glides and after it settles
+func _refresh_build_ghost(hit: PointHit) -> void:
+	var preview_from := _preview_origin() if _tool == RoadHUD.Tool.BUILD else Vector3.INF
+	if hit.is_hit() and preview_from.is_finite():
+		var target := _snap_target(hit.point, _build_height_b)
+		# @AI:WHY one resolver: the ghost and the landed click share the same snap and constraints
+		var destination := graph.nodes[target] if target != -1 else _settle_build_point(hit.point, target)
+		var ghost := _build_preview_points(preview_from, destination)
+		if ghost.is_empty():
+			_hide_curve_preview()
+			_update_preview(preview_from, destination)
+		else:
+			# @AI:WHY curved ghost: an arc must not be previewed as a straight box
+			_preview.visible = false
+			_update_curve_preview(ghost, _build_width())
+			# @AI:WHY curve modes measure the chord: the cursor is the running end point
+			_update_measure(preview_from, destination)
+	else:
+		_preview.visible = false
+		_hide_curve_preview()
+		hud.set_measure("")
 
 
 # @AI:FN <=_process ; ghost box between chain anchor and cursor/nearest node
@@ -246,7 +249,7 @@ func _update_preview(from: Vector3, to: Vector3) -> void:
 		hud.set_measure("")
 		return
 	_preview.visible = true
-	_preview.position = (from + to) * 0.5 + Vector3(0.0, PREVIEW_LIFT, 0.0)
+	_preview.position = (from + to) * 0.5 + Vector3(0.0, PREVIEW_LIFT + _build_height_mid(), 0.0)
 	_preview.rotation.y = atan2(delta.x, delta.z)
 	_preview.scale = Vector3(_build_width() * PREVIEW_WIDTH_RATIO, 1.0, length)
 	_update_measure(from, to)

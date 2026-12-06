@@ -42,7 +42,7 @@ func create_chain(from_node: int, to_node: int) -> int:
 	var from_pos := graph.nodes[from_node]
 	var to_pos := graph.nodes[to_node]
 	var skip: PackedInt32Array = [from_node, to_node]
-	var crossings := topology.segment_crossings(from_pos, to_pos, skip)
+	var crossings := topology.segment_crossings(from_pos, to_pos, skip, graph.get_node_height(from_node), graph.get_node_height(to_node))
 	# @AI:VAR chain stops: split nodes + existing nodes and junction groups the leg runs through
 	var entries: Array[Dictionary] = []
 	var span := to_pos - from_pos
@@ -52,7 +52,7 @@ func create_chain(from_node: int, to_node: int) -> int:
 		if not graph.nodes.has(nid):
 			continue
 		entries.append({"ta": (graph.nodes[nid] - from_pos).dot(span) / span_squared, "node": nid})
-	entries.append_array(topology.node_hits_on_leg(from_pos, to_pos, skip))
+	entries.append_array(topology.node_hits_on_leg(from_pos, to_pos, skip, graph.get_node_height(from_node), graph.get_node_height(to_node)))
 	# @AI:VAR planned arm: the new road itself trims the junction, so it joins the reach test
 	var planned: Array[Vector3] = []
 	if leg_dir.length() > RoadGeometry.EPS:
@@ -126,7 +126,9 @@ func add_subdivided_edge(a: int, b: int) -> void:
 	Log.debug("subdivide leg %d-%d segments=%d" % [a, b, count], "main_base", "_add_subdivided_edge")
 	var previous := a
 	for i in range(1, count):
-		var node_id := graph.add_node(from_pos.lerp(to_pos, float(i) / float(count)))
+		var ratio := float(i) / float(count)
+		# @AI:WHY lerped height: a ramp keeps one straight grade through every interior seam
+		var node_id := graph.add_node(from_pos.lerp(to_pos, ratio), lerpf(graph.get_node_height(a), graph.get_node_height(b), ratio))
 		if int(edge_writer.call(previous, node_id)) == -1:
 			Log.error("subdivide failed: add edge %d-%d" % [previous, node_id], "", "main_base", "_add_subdivided_edge")
 			return

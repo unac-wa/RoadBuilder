@@ -3,7 +3,7 @@ extends HudBlock
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_build_block|extends=HudBlock|deps=block_base.gd,hud_style.gd,hud_build_bar.gd,build_bus.gd|callers=hud.gd|risk=2
-#@ai:tags=hud,build,bar,mode,constraint,preset,layout,visibility,lazy.bar
+#@ai:tags=hud,build,bar,mode,constraint,preset,layout,visibility,lazy.bar,build.height
 # @AI:INVARIANT the bar never writes the graph: every change leaves through HudBuildBus
 # @AI:WHY adapter: RoadBuildBar stays a pure widget, this block owns docking and bus wiring
 # @AI:WHY lazy bar: the bar is hidden at boot, so its dozens of widgets are only built when the
@@ -19,6 +19,8 @@ var _presets: Array[RoadPreset] = []
 var _mode := 0
 var _constraint: BuildConstraint = null
 var _preserve := true
+var _height_a := 0.0
+var _height_b := 0.0
 
 
 # @AI:BLOCK tags=build,bar
@@ -61,10 +63,12 @@ func _ensure_bar() -> void:
 	_bar.preset_selected.connect(func(preset_id: String) -> void: HudBuildBus.road_preset_selected.emit(preset_id))
 	_bar.preset_save_requested.connect(func() -> void: HudBuildBus.road_preset_save_requested.emit())
 	_bar.preserve_curves_toggled.connect(func(on: bool) -> void: HudBuildBus.preserve_curves_toggled.emit(on))
+	_bar.build_height_changed.connect(_on_bar_height_changed)
 	_bar.set_mode(_mode)
 	if _constraint != null:
 		_bar.set_constraints(_constraint)
 	_bar.set_preserve_curves(_preserve)
+	_bar.set_build_heights(_height_a, _height_b)
 	_bar.visible = false
 
 
@@ -89,6 +93,15 @@ func _on_preserve_changed(on: bool) -> void:
 	_preserve = on
 	if _bar != null:
 		_bar.set_preserve_curves(on)
+
+
+# @AI:FN <=bar.build_height_changed ; cache the live heights and forward the intent
+func _on_bar_height_changed(at_b: bool, value: float) -> void:
+	if at_b:
+		_height_b = value
+	else:
+		_height_a = value
+	HudBuildBus.build_height_changed.emit(at_b, value)
 
 
 # @AI:FN <=hud.gd:build_presets ; live preset list owned by this block

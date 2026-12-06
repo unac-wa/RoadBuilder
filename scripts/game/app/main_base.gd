@@ -4,7 +4,7 @@ extends MarkerFactory
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part2_foundation|extends=marker_factory.gd|deps=marker_factory.gd,ground_probe.gd,arm_pick.gd,chain_builder.gd,road_graph.gd,road_defaults.gd,road_edge.gd,lane.gd,road_mesh_builder.gd,road_topology.gd,hud.gd,camera_rig.gd,point_hit.gd,arm_handle_data.gd,junction_arm.gd,paint_mark.gd,undo_history.gd,sidewalk_prop_builder.gd|callers=view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd,main_input.gd,main.gd|risk=4
 #@ai:split=part2/7|next=view/selection_presenter.gd
-#@ai:tags=scene,scene.node,camera.node,state,build,chain,input.snap,undo,history,autosave,junction.drag,member.drag
+#@ai:tags=scene,scene.node,camera.node,state,build,build.height,elevation.gate,chain,input.snap,undo,history,autosave,junction.drag,member.drag
 # @AI:INVARIANT actions come from ProjectSettings input map
 # @AI:INVARIANT first handle drag seeds both manual offsets from current auto controls
 # @AI:HAZARD selection ids validated on every graph.changed: deleted ids must not linger
@@ -104,6 +104,10 @@ var _road_template: RoadEdge = null
 var _build_mode: int = BuildMode.Kind.STRAIGHT
 var _build_constraints := BuildConstraint.new()
 
+# @AI:VAR build heights: elevation of the next leg start/end, edited in the build bar
+var _build_height_a := 0.0
+var _build_height_b := 0.0
+
 # @AI:VAR curve picks: staged clicks; ARC uses 3, COMPLEX uses 4, nothing is built before the last
 # @AI:INVARIANT empty means no staged curve: a cancel or a commit must clear it
 var _curve_points := PackedVector3Array()
@@ -176,16 +180,13 @@ var _drag_started: bool = false:
 		_drag_started = value
 		_sync_builder_dragging()
 
-# @AI:VAR hover throttle: the pick pass runs only after input, camera motion or a graph edit
+# @AI:VAR hover throttle: the pick pass runs only after input, a camera move or a graph edit
 var _hover_dirty := true
 var _hover_px := Vector2.INF
-var _hover_cam := Transform3D()
+# @AI:VAR last frame's camera pose: a difference means the view is gliding, so the hover pass stands down
+var _hover_cam_seen := Transform3D()
 var _hover_view := Vector2.ZERO
 var _hover_shift := false
-
-# @AI:VAR camera only repick cadence: an orbit moves the pose every frame, the pick sweep does not have to
-# @AI:WHY 2: the hover readout lags one frame at 30 Hz, which is invisible, while the sweep costs O(roads)
-var _hover_orbit_skip := 0
 
 # @AI:VAR radial wheel state: press anchor, pending right click, wheel already shown
 var _radial_anchor := Vector2.ZERO
@@ -731,8 +732,8 @@ func _snap_point(point: Vector3) -> Vector3:
 
 
 # @AI:FN <=_build_target, _process preview, _settle_build_point ; node snap only while auto junction is on
-func _snap_target(point: Vector3) -> int:
-	return GroundProbe.snap_node(graph, point, node_pick, auto_junction)
+func _snap_target(point: Vector3, target_height := 0.0) -> int:
+	return GroundProbe.snap_node(graph, point, node_pick, auto_junction, target_height)
 
 
 # @AI:FN <=main.gd:_process preview ; build origin of the previewed leg, INF when nothing is staged
@@ -767,7 +768,7 @@ func _chain_origin() -> Vector3:
 # @AI:BLOCK tags=build.mode,constraint,transition,preview,replace
 # @AI:FN <=main.gd click and _process preview ; one node scan shared by the ghost and the landing
 func _resolve_build_point(point: Vector3) -> Vector3:
-	return _settle_build_point(point, _snap_target(point))
+	return _settle_build_point(point, _snap_target(point, _build_height_b))
 
 
 # @AI:FN <=_resolve_build_point, main.gd:_process preview ; align / angle / spacing locks around the anchor
@@ -880,7 +881,7 @@ func _update_curve_preview(points: PackedVector3Array, width: float) -> void:
 			inst.visible = false
 			continue
 		inst.visible = true
-		inst.position = (points[i] + points[i + 1]) * 0.5 + Vector3(0.0, PREVIEW_LIFT, 0.0)
+		inst.position = (points[i] + points[i + 1]) * 0.5 + Vector3(0.0, PREVIEW_LIFT + _build_height_mid(), 0.0)
 		inst.rotation.y = atan2(delta.x, delta.z)
 		inst.scale = Vector3(width * PREVIEW_WIDTH_RATIO, 1.0, length)
 	_preview.visible = false
@@ -926,3 +927,28 @@ func _build_width() -> float:
 	if _preset_edge != null:
 		return _preset_edge.width
 	return _road_template.width if _road_template != null else _road_defaults.width
+
+
+# @AI:FN <=main.gd:_update_preview, main_base.gd:_update_curve_preview ; ghost lift of the coming leg
+func _build_height_mid() -> float:
+	return (_build_height_a + _build_height_b) * 0.5
+
+
+# @AI:FN <=main_input.gd build commit ; a fresh plain node takes the build height, an existing deck stays
+func _apply_build_height(nid: int, height: float) -> void:
+	if nid == -1 or not graph.nodes.has(nid):
+		return
+	if graph.junction_of(nid) >= 0 or graph.degree(nid) > 0:
+		return
+	graph.set_node_height(nid, height)
+
+
+# @AI:FN <=main_input.gd:_build_target, main_input.gd:_attach_fresh_node ; deck height meets the build height
+func _edge_height_allows(edge_id: int, point: Vector3, target_height: float) -> bool:
+	if builder == null or not graph.edges.has(edge_id):
+		return true
+	var curve: CurveSample = builder.get_edge_curve(edge_id)
+	if curve == null or curve.points.size() < 2:
+		return true
+	var nearest := CurveUtil.nearest_point_on_polyline_3d(curve.points, point)
+	return absf(nearest.y - target_height) <= RoadGraph.JUNCTION_HEIGHT_THRESHOLD

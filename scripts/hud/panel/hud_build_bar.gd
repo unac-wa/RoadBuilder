@@ -3,7 +3,7 @@ extends PanelContainer
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_build_bar|deps=build_mode.gd,build_constraint.gd,road_preset.gd|callers=hud_base.gd|risk=2
-#@ai:tags=hud,build,panel,mode,constraint,preset,card,search,responsive
+#@ai:tags=hud,build,panel,mode,constraint,preset,card,search,responsive,build.height
 # @AI:INVARIANT the bar never writes the graph: every change leaves as a signal
 # @AI:INVARIANT one category chip plus one search text filter the same card list
 # @AI:WHY its own class: the build workflow must not bloat the inspector card
@@ -14,6 +14,7 @@ signal constraint_value_changed(kind: int, value: float)  # @AI:SIG emit=_on_con
 signal preset_selected(preset_id: String)  # @AI:SIG emit=_on_card_pressed ; connect=hud_base.gd:_make_build_bar
 signal preset_save_requested  # @AI:SIG emit=_on_save_pressed ; connect=hud_base.gd:_make_build_bar
 signal preserve_curves_toggled(on: bool)  # @AI:SIG emit=_on_preserve_toggled ; connect=hud_base.gd:_make_build_bar
+signal build_height_changed(at_b: bool, value: float)  # @AI:SIG emit=_on_height_a_changed,_on_height_b_changed ; connect=build_block.gd:_ensure_bar
 
 const BAR_WIDTH_RATIO := 0.64
 const BAR_WIDTH_MIN := 520.0
@@ -22,6 +23,10 @@ const CARD_MIN := Vector2(128.0, 58.0)
 const CARD_HEIGHT := 108.0
 const ROW_SEPARATION := 6
 const FIELD_WIDTH := 74.0
+const HEIGHT_MIN := -50.0
+const HEIGHT_MAX := 200.0
+const HEIGHT_STEP := 0.5
+const HEIGHT_FIELD_WIDTH := 86.0
 
 # @AI:VAR live preset list: built-ins + every saved row, filtered into cards
 var _presets: Array[RoadPreset] = []
@@ -43,6 +48,8 @@ var _card_group: ButtonGroup
 var _cards: Array[Button] = []
 var _preserve_check: CheckButton
 var _sum_label: Label
+var _height_a_field: SpinBox
+var _height_b_field: SpinBox
 
 
 # @AI:BLOCK tags=bar.build,layout
@@ -58,6 +65,7 @@ func _ready() -> void:
 	box.add_theme_constant_override("separation", ROW_SEPARATION)
 	add_child(box)
 	_build_mode_row(box)
+	_build_height_row(box)
 	_build_constraint_row(box)
 	_build_filter_row(box)
 	_build_cards(box)
@@ -96,6 +104,32 @@ func _build_mode_row(parent: VBoxContainer) -> void:
 	row.add_child(_preserve_check)
 
 
+# @AI:FN <=_ready ; start and end elevation of the next built road, default ground level
+func _build_height_row(parent: VBoxContainer) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", ROW_SEPARATION)
+	parent.add_child(row)
+	var title := Label.new()
+	title.text = "建造高度"
+	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(title)
+	_height_a_field = _make_height_field()
+	_height_a_field.tooltip_text = "起点高度: 落点处新建节点的标高(米)"
+	_height_a_field.value_changed.connect(_on_height_a_changed)
+	row.add_child(_height_a_field)
+	_height_b_field = _make_height_field()
+	_height_b_field.tooltip_text = "终点高度: 目标点处新建节点的标高(米)"
+	_height_b_field.value_changed.connect(_on_height_b_changed)
+	row.add_child(_height_b_field)
+
+
+# @AI:FN <=_build_height_row ; same spin box for both ends
+func _make_height_field() -> SpinBox:
+	var field := _make_field(HEIGHT_MIN, HEIGHT_MAX, HEIGHT_STEP, 0.0)
+	field.custom_minimum_size = Vector2(HEIGHT_FIELD_WIDTH, 0.0)
+	return field
+
+
 # @AI:FN <=_ready ; four constraint switches, angle and spacing fields follow their switch
 func _build_constraint_row(parent: VBoxContainer) -> void:
 	var row := HBoxContainer.new()
@@ -105,6 +139,8 @@ func _build_constraint_row(parent: VBoxContainer) -> void:
 		var check := CheckButton.new()
 		check.text = BuildConstraint.LABELS[kind]
 		check.tooltip_text = BuildConstraint.TIPS[kind]
+		# @AI:WHY disabled: the constraint row is parked, the widgets stay for the panel layout
+		check.disabled = true
 		check.toggled.connect(_on_constraint_toggled.bind(kind))
 		row.add_child(check)
 		_constraint_buttons.append(check)
@@ -260,6 +296,14 @@ func set_preserve_curves(on: bool) -> void:
 	_preserve_check.set_pressed_no_signal(on)
 
 
+# @AI:FN <=build_block.gd:_ensure_bar replay ; mirror cached heights without echo
+func set_build_heights(height_a: float, height_b: float) -> void:
+	if _height_a_field == null:
+		return
+	_height_a_field.set_value_no_signal(height_a)
+	_height_b_field.set_value_no_signal(height_b)
+
+
 # @AI:FN <=hud_base.gd:_layout_build_bar ; bar width follows the viewport
 func fit_width(view_width: float) -> void:
 	custom_minimum_size.x = clampf(view_width * BAR_WIDTH_RATIO, BAR_WIDTH_MIN, BAR_WIDTH_MAX)
@@ -288,6 +332,16 @@ func _on_angle_changed(value: float) -> void:
 # @AI:FN <=distance field
 func _on_distance_changed(value: float) -> void:
 	constraint_value_changed.emit(BuildConstraint.Kind.FIXED_DISTANCE, value)
+
+
+# @AI:FN <=height field
+func _on_height_a_changed(value: float) -> void:
+	build_height_changed.emit(false, value)
+
+
+# @AI:FN <=height field
+func _on_height_b_changed(value: float) -> void:
+	build_height_changed.emit(true, value)
 
 
 # @AI:FN <=preset card ; the toggled card stays lit as the current road type

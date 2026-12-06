@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_topology_surgery|deps=road_graph.gd,road_edge.gd,curve_sample.gd,road_geometry.gd,point_hit.gd,junction_config.gd,curve_util.gd,point_util.gd|callers=main.gd,chain_builder.gd|risk=4
-#@ai:tags=topology,split,cross,junction.auto,merge,body.reach,curve.cross,absorb.guard,weld.guard,junction.capture,group.reach,leg.attach,seam.pair,member.guard
+#@ai:tags=topology,split,cross,junction.auto,merge,body.reach,curve.cross,absorb.guard,weld.guard,junction.capture,group.reach,leg.attach,seam.pair,member.guard,height.gate
 # @AI:INVARIANT a split keeps every painted attribute: the road reads identical through the new node
 # @AI:INVARIANT the new node gets explicit face tangents: deg-2 seams stay smooth, junctions stay square
 # @AI:INVARIANT crossings closer than MIN_SPLIT_OFFSET to a face are rejected: junction trim needs room
@@ -149,13 +149,13 @@ func _end_ctrl(edge_id: int, node_id: int) -> Vector3:
 # @AI:BLOCK tags=crossing.scan,curve.cross,node.hit,apply
 # @AI:FN <=main.gd build auto junction ; every centreline crossing of a straight new leg
 # @AI:SCHEMA crossing_record: edge:int ; ta:float ; te:float ; point:Vector3 ; node:int (added by apply_crossings)
-func segment_crossings(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array) -> Array[Dictionary]:
+func segment_crossings(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array, height_a := 0.0, height_b := 0.0) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	if not _candidate_source.is_valid():
 		return records
 	var candidates: Array = _candidate_source.call(a, b, CANDIDATE_MARGIN)
 	for eid in candidates:
-		_collect_crossings(int(eid), a, b, skip_nodes, records)
+		_collect_crossings(int(eid), a, b, skip_nodes, records, height_a, height_b)
 	records.sort_custom(_crossing_along_leg_less)
 	return records
 
@@ -164,7 +164,7 @@ func segment_crossings(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array) -> 
 # @AI:SYNC main_input.gd:_curve_click
 # @AI:SCHEMA curve_crossing_record: edge:int ; ta:float ; te:float ; point:Vector3 ; node:int (set by apply_crossings)
 # @AI:INVARIANT ta is the arc position along the whole new curve, so apply_crossings must not reorder it
-func curve_crossings(points: PackedVector3Array, skip_nodes: PackedInt32Array) -> Array[Dictionary]:
+func curve_crossings(points: PackedVector3Array, skip_nodes: PackedInt32Array, height_a := 0.0, height_b := 0.0) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	if not _candidate_source.is_valid() or points.size() < 2:
 		return records
@@ -185,7 +185,7 @@ func curve_crossings(points: PackedVector3Array, skip_nodes: PackedInt32Array) -
 			if seen.has(edge_id):
 				continue
 			seen[edge_id] = true
-			_collect_curve_crossings(edge_id, a, b, ahead, leg_total, guard, skip_nodes, records)
+			_collect_curve_crossings(edge_id, a, b, ahead, leg_total, guard, skip_nodes, records, height_a, height_b)
 		ahead += a.distance_to(b)
 	records.sort_custom(_crossing_along_leg_less)
 	return records
@@ -195,7 +195,7 @@ func curve_crossings(points: PackedVector3Array, skip_nodes: PackedInt32Array) -
 # @AI:WHY deg-2 nodes are skipped: their seams are real edges, a split there already connects
 # @AI:INVARIANT a member is skipped: the leg reuses the whole group, never a single arm of it
 # @AI:SCHEMA curve_node_hit: ta:float ; node:int ; group:int (group hits only)
-func node_hits_on_curve(points: PackedVector3Array, skip_nodes: PackedInt32Array) -> Array[Dictionary]:
+func node_hits_on_curve(points: PackedVector3Array, skip_nodes: PackedInt32Array, height_a := 0.0, height_b := 0.0) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	if points.size() < 2:
 		return records
@@ -220,8 +220,11 @@ func node_hits_on_curve(points: PackedVector3Array, skip_nodes: PackedInt32Array
 				continue
 			if point.distance_to(a + ab * ta) > maxf(AUTO_WELD_RADIUS, body_reach(int(nid))):
 				continue
+			# @AI:WHY height gate: this leg never reuses a node on a far deck
+			if absf(graph.get_node_height(int(nid)) - lerpf(height_a, height_b, (ahead + span * ta) / total)) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
+				continue
 			records.append({"ta": (ahead + span * ta) / total, "node": nid})
-		_append_group_curve_hits(a, ab, span, span_squared, ahead, total, skip_nodes, records)
+		_append_group_curve_hits(a, ab, span, span_squared, ahead, total, skip_nodes, records, height_a, height_b)
 		ahead += span
 	records.sort_custom(_crossing_along_leg_less)
 	return records
@@ -229,7 +232,7 @@ func node_hits_on_curve(points: PackedVector3Array, skip_nodes: PackedInt32Array
 
 # @AI:FN <=node_hits_on_curve ; group centres the sampled curve runs through
 # @AI:WHY one member per arm: a curve inside the hull owns no arm node, the group is the chain stop
-func _append_group_curve_hits(a: Vector3, ab: Vector3, span: float, span_squared: float, ahead: float, total: float, skip_nodes: PackedInt32Array, records: Array[Dictionary]) -> void:
+func _append_group_curve_hits(a: Vector3, ab: Vector3, span: float, span_squared: float, ahead: float, total: float, skip_nodes: PackedInt32Array, records: Array[Dictionary], height_a := 0.0, height_b := 0.0) -> void:
 	for jid in graph.junctions:
 		var group: JunctionGroup = graph.junction_group(int(jid))
 		if group == null or skip_nodes.has(group.rep):
@@ -238,6 +241,9 @@ func _append_group_curve_hits(a: Vector3, ab: Vector3, span: float, span_squared
 		if ta <= 0.0 or ta >= 1.0:
 			continue
 		if group.center.distance_to(a + ab * ta) > maxf(AUTO_WELD_RADIUS, body_reach(group.rep)):
+			continue
+		# @AI:WHY height gate: a group on a far deck is not a chain stop
+		if absf(graph.get_node_height(group.rep) - lerpf(height_a, height_b, (ahead + span * ta) / total)) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
 			continue
 		records.append({"ta": (ahead + span * ta) / total, "node": group.rep, "group": int(jid)})
 
@@ -251,7 +257,7 @@ func sort_targets_by_ta(records: Array[Dictionary]) -> void:
 # @AI:WHY a leg through a junction node crosses no segment: reuse that node as a chain stop
 # @AI:INVARIANT a member is skipped: reusing an arm node would give it a second arm
 # @AI:SCHEMA leg_node_hit: ta:float ; node:int ; group:int (group hits only, node is the rep)
-func node_hits_on_leg(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array) -> Array[Dictionary]:
+func node_hits_on_leg(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array, height_a := 0.0, height_b := 0.0) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	var span := b - a
 	var length_squared := maxf(span.length_squared(), MIN_SEGMENT_LENGTH)
@@ -266,6 +272,9 @@ func node_hits_on_leg(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array) -> A
 		# @AI:WHY so a leg through the road must reuse that node or the new road never connects
 		if RoadGeometry.distance_to_segment(point, a, b) > maxf(AUTO_WELD_RADIUS, body_reach(int(nid))):
 			continue
+		# @AI:WHY height gate: this leg never reuses a node on a far deck
+		if absf(graph.get_node_height(int(nid)) - lerpf(height_a, height_b, ta)) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
+			continue
 		records.append({"ta": ta, "node": nid})
 	# @AI:WHY group centres: a leg across an existing junction inherits the group, never a single arm node
 	for jid in graph.junctions:
@@ -276,6 +285,9 @@ func node_hits_on_leg(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array) -> A
 		if ta <= 0.0 or ta >= 1.0:
 			continue
 		if RoadGeometry.distance_to_segment(group.center, a, b) > maxf(AUTO_WELD_RADIUS, body_reach(group.rep)):
+			continue
+		# @AI:WHY height gate: a group on a far deck is not a chain stop
+		if absf(graph.get_node_height(group.rep) - lerpf(height_a, height_b, ta)) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
 			continue
 		records.append({"ta": ta, "node": group.rep, "group": int(jid)})
 	records.sort_custom(_crossing_along_leg_less)
@@ -902,7 +914,7 @@ func _bezier_tangent(curve: CurveSample, t: float) -> Vector3:
 # @AI:BLOCK tags=crossing.collect,segment.hit,curve.cross,sort
 # @AI:FN <=segment_crossings ; exact polyline test against one candidate edge
 # @AI:WHY the point is the Bezier sample: the new node must sit on the drawn centreline
-func _collect_crossings(eid: int, a: Vector3, b: Vector3, skip_nodes: PackedInt32Array, records: Array[Dictionary]) -> void:
+func _collect_crossings(eid: int, a: Vector3, b: Vector3, skip_nodes: PackedInt32Array, records: Array[Dictionary], height_a := 0.0, height_b := 0.0) -> void:
 	if not graph.edges.has(eid):
 		return
 	var edge: RoadEdge = graph.edges[eid]
@@ -932,20 +944,22 @@ func _collect_crossings(eid: int, a: Vector3, b: Vector3, skip_nodes: PackedInt3
 					# @AI:WHY a hit inside a junction body is no split: node_hits_on_leg reuses that node
 					if _inside_body(hit_point):
 						continue
-					var te := (i + float(hit["u"])) / float(point_count - 1)
-					records.append({
-						"edge": eid,
-						"ta": ta,
-						"te": te,
-						"point": RoadGeometry.bezier_point(curve.p0, curve.ctrl_a, curve.ctrl_b, curve.p3, te),
-					})
+					# @AI:WHY height gate: a deck far from this leg must not generate a junction
+					if absf(hit_point.y - lerpf(height_a, height_b, ta)) <= RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
+						var te := (i + float(hit["u"])) / float(point_count - 1)
+						records.append({
+							"edge": eid,
+							"ta": ta,
+							"te": te,
+							"point": RoadGeometry.bezier_point(curve.p0, curve.ctrl_a, curve.ctrl_b, curve.p3, te),
+						})
 		s += seg_len
 
 
 # @AI:FN <=curve_crossings ; crossings of one new curve segment against one candidate edge
 # @AI:VAR ahead: arc length of the new curve before a ; guard: minimum distance to both new curve ends
 # @AI:WHY te/ta both count whole polylines: apply_crossings splits per edge and orders per new curve
-func _collect_curve_crossings(eid: int, a: Vector3, b: Vector3, ahead: float, leg_total: float, guard: float, skip_nodes: PackedInt32Array, records: Array[Dictionary]) -> void:
+func _collect_curve_crossings(eid: int, a: Vector3, b: Vector3, ahead: float, leg_total: float, guard: float, skip_nodes: PackedInt32Array, records: Array[Dictionary], height_a := 0.0, height_b := 0.0) -> void:
 	if not graph.edges.has(eid):
 		return
 	var edge: RoadEdge = graph.edges[eid]
@@ -974,7 +988,8 @@ func _collect_curve_crossings(eid: int, a: Vector3, b: Vector3, ahead: float, le
 				if along >= guard and leg_total - along >= guard:
 					var hit_point := p0.lerp(p1, u)
 					# @AI:WHY a hit inside a junction body is no split: node reuse connects it instead
-					if not _inside_body(hit_point):
+					# @AI:WHY height gate: a deck far from this curve must not generate a junction
+					if not _inside_body(hit_point) and absf(hit_point.y - lerpf(height_a, height_b, along / leg_total)) <= RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
 						var te := (i + u) / float(point_count - 1)
 						records.append({
 							"edge": eid,
