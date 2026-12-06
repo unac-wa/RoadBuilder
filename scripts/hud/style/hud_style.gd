@@ -133,7 +133,6 @@ const PERF_READOUT_WIDTH := 150.0
 
 # @AI:VAR build bar
 const BUILD_BAR_BOTTOM := 58.0
-const BUILD_BAR_MIN_WIDTH := 520.0
 
 # @AI:VAR layout persistence and card ids
 const LAYOUT_PATH := "user://ui_layout.cfg"

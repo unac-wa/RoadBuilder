@@ -2,7 +2,7 @@ class_name RoadBuildBar
 extends PanelContainer
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_build_bar|deps=hud_build_bar.tscn,road_preset.gd|callers=hud.gd|risk=2
+#@ai:role=hud_build_bar|deps=hud_build_bar.tscn,road_preset.gd,build_constraint.gd|callers=hud.gd|risk=2
 #@ai:tags=hud,build,panel,mode,constraint,preset,card,search,responsive,build.height,scene
 # @AI:INVARIANT the bar never writes the graph: every change leaves as a signal
 # @AI:INVARIANT every static row comes from hud_build_bar.tscn: this script only wires and filters
