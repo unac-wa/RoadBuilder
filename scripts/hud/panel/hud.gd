@@ -2,17 +2,20 @@ class_name RoadHUD
 extends CanvasLayer
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_shell|extends=CanvasLayer|deps=bus/*.gd,hud_style.gd,block_base.gd,hud_card.gd,ui_theme.gd,hud.tscn,hud_main_card.tscn,hud_inspector_card.tscn,radial_menu.gd,eyedropper_button.gd,save_confirm_button.gd|callers=main.gd,main_ui.gd,main_base.gd,main_input.gd|next=none|risk=3
-#@ai:tags=hud,shell,assembly,bus,card,tab,layout,ui.scale,hide,window,status,eyedropper,radial,wheel,facade
+#@ai:role=hud_shell|extends=CanvasLayer|deps=bus/*.gd,hud_style.gd,block_base.gd,hud_card.gd,ui_theme.gd,hud.tscn,hud_main_card.tscn,hud_inspector_card.tscn,hud_build_bar.tscn,radial_menu.gd,eyedropper_button.gd,save_confirm_button.gd|callers=main.gd,main_ui.gd,main_base.gd,main_input.gd|next=none|risk=3
+#@ai:tags=hud,shell,assembly,bus,card,tab,layout,ui.scale,hide,window,status,eyedropper,radial,wheel,facade,build.bar
 # @AI:INVARIANT shell owns the eight region buses: blocks never reference each other
 # @AI:INVARIANT every public set_* turns into one bus emission, no widget is touched here
 # @AI:INVARIANT cards, tabs and layout persistence stay in this file: they are view policy
-# @AI:CHAIN blocks: build_block -> main_card_block -> surface_page -> lane_page -> marking_page -> junction_markings -> junction_page -> signal_page -> presets_page -> props_page -> marking_popup -> status_panel -> perf_readout
+# @AI:CHAIN blocks: main_card_block -> surface_page -> lane_page -> marking_page -> junction_markings -> junction_page -> signal_page -> presets_page -> props_page -> marking_popup -> status_panel -> perf_readout
 
 # @AI:VAR display presets: canvas_items stretch rescales every preset uniformly
 const WINDOW_PRESETS: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
 const WINDOW_FULLSCREEN_INDEX := 3
 const WINDOW_MATCH_TOLERANCE := 8
+
+# @AI:VAR build bar scene: loaded on the first build tool press, presets stay in this shell
+const BUILD_BAR_SCENE := "res://scenes/hud/hud_build_bar.tscn"
 
 # @AI:VAR shared tool ids; main.gd compares against RoadHUD.Tool
 enum Tool {
@@ -85,7 +88,19 @@ var _props_page: Node
 var _marking_popup: Node
 var _status_block: Node
 var _perf_block: Node
-var _build_block: Node
+
+# @AI:VAR build bar: docked under HUDStack, instanced on the first build tool press
+var _build_bar: RoadBuildBar
+
+# @AI:VAR preset rows: owned by the shell so id lookups work before the bar exists
+var _build_presets: Array[RoadPreset] = []
+
+# @AI:VAR bar intent cache: the bus pushes land before the bar exists, replayed once it is built
+var _bar_mode := 0
+var _bar_constraint: BuildConstraint = null
+var _bar_preserve := true
+var _bar_height_a := 0.0
+var _bar_height_b := 0.0
 
 # @AI:VAR card drag session: press pos decides collapse vs drag on release
 var _drag_panel: Control
@@ -111,6 +126,7 @@ func _ready() -> void:
 	_prop_card = _adopt_card(%InspectorCard as PanelContainer, HudStyle.CARD_ROAD)
 	# @AI:WHY hidden until a selection: the inspector card has nothing to show at boot
 	_prop_card.panel.visible = false
+	_build_presets = RoadPreset.load_all()
 	_collect_blocks()
 	_adopt_tabs()
 	_attach_blocks()
@@ -118,6 +134,7 @@ func _ready() -> void:
 	HudSessionBus.layout_reset_requested.connect(reset_layout)
 	HudSessionBus.status_visible_changed.connect(_on_status_visible)
 	HudSessionBus.tool_state_changed.connect(_sync_eyedropper)
+	HudSessionBus.tool_state_changed.connect(_on_build_tool_changed)
 	# @AI:VAR hide toggle: always visible above the cards, collapses to a left edge strip
 	_hide_button.pressed.connect(_toggle_hud_hidden)
 	# @AI:VAR eyedropper entry: round floating button bottom left, outside the hideable stack
@@ -141,7 +158,6 @@ func _bind_scene() -> void:
 	radial_menu = %RadialMenu as RoadRadialMenu
 	_status_block = %StatusBar
 	_perf_block = %PerfReadout
-	_build_block = %BuildBar
 	_marking_popup = %MarkingPopup
 
 
@@ -158,9 +174,8 @@ func _collect_blocks() -> void:
 	_props_page = inspector_box.get_node("PropsPage")
 	_junction_page = inspector_box.get_node("JunctionPage")
 	_signal_page = inspector_box.get_node("SignalPage")
-	# @AI:WHY build first: the main card fills its replace dropdown from the preset list
 	_blocks = [
-		_build_block, _main_block, _surface_page, _lane_page, _marking_page,
+		_main_block, _surface_page, _lane_page, _marking_page,
 		_junction_markings, _junction_page, _signal_page, _presets_page, _props_page,
 		_marking_popup, _status_block, _perf_block,
 	]
@@ -171,9 +186,8 @@ func _attach_blocks() -> void:
 	for block in _blocks:
 		if block != null and block.has_method("attach"):
 			block.call("attach", self)
-	# @AI:WHY push once: the main card attached after the build bar, it missed the first emit
-	if _build_block != null and _build_block.has_method("presets"):
-		HudBuildBus.road_presets_changed.emit(_build_block.call("presets"))
+	# @AI:WHY push once: the main card attached after the preset load, it missed the first emit
+	HudBuildBus.road_presets_changed.emit(_build_presets)
 
 
 # @AI:BLOCK tags=tab,inspector
@@ -423,6 +437,7 @@ func _layout_floats() -> void:
 	for block in _blocks:
 		if block != null and block.has_method("layout"):
 			block.call("layout", view)
+	_layout_build_bar()
 	_layout_eyedropper()
 
 
@@ -832,17 +847,26 @@ func get_prop_edge_settings() -> SidewalkPropSettings:
 
 # @AI:FN <=selection_presenter.gd:_update_info ; mirror the active build mode
 func set_build_mode(mode: int) -> void:
+	_bar_mode = mode
 	HudBuildBus.build_mode_state_changed.emit(mode)
+	if _build_bar != null:
+		_build_bar.set_mode(mode)
 
 
 # @AI:FN <=selection_presenter.gd:_update_info ; mirror constraint switches
 func set_build_constraints(constraint: BuildConstraint) -> void:
+	_bar_constraint = constraint
 	HudBuildBus.build_constraints_changed.emit(constraint)
+	if _build_bar != null:
+		_build_bar.set_constraints(constraint)
 
 
 # @AI:FN <=main_ui.gd:_on_preserve_curves_toggled ; mirror the curve protection switch
 func set_preserve_curves(on: bool) -> void:
+	_bar_preserve = on
 	HudBuildBus.preserve_curves_state_changed.emit(on)
+	if _build_bar != null:
+		_build_bar.set_preserve_curves(on)
 
 
 # @AI:FN <=main_ui.gd:_on_replace_mode_toggled ; mirror the check without an echo
@@ -850,17 +874,83 @@ func set_replace_mode(on: bool) -> void:
 	HudBuildBus.replace_mode_state_changed.emit(on)
 
 
-# @AI:FN <=main_ui.gd:_find_preset ; live preset list owned by the build bar
+# @AI:FN <=main_ui.gd:_find_preset ; live preset list owned by this shell
 func build_presets() -> Array[RoadPreset]:
-	if _build_block != null and _build_block.has_method("presets"):
-		return _build_block.call("presets")
-	return []
+	return _build_presets
 
 
 # @AI:FN <=main_ui.gd:_on_road_preset_save_requested ; persist a new card
 func add_build_preset(preset: RoadPreset) -> void:
-	if _build_block != null and _build_block.has_method("add_preset"):
-		_build_block.call("add_preset", preset)
+	if preset == null:
+		return
+	if _build_bar != null:
+		_build_bar.add_preset(preset)
+	else:
+		_build_presets.append(preset)
+		RoadPreset.save_all(_build_presets)
+	HudBuildBus.road_presets_changed.emit(_build_presets)
+
+
+# @AI:BLOCK tags=build.bar,dock
+# @AI:FN <=HudSessionBus.tool_state_changed ; the bar only docks under the build tool
+func _on_build_tool_changed(tool: int) -> void:
+	if tool != Tool.BUILD:
+		if _build_bar != null:
+			_build_bar.visible = false
+		return
+	_ensure_build_bar()
+	_build_bar.visible = true
+	_layout_build_bar()
+
+
+# @AI:FN <=_on_build_tool_changed ; load the scene once, wire its rows, replay the cached intent
+# @AI:INVARIANT the seeded preset array is shared: a card saved here stays visible to both sides
+func _ensure_build_bar() -> void:
+	if _build_bar != null:
+		return
+	_build_bar = (load(BUILD_BAR_SCENE) as PackedScene).instantiate() as RoadBuildBar
+	_build_bar.preset_seed = _build_presets
+	_stack.add_child(_build_bar)
+	# @AI:WHY order: the bar sits below the marking popup, same stacking as the old scene node
+	if _marking_popup != null:
+		_stack.move_child(_build_bar, _marking_popup.get_index())
+	_build_bar.mode_changed.connect(func(mode: int) -> void: HudBuildBus.build_mode_changed.emit(mode))
+	_build_bar.constraint_toggled.connect(func(kind: int, on: bool) -> void:
+		HudBuildBus.build_constraint_toggled.emit(kind, on)
+		# @AI:WHY deferred: the field row appears after this signal, the bar height changes
+		call_deferred("_layout_build_bar"))
+	_build_bar.constraint_value_changed.connect(func(kind: int, value: float) -> void: HudBuildBus.build_constraint_value_changed.emit(kind, value))
+	_build_bar.preset_selected.connect(func(preset_id: String) -> void: HudBuildBus.road_preset_selected.emit(preset_id))
+	_build_bar.preset_save_requested.connect(func() -> void: HudBuildBus.road_preset_save_requested.emit())
+	_build_bar.preserve_curves_toggled.connect(func(on: bool) -> void: HudBuildBus.preserve_curves_toggled.emit(on))
+	_build_bar.build_height_changed.connect(_on_build_height_changed)
+	_build_bar.set_mode(_bar_mode)
+	if _bar_constraint != null:
+		_build_bar.set_constraints(_bar_constraint)
+	_build_bar.set_preserve_curves(_bar_preserve)
+	_build_bar.set_build_heights(_bar_height_a, _bar_height_b)
+	_build_bar.visible = false
+
+
+# @AI:FN <=bar.build_height_changed ; cache the live heights and forward the intent
+func _on_build_height_changed(at_b: bool, value: float) -> void:
+	if at_b:
+		_bar_height_b = value
+	else:
+		_bar_height_a = value
+	HudBuildBus.build_height_changed.emit(at_b, value)
+
+
+# @AI:FN <=_layout_floats, _ensure_build_bar ; keep the bar centred above the status pill
+func _layout_build_bar() -> void:
+	if _build_bar == null:
+		return
+	var view := hud_view_size()
+	_build_bar.fit_width(view.x)
+	_build_bar.size = _build_bar.get_combined_minimum_size()
+	_build_bar.position = Vector2(
+		(view.x - _build_bar.size.x) * 0.5,
+		view.y - _build_bar.size.y - HudStyle.BUILD_BAR_BOTTOM)
 
 
 # @AI:BLOCK tags=facade,session.slots

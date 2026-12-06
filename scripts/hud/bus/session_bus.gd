@@ -20,7 +20,7 @@ signal slot_delete_requested(slot: int)  # @AI:SIG emit=main_card_block.gd ; con
 signal layout_reset_requested  # @AI:SIG emit=main_card_block.gd ; connect=hud.gd:reset_layout
 
 # @AI:VAR data layer state: mirrored into the widgets without echoing back
-signal tool_state_changed(tool: int)  # @AI:SIG emit=hud.gd:set_tool ; connect=main_card_block.gd
+signal tool_state_changed(tool: int)  # @AI:SIG emit=hud.gd:set_tool ; connect=hud.gd,main_card_block.gd
 signal history_state_changed(can_undo: bool, can_redo: bool)  # @AI:SIG emit=hud.gd:set_history_state ; connect=main_card_block.gd
 signal measure_changed(text: String)  # @AI:SIG emit=hud.gd:set_measure ; connect=main_card_block.gd
 signal stats_changed(text: String)  # @AI:SIG emit=hud.gd:set_network_stats ; connect=main_card_block.gd

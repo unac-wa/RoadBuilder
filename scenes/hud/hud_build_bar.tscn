@@ -1,0 +1,197 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/panel/hud_build_bar.gd" id="1_bar"]
+
+[sub_resource type="ButtonGroup" id="ButtonGroup_mode"]
+
+[node name="BuildBar" type="PanelContainer"]
+custom_minimum_size = Vector2(520, 0)
+mouse_filter = 0
+theme_type_variation = &"StatusPanel"
+script = ExtResource("1_bar")
+
+[node name="Box" type="VBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="ModeRow" type="HBoxContainer" parent="Box"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="ModeTitle" type="Label" parent="Box/ModeRow"]
+layout_mode = 2
+size_flags_vertical = 4
+text = "建造模式"
+
+[node name="ModeStraight" type="Button" parent="Box/ModeRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "两次点击成一条直路"
+toggle_mode = true
+button_pressed = true
+button_group = SubResource("ButtonGroup_mode")
+text = "直线"
+
+[node name="ModeArc" type="Button" parent="Box/ModeRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "三次点击: 起点、二阶控制点、终点,生成二阶贝塞尔曲线"
+toggle_mode = true
+button_group = SubResource("ButtonGroup_mode")
+text = "标准曲线"
+
+[node name="ModeComplex" type="Button" parent="Box/ModeRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "四次点击: 起点、两个三阶控制点、终点,生成三阶贝塞尔曲线"
+toggle_mode = true
+button_group = SubResource("ButtonGroup_mode")
+text = "复杂曲线"
+
+[node name="ModeTransition" type="Button" parent="Box/ModeRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "先后点击两条道路的端点,按 G2 条件生成 C 型或 S 型过渡曲线"
+toggle_mode = true
+button_group = SubResource("ButtonGroup_mode")
+text = "过渡曲线"
+
+[node name="ModeSpacer" type="Control" parent="Box/ModeRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="PreserveCheck" type="CheckButton" parent="Box/ModeRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "新建道路不改动现有道路的曲线走向\n路口只按原曲线精确切分"
+button_pressed = true
+text = "曲线保护"
+
+[node name="HeightRow" type="HBoxContainer" parent="Box"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="HeightTitle" type="Label" parent="Box/HeightRow"]
+layout_mode = 2
+size_flags_vertical = 4
+text = "建造高度"
+
+[node name="HeightA" type="SpinBox" parent="Box/HeightRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(86, 0)
+layout_mode = 2
+tooltip_text = "起点高度: 落点处新建节点的标高(米)"
+min_value = -50.0
+max_value = 200.0
+step = 0.5
+
+[node name="HeightB" type="SpinBox" parent="Box/HeightRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(86, 0)
+layout_mode = 2
+tooltip_text = "终点高度: 目标点处新建节点的标高(米)"
+min_value = -50.0
+max_value = 200.0
+step = 0.5
+
+[node name="ConstraintRow" type="HBoxContainer" parent="Box"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="ChkVertical" type="CheckButton" parent="Box/ConstraintRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "目标点与起点保持同一 X,只能上下移动"
+disabled = true
+text = "垂直对齐"
+
+[node name="ChkHorizontal" type="CheckButton" parent="Box/ConstraintRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "目标点与起点保持同一 Z,只能左右移动"
+disabled = true
+text = "水平对齐"
+
+[node name="ChkAngle" type="CheckButton" parent="Box/ConstraintRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "锁定从起点出射的方位角,拖多远都不改方向"
+disabled = true
+text = "固定角度"
+
+[node name="ChkDistance" type="CheckButton" parent="Box/ConstraintRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "锁定与起点的直线距离,只改方向不改长度"
+disabled = true
+text = "固定间距"
+
+[node name="AngleField" type="SpinBox" parent="Box/ConstraintRow"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(74, 0)
+layout_mode = 2
+tooltip_text = "固定角度: 从起点出射的方位角"
+max_value = 360.0
+value = 30.0
+
+[node name="DistanceField" type="SpinBox" parent="Box/ConstraintRow"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(74, 0)
+layout_mode = 2
+tooltip_text = "固定间距: 与起点的直线距离"
+min_value = 5.0
+max_value = 2000.0
+step = 5.0
+value = 60.0
+
+[node name="FilterRow" type="HBoxContainer" parent="Box"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Search" type="LineEdit" parent="Box/FilterRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "搜索道路类型"
+clear_button_enabled = true
+
+[node name="CategoryOption" type="OptionButton" parent="Box/FilterRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+
+[node name="SaveButton" type="Button" parent="Box/FilterRow"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "把当前参数或选中道路保存成一张常用道路卡片"
+text = "保存当前"
+
+[node name="SumLabel" type="Label" parent="Box/FilterRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+
+[node name="CardScroll" type="ScrollContainer" parent="Box"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 108)
+layout_mode = 2
+size_flags_horizontal = 3
+horizontal_scroll_mode = 0
+
+[node name="CardFlow" type="HFlowContainer" parent="Box/CardScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 6

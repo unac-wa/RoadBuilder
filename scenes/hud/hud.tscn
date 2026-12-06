@@ -4,7 +4,6 @@
 [ext_resource type="PackedScene" path="res://scenes/hud/hud_main_card.tscn" id="2_main_card"]
 [ext_resource type="PackedScene" uid="uid://cml2tbbu42pwl" path="res://scenes/hud/hud_inspector_card.tscn" id="3_inspector_card"]
 [ext_resource type="Script" uid="uid://dnfjw646an2tj" path="res://scripts/hud/widget/radial_menu.gd" id="4_radial"]
-[ext_resource type="Script" path="res://scripts/hud/block/build_block.gd" id="7_build"]
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/status_panel.tscn" id="5_status"]
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/perf_readout.tscn" id="6_perf"]
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/marking_popup.tscn" id="8_popup"]
@@ -79,12 +78,6 @@ layout_mode = 0
 [node name="PerfReadout" parent="HUDRoot/HUDStack" instance=ExtResource("6_perf")]
 unique_name_in_owner = true
 layout_mode = 0
-
-[node name="BuildBar" type="Control" parent="HUDRoot/HUDStack"]
-unique_name_in_owner = true
-layout_mode = 0
-mouse_filter = 2
-script = ExtResource("7_build")
 
 [node name="MarkingPopup" parent="HUDRoot/HUDStack" instance=ExtResource("8_popup")]
 unique_name_in_owner = true
