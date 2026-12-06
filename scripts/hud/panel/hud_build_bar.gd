@@ -32,8 +32,8 @@ var _presets: Array[RoadPreset] = []
 # @AI:VAR preset actions: id of the card picked last, empty disables rename/delete
 var _selected_id := ""
 
-# @AI:VAR seed from the adapter: the block loads the cards first, the bar adopts the same array
-# @AI:INVARIANT a seeded array stays shared with the block: a saved card lands on both sides
+# @AI:VAR seed from the shell: hud.gd loads the cards first, the bar adopts the same array
+# @AI:INVARIANT a seeded array stays shared with the shell: a saved card lands on both sides
 var preset_seed: Array[RoadPreset] = []
 
 # @AI:VAR runtime cards: one toggle button per visible preset, rebuilt by _refresh_cards
@@ -179,6 +179,14 @@ func add_preset(preset: RoadPreset) -> void:
 		return
 	_presets.append(preset)
 	RoadPreset.save_all(_presets)
+	_fill_categories()
+	_refresh_cards()
+
+
+# @AI:FN <=hud.gd:_ensure_build_bar ; adopt the shell rows when the placeholder was already live
+func adopt_presets(presets: Array[RoadPreset]) -> void:
+	preset_seed = presets
+	_presets = presets
 	_fill_categories()
 	_refresh_cards()
 

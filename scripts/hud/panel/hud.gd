@@ -3,7 +3,7 @@ extends CanvasLayer
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_shell|extends=CanvasLayer|deps=bus/*.gd,hud_style.gd,block_base.gd,hud_card.gd,ui_theme.gd,hud.tscn,hud_main_card.tscn,hud_inspector_card.tscn,hud_build_bar.tscn,radial_menu.gd,eyedropper_button.gd,save_confirm_button.gd|callers=main.gd,main_ui.gd,main_base.gd,main_input.gd|next=none|risk=3
-#@ai:tags=hud,shell,assembly,bus,card,tab,layout,ui.scale,hide,window,status,eyedropper,radial,wheel,facade,build.bar
+#@ai:tags=hud,shell,assembly,bus,card,tab,layout,ui.scale,hide,window,status,eyedropper,radial,wheel,facade,build.bar,lazy.slot
 # @AI:INVARIANT shell owns the eight region buses: blocks never reference each other
 # @AI:INVARIANT every public set_* turns into one bus emission, no widget is touched here
 # @AI:INVARIANT cards, tabs and layout persistence stay in this file: they are view policy
@@ -16,6 +16,9 @@ const WINDOW_MATCH_TOLERANCE := 8
 
 # @AI:VAR build bar scene: loaded on the first build tool press, presets stay in this shell
 const BUILD_BAR_SCENE := "res://scenes/hud/hud_build_bar.tscn"
+
+# @AI:VAR inspector scene: loaded on the first selection, hud.tscn only keeps a placeholder slot
+const INSPECTOR_CARD_SCENE := "res://scenes/hud/hud_inspector_card.tscn"
 
 # @AI:VAR shared tool ids; main.gd compares against RoadHUD.Tool
 enum Tool {
@@ -76,6 +79,9 @@ var _tab_current := -1
 
 # @AI:VAR blocks: attached in dependency order, floating ones also get layout calls
 var _blocks: Array[Node] = []
+
+# @AI:VAR inspector pages: resolved and attached only when the card is first created
+var _inspector_blocks: Array[Node] = []
 var _main_block: Node
 var _surface_page: Node
 var _lane_page: Node
@@ -102,6 +108,10 @@ var _bar_preserve := true
 var _bar_height_a := 0.0
 var _bar_height_b := 0.0
 
+# @AI:VAR boot pushes: the inspector is lazy, the default surface values arrive before its pages
+var _pending_values: Array[float] = []
+var _pending_stop_solid := -1.0
+
 # @AI:VAR card drag session: press pos decides collapse vs drag on release
 var _drag_panel: Control
 var _header_card: HudCard
@@ -123,12 +133,9 @@ func _ready() -> void:
 	# @AI:WHY root ignores mouse so 3D tools still receive orbit/wheel outside the panel
 	_root.theme = UITheme.build()
 	_main_card = _adopt_card(%MainCard as PanelContainer, HudStyle.CARD_MAIN)
-	_prop_card = _adopt_card(%InspectorCard as PanelContainer, HudStyle.CARD_ROAD)
-	# @AI:WHY hidden until a selection: the inspector card has nothing to show at boot
-	_prop_card.panel.visible = false
+	# @AI:WHY lazy inspector: the inspector scene is heavy and hidden until the first selection
 	_build_presets = RoadPreset.load_all()
 	_collect_blocks()
-	_adopt_tabs()
 	_attach_blocks()
 	# @AI:VAR shell intent: layout reset and status visibility are pure view actions
 	HudSessionBus.layout_reset_requested.connect(reset_layout)
@@ -161,11 +168,15 @@ func _bind_scene() -> void:
 	_marking_popup = %MarkingPopup
 
 
-# @AI:FN <=_ready ; resolve every block node from the two card instances
-# @AI:WHY get_node paths: unique names inside an instanced card scene belong to that scene
+# @AI:FN <=_ready ; resolve the always-on blocks, the inspector pages wait for their card
 func _collect_blocks() -> void:
-	var inspector_box := _prop_card.content
 	_main_block = _main_card.content
+	_blocks = [_main_block, _marking_popup, _status_block, _perf_block]
+
+
+# @AI:FN <=_ensure_inspector ; resolve the inspector pages once the card scene exists
+func _collect_inspector_blocks() -> void:
+	var inspector_box := _prop_card.content
 	_surface_page = inspector_box.get_node("SurfacePage")
 	_lane_page = _surface_page.get_node("LanePage")
 	_marking_page = inspector_box.get_node("MarkingsPage/RoadMarkings")
@@ -174,20 +185,24 @@ func _collect_blocks() -> void:
 	_props_page = inspector_box.get_node("PropsPage")
 	_junction_page = inspector_box.get_node("JunctionPage")
 	_signal_page = inspector_box.get_node("SignalPage")
-	_blocks = [
-		_main_block, _surface_page, _lane_page, _marking_page,
-		_junction_markings, _junction_page, _signal_page, _presets_page, _props_page,
-		_marking_popup, _status_block, _perf_block,
+	_inspector_blocks = [
+		_surface_page, _lane_page, _marking_page, _junction_markings,
+		_junction_page, _signal_page, _presets_page, _props_page,
 	]
 
 
 # @AI:FN <=_collect_blocks ; hand the shell services to every block in dependency order
 func _attach_blocks() -> void:
-	for block in _blocks:
-		if block != null and block.has_method("attach"):
-			block.call("attach", self)
+	_attach_list(_blocks)
 	# @AI:WHY push once: the main card attached after the preset load, it missed the first emit
 	HudBuildBus.road_presets_changed.emit(_build_presets)
+
+
+# @AI:FN <=_attach_blocks, _ensure_inspector ; attach one block list, order inside the list matters
+func _attach_list(blocks: Array[Node]) -> void:
+	for block in blocks:
+		if block != null and block.has_method("attach"):
+			block.call("attach", self)
 
 
 # @AI:BLOCK tags=tab,inspector
@@ -361,26 +376,41 @@ func hud_view_size() -> Vector2:
 
 
 # @AI:BLOCK tags=layout,persist,reset
-# @AI:FN <=_update_card_scrolls end, reset button ; restore saved drag positions + folded states
+# @AI:FN <=_ready end, reset button ; restore saved drag positions + folded states
 func _load_layout() -> void:
 	var config := ConfigFile.new()
 	if config.load(HudStyle.LAYOUT_PATH) != OK:
 		return
 	for card in _cards:
-		if not config.has_section(card.id):
-			continue
-		card.panel.position = Vector2(
-			float(config.get_value(card.id, "x", card.panel.position.x)),
-			float(config.get_value(card.id, "y", card.panel.position.y)))
-		_set_card_collapsed(card, bool(config.get_value(card.id, "collapsed", false)))
-		_clamp_panel(card.panel)
+		_apply_card_layout(config, card)
 	_apply_ui_scale_percent(float(config.get_value(HudStyle.LAYOUT_DISPLAY_SECTION, "ui_scale", HudStyle.UI_SCALE_PERCENT_DEFAULT)))
 	set_status_visible(bool(config.get_value(HudStyle.LAYOUT_DISPLAY_SECTION, "status_visible", true)))
+
+
+# @AI:FN <=_ensure_inspector ; restore the saved rect of a card created after boot
+func _load_card_layout(card: HudCard) -> void:
+	var config := ConfigFile.new()
+	if config.load(HudStyle.LAYOUT_PATH) != OK:
+		return
+	_apply_card_layout(config, card)
+
+
+# @AI:FN <=_load_layout, _load_card_layout ; one card section of the saved layout
+func _apply_card_layout(config: ConfigFile, card: HudCard) -> void:
+	if not config.has_section(card.id):
+		return
+	card.panel.position = Vector2(
+		float(config.get_value(card.id, "x", card.panel.position.x)),
+		float(config.get_value(card.id, "y", card.panel.position.y)))
+	_set_card_collapsed(card, bool(config.get_value(card.id, "collapsed", false)))
+	_clamp_panel(card.panel)
 
 
 # @AI:FN <=drag release, collapse toggle, ui scale drag end ; write positions + folded flags
 func _save_layout() -> void:
 	var config := ConfigFile.new()
+	# @AI:WHY load first: a card that is still lazy keeps its saved section
+	config.load(HudStyle.LAYOUT_PATH)
 	for card in _cards:
 		config.set_value(card.id, "x", card.panel.position.x)
 		config.set_value(card.id, "y", card.panel.position.y)
@@ -614,6 +644,7 @@ func set_tool(tool: int) -> void:
 
 # @AI:FN <=main_base.gd:_push_default_params ; pushes edge/default road parameters
 func set_values(width: float, sidewalk_left: float, sidewalk_right: float) -> void:
+	_pending_values = [width, sidewalk_left, sidewalk_right]
 	HudSurfaceBus.values_changed.emit(width, sidewalk_left, sidewalk_right)
 
 
@@ -624,7 +655,10 @@ func set_elevation(height_a: float, height_b: float, ramp_a: float, ramp_b: floa
 
 # @AI:FN <=selection_presenter.gd ; road vs junction decides the visible tabs
 func set_selection_mode(mode: int) -> void:
-	_prop_card.panel.visible = mode != SelectionMode.NONE
+	if mode != SelectionMode.NONE:
+		_ensure_inspector()
+	if _prop_card != null:
+		_prop_card.panel.visible = mode != SelectionMode.NONE
 	_rebuild_tabs(mode)
 	# @AI:VAR blocks toggle their own sections: road markings vs junction markings
 	HudSessionBus.selection_mode_changed.emit(mode)
@@ -688,6 +722,7 @@ func set_road_width(width: float) -> void:
 
 # @AI:FN <=main_ui.gd:_on_setting_changed ; mirror the stop line solid length
 func set_stop_solid_length(value: float) -> void:
+	_pending_stop_solid = value
 	HudSurfaceBus.stop_solid_state_changed.emit(value)
 
 
@@ -899,6 +934,8 @@ func _on_build_tool_changed(tool: int) -> void:
 			_build_bar.visible = false
 		return
 	_ensure_build_bar()
+	if _build_bar == null:
+		return
 	_build_bar.visible = true
 	_layout_build_bar()
 
@@ -908,12 +945,18 @@ func _on_build_tool_changed(tool: int) -> void:
 func _ensure_build_bar() -> void:
 	if _build_bar != null:
 		return
-	_build_bar = (load(BUILD_BAR_SCENE) as PackedScene).instantiate() as RoadBuildBar
-	_build_bar.preset_seed = _build_presets
-	_stack.add_child(_build_bar)
-	# @AI:WHY order: the bar sits below the marking popup, same stacking as the old scene node
-	if _marking_popup != null:
-		_stack.move_child(_build_bar, _marking_popup.get_index())
+	var node := _stack.get_node_or_null("BuildBar")
+	# @AI:WHY placeholder: the engine defers the scene load until create_instance is called
+	if node is InstancePlaceholder:
+		node = (node as InstancePlaceholder).create_instance(true)
+	if node is RoadBuildBar:
+		# @AI:WHY reuse: the slot already holds a live instance, only the presets need sharing
+		_build_bar = node as RoadBuildBar
+		_build_bar.adopt_presets(_build_presets)
+	else:
+		_build_bar = (load(BUILD_BAR_SCENE) as PackedScene).instantiate() as RoadBuildBar
+		_build_bar.preset_seed = _build_presets
+		_stack.add_child(_build_bar)
 	_build_bar.mode_changed.connect(func(mode: int) -> void: HudBuildBus.build_mode_changed.emit(mode))
 	_build_bar.constraint_toggled.connect(func(kind: int, on: bool) -> void:
 		HudBuildBus.build_constraint_toggled.emit(kind, on)
@@ -952,6 +995,42 @@ func _layout_build_bar() -> void:
 	_build_bar.position = Vector2(
 		(view.x - _build_bar.size.x) * 0.5,
 		view.y - _build_bar.size.y - HudStyle.BUILD_BAR_BOTTOM)
+
+
+# @AI:BLOCK tags=inspector,lazy
+# @AI:FN <=set_selection_mode ; load the inspector scene the first time a selection shows up
+func _ensure_inspector() -> void:
+	if _prop_card != null:
+		return
+	var node := _stack.get_node_or_null("InspectorCard")
+	# @AI:WHY placeholder: the engine defers the scene load until create_instance is called
+	if node is InstancePlaceholder:
+		node = (node as InstancePlaceholder).create_instance(true)
+	var panel: PanelContainer
+	if node is PanelContainer:
+		panel = node as PanelContainer
+	else:
+		panel = (load(INSPECTOR_CARD_SCENE) as PackedScene).instantiate() as PanelContainer
+		_stack.add_child(panel)
+	if panel == null:
+		return
+	_prop_card = _adopt_card(panel, HudStyle.CARD_ROAD)
+	_collect_inspector_blocks()
+	_adopt_tabs()
+	_attach_list(_inspector_blocks)
+	_apply_ui_scale_percent(_ui_scale_percent)
+	_load_card_layout(_prop_card)
+	_prop_card.panel.visible = false
+	_replay_pending_surface()
+	_update_card_scrolls()
+
+
+# @AI:FN <=_ensure_inspector ; boot defaults landed before the surface page existed
+func _replay_pending_surface() -> void:
+	if not _pending_values.is_empty():
+		HudSurfaceBus.values_changed.emit(_pending_values[0], _pending_values[1], _pending_values[2])
+	if _pending_stop_solid >= 0.0:
+		HudSurfaceBus.stop_solid_state_changed.emit(_pending_stop_solid)
 
 
 # @AI:BLOCK tags=facade,session.slots
