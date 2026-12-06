@@ -2,11 +2,11 @@ class_name RoadHUD
 extends CanvasLayer
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_shell|extends=CanvasLayer|deps=bus/*.gd,hud_style.gd,block_base.gd,hud_card.gd,ui_theme.gd,hud.tscn,hud_main_card.tscn,hud_inspector_card.tscn,hud_build_bar.tscn,radial_menu.gd,eyedropper_button.gd,save_confirm_button.gd|callers=main.gd,main_ui.gd,main_base.gd,main_input.gd|next=none|risk=3
+#@ai:role=hud_shell|extends=CanvasLayer|deps=bus/*.gd,hud_style.gd,block_base.gd,hud_card.gd,hud_tab_bar.gd,hide_button.gd,ui_theme.gd,hud.tscn,hud_main_card.tscn,hud_inspector_card.tscn,hud_build_bar.tscn,radial_menu.gd,eyedropper_button.gd,save_confirm_button.gd|callers=main.gd,main_ui.gd,main_base.gd,main_input.gd|next=none|risk=3
 #@ai:tags=hud,shell,assembly,bus,card,tab,layout,ui.scale,hide,window,status,eyedropper,radial,wheel,facade,build.bar,lazy.slot
 # @AI:INVARIANT shell owns the eight region buses: blocks never reference each other
 # @AI:INVARIANT every public set_* turns into one bus emission, no widget is touched here
-# @AI:INVARIANT cards, tabs and layout persistence stay in this file: they are view policy
+# @AI:INVARIANT cards and tabs manage their own widgets; this file assembles, scales and persists
 # @AI:CHAIN blocks: main_card_block -> surface_page -> lane_page -> marking_page -> junction_markings -> junction_page -> signal_page -> presets_page -> props_page -> marking_popup -> status_panel -> perf_readout
 
 # @AI:VAR display presets: canvas_items stretch rescales every preset uniformly
@@ -63,19 +63,15 @@ enum Tab {
 var radial_menu: RoadRadialMenu
 var _root: Control
 var _stack: Control
-var _hide_button: Button
+var _hide_button: HudHideButton
 
-# @AI:VAR cards: chrome and drag state, content is filled by its own block
+# @AI:VAR cards: the scene chrome manages drag, fold and height on its own
 var _main_card: HudCard
 var _prop_card: HudCard
 var _cards: Array[HudCard] = []
-# @AI:VAR one deferred card refit per frame, minimum_size_changed can fire many times
-var _resize_queued := false
 
-# @AI:VAR tabs: surface/markings/props/presets/junction/signal
-var _tab_buttons: Dictionary[int, Button] = {}
-var _tab_pages: Dictionary[int, Control] = {}
-var _tab_current := -1
+# @AI:VAR tabs: the row widget owns buttons and pages, the shell only binds them
+var _tab_bar: HudTabBar
 
 # @AI:VAR blocks: attached in dependency order, floating ones also get layout calls
 var _blocks: Array[Node] = []
@@ -105,18 +101,10 @@ var _build_presets: Array[RoadPreset] = []
 var _bar_mode := 0
 var _bar_constraint: BuildConstraint = null
 var _bar_preserve := true
-var _bar_height_a := 0.0
-var _bar_height_b := 0.0
 
 # @AI:VAR boot pushes: the inspector is lazy, the default surface values arrive before its pages
 var _pending_values: Array[float] = []
 var _pending_stop_solid := -1.0
-
-# @AI:VAR card drag session: press pos decides collapse vs drag on release
-var _drag_panel: Control
-var _header_card: HudCard
-var _header_press := Vector2.ZERO
-var _header_moved := false
 
 # @AI:VAR responsive shell: canvas content scale, user zoom, hidden state
 var _ui_scale_percent := HudStyle.UI_SCALE_PERCENT_DEFAULT
@@ -132,7 +120,10 @@ func _ready() -> void:
 	_bind_scene()
 	# @AI:WHY root ignores mouse so 3D tools still receive orbit/wheel outside the panel
 	_root.theme = UITheme.build()
-	_main_card = _adopt_card(%MainCard as PanelContainer, HudStyle.CARD_MAIN)
+	_main_card = _track_card(%MainCard as PanelContainer, HudStyle.CARD_MAIN)
+	if _main_card == null:
+		push_error("HUD: MainCard panel missing")
+		return
 	# @AI:WHY lazy inspector: the inspector scene is heavy and hidden until the first selection
 	_build_presets = RoadPreset.load_all()
 	_collect_blocks()
@@ -145,12 +136,12 @@ func _ready() -> void:
 	# @AI:VAR hide toggle: always visible above the cards, collapses to a left edge strip
 	_hide_button.pressed.connect(_toggle_hud_hidden)
 	# @AI:VAR eyedropper entry: round floating button bottom left, outside the hideable stack
-	_make_eyedropper_button(_root)
+	_eyedropper_button.toggled.connect(_on_eyedropper_toggled)
 	# @AI:VAR radial wheel: last child of root so it paints above every card
 	_root.move_child(radial_menu, -1)
 
 	_load_layout()
-	_update_card_scrolls()
+	_refit_cards()
 	_layout_floats()
 	get_window().size_changed.connect(_on_window_resized)
 	_update_hud_scale()
@@ -161,11 +152,12 @@ func _ready() -> void:
 func _bind_scene() -> void:
 	_root = %HUDRoot as Control
 	_stack = %HUDStack as Control
-	_hide_button = %HideButton as Button
+	_hide_button = %HideButton as HudHideButton
 	radial_menu = %RadialMenu as RoadRadialMenu
 	_status_block = %StatusBar
 	_perf_block = %PerfReadout
 	_marking_popup = %MarkingPopup
+	_eyedropper_button = %EyedropperButton as EyedropperButton
 
 
 # @AI:FN <=_ready ; resolve the always-on blocks, the inspector pages wait for their card
@@ -206,171 +198,47 @@ func _attach_list(blocks: Array[Node]) -> void:
 
 
 # @AI:BLOCK tags=tab,inspector
-# @AI:FN <=_ready ; tab bar comes from the scene, child index == Tab id
-func _adopt_tabs() -> void:
-	var inspector_box := _prop_card.content
-	var row := inspector_box.get_node("TabRow") as HBoxContainer
-	var index := 0
-	for child in row.get_children():
-		var button := child as Button
-		if button == null:
-			continue
-		button.pressed.connect(_switch_tab.bind(index))
-		_tab_buttons[index] = button
-		index += 1
-	_tab_pages[Tab.SURFACE] = inspector_box.get_node("SurfacePage") as Control
-	_tab_pages[Tab.MARKINGS] = inspector_box.get_node("MarkingsPage") as Control
-	_tab_pages[Tab.PROPS] = inspector_box.get_node("PropsPage") as Control
-	_tab_pages[Tab.PRESETS] = inspector_box.get_node("PresetsPage") as Control
-	_tab_pages[Tab.JUNCTION] = inspector_box.get_node("JunctionPage") as Control
-	_tab_pages[Tab.SIGNAL] = inspector_box.get_node("SignalPage") as Control
+# @AI:FN <=_ensure_inspector ; hand the page set to the scene tab row widget
+func _bind_tabs() -> void:
+	var box := _prop_card.content
+	_tab_bar = box.get_node("TabRow") as HudTabBar
+	if _tab_bar == null:
+		return
+	var pages: Dictionary[int, Control] = {
+		Tab.SURFACE: box.get_node("SurfacePage") as Control,
+		Tab.MARKINGS: box.get_node("MarkingsPage") as Control,
+		Tab.PROPS: box.get_node("PropsPage") as Control,
+		Tab.PRESETS: box.get_node("PresetsPage") as Control,
+		Tab.JUNCTION: box.get_node("JunctionPage") as Control,
+		Tab.SIGNAL: box.get_node("SignalPage") as Control,
+	}
+	_tab_bar.bind_pages(pages)
+	_tab_bar.show_tab(Tab.SURFACE)
 
 
 # @AI:FN <=blocks ; open one inspector tab without echoing a button press
 func show_tab(tab_id: int) -> void:
-	_switch_tab(tab_id)
+	if _tab_bar != null:
+		_tab_bar.show_tab(tab_id)
 
 
-# @AI:FN <=tab press, set_selection_mode ; swap the visible page
-func _switch_tab(tab_id: int) -> void:
-	if not _tab_pages.has(tab_id):
-		return
-	_tab_current = tab_id
-	for id in _tab_pages:
-		_tab_pages[id].visible = id == tab_id
-	for id in _tab_buttons:
-		_tab_buttons[id].set_pressed_no_signal(id == tab_id)
-	_update_card_scrolls()
-
-
-# @AI:FN <=selection mode change ; tabs follow the selection type
-func _rebuild_tabs(mode: int) -> void:
-	if mode == SelectionMode.NONE:
-		return
-	var wanted: Array[int] = []
-	if mode == SelectionMode.ROAD:
-		wanted = [Tab.SURFACE, Tab.MARKINGS, Tab.PROPS, Tab.PRESETS]
-	elif mode == SelectionMode.JUNCTION:
-		wanted = [Tab.JUNCTION, Tab.SIGNAL, Tab.MARKINGS, Tab.PROPS]
-	for id in _tab_buttons:
-		_tab_buttons[id].visible = wanted.has(id)
-	if not wanted.has(_tab_current):
-		_switch_tab(Tab.SURFACE if mode == SelectionMode.ROAD else Tab.JUNCTION)
-
-
-# @AI:BLOCK tags=card,adopt,drag,collapse,persist
-# @AI:FN <=_ready ; bind a card chrome built by a .tscn instead of creating it
-func _adopt_card(panel: PanelContainer, id: String) -> HudCard:
-	panel.custom_minimum_size.x = HudStyle.PANEL_WIDTH
+# @AI:BLOCK tags=card,track
+# @AI:FN <=_ready, _ensure_inspector ; one card chrome joins the layout set, the driver lives in code
+func _track_card(panel: PanelContainer, id: String) -> HudCard:
+	if panel == null:
+		return null
 	var card := HudCard.new()
-	card.id = id
-	card.panel = panel
-	card.header = panel.get_node("Body/Header") as HBoxContainer
-	card.scroll = panel.get_node("Body/Scroll") as ScrollContainer
-	card.content = panel.get_node("Body/Scroll/Content") as VBoxContainer
-	card.collapse_button = panel.get_node("Body/Header/CollapseButton") as Button
+	card.name = "Card_%s" % id
+	# @AI:WHY ignore: the driver is pure logic, it must never eat clicks or paint over the card
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(card)
+	card.bind(panel, id)
+	card.layout_dirty.connect(_save_layout)
 	_cards.append(card)
-	# @AI:WHY event driven: a per-frame min-size poll cost one full layout query every idle frame
-	card.content.minimum_size_changed.connect(_on_card_content_resized)
-	_make_draggable(panel)
-	card.header.gui_input.connect(_on_card_header_input.bind(card))
-	card.collapse_button.pressed.connect(_toggle_card_collapsed.bind(card))
-	_set_card_collapsed(card, false)
 	return card
 
 
-# @AI:FN <=card header gui_input ; a short press folds the card, a drag moves it
-func _on_card_header_input(event: InputEvent, card: HudCard) -> void:
-	if event is InputEventMouseButton:
-		var button := event as InputEventMouseButton
-		if button.button_index != MOUSE_BUTTON_LEFT:
-			return
-		if button.pressed:
-			_header_card = card
-			_header_press = button.global_position
-			_header_moved = false
-			return
-		if _header_card == card:
-			var clicked := not _header_moved and button.global_position.distance_to(_header_press) <= HudStyle.CARD_CLICK_SLOP
-			_header_card = null
-			if clicked:
-				_toggle_card_collapsed(card)
-		return
-	if event is InputEventMouseMotion and _header_card == card:
-		var motion := event as InputEventMouseMotion
-		if (motion.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
-			return
-		if motion.global_position.distance_to(_header_press) > HudStyle.CARD_CLICK_SLOP:
-			_header_moved = true
-
-
-# @AI:FN <=header click, collapse arrow ; fold + persist
-func _toggle_card_collapsed(card: HudCard) -> void:
-	_set_card_collapsed(card, not card.collapsed)
-	_save_layout()
-
-
-# @AI:FN <=_toggle_card_collapsed, _load_layout, reset_layout ; arrow + body visibility
-func _set_card_collapsed(card: HudCard, folded: bool) -> void:
-	card.collapsed = folded
-	card.scroll.visible = not folded
-	if card.collapse_button != null:
-		card.collapse_button.text = "▸" if folded else "▾"
-	_update_card_scrolls()
-
-
-# @AI:FN <=_adopt_card ; drag a card by its own background
-func _make_draggable(panel: Control) -> void:
-	panel.gui_input.connect(_on_panel_gui_input.bind(panel))
-
-
-# @AI:FN <=panel gui_input ; relative motion moves the card, release saves layout
-# @AI:HAZARD PASS children forward their press: a stale drag made the card follow the mouse
-func _on_panel_gui_input(event: InputEvent, panel: Control) -> void:
-	if event is InputEventMouseButton:
-		var button := event as InputEventMouseButton
-		if button.button_index != MOUSE_BUTTON_LEFT:
-			return
-		if button.pressed:
-			var hovered := get_viewport().gui_get_hovered_control()
-			if hovered != null and hovered != panel and panel.is_ancestor_of(hovered) and _is_interactive(hovered):
-				return
-			_release_input_focus()
-			_drag_panel = panel
-		else:
-			var dragged := _drag_panel == panel
-			_drag_panel = null
-			_header_card = null
-			if dragged:
-				_save_layout()
-		get_viewport().set_input_as_handled()
-		return
-	if event is InputEventMouseMotion and _drag_panel == panel:
-		var motion := event as InputEventMouseMotion
-		if (motion.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
-			_drag_panel = null
-			return
-		if _header_card != null and motion.global_position.distance_to(_header_press) > HudStyle.CARD_CLICK_SLOP:
-			_header_moved = true
-		panel.position += motion.relative
-		_clamp_panel(panel)
-		get_viewport().set_input_as_handled()
-
-
-# @AI:FN <=_on_panel_gui_input ; widgets keep their clicks, every other area drags the card
-func _is_interactive(control: Control) -> bool:
-	return control is BaseButton or control is Range or control is LineEdit or control is TextEdit
-
-
-# @AI:FN <=_on_panel_gui_input ; keep a grab strip on screen after a drag
-func _clamp_panel(panel: Control) -> void:
-	var view := hud_view_size()
-	var min_pos := HudStyle.DRAG_KEEP_VISIBLE - Vector2(HudStyle.PANEL_WIDTH, panel.size.y)
-	var max_pos := view - HudStyle.DRAG_KEEP_VISIBLE
-	panel.position = panel.position.clamp(min_pos, max_pos)
-
-
-# @AI:FN <=_clamp_panel, _update_hud_scale ; visible canvas area in HUD design units
+# @AI:FN <=_refit_cards, _update_hud_scale ; visible canvas area in HUD design units
 func hud_view_size() -> Vector2:
 	return Vector2(get_window().size) / maxf(_hud_canvas_scale, 0.01)
 
@@ -382,7 +250,7 @@ func _load_layout() -> void:
 	if config.load(HudStyle.LAYOUT_PATH) != OK:
 		return
 	for card in _cards:
-		_apply_card_layout(config, card)
+		card.restore(config)
 	_apply_ui_scale_percent(float(config.get_value(HudStyle.LAYOUT_DISPLAY_SECTION, "ui_scale", HudStyle.UI_SCALE_PERCENT_DEFAULT)))
 	set_status_visible(bool(config.get_value(HudStyle.LAYOUT_DISPLAY_SECTION, "status_visible", true)))
 
@@ -392,29 +260,16 @@ func _load_card_layout(card: HudCard) -> void:
 	var config := ConfigFile.new()
 	if config.load(HudStyle.LAYOUT_PATH) != OK:
 		return
-	_apply_card_layout(config, card)
+	card.restore(config)
 
 
-# @AI:FN <=_load_layout, _load_card_layout ; one card section of the saved layout
-func _apply_card_layout(config: ConfigFile, card: HudCard) -> void:
-	if not config.has_section(card.id):
-		return
-	card.panel.position = Vector2(
-		float(config.get_value(card.id, "x", card.panel.position.x)),
-		float(config.get_value(card.id, "y", card.panel.position.y)))
-	_set_card_collapsed(card, bool(config.get_value(card.id, "collapsed", false)))
-	_clamp_panel(card.panel)
-
-
-# @AI:FN <=drag release, collapse toggle, ui scale drag end ; write positions + folded flags
+# @AI:FN <=card layout_dirty, ui scale drag end ; write positions + folded flags
 func _save_layout() -> void:
 	var config := ConfigFile.new()
 	# @AI:WHY load first: a card that is still lazy keeps its saved section
 	config.load(HudStyle.LAYOUT_PATH)
 	for card in _cards:
-		config.set_value(card.id, "x", card.panel.position.x)
-		config.set_value(card.id, "y", card.panel.position.y)
-		config.set_value(card.id, "collapsed", card.collapsed)
+		card.store(config)
 	config.set_value(HudStyle.LAYOUT_DISPLAY_SECTION, "ui_scale", _ui_scale_percent)
 	config.set_value(HudStyle.LAYOUT_DISPLAY_SECTION, "status_visible", _status_visible)
 	config.save(HudStyle.LAYOUT_PATH)
@@ -427,14 +282,9 @@ func persist_layout() -> void:
 
 # @AI:FN <=HudSessionBus.layout_reset_requested ; back to default columns, everything expanded
 func reset_layout() -> void:
-	_header_card = null
-	_drag_panel = null
-	_header_moved = false
 	var origin := HudStyle.STACK_OFFSET + Vector2(0.0, HudStyle.HUD_TOP_INSET)
 	for i in _cards.size():
-		var card := _cards[i]
-		card.panel.position = origin + Vector2(HudStyle.PANEL_WIDTH + HudStyle.PANEL_COLUMN_GAP, 0.0) * float(i)
-		_set_card_collapsed(card, false)
+		_cards[i].reset_at(origin + Vector2(HudStyle.PANEL_WIDTH + HudStyle.PANEL_COLUMN_GAP, 0.0) * float(i))
 	_save_layout()
 
 
@@ -455,9 +305,7 @@ func _update_hud_scale() -> void:
 		window.content_scale_size = Vector2i(HudStyle.HUD_REF_SIZE)
 	if not is_equal_approx(window.content_scale_factor, factor):
 		window.content_scale_factor = factor
-	_update_card_scrolls()
-	for card in _cards:
-		_clamp_panel(card.panel)
+	_refit_cards()
 	_layout_floats()
 
 
@@ -467,8 +315,9 @@ func _layout_floats() -> void:
 	for block in _blocks:
 		if block != null and block.has_method("layout"):
 			block.call("layout", view)
-	_layout_build_bar()
-	_layout_eyedropper()
+	_eyedropper_button.layout(view)
+	if _build_bar != null:
+		_build_bar.layout(view)
 
 
 # @AI:FN <=main_card_block.gd ui scale row ; card offsets follow the zoom ratio
@@ -500,28 +349,10 @@ func _on_window_resized() -> void:
 		_main_block.call("sync_resolution")
 
 
-# @AI:FN <=card content minimum_size_changed ; coalesce a burst into one deferred refit
-func _on_card_content_resized() -> void:
-	if _resize_queued:
-		return
-	_resize_queued = true
-	_refit_cards_deferred.call_deferred()
-
-
-# @AI:FN <=_on_card_content_resized ; the deferred half of the coalesced refit
-func _refit_cards_deferred() -> void:
-	_resize_queued = false
-	_update_card_scrolls()
-
-
-# @AI:FN <=_update_hud_scale, _process ; card height = content, capped above the status bar
-func _update_card_scrolls() -> void:
-	var limit := maxf(hud_view_size().y - HudStyle.STACK_OFFSET.y * 2.0 - HudStyle.HUD_TOP_INSET - HudStyle.STATUS_RESERVE, 160.0)
+# @AI:FN <=_ready, _update_hud_scale, _ensure_inspector ; every card refits its own height
+func _refit_cards() -> void:
 	for card in _cards:
-		var height := card.content.get_combined_minimum_size().y
-		card.scroll.custom_minimum_size.y = 0.0 if card.collapsed else minf(height, limit)
-		card.panel.size = card.panel.get_combined_minimum_size()
-	_layout_floats()
+		card.refit()
 
 
 # @AI:FN <=_hide_button ; collapse every card into the edge strip and back
@@ -536,13 +367,7 @@ func _set_hud_hidden(hidden: bool) -> void:
 		_stack.visible = not hidden
 	if _marking_popup != null:
 		_marking_popup.visible = false
-	if _hide_button == null:
-		return
-	_hide_button.text = "显" if hidden else "隐藏"
-	_hide_button.custom_minimum_size = HudStyle.HIDE_STRIP_SIZE if hidden else HudStyle.HIDE_BUTTON_SIZE
-	_hide_button.size = HudStyle.HIDE_STRIP_SIZE if hidden else HudStyle.HIDE_BUTTON_SIZE
-	_hide_button.position = HudStyle.HIDE_STRIP_POSITION if hidden else HudStyle.STACK_OFFSET
-	_hide_button.modulate = Color(1.0, 1.0, 1.0, 0.55) if hidden else Color.WHITE
+	_hide_button.set_hidden_visual(hidden)
 
 
 # @AI:FN engine key filter ; Tab toggles the whole HUD without touching 3D tools
@@ -577,29 +402,6 @@ func release_input_focus() -> void:
 
 
 # @AI:BLOCK tags=eyedropper,radial
-# @AI:FN <=_ready ; round eyedropper entry, bottom left, mouse opaque
-func _make_eyedropper_button(root: Control) -> void:
-	var button := EyedropperButton.new()
-	button.name = "EyedropperButton"
-	button.tooltip_text = "吸管 · 吸取道路参数\n吸取后自动进入建造模式"
-	button.custom_minimum_size = Vector2(HudStyle.EYEDROPPER_SIZE, HudStyle.EYEDROPPER_SIZE)
-	button.size = Vector2(HudStyle.EYEDROPPER_SIZE, HudStyle.EYEDROPPER_SIZE)
-	root.add_child(button)
-	button.toggled.connect(_on_eyedropper_toggled)
-	_eyedropper_button = button
-	_layout_eyedropper()
-
-
-# @AI:FN <=_make_eyedropper_button, _update_hud_scale ; anchor the button to the design bottom left
-func _layout_eyedropper() -> void:
-	if _eyedropper_button == null:
-		return
-	var view := hud_view_size()
-	_eyedropper_button.position = Vector2(
-		HudStyle.EYEDROPPER_MARGIN,
-		view.y - HudStyle.EYEDROPPER_MARGIN - HudStyle.EYEDROPPER_SIZE)
-
-
 # @AI:FN <=eyedropper_button.toggled ; on = absorb mode, off = back to select
 func _on_eyedropper_toggled(on: bool) -> void:
 	HudSessionBus.tool_changed.emit(Tool.EYEDROPPER if on else Tool.SELECT)
@@ -607,8 +409,7 @@ func _on_eyedropper_toggled(on: bool) -> void:
 
 # @AI:FN <=HudSessionBus.tool_state_changed ; keep the round entry in sync without an echo
 func _sync_eyedropper(tool: int) -> void:
-	if _eyedropper_button != null:
-		_eyedropper_button.set_pressed_no_signal(tool == Tool.EYEDROPPER)
+	_eyedropper_button.set_active(tool == Tool.EYEDROPPER)
 
 
 # @AI:FN <=main.gd right press ; centre the wheel on the press point
@@ -659,7 +460,11 @@ func set_selection_mode(mode: int) -> void:
 		_ensure_inspector()
 	if _prop_card != null:
 		_prop_card.panel.visible = mode != SelectionMode.NONE
-	_rebuild_tabs(mode)
+	if _tab_bar != null:
+		if mode == SelectionMode.ROAD:
+			_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.SURFACE, Tab.MARKINGS, Tab.PROPS, Tab.PRESETS]), Tab.SURFACE)
+		elif mode == SelectionMode.JUNCTION:
+			_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.JUNCTION, Tab.SIGNAL, Tab.MARKINGS, Tab.PROPS]), Tab.JUNCTION)
 	# @AI:VAR blocks toggle their own sections: road markings vs junction markings
 	HudSessionBus.selection_mode_changed.emit(mode)
 
@@ -937,10 +742,10 @@ func _on_build_tool_changed(tool: int) -> void:
 	if _build_bar == null:
 		return
 	_build_bar.visible = true
-	_layout_build_bar()
+	_build_bar.layout(hud_view_size())
 
 
-# @AI:FN <=_on_build_tool_changed ; load the scene once, wire its rows, replay the cached intent
+# @AI:FN <=_on_build_tool_changed ; load the scene once, replay the cached intent
 # @AI:INVARIANT the seeded preset array is shared: a card saved here stays visible to both sides
 func _ensure_build_bar() -> void:
 	if _build_bar != null:
@@ -957,44 +762,11 @@ func _ensure_build_bar() -> void:
 		_build_bar = (load(BUILD_BAR_SCENE) as PackedScene).instantiate() as RoadBuildBar
 		_build_bar.preset_seed = _build_presets
 		_stack.add_child(_build_bar)
-	_build_bar.mode_changed.connect(func(mode: int) -> void: HudBuildBus.build_mode_changed.emit(mode))
-	_build_bar.constraint_toggled.connect(func(kind: int, on: bool) -> void:
-		HudBuildBus.build_constraint_toggled.emit(kind, on)
-		# @AI:WHY deferred: the field row appears after this signal, the bar height changes
-		call_deferred("_layout_build_bar"))
-	_build_bar.constraint_value_changed.connect(func(kind: int, value: float) -> void: HudBuildBus.build_constraint_value_changed.emit(kind, value))
-	_build_bar.preset_selected.connect(func(preset_id: String) -> void: HudBuildBus.road_preset_selected.emit(preset_id))
-	_build_bar.preset_save_requested.connect(func() -> void: HudBuildBus.road_preset_save_requested.emit())
-	_build_bar.preserve_curves_toggled.connect(func(on: bool) -> void: HudBuildBus.preserve_curves_toggled.emit(on))
-	_build_bar.build_height_changed.connect(_on_build_height_changed)
-	_build_bar.presets_changed.connect(func() -> void: HudBuildBus.road_presets_changed.emit(_build_presets))
 	_build_bar.set_mode(_bar_mode)
 	if _bar_constraint != null:
 		_build_bar.set_constraints(_bar_constraint)
 	_build_bar.set_preserve_curves(_bar_preserve)
-	_build_bar.set_build_heights(_bar_height_a, _bar_height_b)
 	_build_bar.visible = false
-
-
-# @AI:FN <=bar.build_height_changed ; cache the live heights and forward the intent
-func _on_build_height_changed(at_b: bool, value: float) -> void:
-	if at_b:
-		_bar_height_b = value
-	else:
-		_bar_height_a = value
-	HudBuildBus.build_height_changed.emit(at_b, value)
-
-
-# @AI:FN <=_layout_floats, _ensure_build_bar ; keep the bar centred above the status pill
-func _layout_build_bar() -> void:
-	if _build_bar == null:
-		return
-	var view := hud_view_size()
-	_build_bar.fit_width(view.x)
-	_build_bar.size = _build_bar.get_combined_minimum_size()
-	_build_bar.position = Vector2(
-		(view.x - _build_bar.size.x) * 0.5,
-		view.y - _build_bar.size.y - HudStyle.BUILD_BAR_BOTTOM)
 
 
 # @AI:BLOCK tags=inspector,lazy
@@ -1012,17 +784,17 @@ func _ensure_inspector() -> void:
 	else:
 		panel = (load(INSPECTOR_CARD_SCENE) as PackedScene).instantiate() as PanelContainer
 		_stack.add_child(panel)
-	if panel == null:
+	_prop_card = _track_card(panel, HudStyle.CARD_ROAD)
+	if _prop_card == null:
 		return
-	_prop_card = _adopt_card(panel, HudStyle.CARD_ROAD)
 	_collect_inspector_blocks()
-	_adopt_tabs()
+	_bind_tabs()
 	_attach_list(_inspector_blocks)
 	_apply_ui_scale_percent(_ui_scale_percent)
 	_load_card_layout(_prop_card)
 	_prop_card.panel.visible = false
 	_replay_pending_surface()
-	_update_card_scrolls()
+	_refit_cards()
 
 
 # @AI:FN <=_ensure_inspector ; boot defaults landed before the surface page existed

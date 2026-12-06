@@ -27,4 +27,4 @@ signal stats_changed(text: String)  # @AI:SIG emit=hud.gd:set_network_stats ; co
 signal info_changed(text: String)  # @AI:SIG emit=hud.gd:set_info ; connect=status_panel.gd
 signal perf_changed(fps: int, vehicles: int)  # @AI:SIG emit=hud.gd:set_perf_stats ; connect=perf_readout.gd
 signal status_visible_changed(on: bool)  # @AI:SIG emit=main_card_block.gd,hud.gd:set_status_visible ; connect=status_panel.gd,hud.gd:_on_status_visible
-signal selection_mode_changed(mode: int)  # @AI:SIG emit=hud.gd:set_selection_mode ; connect=hud.gd:_rebuild_tabs,marking_page.gd,junction_markings.gd
+signal selection_mode_changed(mode: int)  # @AI:SIG emit=hud.gd:set_selection_mode ; connect=marking_page.gd,junction_markings.gd

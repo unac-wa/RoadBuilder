@@ -2,20 +2,20 @@ class_name RoadBuildBar
 extends PanelContainer
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=hud_build_bar|deps=hud_build_bar.tscn,road_preset.gd,build_constraint.gd|callers=hud.gd|risk=2
+#@ai:role=hud_build_bar|deps=hud_build_bar.tscn,build_bus.gd,hud_style.gd,road_preset.gd,build_constraint.gd|callers=hud.gd|risk=2
 #@ai:tags=hud,build,panel,mode,constraint,preset,card,search,responsive,build.height,build.height.drag,build.preset.rename,build.preset.delete,blank.blur,wheel.gate,scene
 # @AI:INVARIANT the bar never writes the graph: every change leaves as a signal
 # @AI:INVARIANT every static row comes from hud_build_bar.tscn: this script only wires and filters
 # @AI:WHY its own scene: the build workflow must not bloat the inspector card
 
-signal mode_changed(mode: int)  # @AI:SIG emit=_on_mode_pressed ; connect=hud.gd:_ensure_build_bar
-signal constraint_toggled(kind: int, on: bool)  # @AI:SIG emit=_on_constraint_toggled ; connect=hud.gd:_ensure_build_bar
-signal constraint_value_changed(kind: int, value: float)  # @AI:SIG emit=_on_angle_changed,_on_distance_changed ; connect=hud.gd:_ensure_build_bar
-signal preset_selected(preset_id: String)  # @AI:SIG emit=_on_card_pressed ; connect=hud.gd:_ensure_build_bar
-signal preset_save_requested  # @AI:SIG emit=_on_save_pressed ; connect=hud.gd:_ensure_build_bar
-signal preserve_curves_toggled(on: bool)  # @AI:SIG emit=_on_preserve_toggled ; connect=hud.gd:_ensure_build_bar
-signal build_height_changed(at_b: bool, value: float)  # @AI:SIG emit=_on_height_a_changed,_on_height_b_changed ; connect=hud.gd:_ensure_build_bar
-signal presets_changed  # @AI:SIG emit=_on_rename_confirmed,_on_delete_confirmed ; connect=hud.gd:_ensure_build_bar
+signal mode_changed(mode: int)  # @AI:SIG emit=_on_mode_pressed ; connect=_wire_bus
+signal constraint_toggled(kind: int, on: bool)  # @AI:SIG emit=_on_constraint_toggled ; connect=_wire_bus
+signal constraint_value_changed(kind: int, value: float)  # @AI:SIG emit=_on_angle_changed,_on_distance_changed ; connect=_wire_bus
+signal preset_selected(preset_id: String)  # @AI:SIG emit=_on_card_pressed ; connect=_wire_bus
+signal preset_save_requested  # @AI:SIG emit=_on_save_pressed ; connect=_wire_bus
+signal preserve_curves_toggled(on: bool)  # @AI:SIG emit=_on_preserve_toggled ; connect=_wire_bus
+signal build_height_changed(at_b: bool, value: float)  # @AI:SIG emit=_on_height_a_changed,_on_height_b_changed ; connect=_wire_bus
+signal presets_changed  # @AI:SIG emit=_on_rename_confirmed,_on_delete_confirmed ; connect=_wire_bus
 
 const BAR_WIDTH_RATIO := 0.64
 const BAR_WIDTH_MIN := 520.0
@@ -77,8 +77,33 @@ func _ready() -> void:
 		preset_seed.assign(RoadPreset.load_all())
 	_presets = preset_seed
 	_wire_rows()
+	_wire_bus()
 	_fill_categories()
 	_refresh_cards()
+
+
+# @AI:FN <=_ready ; every row intent leaves for the build bus, the shell stays out of it
+func _wire_bus() -> void:
+	mode_changed.connect(func(mode: int) -> void: HudBuildBus.build_mode_changed.emit(mode))
+	constraint_toggled.connect(_forward_constraint_toggled)
+	constraint_value_changed.connect(func(kind: int, value: float) -> void: HudBuildBus.build_constraint_value_changed.emit(kind, value))
+	preset_selected.connect(func(preset_id: String) -> void: HudBuildBus.road_preset_selected.emit(preset_id))
+	preset_save_requested.connect(func() -> void: HudBuildBus.road_preset_save_requested.emit())
+	preserve_curves_toggled.connect(func(on: bool) -> void: HudBuildBus.preserve_curves_toggled.emit(on))
+	build_height_changed.connect(func(at_b: bool, value: float) -> void: HudBuildBus.build_height_changed.emit(at_b, value))
+	presets_changed.connect(func() -> void: HudBuildBus.road_presets_changed.emit(_presets))
+
+
+# @AI:FN <=_wire_bus, constraint switch ; forward the switch and refit the taller bar
+func _forward_constraint_toggled(kind: int, on: bool) -> void:
+	HudBuildBus.build_constraint_toggled.emit(kind, on)
+	# @AI:WHY deferred: the field row appears after this signal, the bar height changes
+	_relayout_deferred.call_deferred()
+
+
+# @AI:FN <=_forward_constraint_toggled ; self refit in design units
+func _relayout_deferred() -> void:
+	layout(get_viewport_rect().size)
 
 
 # @AI:FN <=_ready ; drag fields snap every value to the 0.25 m grid before clamping
@@ -228,6 +253,15 @@ func set_build_heights(height_a: float, height_b: float) -> void:
 # @AI:FN <=hud.gd:_layout_floats ; bar width follows the viewport
 func fit_width(view_width: float) -> void:
 	custom_minimum_size.x = clampf(view_width * BAR_WIDTH_RATIO, BAR_WIDTH_MIN, BAR_WIDTH_MAX)
+
+
+# @AI:FN <=hud.gd:_layout_floats ; keep the bar centred above the status pill
+func layout(view: Vector2) -> void:
+	fit_width(view.x)
+	size = get_combined_minimum_size()
+	position = Vector2(
+		(view.x - size.x) * 0.5,
+		view.y - size.y - HudStyle.BUILD_BAR_BOTTOM)
 
 
 # @AI:BLOCK tags=bar.handlers

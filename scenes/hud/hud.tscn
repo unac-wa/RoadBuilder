@@ -7,6 +7,8 @@
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/status_panel.tscn" id="5_status"]
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/perf_readout.tscn" id="6_perf"]
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/marking_popup.tscn" id="8_popup"]
+[ext_resource type="Script" uid="uid://bskvcqh8yglth" path="res://scripts/hud/widget/hide_button.gd" id="9_hide"]
+[ext_resource type="Script" uid="uid://cqgyiyyrkqwib" path="res://scripts/hud/widget/eyedropper_button.gd" id="10_eyedropper"]
 
 [node name="HUD" type="CanvasLayer" unique_id=1403964470]
 script = ExtResource("1_hud")
@@ -43,6 +45,10 @@ offset_bottom = 0.0
 [node name="InspectorCard" parent="HUDRoot/HUDStack" unique_id=1628448316 instance=ExtResource("3_inspector_card")]
 visible = false
 layout_mode = 0
+offset_left = 0.0
+offset_top = 0.0
+offset_right = 460.0
+offset_bottom = 0.0
 
 [node name="StatusBar" parent="HUDRoot/HUDStack" unique_id=204377246 instance=ExtResource("5_status")]
 unique_name_in_owner = true
@@ -72,6 +78,18 @@ tooltip_text = "隐藏界面 (Tab)"
 focus_mode = 0
 theme_type_variation = &"GhostButton"
 text = "隐藏"
+script = ExtResource("9_hide")
+
+[node name="EyedropperButton" type="Button" parent="HUDRoot" unique_id=1264923827]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 24.0
+offset_top = 1008.0
+offset_right = 72.0
+offset_bottom = 1056.0
+tooltip_text = "吸管 · 吸取道路参数
+吸取后自动进入建造模式"
+script = ExtResource("10_eyedropper")
 
 [node name="RadialMenu" type="Control" parent="HUDRoot" unique_id=82262907]
 unique_name_in_owner = true

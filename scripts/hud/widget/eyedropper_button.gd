@@ -2,7 +2,7 @@ class_name EyedropperButton
 extends Button
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=eyedropper_button|deps=none|callers=hud_base.gd,hud.gd|risk=1
+#@ai:role=eyedropper_button|deps=hud_style.gd|callers=hud.gd,hud.tscn|risk=1
 #@ai:tags=hud,pick,button,float,icon
 # @AI:INVARIANT the round face is a StyleBox override: it draws UNDER the label
 # @AI:INVARIANT the button is a toggle: pressed means the eyedropper tool is active
@@ -45,6 +45,18 @@ func _init() -> void:
 	add_theme_stylebox_override("pressed", _round_style(COLOR_FACE_ACTIVE, COLOR_BORDER_ACTIVE))
 	add_theme_stylebox_override("hover_pressed", _round_style(COLOR_FACE_ACTIVE, COLOR_BORDER_ACTIVE))
 	add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+
+
+# @AI:FN <=hud.gd:_update_hud_scale ; anchor the round entry to the design bottom left
+func layout(view: Vector2) -> void:
+	position = Vector2(
+		HudStyle.EYEDROPPER_MARGIN,
+		view.y - HudStyle.EYEDROPPER_MARGIN - BUTTON_SIZE)
+
+
+# @AI:FN <=hud.gd:_sync_eyedropper ; pressed mirrors the active tool, no echo
+func set_active(on: bool) -> void:
+	set_pressed_no_signal(on)
 
 
 # @AI:FN <=_init x5 ; circular panel with a hairline border, zero content margin

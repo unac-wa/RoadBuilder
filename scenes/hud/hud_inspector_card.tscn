@@ -3,7 +3,7 @@
 [ext_resource type="Script" uid="uid://bkjbykpt5br85" path="res://scripts/hud/widget/drag_number.gd" id="1_number"]
 [ext_resource type="Script" uid="uid://b4yjgkh1idhnc" path="res://scripts/hud/widget/lock_button.gd" id="2_lock"]
 [ext_resource type="Script" uid="uid://ipdqknl2wqp8" path="res://scripts/hud/widget/collapse_arrow.gd" id="3_arrow"]
-[ext_resource type="Script" path="res://scripts/hud/block/surface_page.gd" id="4_surface"]
+[ext_resource type="Script" uid="uid://d283my4hcmf37" path="res://scripts/hud/block/surface_page.gd" id="4_surface"]
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/lane_page.tscn" id="5_lane"]
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/marking_page.tscn" id="6_marking"]
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/junction_markings_page.tscn" id="7_junction_marking"]
@@ -11,6 +11,7 @@
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/props_page.tscn" id="9_props"]
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/junction_page.tscn" id="10_junction"]
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/signal_page.tscn" id="11_signal"]
+[ext_resource type="Script" uid="uid://4jppudqs1o4t" path="res://scripts/hud/widget/hud_tab_bar.gd" id="13_tab"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_card"]
 content_margin_left = 16.0
@@ -71,6 +72,8 @@ tooltip_text = "折叠 / 展开"
 focus_mode = 0
 theme_type_variation = &"GhostButton"
 theme_override_font_sizes/font_size = 13
+toggle_mode = true
+button_pressed = true
 text = "▾"
 flat = true
 
@@ -88,6 +91,7 @@ theme_override_constants/separation = 10
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 4
+script = ExtResource("13_tab")
 
 [node name="SurfaceTab" type="Button" parent="Body/Scroll/Content/TabRow" unique_id=474328208]
 custom_minimum_size = Vector2(0, 30)
@@ -401,7 +405,7 @@ layout_mode = 2
 disabled = true
 text = "重置曲线为平滑"
 
-[node name="LanePage" parent="Body/Scroll/Content/SurfacePage" instance=ExtResource("5_lane")]
+[node name="LanePage" parent="Body/Scroll/Content/SurfacePage" unique_id=842457213 instance=ExtResource("5_lane")]
 unique_name_in_owner = true
 layout_mode = 2
 
@@ -411,30 +415,30 @@ visible = false
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="RoadMarkings" parent="Body/Scroll/Content/MarkingsPage" instance=ExtResource("6_marking")]
+[node name="RoadMarkings" parent="Body/Scroll/Content/MarkingsPage" unique_id=586065271 instance=ExtResource("6_marking")]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="JunctionMarkings" parent="Body/Scroll/Content/MarkingsPage" instance=ExtResource("7_junction_marking")]
+[node name="JunctionMarkings" parent="Body/Scroll/Content/MarkingsPage" unique_id=123923509 instance=ExtResource("7_junction_marking")]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="PropsPage" parent="Body/Scroll/Content" instance=ExtResource("9_props")]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-
-[node name="PresetsPage" parent="Body/Scroll/Content" instance=ExtResource("8_presets")]
+[node name="PropsPage" parent="Body/Scroll/Content" unique_id=97130440 instance=ExtResource("9_props")]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
 
-[node name="JunctionPage" parent="Body/Scroll/Content" instance=ExtResource("10_junction")]
+[node name="PresetsPage" parent="Body/Scroll/Content" unique_id=1500371594 instance=ExtResource("8_presets")]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
 
-[node name="SignalPage" parent="Body/Scroll/Content" instance=ExtResource("11_signal")]
+[node name="JunctionPage" parent="Body/Scroll/Content" unique_id=1157405548 instance=ExtResource("10_junction")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="SignalPage" parent="Body/Scroll/Content" unique_id=1154478668 instance=ExtResource("11_signal")]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
