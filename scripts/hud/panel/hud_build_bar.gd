@@ -26,6 +26,10 @@ const FIELD_WIDTH := 74.0
 # @AI:VAR live preset list: built-ins + every saved row, filtered into cards
 var _presets: Array[RoadPreset] = []
 
+# @AI:VAR seed from the adapter: the block loads the cards first, the bar adopts the same array
+# @AI:INVARIANT a seeded array stays shared with the block: a saved card lands on both sides
+var preset_seed: Array[RoadPreset] = []
+
 # @AI:VAR widget refs, all created in _ready
 var _mode_group: ButtonGroup
 var _mode_buttons: Array[Button] = []
@@ -43,12 +47,13 @@ var _sum_label: Label
 
 # @AI:BLOCK tags=bar.build,layout
 # @AI:FN <=hud_base.gd:_make_build_bar ; build the whole bar imperatively
+# @AI:WHY seed: the adapter already read the cards, a second load_all would only repeat the IO
 func _ready() -> void:
 	name = "BuildBar"
 	theme_type_variation = &"StatusPanel"
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	custom_minimum_size = Vector2(BAR_WIDTH_MIN, 0.0)
-	_presets = RoadPreset.load_all()
+	_presets = preset_seed if not preset_seed.is_empty() else RoadPreset.load_all()
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", ROW_SEPARATION)
 	add_child(box)
@@ -219,11 +224,6 @@ func _current_category() -> String:
 
 
 # @AI:BLOCK tags=bar.api,state
-# @AI:FN <=main_ui.gd:_find_preset ; live preset list for id lookups
-func presets() -> Array[RoadPreset]:
-	return _presets
-
-
 # @AI:FN <=main_ui.gd:_on_road_preset_save_requested ; append one row and persist it
 func add_preset(preset: RoadPreset) -> void:
 	if preset == null:

@@ -68,6 +68,9 @@ const WINDOW_MATCH_TOLERANCE := 8
 # @AI:VAR slot cache: dropdown index -> SaveSlot, rebuilt by reload_saves
 var _slots: Array[SaveSlot] = []
 
+# @AI:VAR lazy slot list: the save section is folded at boot, the read waits for the first open
+var _saves_loaded := false
+
 # @AI:VAR replace preset ids: dropdown index -> stable preset id
 var _replace_ids: PackedStringArray = []
 
@@ -376,6 +379,7 @@ func sync_resolution() -> void:
 
 # @AI:BLOCK tags=save.slot,storage
 # @AI:FN <=build ; adopt the scene slot block, then wire its confirm flows
+# @AI:SIG connect=_save_body.visibility_changed->_on_save_body_visibility_changed
 func _wire_save() -> void:
 	HudStyle.adopt_collapsible(_save_header, _save_body, _save_arrow, false)
 	# @AI:VAR save/overwrite: plain save commits at once, overwrite asks for the confirm flow
@@ -387,6 +391,14 @@ func _wire_save() -> void:
 	_save_delete.set_action("删除", true)
 	_save_delete.set_action_tooltip("删除选中档位")
 	_save_delete.confirmed.connect(_on_slot_delete_pressed)
+	# @AI:WHY lazy: the save section starts folded, the slot table is only read on the first open
+	_save_body.visibility_changed.connect(_on_save_body_visibility_changed)
+
+
+# @AI:FN <=_wire_save, _save_body.visibility_changed ; read the slot table the first time it opens
+func _on_save_body_visibility_changed() -> void:
+	if _saves_loaded or not _save_body.is_visible_in_tree():
+		return
 	reload_saves()
 
 
@@ -395,6 +407,7 @@ func _wire_save() -> void:
 func reload_saves(select_index: int = -1) -> void:
 	if _save_option == null:
 		return
+	_saves_loaded = true
 	_abort_confirms()
 	_is_syncing = true
 	_slots = SaveSlot.list_all()

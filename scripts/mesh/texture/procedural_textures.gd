@@ -75,6 +75,7 @@ static var _median_green_material: StandardMaterial3D
 static var _median_rail_material: StandardMaterial3D
 static var _marking_materials: Dictionary[Color, ShaderMaterial] = {}
 static var _tint_materials: Dictionary[Color, ShaderMaterial] = {}
+static var _arrow_sticker_materials: Dictionary[int, ShaderMaterial] = {}
 static var _gizmo_materials: Dictionary[Color, ShaderMaterial] = {}
 static var _gizmo_hover_materials: Dictionary[Color, ShaderMaterial] = {}
 static var _preview_material: ShaderMaterial
@@ -164,7 +165,11 @@ static func marking_material(color: Color) -> ShaderMaterial:
 
 
 # @AI:FN =>road_mesh_builder._setup_arrow_stickers ; paint shader, same relief language as markings
+# @AI:VAR cache key is the texture instance: one sticker sheet, one material
 static func arrow_sticker_material(texture: Texture2D) -> ShaderMaterial:
+	var key := texture.get_instance_id()
+	if _arrow_sticker_materials.has(key):
+		return _arrow_sticker_materials[key]
 	var mat := ShaderMaterial.new()
 	mat.shader = ARROW_STICKER_SHADER
 	mat.set_shader_parameter("albedo_texture", texture)
@@ -172,6 +177,7 @@ static func arrow_sticker_material(texture: Texture2D) -> ShaderMaterial:
 	mat.set_shader_parameter("alpha_cut", ARROW_STICKER_ALPHA_CUT)
 	mat.set_shader_parameter("edge_aspect", float(texture.get_width()) / float(maxi(texture.get_height(), 1)))
 	mat.set_shader_parameter("roughness_paint", ARROW_STICKER_ROUGHNESS)
+	_arrow_sticker_materials[key] = mat
 	return mat
 
 

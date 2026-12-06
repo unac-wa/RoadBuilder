@@ -19,12 +19,17 @@ extends HudBlock
 
 # @AI:VAR row template: every size and theme of a row lives in marking_row.tscn
 const ROW_SCENE := preload("res://scenes/hud/rows/marking_row.tscn")
+# @AI:VAR per frame budget for row creation: a lane count change must not stall one frame
+const ROW_BUILD_BUDGET_US := 4000
 
 # @AI:VAR pooled rows and their pickers, keyed by slot
 var _row_pool: Dictionary[int, MarkingPickRow] = {}
 var _rows: Dictionary[int, OptionButton] = {}
 var _pattern_rows: Dictionary[int, OptionButton] = {}
 var _color_rows: Dictionary[int, OptionButton] = {}
+
+# @AI:VAR staggered build: token kills a batch that a newer lane count already replaced
+var _build_token := 0
 
 # @AI:VAR mirror of the selected edge: owned copy so UI edits are local until emitted
 var _forms: Dictionary = {}
@@ -94,14 +99,51 @@ func _sync_shape(count: int, crosswalk_a: bool, crosswalk_b: bool) -> void:
 
 # @AI:FN <=_sync_shape, build ; pool rows, never free them
 # @AI:HAZARD boundary slots are lane indexes: adding/removing a lane shifts their meaning
+# @AI:WHY staged: a selection at boot creates every row at once; the budget spreads them over frames
 func _rebuild_rows() -> void:
+	_build_token += 1
 	var slots := _slots()
+	var built := _create_rows_budgeted(slots, 0)
+	if built < slots.size():
+		_create_rows_deferred(slots, built, _build_token)
+	_apply_rows(slots)
+
+
+# @AI:FN <=_rebuild_rows, _create_rows_deferred ; create the missing rows until the frame budget dies
+func _create_rows_budgeted(slots: PackedInt32Array, from: int) -> int:
+	var deadline := Time.get_ticks_usec() + ROW_BUILD_BUDGET_US
+	var i := from
+	while i < slots.size():
+		var slot := slots[i]
+		if not _row_pool.has(slot):
+			_row_pool[slot] = _create_row(slot)
+		i += 1
+		if Time.get_ticks_usec() >= deadline:
+			break
+	return i
+
+
+# @AI:FN <=_rebuild_rows ; remaining rows land one small batch per frame
+# @AI:INVARIANT token check: a newer lane count must never be overwritten by this build
+func _create_rows_deferred(slots: PackedInt32Array, from: int, token: int) -> void:
+	var i := from
+	while i < slots.size():
+		if not is_inside_tree():
+			return
+		await get_tree().process_frame
+		if token != _build_token:
+			return
+		i = _create_rows_budgeted(slots, i)
+		_apply_rows(slots)
+
+
+# @AI:FN <=_rebuild_rows ; order and visibility pass, safe while some rows are still pending
+func _apply_rows(slots: PackedInt32Array) -> void:
 	var order := 0
 	for slot in slots:
 		var row: MarkingPickRow = _row_pool.get(slot)
 		if row == null:
-			row = _create_row(slot)
-			_row_pool[slot] = row
+			continue
 		_box.move_child(row, order)
 		row.visible = true
 		order += 1

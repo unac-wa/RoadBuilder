@@ -25,6 +25,9 @@ extends HudBlock
 # @AI:VAR stored preset list: persistence lives in LanePreset, the page keeps the list
 var _presets: Array[LanePreset] = []
 
+# @AI:VAR lazy load flag: the stored list is read on the first show, not at boot
+var _loaded := false
+
 # @AI:VAR selected edge mirror, pushed by HudLaneBus and HudMarkingBus
 var _lanes: Array[Lane] = []
 var _lane_speeds: PackedInt32Array = []
@@ -34,6 +37,7 @@ var _colors: Dictionary = {}
 
 
 # @AI:FN <=block_base.gd:attach ; adopt the scene section, label the two confirms, then wire the two source buses
+# @AI:SIG connect=visibility_changed->_on_visibility_changed
 func build() -> void:
 	HudStyle.adopt_collapsible(_header, _body, _arrow, true)
 	_preset_save.set_action_tooltip("保存为新预设\n选中已有预设时变为覆盖")
@@ -43,11 +47,21 @@ func build() -> void:
 	_preset_apply.pressed.connect(_on_preset_apply_pressed)
 	_preset_save.confirmed.connect(_on_preset_save_pressed)
 	_preset_delete.confirmed.connect(_on_preset_delete_pressed)
-	_reload_presets()
+	# @AI:WHY lazy: the preset card is hidden at boot, the disk read would be wasted work
+	visibility_changed.connect(_on_visibility_changed)
+	_on_visibility_changed()
 	HudLaneBus.lanes_changed.connect(_on_lanes_changed)
 	HudLaneBus.lanes_cleared.connect(_on_lanes_cleared)
 	HudLaneBus.lane_speeds_changed.connect(_on_lane_speeds_changed)
 	HudMarkingBus.markings_changed.connect(_on_markings_changed)
+
+
+# @AI:FN <=build, visibility_changed ; read the stored list the first time the card is shown
+func _on_visibility_changed() -> void:
+	if _loaded or not is_visible_in_tree():
+		return
+	_loaded = true
+	_reload_presets()
 
 
 # @AI:FN <=build, save/delete, option switch ; reload the stored list, item 0 = new preset
