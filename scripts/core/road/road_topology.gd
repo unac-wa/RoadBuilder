@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_topology_surgery|deps=road_graph.gd,road_edge.gd,curve_sample.gd,road_geometry.gd,point_hit.gd,junction_config.gd,curve_util.gd,point_util.gd|callers=main.gd,chain_builder.gd|risk=4
-#@ai:tags=topology,split,cross,junction.auto,merge,body.reach,curve.cross,absorb.guard,weld.guard,junction.capture,group.reach,leg.attach,seam.pair,member.guard,height.gate
+#@ai:tags=topology,split,cross,junction.auto,merge,body.reach,curve.cross,absorb.guard,weld.guard,junction.capture,group.reach,leg.attach,seam.pair,member.guard,height.gate,junction.near.cleanup,node.prune,seam.dissolve
 # @AI:INVARIANT a split keeps every painted attribute: the road reads identical through the new node
 # @AI:INVARIANT the new node gets explicit face tangents: deg-2 seams stay smooth, junctions stay square
 # @AI:INVARIANT crossings closer than MIN_SPLIT_OFFSET to a face are rejected: junction trim needs room
@@ -464,6 +464,45 @@ func absorb_inside_trim(node_id: int, keep: PackedInt32Array = []) -> void:
 			blocked.append(target)
 
 
+# @AI:BLOCK tags=junction.near.cleanup,node.prune,seam.dissolve
+# @AI:FN <=join_edges, chain_builder.gd:create_chain, main_input.gd:_curve_click ; drop plain nodes closer than the weld radius to a fresh junction
+# @AI:INVARIANT keep, junction members, the centre node and degree >= 3 stay untouched
+# @AI:WHY degree split: a tip would leave an orphan spur so it is removed, a seam folds back into one road
+# @AI:WHY snapshot ids: the loop removes and dissolves nodes, so the live dictionary must not be iterated
+# @AI:HAZARD dissolves share the merge tool geometry guards: a refused dissolve leaves the node alone
+func cleanup_near_junction(node_id: int, keep: PackedInt32Array = []) -> int:
+	if not graph.nodes.has(node_id) or graph.is_junction_member(node_id):
+		return 0
+	var centre: Vector3 = graph.nodes[node_id]
+	var height := graph.get_node_height(node_id)
+	# @AI:WHY body aware: a wide road hides its own asphalt, a fixed weld radius misses nodes inside the hull
+	var radius := maxf(JunctionConfig.weld_radius, body_reach(node_id))
+	var ids := PackedInt32Array()
+	for nid in graph.nodes:
+		ids.append(int(nid))
+	ids.sort()
+	var removed := 0
+	for nid in ids:
+		if not graph.nodes.has(nid) or nid == node_id or keep.has(nid):
+			continue
+		if graph.is_junction_member(nid):
+			continue
+		if RoadGeometry.flat_distance(centre, graph.nodes[nid]) > radius:
+			continue
+		# @AI:WHY height gate: a node on a far deck does not belong to this junction
+		if absf(graph.get_node_height(nid) - height) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
+			continue
+		var degree := graph.degree(nid)
+		if degree == 1:
+			graph.remove_node(nid)
+			removed += 1
+		elif degree == 2 and dissolve_node(nid) != -1:
+			removed += 1
+	if removed > 0:
+		Log.info("junction near cleanup node=%d removed=%d radius=%.2f" % [node_id, removed, radius], "junction", "cleanup_near_junction")
+	return removed
+
+
 # @AI:FN <=absorb_short_arms ; arm length the junction body needs, mirrors _junction_trim
 # @AI:WHY skew crossings project far: the curb apex sits at half width / tan(angle/2)
 func _arm_reach(node_id: int, edge_id: int, planned: Array[Vector3] = [], planned_half := 0.0) -> float:
@@ -765,6 +804,7 @@ func _finish_join(node_id: int) -> int:
 		return -1
 	prune_short_stubs(node_id)
 	absorb_inside_trim(node_id)
+	cleanup_near_junction(node_id)
 	return node_id
 
 

@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=chain_builder|deps=road_graph.gd,road_topology.gd,road_geometry.gd|callers=main_base.gd:_create_chain,main_base.gd:_cleanup_junction_ends,main_input.gd:_build_click|risk=4
-#@ai:tags=build,chain,junction,weld,subdivide,stub,clearance,crossing,group.entry,seam.pair
+#@ai:tags=build,chain,junction,weld,subdivide,stub,clearance,crossing,group.entry,seam.pair,near.cleanup
 # @AI:INVARIANT edge creation stays in the owner: edge_writer is the only writer of new edges
 # @AI:INVARIANT one instance per build click: nothing is cached between builds
 
@@ -98,6 +98,10 @@ func create_chain(from_node: int, to_node: int) -> int:
 	# @AI:WHY geometry, dropping it cannot bend any road the user can see
 	for nid in chain:
 		topology.absorb_inside_trim(nid, skip)
+	# @AI:WHY after the grouping: a fresh junction left a too close tip or seam behind, drop it now
+	for nid in chain:
+		if graph.nodes.has(nid) and graph.degree(nid) >= 3:
+			topology.cleanup_near_junction(nid, chain)
 	if not graph.nodes.has(to_node):
 		return from_node if graph.nodes.has(from_node) else -1
 	return to_node

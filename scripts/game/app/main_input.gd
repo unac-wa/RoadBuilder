@@ -1174,6 +1174,8 @@ func _curve_click(point: Vector3) -> void:
 	# @AI:WHY pieces stay ordered along the curve: each split only re-cuts the piece holding its node,
 	# @AI:WHY and de Casteljau keeps the shape, so the curve is never re-derived
 	var pieces: Array[int] = [edge_id]
+	# @AI:VAR seam nodes: a refused pair keeps a plain seam, the near cleanup must not fold it away
+	var seams := PackedInt32Array()
 	for target in targets:
 		var node_id := int(target["node"])
 		if not graph.nodes.has(node_id):
@@ -1189,6 +1191,7 @@ func _curve_click(point: Vector3) -> void:
 			pieces[i] = int(split["lower"])
 			pieces.insert(i + 1, int(split["upper"]))
 			if in_group:
+				seams.append(seam)
 				# @AI:WHY the seam becomes a member pair: the curve keeps one arm per member
 				_topology.junction_pair_from_seam(seam, int(target["group"]))
 			break
@@ -1196,6 +1199,13 @@ func _curve_click(point: Vector3) -> void:
 		var nid := int(target["node"])
 		if graph.nodes.has(nid):
 			_topology.absorb_inside_trim(nid, skip)
+	# @AI:WHY after the absorption: a fresh junction left a too close tip or seam behind, drop it now
+	var near_keep := skip.duplicate()
+	near_keep.append_array(seams)
+	for target in targets:
+		var nid := int(target["node"])
+		if graph.nodes.has(nid) and graph.degree(nid) >= 3:
+			_topology.cleanup_near_junction(nid, near_keep)
 	var current := edge_id
 	if not pieces.is_empty():
 		current = pieces[pieces.size() - 1]
