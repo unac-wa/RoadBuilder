@@ -4,7 +4,7 @@ extends HudBlock
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_build_block|extends=HudBlock|deps=block_base.gd,hud_style.gd,hud_build_bar.gd,build_bus.gd|callers=hud.gd|risk=2
 #@ai:tags=hud,build,bar,mode,constraint,preset,layout,visibility
-# @AI:INVARIANT the bar never writes the graph: every change leaves through build_bus
+# @AI:INVARIANT the bar never writes the graph: every change leaves through HudBuildBus
 # @AI:WHY adapter: RoadBuildBar stays a pure widget, this block owns docking and bus wiring
 
 # @AI:VAR bottom docked bar, hidden until the build tool is picked
@@ -16,24 +16,24 @@ var _bar: RoadBuildBar
 func build() -> void:
 	_bar = RoadBuildBar.new()
 	add_child(_bar)
-	_bar.mode_changed.connect(func(mode: int) -> void: hud.build_bus.build_mode_changed.emit(mode))
+	_bar.mode_changed.connect(func(mode: int) -> void: HudBuildBus.build_mode_changed.emit(mode))
 	_bar.constraint_toggled.connect(func(kind: int, on: bool) -> void:
-		hud.build_bus.build_constraint_toggled.emit(kind, on)
+		HudBuildBus.build_constraint_toggled.emit(kind, on)
 		# @AI:WHY deferred: the field row appears after this signal, the bar height changes
 		call_deferred("layout", hud.hud_view_size()))
-	_bar.constraint_value_changed.connect(func(kind: int, value: float) -> void: hud.build_bus.build_constraint_value_changed.emit(kind, value))
-	_bar.preset_selected.connect(func(preset_id: String) -> void: hud.build_bus.road_preset_selected.emit(preset_id))
-	_bar.preset_save_requested.connect(func() -> void: hud.build_bus.road_preset_save_requested.emit())
-	_bar.preserve_curves_toggled.connect(func(on: bool) -> void: hud.build_bus.preserve_curves_toggled.emit(on))
-	hud.build_bus.build_mode_state_changed.connect(_bar.set_mode)
-	hud.build_bus.build_constraints_changed.connect(_bar.set_constraints)
-	hud.build_bus.preserve_curves_state_changed.connect(_bar.set_preserve_curves)
-	hud.session_bus.tool_state_changed.connect(_on_tool_changed)
+	_bar.constraint_value_changed.connect(func(kind: int, value: float) -> void: HudBuildBus.build_constraint_value_changed.emit(kind, value))
+	_bar.preset_selected.connect(func(preset_id: String) -> void: HudBuildBus.road_preset_selected.emit(preset_id))
+	_bar.preset_save_requested.connect(func() -> void: HudBuildBus.road_preset_save_requested.emit())
+	_bar.preserve_curves_toggled.connect(func(on: bool) -> void: HudBuildBus.preserve_curves_toggled.emit(on))
+	HudBuildBus.build_mode_changed.connect(_bar.set_mode)
+	HudBuildBus.build_constraints_changed.connect(_bar.set_constraints)
+	HudBuildBus.preserve_curves_state_changed.connect(_bar.set_preserve_curves)
+	HudSessionBus.tool_state_changed.connect(_on_tool_changed)
 	_bar.visible = false
-	hud.build_bus.road_presets_changed.emit(presets())
+	HudBuildBus.road_presets_changed.emit(presets())
 
 
-# @AI:FN <=session_bus.tool_state_changed ; the bar only docks under the build tool
+# @AI:FN <=HudSessionBus.tool_state_changed ; the bar only docks under the build tool
 func _on_tool_changed(tool: int) -> void:
 	_bar.visible = tool == RoadHUD.Tool.BUILD
 	layout(hud.hud_view_size())
@@ -47,7 +47,7 @@ func presets() -> Array[RoadPreset]:
 # @AI:FN <=hud.gd:add_build_preset ; persist a new card and refresh the replace list
 func add_preset(preset: RoadPreset) -> void:
 	_bar.add_preset(preset)
-	hud.build_bus.road_presets_changed.emit(presets())
+	HudBuildBus.road_presets_changed.emit(presets())
 
 
 # @AI:FN <=hud.gd:_layout_floats ; keep the bar centred above the status pill

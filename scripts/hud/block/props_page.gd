@@ -42,7 +42,7 @@ func build() -> void:
 	HudStyle.adopt_collapsible(_arrow.get_parent() as HBoxContainer, _body, _arrow, true)
 	_bind_widgets()
 	_refresh_prop_controls()
-	hud.prop_bus.prop_context_changed.connect(set_prop_context)
+	HudPropBus.prop_context_changed.connect(set_prop_context)
 
 
 # @AI:FN <=build ; species item list plus every widget signal, index == PropSideSettings.Species
@@ -123,9 +123,9 @@ func _on_prop_margin_end_changed(value: float) -> void:
 
 
 # @AI:FN <=props clear button ; the app owns the graph write, the page only asks
-# @AI:SIG prop_bus.prop_override_clear_requested.emit() -> main_ui.gd:_on_prop_override_clear_requested
+# @AI:SIG HudPropBus.prop_override_clear_requested.emit() -> main_ui.gd:_on_prop_override_clear_requested
 func _on_prop_clear_pressed() -> void:
-	hud.prop_bus.prop_override_clear_requested.emit()
+	HudPropBus.prop_override_clear_requested.emit()
 
 
 # @AI:FN <=props handlers ; sanitize the draft, mirror it back, then publish
@@ -139,7 +139,7 @@ func _commit_prop_change() -> void:
 	settings.sanitize()
 	_prop_edge_has_override = true
 	_refresh_prop_controls()
-	hud.prop_bus.prop_settings_changed.emit()
+	HudPropBus.prop_settings_changed.emit()
 
 
 # @AI:BLOCK tags=props,api,state
@@ -150,7 +150,7 @@ func get_prop_edge_settings() -> SidewalkPropSettings:
 	return _prop_edge_settings.copy()
 
 
-# @AI:FN <=prop_bus.prop_context_changed ; rebind the props tab
+# @AI:FN <=HudPropBus.prop_context_changed ; rebind the props tab
 # @AI:WHY no global scope: the inspector edits one edge or node, defaults only seed a fresh draft
 func set_prop_context(override: SidewalkPropSettings, has_edge: bool) -> void:
 	if not has_edge:

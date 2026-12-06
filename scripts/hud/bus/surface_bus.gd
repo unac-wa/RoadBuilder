@@ -1,6 +1,4 @@
-class_name HudSurfaceBus
-extends RefCounted
-
+extends Node
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_surface_bus|deps=none|callers=hud.gd,surface_page.gd,lane_page.gd,main.gd|risk=2
 #@ai:tags=hud,bus,signal,road.width,sidewalk,stop.solid,elevation,ramp,offset,curve

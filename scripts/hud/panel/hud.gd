@@ -52,15 +52,6 @@ enum Tab {
 	SIGNAL,
 }
 
-# @AI:VAR region buses: one per big logic block, created before any child ready
-var session_bus := HudSessionBus.new()
-var surface_bus := HudSurfaceBus.new()
-var lane_bus := HudLaneBus.new()
-var marking_bus := HudMarkingBus.new()
-var junction_bus := HudJunctionBus.new()
-var signal_bus := HudSignalBus.new()
-var prop_bus := HudPropBus.new()
-var build_bus := HudBuildBus.new()
 
 # @AI:VAR scene shell: root, stack, hide toggle and the radial wheel come from hud.tscn
 var radial_menu: RoadRadialMenu
@@ -124,9 +115,9 @@ func _ready() -> void:
 	_adopt_tabs()
 	_attach_blocks()
 	# @AI:VAR shell intent: layout reset and status visibility are pure view actions
-	session_bus.layout_reset_requested.connect(reset_layout)
-	session_bus.status_visible_changed.connect(_on_status_visible)
-	session_bus.tool_state_changed.connect(_sync_eyedropper)
+	HudSessionBus.layout_reset_requested.connect(reset_layout)
+	HudSessionBus.status_visible_changed.connect(_on_status_visible)
+	HudSessionBus.tool_state_changed.connect(_sync_eyedropper)
 	# @AI:VAR hide toggle: always visible above the cards, collapses to a left edge strip
 	_hide_button.pressed.connect(_toggle_hud_hidden)
 	# @AI:VAR eyedropper entry: round floating button bottom left, outside the hideable stack
@@ -182,7 +173,7 @@ func _attach_blocks() -> void:
 			block.call("attach", self)
 	# @AI:WHY push once: the main card attached after the build bar, it missed the first emit
 	if _build_block != null and _build_block.has_method("presets"):
-		build_bus.road_presets_changed.emit(_build_block.call("presets"))
+		HudBuildBus.road_presets_changed.emit(_build_block.call("presets"))
 
 
 # @AI:BLOCK tags=tab,inspector
@@ -390,7 +381,7 @@ func persist_layout() -> void:
 	_save_layout()
 
 
-# @AI:FN <=session_bus.layout_reset_requested ; back to default columns, everything expanded
+# @AI:FN <=HudSessionBus.layout_reset_requested ; back to default columns, everything expanded
 func reset_layout() -> void:
 	_header_card = null
 	_drag_panel = null
@@ -566,10 +557,10 @@ func _layout_eyedropper() -> void:
 
 # @AI:FN <=eyedropper_button.toggled ; on = absorb mode, off = back to select
 func _on_eyedropper_toggled(on: bool) -> void:
-	session_bus.tool_changed.emit(Tool.EYEDROPPER if on else Tool.SELECT)
+	HudSessionBus.tool_changed.emit(Tool.EYEDROPPER if on else Tool.SELECT)
 
 
-# @AI:FN <=session_bus.tool_state_changed ; keep the round entry in sync without an echo
+# @AI:FN <=HudSessionBus.tool_state_changed ; keep the round entry in sync without an echo
 func _sync_eyedropper(tool: int) -> void:
 	if _eyedropper_button != null:
 		_eyedropper_button.set_pressed_no_signal(tool == Tool.EYEDROPPER)
@@ -603,17 +594,17 @@ func radial_action() -> int:
 # @AI:BLOCK tags=facade,session
 # @AI:FN <=main_input.gd:_set_tool ; mirror the active tool into every block
 func set_tool(tool: int) -> void:
-	session_bus.tool_state_changed.emit(tool)
+	HudSessionBus.tool_state_changed.emit(tool)
 
 
 # @AI:FN <=main_base.gd:_push_default_params ; pushes edge/default road parameters
 func set_values(width: float, sidewalk_left: float, sidewalk_right: float) -> void:
-	surface_bus.values_changed.emit(width, sidewalk_left, sidewalk_right)
+	HudSurfaceBus.values_changed.emit(width, sidewalk_left, sidewalk_right)
 
 
 # @AI:FN <=selection_presenter.gd ; pushes node elevations of the selected edge
 func set_elevation(height_a: float, height_b: float, ramp_a: float, ramp_b: float) -> void:
-	surface_bus.elevation_changed.emit(height_a, height_b, ramp_a, ramp_b)
+	HudSurfaceBus.elevation_changed.emit(height_a, height_b, ramp_a, ramp_b)
 
 
 # @AI:FN <=selection_presenter.gd ; road vs junction decides the visible tabs
@@ -621,40 +612,40 @@ func set_selection_mode(mode: int) -> void:
 	_prop_card.panel.visible = mode != SelectionMode.NONE
 	_rebuild_tabs(mode)
 	# @AI:VAR blocks toggle their own sections: road markings vs junction markings
-	session_bus.selection_mode_changed.emit(mode)
+	HudSessionBus.selection_mode_changed.emit(mode)
 
 
 # @AI:FN <=main_base.gd:history ; undo/redo availability
 func set_history_state(can_undo: bool, can_redo: bool) -> void:
-	session_bus.history_state_changed.emit(can_undo, can_redo)
+	HudSessionBus.history_state_changed.emit(can_undo, can_redo)
 
 
 # @AI:FN <=main.gd hover ; live length/bearing readout
 func set_measure(text: String) -> void:
-	session_bus.measure_changed.emit(text)
+	HudSessionBus.measure_changed.emit(text)
 
 
 # @AI:FN <=main.gd:_refresh_network_stats ; node/edge counts
 func set_network_stats(text: String) -> void:
-	session_bus.stats_changed.emit(text)
+	HudSessionBus.stats_changed.emit(text)
 
 
 # @AI:FN <=selection_presenter.gd:_update_info ; status pill text
 func set_info(text: String) -> void:
-	session_bus.info_changed.emit(text)
+	HudSessionBus.info_changed.emit(text)
 
 
 # @AI:FN <=main.gd perf timer ; one line, never reflows while the numbers grow
 func set_perf_stats(fps: int, vehicles: int) -> void:
-	session_bus.perf_changed.emit(fps, vehicles)
+	HudSessionBus.perf_changed.emit(fps, vehicles)
 
 
 # @AI:FN <=status check, _load_layout ; show or hide the hint pill
 func set_status_visible(on: bool) -> void:
-	session_bus.status_visible_changed.emit(on)
+	HudSessionBus.status_visible_changed.emit(on)
 
 
-# @AI:FN <=session_bus.status_visible_changed ; remember the choice for layout persistence
+# @AI:FN <=HudSessionBus.status_visible_changed ; remember the choice for layout persistence
 func _on_status_visible(on: bool) -> void:
 	_status_visible = on
 
@@ -662,37 +653,37 @@ func _on_status_visible(on: bool) -> void:
 # @AI:BLOCK tags=facade,road
 # @AI:FN <=main_base.gd:_apply_selected_edge ; lane group of the selected edge
 func set_lanes(group: LaneGroup, selected_index: int = 0) -> void:
-	lane_bus.lanes_changed.emit(group, selected_index)
+	HudLaneBus.lanes_changed.emit(group, selected_index)
 
 
 # @AI:FN <=main_base.gd:_apply_selected_edge ; no road selected
 func clear_lanes() -> void:
-	lane_bus.lanes_cleared.emit()
+	HudLaneBus.lanes_cleared.emit()
 
 
 # @AI:FN <=main_base.gd:_apply_selected_edge ; bike strip retreat per side
 func set_bike_setbacks(left: float, right: float) -> void:
-	lane_bus.bike_setbacks_changed.emit(left, right)
+	HudLaneBus.bike_setbacks_changed.emit(left, right)
 
 
 # @AI:FN <=main_base.gd width lock ; mirror the current road width
 func set_road_width(width: float) -> void:
-	surface_bus.road_width_state_changed.emit(width)
+	HudSurfaceBus.road_width_state_changed.emit(width)
 
 
 # @AI:FN <=main_ui.gd:_on_setting_changed ; mirror the stop line solid length
 func set_stop_solid_length(value: float) -> void:
-	surface_bus.stop_solid_state_changed.emit(value)
+	HudSurfaceBus.stop_solid_state_changed.emit(value)
 
 
 # @AI:FN <=main_ui.gd:_on_setting_changed ; mirror the lane group lateral offset
 func set_lane_offset(value: float) -> void:
-	surface_bus.lane_offset_state_changed.emit(value)
+	HudSurfaceBus.lane_offset_state_changed.emit(value)
 
 
 # @AI:FN <=selection_presenter.gd ; curve reset availability follows the selected edge
 func set_curve_reset_enabled(on: bool) -> void:
-	surface_bus.curve_reset_enabled_changed.emit(on)
+	HudSurfaceBus.curve_reset_enabled_changed.emit(on)
 
 
 # @AI:FN <=main_base.gd lane ops ; true = road width follows lane total deltas
@@ -705,22 +696,22 @@ func is_lane_width_locked() -> bool:
 # @AI:BLOCK tags=facade,marking
 # @AI:FN <=main_base.gd:_apply_selected_edge ; road slot markings
 func set_markings(forms: Dictionary, patterns: Dictionary, colors: Dictionary, lane_count: int, crosswalk_a: bool = false, crosswalk_b: bool = false) -> void:
-	marking_bus.markings_changed.emit(forms, patterns, colors, lane_count, crosswalk_a, crosswalk_b)
+	HudMarkingBus.markings_changed.emit(forms, patterns, colors, lane_count, crosswalk_a, crosswalk_b)
 
 
 # @AI:FN <=main_base.gd ; line tool curve percent
 func set_line_curve(percent: float) -> void:
-	marking_bus.line_curve_state_changed.emit(percent)
+	HudMarkingBus.line_curve_state_changed.emit(percent)
 
 
 # @AI:FN <=view/marking_popup.gd ; open the floating paint editor
 func open_marking_popup(pos: Vector2, title: String, form: int, pattern: int, color: int, percent: float, can_delete := true, is_crosswalk := false, length := RoadEdge.DEFAULT_CROSSWALK_LENGTH) -> void:
-	marking_bus.popup_requested.emit(pos, title, form, pattern, color, percent, can_delete, is_crosswalk, length)
+	HudMarkingBus.popup_requested.emit(pos, title, form, pattern, color, percent, can_delete, is_crosswalk, length)
 
 
 # @AI:FN <=main_input.gd, main_ui.gd ; close the floating paint editor
 func close_marking_popup() -> void:
-	marking_bus.popup_closed.emit()
+	HudMarkingBus.popup_closed.emit()
 
 
 # @AI:FN <=main_base.gd hover ; highlight one road marking row
@@ -746,67 +737,67 @@ func marking_label(slot: int) -> String:
 # @AI:BLOCK tags=facade,junction
 # @AI:FN <=selection_presenter.gd ; junction design rows
 func set_junction_design(design: JunctionDesign) -> void:
-	junction_bus.junction_design_changed.emit(design)
+	HudJunctionBus.junction_design_changed.emit(design)
 
 
 # @AI:FN <=selection_presenter.gd ; no junction design to edit
 func clear_junction_design() -> void:
-	junction_bus.junction_design_cleared.emit()
+	HudJunctionBus.junction_design_cleared.emit()
 
 
 # @AI:FN <=selection_presenter.gd ; incident arm rows
 func set_junction_arms(arms: Array[JunctionArm]) -> void:
-	junction_bus.junction_arms_changed.emit(arms)
+	HudJunctionBus.junction_arms_changed.emit(arms)
 
 
 # @AI:FN <=selection_presenter.gd ; no junction selected
 func clear_junction_arms() -> void:
-	junction_bus.junction_arms_cleared.emit()
+	HudJunctionBus.junction_arms_cleared.emit()
 
 
 # @AI:FN <=main_ui.gd load ; mirror junction flags
 func set_crosswalks(on: bool) -> void:
-	junction_bus.crosswalks_state_changed.emit(on)
+	HudJunctionBus.crosswalks_state_changed.emit(on)
 
 
 # @AI:FN <=main_ui.gd load ; mirror traffic light flag
 func set_lights(on: bool) -> void:
-	junction_bus.lights_state_changed.emit(on)
+	HudJunctionBus.lights_state_changed.emit(on)
 
 
 # @AI:FN <=main_ui.gd load ; mirror transition median flag
 func set_transition_median(on: bool) -> void:
-	junction_bus.transition_median_state_changed.emit(on)
+	HudJunctionBus.transition_median_state_changed.emit(on)
 
 
 # @AI:FN <=selection_presenter.gd ; median pairing rows of a transition node
 func set_transition_median_pairs(entries: Array[MedianPairEntry]) -> void:
-	junction_bus.transition_median_pairs_changed.emit(entries)
+	HudJunctionBus.transition_median_pairs_changed.emit(entries)
 
 
 # @AI:FN <=main_ui.gd load ; mirror the auto junction flag
 func set_auto_junction(on: bool) -> void:
-	junction_bus.auto_junction_state_changed.emit(on)
+	HudJunctionBus.auto_junction_state_changed.emit(on)
 
 
 # @AI:FN <=selection_presenter.gd ; junction marking rows
 func set_junction_markings(entries: Array[JunctionMarkingEntry]) -> void:
-	junction_bus.junction_markings_changed.emit(entries)
+	HudJunctionBus.junction_markings_changed.emit(entries)
 
 
 # @AI:FN <=selection_presenter.gd ; no junction markings
 func clear_junction_markings() -> void:
-	junction_bus.junction_markings_cleared.emit()
+	HudJunctionBus.junction_markings_cleared.emit()
 
 
 # @AI:FN <=selection_presenter.gd ; crosswalk rows per arm
 func set_crosswalk_rows(entries: Array[CrosswalkEntry]) -> void:
-	junction_bus.crosswalk_rows_changed.emit(entries)
+	HudJunctionBus.crosswalk_rows_changed.emit(entries)
 
 
 # @AI:FN <=selection_presenter.gd ; no crosswalk rows
 func clear_crosswalk_rows() -> void:
-	junction_bus.crosswalk_rows_cleared.emit()
+	HudJunctionBus.crosswalk_rows_cleared.emit()
 
 
 # @AI:FN <=main_base.gd hover ; highlight one junction marking row
@@ -818,18 +809,18 @@ func highlight_junction_marking_row(key: String) -> void:
 # @AI:BLOCK tags=facade,signal
 # @AI:FN <=main.gd signal plan ; editable timing table of one node
 func set_signal_plan(node_id: int, timings: PackedVector3Array) -> void:
-	signal_bus.signal_plan_changed.emit(node_id, timings)
+	HudSignalBus.signal_plan_changed.emit(node_id, timings)
 
 
 # @AI:FN <=main.gd sim tick ; live signal monitor rows
 func set_signal_monitor(rows: Array[Dictionary]) -> void:
-	signal_bus.signal_monitor_changed.emit(rows)
+	HudSignalBus.signal_monitor_changed.emit(rows)
 
 
 # @AI:BLOCK tags=facade,prop,build
 # @AI:FN <=main_ui.gd selection ; props override of the selected edge
 func set_prop_context(override: SidewalkPropSettings, has_edge: bool) -> void:
-	prop_bus.prop_context_changed.emit(override, has_edge)
+	HudPropBus.prop_context_changed.emit(override, has_edge)
 
 
 # @AI:FN <=main_base.gd:get_prop_edge_settings ; current override, null = global defaults
@@ -841,22 +832,22 @@ func get_prop_edge_settings() -> SidewalkPropSettings:
 
 # @AI:FN <=selection_presenter.gd:_update_info ; mirror the active build mode
 func set_build_mode(mode: int) -> void:
-	build_bus.build_mode_state_changed.emit(mode)
+	HudBuildBus.build_mode_state_changed.emit(mode)
 
 
 # @AI:FN <=selection_presenter.gd:_update_info ; mirror constraint switches
 func set_build_constraints(constraint: BuildConstraint) -> void:
-	build_bus.build_constraints_changed.emit(constraint)
+	HudBuildBus.build_constraints_changed.emit(constraint)
 
 
 # @AI:FN <=main_ui.gd:_on_preserve_curves_toggled ; mirror the curve protection switch
 func set_preserve_curves(on: bool) -> void:
-	build_bus.preserve_curves_state_changed.emit(on)
+	HudBuildBus.preserve_curves_state_changed.emit(on)
 
 
 # @AI:FN <=main_ui.gd:_on_replace_mode_toggled ; mirror the check without an echo
 func set_replace_mode(on: bool) -> void:
-	build_bus.replace_mode_state_changed.emit(on)
+	HudBuildBus.replace_mode_state_changed.emit(on)
 
 
 # @AI:FN <=main_ui.gd:_find_preset ; live preset list owned by the build bar

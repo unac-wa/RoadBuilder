@@ -1,6 +1,4 @@
-class_name HudLaneBus
-extends RefCounted
-
+extends Node
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_lane_bus|deps=lane.gd,lane_group.gd,lane_preset.gd|callers=hud.gd,lane_page.gd,main.gd|risk=2
 #@ai:tags=hud,bus,signal,lane,median,bike,arrow,speed,setback,hover,preset

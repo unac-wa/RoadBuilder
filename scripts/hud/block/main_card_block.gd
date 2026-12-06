@@ -7,7 +7,7 @@ extends HudBlock
 # @AI:INVARIANT the card never writes the graph: every intent leaves through a region bus
 # @AI:INVARIANT programmatic widget writes keep _is_syncing set, so mirrors never echo as intent
 # @AI:WHY scene bound: hud_main_card.tscn owns every toolbar widget, this block wires and mirrors
-# @AI:CHAIN session_bus -> toolbar/history/readouts ; marking_bus -> line options ; build_bus -> replace rows ; junction_bus -> auto junction
+# @AI:CHAIN HudSessionBus -> toolbar/history/readouts ; HudMarkingBus -> line options ; HudBuildBus -> replace rows ; HudJunctionBus -> auto junction
 
 # @AI:VAR display presets: canvas_items stretch rescales every preset uniformly
 const WINDOW_PRESETS: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
@@ -98,8 +98,8 @@ func _wire_toolbar() -> void:
 	_line_button.pressed.connect(_emit_tool.bind(RoadHUD.Tool.LINE))
 	_merge_button.pressed.connect(_emit_tool.bind(RoadHUD.Tool.MERGE))
 	# @AI:WHY plain buttons, not toggles: undo/redo fire once per click and keep no state
-	_undo_button.pressed.connect(func() -> void: hud.session_bus.undo_requested.emit())
-	_redo_button.pressed.connect(func() -> void: hud.session_bus.redo_requested.emit())
+	_undo_button.pressed.connect(func() -> void: HudSessionBus.undo_requested.emit())
+	_redo_button.pressed.connect(func() -> void: HudSessionBus.redo_requested.emit())
 	_auto_junction_check.toggled.connect(_on_auto_junction_toggled)
 
 
@@ -127,11 +127,11 @@ func _wire_replace() -> void:
 
 # @AI:FN <=build ; reset layout and the destructive clear flow
 func _wire_actions() -> void:
-	_reset_button.pressed.connect(func() -> void: hud.session_bus.layout_reset_requested.emit())
+	_reset_button.pressed.connect(func() -> void: HudSessionBus.layout_reset_requested.emit())
 	# @AI:VAR clear: destructive, so it reuses the countdown + yes/no flow of the save delete button
 	_clear_button.set_action("清空路网", true)
 	_clear_button.set_action_tooltip("移除全部节点与路段")
-	_clear_button.confirmed.connect(func() -> void: hud.session_bus.clear_requested.emit())
+	_clear_button.confirmed.connect(func() -> void: HudSessionBus.clear_requested.emit())
 
 
 # @AI:FN <=build ; display foldout, resolution presets and the ui zoom row
@@ -151,15 +151,15 @@ func _wire_display() -> void:
 
 # @AI:FN <=build ; emit side of the buses plus the data layer mirrors
 func _connect_buses() -> void:
-	hud.session_bus.tool_state_changed.connect(_on_tool_state_changed)
-	hud.session_bus.history_state_changed.connect(_on_history_state_changed)
-	hud.session_bus.measure_changed.connect(_on_measure_changed)
-	hud.session_bus.stats_changed.connect(_on_stats_changed)
-	hud.session_bus.status_visible_changed.connect(_on_status_visible_changed)
-	hud.marking_bus.line_curve_state_changed.connect(_on_line_curve_state_changed)
-	hud.build_bus.replace_mode_state_changed.connect(_on_replace_mode_state_changed)
-	hud.build_bus.road_presets_changed.connect(_on_road_presets_changed)
-	hud.junction_bus.auto_junction_state_changed.connect(_on_auto_junction_state_changed)
+	HudSessionBus.tool_state_changed.connect(_on_tool_state_changed)
+	HudSessionBus.history_state_changed.connect(_on_history_state_changed)
+	HudSessionBus.measure_changed.connect(_on_measure_changed)
+	HudSessionBus.stats_changed.connect(_on_stats_changed)
+	HudSessionBus.status_visible_changed.connect(_on_status_visible_changed)
+	HudMarkingBus.line_curve_state_changed.connect(_on_line_curve_state_changed)
+	HudBuildBus.replace_mode_state_changed.connect(_on_replace_mode_state_changed)
+	HudBuildBus.road_presets_changed.connect(_on_road_presets_changed)
+	HudJunctionBus.auto_junction_state_changed.connect(_on_auto_junction_state_changed)
 
 
 # @AI:BLOCK tags=tool,toolbar
@@ -168,10 +168,10 @@ func _emit_tool(tool: int) -> void:
 	if _is_syncing:
 		return
 	_sync_tool_visuals(tool)
-	hud.session_bus.tool_changed.emit(tool)
+	HudSessionBus.tool_changed.emit(tool)
 
 
-# @AI:FN <=_emit_tool, session_bus.tool_state_changed ; buttons, build gate and line options
+# @AI:FN <=_emit_tool, HudSessionBus.tool_state_changed ; buttons, build gate and line options
 func _sync_tool_visuals(tool: int) -> void:
 	_build_button.set_pressed_no_signal(tool == RoadHUD.Tool.BUILD)
 	_select_button.set_pressed_no_signal(tool == RoadHUD.Tool.SELECT)
@@ -184,7 +184,7 @@ func _sync_tool_visuals(tool: int) -> void:
 	_line_options_box.visible = tool == RoadHUD.Tool.LINE
 
 
-# @AI:FN <=session_bus.tool_state_changed ; mirror the active tool without an echo
+# @AI:FN <=HudSessionBus.tool_state_changed ; mirror the active tool without an echo
 func _on_tool_state_changed(tool: int) -> void:
 	_is_syncing = true
 	_sync_tool_visuals(tool)
@@ -201,31 +201,31 @@ func _on_help_toggled() -> void:
 func _on_status_check_toggled(on: bool) -> void:
 	if _is_syncing:
 		return
-	hud.session_bus.status_visible_changed.emit(on)
+	HudSessionBus.status_visible_changed.emit(on)
 	hud.persist_layout()
 
 
-# @AI:FN <=session_bus.status_visible_changed ; mirror the check, persistence stays in the shell
+# @AI:FN <=HudSessionBus.status_visible_changed ; mirror the check, persistence stays in the shell
 func _on_status_visible_changed(on: bool) -> void:
 	_is_syncing = true
 	_status_check.set_pressed_no_signal(on)
 	_is_syncing = false
 
 
-# @AI:FN <=session_bus.history_state_changed ; the history stacks own the button state
+# @AI:FN <=HudSessionBus.history_state_changed ; the history stacks own the button state
 func _on_history_state_changed(can_undo: bool, can_redo: bool) -> void:
 	_undo_button.disabled = not can_undo
 	_redo_button.disabled = not can_redo
 
 
-# @AI:FN <=session_bus.measure_changed ; empty text hides the readout, same text is skipped
+# @AI:FN <=HudSessionBus.measure_changed ; empty text hides the readout, same text is skipped
 func _on_measure_changed(text: String) -> void:
 	_measure_label.visible = not text.is_empty()
 	if _measure_label.text != text:
 		_measure_label.text = text
 
 
-# @AI:FN <=session_bus.stats_changed ; same text is skipped, empty never hides
+# @AI:FN <=HudSessionBus.stats_changed ; same text is skipped, empty never hides
 func _on_stats_changed(text: String) -> void:
 	if _stats_label.text != text:
 		_stats_label.text = text
@@ -235,10 +235,10 @@ func _on_stats_changed(text: String) -> void:
 func _on_auto_junction_toggled(on: bool) -> void:
 	if _is_syncing:
 		return
-	hud.junction_bus.auto_junction_toggled.emit(on)
+	HudJunctionBus.auto_junction_toggled.emit(on)
 
 
-# @AI:FN <=junction_bus.auto_junction_state_changed ; mirror the flag without an echo
+# @AI:FN <=HudJunctionBus.auto_junction_state_changed ; mirror the flag without an echo
 func _on_auto_junction_state_changed(on: bool) -> void:
 	_is_syncing = true
 	_auto_junction_check.set_pressed_no_signal(on)
@@ -250,21 +250,21 @@ func _on_auto_junction_state_changed(on: bool) -> void:
 func _on_line_form_selected(index: int) -> void:
 	if _is_syncing:
 		return
-	hud.marking_bus.line_form_changed.emit(index)
+	HudMarkingBus.line_form_changed.emit(index)
 
 
 # @AI:FN <=line pattern OptionButton ; index == RoadEdge.MarkingPattern
 func _on_line_pattern_selected(index: int) -> void:
 	if _is_syncing:
 		return
-	hud.marking_bus.line_pattern_changed.emit(index)
+	HudMarkingBus.line_pattern_changed.emit(index)
 
 
 # @AI:FN <=line colour OptionButton ; index == RoadEdge.MarkingColor
 func _on_line_color_selected(index: int) -> void:
 	if _is_syncing:
 		return
-	hud.marking_bus.line_color_changed.emit(index)
+	HudMarkingBus.line_color_changed.emit(index)
 
 
 # @AI:FN <=line curve slider ; percent of the chord used by the bezier handles
@@ -272,10 +272,10 @@ func _on_line_curve_slider(value: float) -> void:
 	_line_curve_value.text = "%d %%" % int(value)
 	if _is_syncing:
 		return
-	hud.marking_bus.line_curve_changed.emit(value)
+	HudMarkingBus.line_curve_changed.emit(value)
 
 
-# @AI:FN <=marking_bus.line_curve_state_changed ; mirror the percent without an echo
+# @AI:FN <=HudMarkingBus.line_curve_state_changed ; mirror the percent without an echo
 func _on_line_curve_state_changed(percent: float) -> void:
 	var clamped := clampf(percent, HudStyle.LINE_CURVE_MIN, HudStyle.LINE_CURVE_MAX)
 	_is_syncing = true
@@ -289,31 +289,31 @@ func _on_line_curve_state_changed(percent: float) -> void:
 func _on_replace_toggled(on: bool) -> void:
 	if _is_syncing:
 		return
-	hud.build_bus.replace_mode_toggled.emit(on)
+	HudBuildBus.replace_mode_toggled.emit(on)
 
 
 # @AI:FN <=replace dropdown ; index -> stable preset id
 func _on_replace_preset_selected(index: int) -> void:
 	if _is_syncing or index < 0 or index >= _replace_ids.size():
 		return
-	hud.build_bus.replace_preset_selected.emit(_replace_ids[index])
+	HudBuildBus.replace_preset_selected.emit(_replace_ids[index])
 
 
 # @AI:FN <=keep width check ; width stays, only lanes and markings change
 func _on_replace_keep_width_toggled(on: bool) -> void:
 	if _is_syncing:
 		return
-	hud.build_bus.replace_keep_width_toggled.emit(on)
+	HudBuildBus.replace_keep_width_toggled.emit(on)
 
 
-# @AI:FN <=build_bus.replace_mode_state_changed ; mirror the check without an echo
+# @AI:FN <=HudBuildBus.replace_mode_state_changed ; mirror the check without an echo
 func _on_replace_mode_state_changed(on: bool) -> void:
 	_is_syncing = true
 	_replace_check.set_pressed_no_signal(on)
 	_is_syncing = false
 
 
-# @AI:FN <=build_bus.road_presets_changed ; replace dropdown mirrors the live preset rows
+# @AI:FN <=HudBuildBus.road_presets_changed ; replace dropdown mirrors the live preset rows
 func _on_road_presets_changed(presets: Array) -> void:
 	_replace_option.clear()
 	_replace_ids.clear()
@@ -451,7 +451,7 @@ func _refresh_save_buttons() -> void:
 func _on_save_pressed() -> void:
 	if _is_syncing:
 		return
-	hud.session_bus.save_requested.emit(_selected_slot_index(), _save_name.text.strip_edges())
+	HudSessionBus.save_requested.emit(_selected_slot_index(), _save_name.text.strip_edges())
 
 
 # @AI:FN <=load button ; main rebuilds graph + defaults + camera + gates
@@ -460,7 +460,7 @@ func _on_load_pressed() -> void:
 		return
 	var slot_index := _selected_slot_index()
 	if slot_index > 0:
-		hud.session_bus.load_requested.emit(slot_index)
+		HudSessionBus.load_requested.emit(slot_index)
 
 
 # @AI:FN <=_save_delete confirmed ; main erases the section once the user pressed yes
@@ -469,7 +469,7 @@ func _on_slot_delete_pressed() -> void:
 		return
 	var slot_index := _selected_slot_index()
 	if slot_index > 0:
-		hud.session_bus.slot_delete_requested.emit(slot_index)
+		HudSessionBus.slot_delete_requested.emit(slot_index)
 
 
 # @AI:FN <=reload_saves, _on_save_option_selected, _refresh_save_buttons ; drop pending confirms

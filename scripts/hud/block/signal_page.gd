@@ -7,8 +7,8 @@ extends HudBlock
 # @AI:INVARIANT the page never writes the graph: a save leaves through signal_phase_saved only
 # @AI:INVARIANT phase row index == timings index, lamp fields map (green, yellow, all_red) -> (x, y, z)
 # @AI:INVARIANT static chrome lives in signal_page.tscn, phase and monitor rows in the two row scenes
-# @AI:BUS emit=signal_bus.signal_phase_saved
-# @AI:BUS listen=signal_bus.signal_plan_changed,signal_bus.signal_monitor_changed
+# @AI:BUS emit=HudSignalBus.signal_phase_saved
+# @AI:BUS listen=HudSignalBus.signal_plan_changed,HudSignalBus.signal_monitor_changed
 # @AI:WHY the whole 红绿灯 tab is one collapsible section: config and monitor are two views of it
 
 # @AI:VAR row templates: one instantiated row per phase, one per configured signal node
@@ -65,8 +65,8 @@ func build() -> void:
 	HudStyle.adopt_collapsible(_header, _body, _arrow, true)
 	_mode_config.toggled.connect(_on_mode_toggled.bind(SIGNAL_MODE_CONFIG))
 	_mode_monitor.toggled.connect(_on_mode_toggled.bind(SIGNAL_MODE_MONITOR))
-	hud.signal_bus.signal_plan_changed.connect(_on_plan_changed)
-	hud.signal_bus.signal_monitor_changed.connect(_on_monitor_changed)
+	HudSignalBus.signal_plan_changed.connect(_on_plan_changed)
+	HudSignalBus.signal_monitor_changed.connect(_on_monitor_changed)
 
 
 # @AI:FN <=mode tab buttons ; config and monitor are exclusive views
@@ -78,7 +78,7 @@ func _on_mode_toggled(on: bool, mode: int) -> void:
 
 
 # @AI:BLOCK tags=signal,phase,timing
-# @AI:FN <=signal_bus.signal_plan_changed ; refill the phase rows, rebuild only when the count changed
+# @AI:FN <=HudSignalBus.signal_plan_changed ; refill the phase rows, rebuild only when the count changed
 # @AI:INVARIANT no graph write here: the only exit is signal_phase_saved from a 存 press
 func _on_plan_changed(node_id: int, timings: PackedVector3Array) -> void:
 	_is_syncing = true
@@ -183,7 +183,7 @@ func _on_phase_save(phase_index: int) -> void:
 		return
 	_error_label.text = ""
 	_status_label.text = ""
-	hud.signal_bus.signal_phase_saved.emit(_node, phase_index, green, yellow, red)
+	HudSignalBus.signal_phase_saved.emit(_node, phase_index, green, yellow, red)
 
 
 # @AI:FN <=DragNumber.input_rejected ; per-field wording, nothing is written or clamped
@@ -197,7 +197,7 @@ func _valid_signal_time(value: float) -> bool:
 
 
 # @AI:BLOCK tags=signal,monitor
-# @AI:FN <=signal_bus.signal_monitor_changed ; reuse one row per node id, only the difference is touched
+# @AI:FN <=HudSignalBus.signal_monitor_changed ; reuse one row per node id, only the difference is touched
 func _on_monitor_changed(rows: Array) -> void:
 	# @AI:WHY hidden monitor: the 4 Hz refresh must not reshape labels nobody sees
 	if not _monitor_box.is_visible_in_tree():

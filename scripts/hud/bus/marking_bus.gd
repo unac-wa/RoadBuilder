@@ -1,6 +1,4 @@
-class_name HudMarkingBus
-extends RefCounted
-
+extends Node
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_marking_bus|deps=road_edge.gd|callers=hud.gd,marking_page.gd,marking_popup.gd,main_card_block.gd,main.gd|risk=2
 #@ai:tags=hud,bus,signal,marking,line,paint,popup,curve,color,pattern

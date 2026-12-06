@@ -41,18 +41,18 @@ var _hover := 0
 
 # @AI:BLOCK tags=build,section
 # @AI:FN <=hud.gd:_attach_blocks ; adopt the scene section, then listen to the buses
-# @AI:BUS connect=hud.marking_bus.markings_changed->_on_markings_changed,hud.session_bus.selection_mode_changed->_on_selection_mode,hud.lane_bus.lanes_changed->_on_lanes_changed
+# @AI:BUS connect=HudMarkingBus.markings_changed->_on_markings_changed,HudSessionBus.selection_mode_changed->_on_selection_mode,HudLaneBus.lanes_changed->_on_lanes_changed
 func build() -> void:
 	HudStyle.adopt_collapsible(_header, _body, _arrow, true)
-	hud.marking_bus.markings_changed.connect(_on_markings_changed)
-	hud.session_bus.selection_mode_changed.connect(_on_selection_mode)
+	HudMarkingBus.markings_changed.connect(_on_markings_changed)
+	HudSessionBus.selection_mode_changed.connect(_on_selection_mode)
 	# @AI:WHY lane bus: AUTO items resolve against the selected edge lane list
-	hud.lane_bus.lanes_changed.connect(_on_lanes_changed)
+	HudLaneBus.lanes_changed.connect(_on_lanes_changed)
 	_rebuild_rows()
 
 
 # @AI:BLOCK tags=marking.api,row
-# @AI:FN <=marking_bus.markings_changed ; mirror edge forms/patterns/colours for the selected edge
+# @AI:FN <=HudMarkingBus.markings_changed ; mirror edge forms/patterns/colours for the selected edge
 func _on_markings_changed(forms: Dictionary, patterns: Dictionary, colors: Dictionary, lane_count: int, crosswalk_a: bool, crosswalk_b: bool) -> void:
 	_forms = forms.duplicate()
 	_patterns = patterns.duplicate()
@@ -69,7 +69,7 @@ func _on_markings_changed(forms: Dictionary, patterns: Dictionary, colors: Dicti
 	_refresh_auto_labels()
 
 
-# @AI:FN <=lane_bus.lanes_changed ; lane list drives the AUTO label resolution
+# @AI:FN <=HudLaneBus.lanes_changed ; lane list drives the AUTO label resolution
 func _on_lanes_changed(group: LaneGroup, _selected: int) -> void:
 	if group == null:
 		return
@@ -77,7 +77,7 @@ func _on_lanes_changed(group: LaneGroup, _selected: int) -> void:
 	_refresh_auto_labels()
 
 
-# @AI:FN <=session_bus.selection_mode_changed ; a junction has no road paint list
+# @AI:FN <=HudSessionBus.selection_mode_changed ; a junction has no road paint list
 func _on_selection_mode(mode: int) -> void:
 	visible = mode == RoadHUD.SelectionMode.ROAD
 
@@ -110,7 +110,7 @@ func _rebuild_rows() -> void:
 			_row_pool[slot].visible = false
 	if _hover != 0 and not slots.has(_hover):
 		_hover = 0
-		hud.marking_bus.marking_hovered.emit(0)
+		HudMarkingBus.marking_hovered.emit(0)
 	_apply_hover()
 	_refresh_auto_labels()
 
@@ -171,7 +171,7 @@ func _on_hover(slot: int) -> void:
 		return
 	_hover = slot
 	_apply_hover()
-	hud.marking_bus.marking_hovered.emit(slot)
+	HudMarkingBus.marking_hovered.emit(slot)
 
 
 # @AI:FN <=row exit ; deferred clear survives the row -> dropdown hand-off
@@ -188,7 +188,7 @@ func _drop_hover(slot: int) -> void:
 		return
 	_hover = 0
 	_apply_hover()
-	hud.marking_bus.marking_hovered.emit(0)
+	HudMarkingBus.marking_hovered.emit(0)
 
 
 # @AI:FN <=hud.gd:highlight_marking_row paint hover ; 3D -> HUD, style without re-emitting
@@ -224,30 +224,30 @@ func _style_row(slot: int, active: bool) -> void:
 
 # @AI:BLOCK tags=marking.emit
 # @AI:FN <=form dropdown ; index == RoadEdge.MarkingForm
-# @AI:BUS emit=hud.marking_bus.marking_form_changed
+# @AI:BUS emit=HudMarkingBus.marking_form_changed
 func _on_form_selected(index: int, slot: int) -> void:
 	if _is_syncing:
 		return
 	_forms[slot] = index
-	hud.marking_bus.marking_form_changed.emit(slot, index)
+	HudMarkingBus.marking_form_changed.emit(slot, index)
 
 
 # @AI:FN <=pattern dropdown ; index == RoadEdge.MarkingPattern
-# @AI:BUS emit=hud.marking_bus.marking_pattern_changed
+# @AI:BUS emit=HudMarkingBus.marking_pattern_changed
 func _on_pattern_selected(index: int, slot: int) -> void:
 	if _is_syncing:
 		return
 	_patterns[slot] = index
-	hud.marking_bus.marking_pattern_changed.emit(slot, index)
+	HudMarkingBus.marking_pattern_changed.emit(slot, index)
 
 
 # @AI:FN <=colour dropdown ; index == RoadEdge.MarkingColor
-# @AI:BUS emit=hud.marking_bus.marking_color_changed
+# @AI:BUS emit=HudMarkingBus.marking_color_changed
 func _on_color_selected(index: int, slot: int) -> void:
 	if _is_syncing:
 		return
 	_colors[slot] = index
-	hud.marking_bus.marking_color_changed.emit(slot, index)
+	HudMarkingBus.marking_color_changed.emit(slot, index)
 
 
 # @AI:BLOCK tags=marking.auto.spec

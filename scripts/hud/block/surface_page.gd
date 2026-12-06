@@ -5,7 +5,7 @@ extends HudBlock
 #@ai:role=hud_surface_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,surface_bus.gd,lock_button.gd,drag_number.gd|callers=hud.gd|risk=2
 #@ai:tags=hud,surface,road.width,sidewalk,stop.solid,elevation,ramp,offset,curve,lock
 # @AI:INVARIANT the page owns only the road tab fields; lane rows belong to lane_page
-# @AI:INVARIANT user edits leave through surface_bus, state pushes arrive as *_state_* signals
+# @AI:INVARIANT user edits leave through HudSurfaceBus, state pushes arrive as *_state_* signals
 # @AI:WHY width mirror: the lane page shows the lane total against the road width, it needs the
 # current value even when the push came from set_values rather than from the lock delta path
 
@@ -41,14 +41,14 @@ func build() -> void:
 	HudStyle.adopt_collapsible(_road_header, _road_body, _road_arrow, true)
 	_build_width_lock()
 	_build_fields()
-	_curve_reset.pressed.connect(func() -> void: hud.surface_bus.curve_reset_requested.emit())
-	hud.surface_bus.values_changed.connect(_on_values)
-	hud.surface_bus.elevation_changed.connect(_on_elevation)
-	hud.surface_bus.stop_solid_state_changed.connect(_on_stop_solid_state)
-	hud.surface_bus.lane_offset_state_changed.connect(_on_lane_offset_state)
-	hud.surface_bus.road_width_state_changed.connect(_on_road_width_state)
-	hud.surface_bus.curve_reset_enabled_changed.connect(_on_curve_reset_enabled)
-	hud.surface_bus.width_lock_state_changed.connect(_on_width_lock_state)
+	_curve_reset.pressed.connect(func() -> void: HudSurfaceBus.curve_reset_requested.emit())
+	HudSurfaceBus.values_changed.connect(_on_values)
+	HudSurfaceBus.elevation_changed.connect(_on_elevation)
+	HudSurfaceBus.stop_solid_state_changed.connect(_on_stop_solid_state)
+	HudSurfaceBus.lane_offset_state_changed.connect(_on_lane_offset_state)
+	HudSurfaceBus.road_width_state_changed.connect(_on_road_width_state)
+	HudSurfaceBus.curve_reset_enabled_changed.connect(_on_curve_reset_enabled)
+	HudSurfaceBus.width_lock_state_changed.connect(_on_width_lock_state)
 
 
 # @AI:FN <=build ; chain icon colours + one toggle for the road width lock
@@ -99,64 +99,64 @@ func _build_fields() -> void:
 func _on_width_changed(value: float) -> void:
 	if _is_syncing:
 		return
-	hud.surface_bus.width_changed.emit(value)
-	hud.surface_bus.road_width_state_changed.emit(value)
+	HudSurfaceBus.width_changed.emit(value)
+	HudSurfaceBus.road_width_state_changed.emit(value)
 
 
 # @AI:FN <=left sidewalk field ; emit gated, the field already shows the value
 func _on_sidewalk_left_changed(value: float) -> void:
 	if _is_syncing:
 		return
-	hud.surface_bus.sidewalk_left_changed.emit(value)
+	HudSurfaceBus.sidewalk_left_changed.emit(value)
 
 
 # @AI:FN <=right sidewalk field ; emit gated, the field already shows the value
 func _on_sidewalk_right_changed(value: float) -> void:
 	if _is_syncing:
 		return
-	hud.surface_bus.sidewalk_right_changed.emit(value)
+	HudSurfaceBus.sidewalk_right_changed.emit(value)
 
 
 # @AI:FN <=stop solid field ; emit gated, the field already shows the value
 func _on_stop_solid_changed(value: float) -> void:
 	if _is_syncing:
 		return
-	hud.surface_bus.stop_solid_changed.emit(value)
+	HudSurfaceBus.stop_solid_changed.emit(value)
 
 
 # @AI:FN <=height field ; elevation lives on the shared node of the selected edge
 func _on_height_a_changed(value: float) -> void:
 	if _is_syncing:
 		return
-	hud.surface_bus.node_height_changed.emit(false, value)
+	HudSurfaceBus.node_height_changed.emit(false, value)
 
 
 # @AI:FN <=height field ; elevation lives on the shared node of the selected edge
 func _on_height_b_changed(value: float) -> void:
 	if _is_syncing:
 		return
-	hud.surface_bus.node_height_changed.emit(true, value)
+	HudSurfaceBus.node_height_changed.emit(true, value)
 
 
 # @AI:FN <=ramp field ; edge-scoped transition length
 func _on_ramp_a_changed(value: float) -> void:
 	if _is_syncing:
 		return
-	hud.surface_bus.vertical_curve_changed.emit(false, value)
+	HudSurfaceBus.vertical_curve_changed.emit(false, value)
 
 
 # @AI:FN <=ramp field ; edge-scoped transition length
 func _on_ramp_b_changed(value: float) -> void:
 	if _is_syncing:
 		return
-	hud.surface_bus.vertical_curve_changed.emit(true, value)
+	HudSurfaceBus.vertical_curve_changed.emit(true, value)
 
 
 # @AI:FN <=lane offset field ; shifts the whole lane group inside the carriageway
 func _on_lane_offset_changed(value: float) -> void:
 	if _is_syncing:
 		return
-	hud.surface_bus.lane_offset_changed.emit(value)
+	HudSurfaceBus.lane_offset_changed.emit(value)
 
 
 # @AI:FN <=width lock ; locked disables typing and dragging the width field
@@ -165,11 +165,11 @@ func _on_width_lock_toggled(pressed: bool) -> void:
 	if pressed:
 		hud.release_input_focus()
 	_width_field.editable = not pressed
-	hud.surface_bus.lane_width_lock_changed.emit(pressed)
+	HudSurfaceBus.lane_width_lock_changed.emit(pressed)
 
 
 # @AI:BLOCK tags=hud.surface,state
-# @AI:FN <=surface_bus.values_changed ; width + sidewalks of the selected edge, silent writes
+# @AI:FN <=HudSurfaceBus.values_changed ; width + sidewalks of the selected edge, silent writes
 func _on_values(width: float, sidewalk_left: float, sidewalk_right: float) -> void:
 	_is_syncing = true
 	_width_field.set_value(width)
@@ -177,10 +177,10 @@ func _on_values(width: float, sidewalk_left: float, sidewalk_right: float) -> vo
 	_sidewalk_right_field.set_value(sidewalk_right)
 	_is_syncing = false
 	# @AI:WHY relay: the lane page keeps its own total display and never reads this block
-	hud.surface_bus.road_width_state_changed.emit(width)
+	HudSurfaceBus.road_width_state_changed.emit(width)
 
 
-# @AI:FN <=surface_bus.elevation_changed ; both node heights and both transition lengths
+# @AI:FN <=HudSurfaceBus.elevation_changed ; both node heights and both transition lengths
 func _on_elevation(height_a: float, height_b: float, ramp_a: float, ramp_b: float) -> void:
 	_is_syncing = true
 	_height_a_field.set_value(height_a)
@@ -190,33 +190,33 @@ func _on_elevation(height_a: float, height_b: float, ramp_a: float, ramp_b: floa
 	_is_syncing = false
 
 
-# @AI:FN <=surface_bus.stop_solid_state_changed ; edge or default approach solid length
+# @AI:FN <=HudSurfaceBus.stop_solid_state_changed ; edge or default approach solid length
 func _on_stop_solid_state(value: float) -> void:
 	_is_syncing = true
 	_stop_solid_field.set_value(value)
 	_is_syncing = false
 
 
-# @AI:FN <=surface_bus.lane_offset_state_changed ; lateral offset of the lane group
+# @AI:FN <=HudSurfaceBus.lane_offset_state_changed ; lateral offset of the lane group
 func _on_lane_offset_state(value: float) -> void:
 	_is_syncing = true
 	_lane_offset_field.set_value(value)
 	_is_syncing = false
 
 
-# @AI:FN <=surface_bus.road_width_state_changed ; locked lane edits resize the road here
+# @AI:FN <=HudSurfaceBus.road_width_state_changed ; locked lane edits resize the road here
 func _on_road_width_state(value: float) -> void:
 	_is_syncing = true
 	_width_field.set_value(value)
 	_is_syncing = false
 
 
-# @AI:FN <=surface_bus.curve_reset_enabled_changed ; only a curved selected edge can reset
+# @AI:FN <=HudSurfaceBus.curve_reset_enabled_changed ; only a curved selected edge can reset
 func _on_curve_reset_enabled(on: bool) -> void:
 	_curve_reset.disabled = not on
 
 
-# @AI:FN <=surface_bus.width_lock_state_changed ; mirror the lock without an echo
+# @AI:FN <=HudSurfaceBus.width_lock_state_changed ; mirror the lock without an echo
 func _on_width_lock_state(on: bool) -> void:
 	_lane_width_locked = on
 	_width_lock.set_pressed_no_signal(on)

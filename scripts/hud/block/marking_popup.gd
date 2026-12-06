@@ -4,7 +4,7 @@ extends HudBlock
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_marking_popup|extends=HudBlock|deps=block_base.gd,hud_style.gd,marking_bus.gd,session_bus.gd|callers=hud.gd|risk=3
 #@ai:tags=hud,marking,popup,quick.editor,drag,clamp,crosswalk,curve,length
-# @AI:INVARIANT the popup only mirrors marking_bus state; every edit leaves through the bus
+# @AI:INVARIANT the popup only mirrors HudMarkingBus state; every edit leaves through the bus
 # @AI:INVARIANT _is_syncing guards programmatic writes: a mirror never echoes user intent
 # @AI:WHY separate block from marking_page: this one floats beside the cursor and is draggable
 # @AI:WHY scene bound: marking_popup.tscn owns the skin, metrics and rows, this block wires and mirrors
@@ -43,13 +43,13 @@ func build() -> void:
 	HudStyle.bind_slider_reset(_curve, HudStyle.LINE_CURVE_DEFAULT)
 	_curve.value_changed.connect(_on_curve_slider)
 	_delete.pressed.connect(_on_delete_pressed)
-	hud.marking_bus.popup_requested.connect(_on_popup_requested)
-	hud.marking_bus.popup_closed.connect(_on_popup_closed)
-	hud.marking_bus.line_curve_state_changed.connect(_on_curve_state)
+	HudMarkingBus.popup_requested.connect(_on_popup_requested)
+	HudMarkingBus.popup_closed.connect(_on_popup_closed)
+	HudMarkingBus.line_curve_state_changed.connect(_on_curve_state)
 
 
 # @AI:BLOCK tags=popup,lifecycle
-# @AI:FN <=marking_bus.popup_requested ; small panel beside the cursor, no title
+# @AI:FN <=HudMarkingBus.popup_requested ; small panel beside the cursor, no title
 # @AI:WHY title removed: the row/slot already identifies the paint, the panel stays compact
 # @AI:WHY crosswalk mode: a zebra only owns colour + band length, no form/pattern/curve
 func _on_popup_requested(pos: Vector2, _title: String, form: int, pattern: int, color: int, percent: float, can_delete: bool, is_crosswalk: bool, length: float) -> void:
@@ -77,7 +77,7 @@ func _on_popup_requested(pos: Vector2, _title: String, form: int, pattern: int, 
 	hud.show_tab(RoadHUD.Tab.MARKINGS)
 
 
-# @AI:FN <=marking_bus.popup_closed ; hide the quick editor
+# @AI:FN <=HudMarkingBus.popup_closed ; hide the quick editor
 func _on_popup_closed() -> void:
 	visible = false
 	_drag = false
@@ -146,7 +146,7 @@ func layout(_view: Vector2) -> void:
 
 
 # @AI:BLOCK tags=popup,emit
-# @AI:FN <=marking_bus.line_curve_state_changed ; mirror the percent without an echo
+# @AI:FN <=HudMarkingBus.line_curve_state_changed ; mirror the percent without an echo
 func _on_curve_state(percent: float) -> void:
 	var clamped := clampf(percent, HudStyle.LINE_CURVE_MIN, HudStyle.LINE_CURVE_MAX)
 	_is_syncing = true
@@ -159,21 +159,21 @@ func _on_curve_state(percent: float) -> void:
 func _on_form_selected(index: int) -> void:
 	if _is_syncing:
 		return
-	hud.marking_bus.marking_popup_form_changed.emit(index)
+	HudMarkingBus.marking_popup_form_changed.emit(index)
 
 
 # @AI:FN <=pattern dropdown ; index == RoadEdge.MarkingPattern
 func _on_pattern_selected(index: int) -> void:
 	if _is_syncing:
 		return
-	hud.marking_bus.marking_popup_pattern_changed.emit(index)
+	HudMarkingBus.marking_popup_pattern_changed.emit(index)
 
 
 # @AI:FN <=colour dropdown ; index == RoadEdge.MarkingColor
 func _on_color_selected(index: int) -> void:
 	if _is_syncing:
 		return
-	hud.marking_bus.marking_popup_color_changed.emit(index)
+	HudMarkingBus.marking_popup_color_changed.emit(index)
 
 
 # @AI:FN <=curve slider ; label always updates, emit gated by sync
@@ -182,17 +182,17 @@ func _on_curve_slider(value: float) -> void:
 	_curve_value.text = "%d %%" % int(value)
 	if _is_syncing:
 		return
-	hud.marking_bus.marking_popup_curve_changed.emit(value)
-	hud.marking_bus.line_curve_changed.emit(value)
+	HudMarkingBus.marking_popup_curve_changed.emit(value)
+	HudMarkingBus.line_curve_changed.emit(value)
 
 
 # @AI:FN <=zebra length field ; gated emit, one graph write per change
 func _on_length_changed(value: float) -> void:
 	if _is_syncing:
 		return
-	hud.marking_bus.marking_popup_length_changed.emit(value)
+	HudMarkingBus.marking_popup_length_changed.emit(value)
 
 
 # @AI:FN <=delete button ; main removes the hovered paint
 func _on_delete_pressed() -> void:
-	hud.marking_bus.marking_popup_delete_requested.emit()
+	HudMarkingBus.marking_popup_delete_requested.emit()

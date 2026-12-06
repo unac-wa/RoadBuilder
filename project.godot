@@ -19,6 +19,22 @@ run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://icon.svg"
 
+[autoload]
+
+HudBuildBus="*uid://cpyelqx5qitua"
+HudJunctionBus="*uid://d4elylnd6ew84"
+HudLaneBus="*uid://d34gcec5yc2n8"
+HudMarkingBus="*uid://choqji7f3rp7k"
+HudPropBus="*uid://btebdyocpfcxf"
+HudSessionBus="*uid://bs8fdoegh2ri7"
+HudSignalBus="*uid://cbd8x75hqq35y"
+HudSurfaceBus="*uid://b5cuws8v0ixd2"
+
+[debug]
+
+gdscript/warnings/unused_variable=0
+gdscript/warnings/unused_signal=0
+
 [display]
 
 window/size/viewport_width=2560

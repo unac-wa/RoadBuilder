@@ -4,7 +4,7 @@ extends HudBlock
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_junction_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,ui_factory.gd,junction_bus.gd,junction_arm.gd,junction_arm_row.gd,channel_row.gd,wait_row.gd,transition_pair_row.gd,median_pair_entry.gd,junction_design.gd,road_graph.gd|callers=hud.gd|risk=3
 #@ai:tags=hud,junction,page,arm,arm.row,arm.check,junction.design,guide.line,channelization,wait.area,crosswalk,lights,median.pair,row.scene,collapse
-# @AI:INVARIANT the page never writes road_graph: every edit leaves through junction_bus
+# @AI:INVARIANT the page never writes road_graph: every edit leaves through HudJunctionBus
 # @AI:INVARIANT arm row index stays parallel to _arm_rows / _arm_edges, signals bind by edge id
 # @AI:WHY page owns arm + design rows only: junction paint rows and signal rows live in their own blocks
 # @AI:WHY scene chrome: every static label, button, box and fold arrow lives in junction_page.tscn, the script only caches nodes and maps data
@@ -89,15 +89,15 @@ func build() -> void:
 
 # @AI:FN <=build ; every row is pushed in by the shell through the junction bus
 func _listen() -> void:
-	hud.junction_bus.junction_design_changed.connect(set_junction_design)
-	hud.junction_bus.junction_design_cleared.connect(clear_junction_design)
-	hud.junction_bus.junction_arms_changed.connect(set_junction_arms)
-	hud.junction_bus.junction_arms_cleared.connect(clear_junction_arms)
-	hud.junction_bus.crosswalks_state_changed.connect(set_crosswalks)
-	hud.junction_bus.lights_state_changed.connect(set_lights)
-	hud.junction_bus.transition_median_state_changed.connect(set_transition_median)
-	hud.junction_bus.transition_median_pairs_changed.connect(set_transition_median_pairs)
-	# @AI:SIG connect=_arm_all_button.pressed ; emit=hud.junction_bus.junction_arm_selection_changed
+	HudJunctionBus.junction_design_changed.connect(set_junction_design)
+	HudJunctionBus.junction_design_cleared.connect(clear_junction_design)
+	HudJunctionBus.junction_arms_changed.connect(set_junction_arms)
+	HudJunctionBus.junction_arms_cleared.connect(clear_junction_arms)
+	HudJunctionBus.crosswalks_state_changed.connect(set_crosswalks)
+	HudJunctionBus.lights_state_changed.connect(set_lights)
+	HudJunctionBus.transition_median_state_changed.connect(set_transition_median)
+	HudJunctionBus.transition_median_pairs_changed.connect(set_transition_median_pairs)
+	# @AI:SIG connect=_arm_all_button.pressed ; emit=HudJunctionBus.junction_arm_selection_changed
 	_arm_all_button.pressed.connect(_on_arm_select_all.bind(true))
 	_arm_none_button.pressed.connect(_on_arm_select_all.bind(false))
 	_crosswalk_check.toggled.connect(_on_crosswalks_toggled)
@@ -108,7 +108,7 @@ func _listen() -> void:
 
 
 # @AI:BLOCK tags=junction.arm,api
-# @AI:FN <=junction_bus.junction_arms_changed ; rebuild rows only when the edge set changed
+# @AI:FN <=HudJunctionBus.junction_arms_changed ; rebuild rows only when the edge set changed
 # @AI:INVARIANT unchanged edge set updates values in place to keep spinbox focus
 func set_junction_arms(arms: Array) -> void:
 	var ids: PackedInt32Array = []
@@ -146,11 +146,11 @@ func set_junction_arms(arms: Array) -> void:
 	_arm_all_button.disabled = _arm_rows.is_empty()
 	_arm_none_button.disabled = _arm_rows.is_empty()
 	if not same:
-		# @AI:SIG emit=hud.junction_bus.junction_arm_selection_changed ; connect=main.gd:_connect_hud
-		hud.junction_bus.junction_arm_selection_changed.emit(_arm_checked.duplicate())
+		# @AI:SIG emit=HudJunctionBus.junction_arm_selection_changed ; connect=main.gd:_connect_hud
+		HudJunctionBus.junction_arm_selection_changed.emit(_arm_checked.duplicate())
 
 
-# @AI:FN <=junction_bus.junction_arms_cleared ; drop rows and checks
+# @AI:FN <=HudJunctionBus.junction_arms_cleared ; drop rows and checks
 func clear_junction_arms() -> void:
 	_is_syncing = true
 	_clear_arm_rows()
@@ -170,28 +170,28 @@ func _clear_arm_rows() -> void:
 	_arm_rows.clear()
 
 
-# @AI:FN <=junction_bus.crosswalks_state_changed ; checkbox sync for external toggles
+# @AI:FN <=HudJunctionBus.crosswalks_state_changed ; checkbox sync for external toggles
 func set_crosswalks(on: bool) -> void:
 	_is_syncing = true
 	_crosswalk_check.button_pressed = on
 	_is_syncing = false
 
 
-# @AI:FN <=junction_bus.lights_state_changed ; checkbox sync for external toggles
+# @AI:FN <=HudJunctionBus.lights_state_changed ; checkbox sync for external toggles
 func set_lights(on: bool) -> void:
 	_is_syncing = true
 	_lights_check.button_pressed = on
 	_is_syncing = false
 
 
-# @AI:FN <=junction_bus.transition_median_state_changed ; per node switch read back, echo guarded
+# @AI:FN <=HudJunctionBus.transition_median_state_changed ; per node switch read back, echo guarded
 func set_transition_median(on: bool) -> void:
 	_is_syncing = true
 	_transition_median_check.button_pressed = on
 	_is_syncing = false
 
 
-# @AI:FN <=junction_bus.transition_median_pairs_changed ; one dropdown per median run of the seam
+# @AI:FN <=HudJunctionBus.transition_median_pairs_changed ; one dropdown per median run of the seam
 # @AI:INVARIANT row indexes stay parallel to _transition_pair_entries: signals bind by int
 func set_transition_median_pairs(entries: Array) -> void:
 	_is_syncing = true
@@ -237,7 +237,7 @@ func _fill_transition_pair_row(row: TransitionPairRowItem, entry: MedianPairEntr
 
 
 # @AI:BLOCK tags=junction.design,api
-# @AI:FN <=junction_bus.junction_design_changed ; refill in place, rebuild only when edges changed
+# @AI:FN <=HudJunctionBus.junction_design_changed ; refill in place, rebuild only when edges changed
 # @AI:WHY ids come from _arm_edges: 设计行跟随 set_junction_arms 已写入的臂集合
 func set_junction_design(design: JunctionDesign) -> void:
 	var ids: PackedInt32Array = _arm_edges.duplicate()
@@ -255,7 +255,7 @@ func set_junction_design(design: JunctionDesign) -> void:
 	_is_syncing = false
 
 
-# @AI:FN <=junction_bus.junction_design_cleared ; drop rows, hide the block
+# @AI:FN <=HudJunctionBus.junction_design_cleared ; drop rows, hide the block
 func clear_junction_design() -> void:
 	_is_syncing = true
 	_design_edges.clear()
@@ -389,8 +389,8 @@ func _on_arm_select_all(on: bool) -> void:
 		row.check.set_pressed_no_signal(on)
 		if on:
 			_arm_checked.append(edge_id)
-	# @AI:SIG emit=hud.junction_bus.junction_arm_selection_changed ; connect=main.gd:_connect_hud
-	hud.junction_bus.junction_arm_selection_changed.emit(_arm_checked.duplicate())
+	# @AI:SIG emit=HudJunctionBus.junction_arm_selection_changed ; connect=main.gd:_connect_hud
+	HudJunctionBus.junction_arm_selection_changed.emit(_arm_checked.duplicate())
 
 
 # @AI:FN <=arm CheckBox toggled ; multi-select drives which arms own a 3D gizmo
@@ -402,8 +402,8 @@ func _on_arm_toggled(on: bool, edge_id: int) -> void:
 			_arm_checked.append(edge_id)
 	else:
 		_arm_checked.erase(edge_id)
-	# @AI:SIG emit=hud.junction_bus.junction_arm_selection_changed ; connect=main.gd:_connect_hud
-	hud.junction_bus.junction_arm_selection_changed.emit(_arm_checked.duplicate())
+	# @AI:SIG emit=HudJunctionBus.junction_arm_selection_changed ; connect=main.gd:_connect_hud
+	HudJunctionBus.junction_arm_selection_changed.emit(_arm_checked.duplicate())
 
 
 # @AI:FN <=arm SpinBox value_changed ; emits the row pair so main writes one edge end
@@ -411,32 +411,32 @@ func _on_arm_spin(_value: float, edge_id: int) -> void:
 	if _is_syncing or not _arm_rows.has(edge_id):
 		return
 	var row: JunctionArmRow = _arm_rows[edge_id]
-	# @AI:SIG emit=hud.junction_bus.junction_arm_offset_changed ; connect=main.gd:_connect_hud
-	hud.junction_bus.junction_arm_offset_changed.emit(edge_id, row.at_b, row.lateral.value, row.slide.value)
+	# @AI:SIG emit=HudJunctionBus.junction_arm_offset_changed ; connect=main.gd:_connect_hud
+	HudJunctionBus.junction_arm_offset_changed.emit(edge_id, row.at_b, row.lateral.value, row.slide.value)
 
 
 # @AI:FN <=crosswalk checkbox ; gated emit
 func _on_crosswalks_toggled(on: bool) -> void:
 	if _is_syncing:
 		return
-	# @AI:SIG emit=hud.junction_bus.crosswalks_toggled ; connect=main.gd:_connect_hud
-	hud.junction_bus.crosswalks_toggled.emit(on)
+	# @AI:SIG emit=HudJunctionBus.crosswalks_toggled ; connect=main.gd:_connect_hud
+	HudJunctionBus.crosswalks_toggled.emit(on)
 
 
 # @AI:FN <=lights checkbox ; gated emit
 func _on_lights_toggled(on: bool) -> void:
 	if _is_syncing:
 		return
-	# @AI:SIG emit=hud.junction_bus.lights_toggled ; connect=main.gd:_connect_hud
-	hud.junction_bus.lights_toggled.emit(on)
+	# @AI:SIG emit=HudJunctionBus.lights_toggled ; connect=main.gd:_connect_hud
+	HudJunctionBus.lights_toggled.emit(on)
 
 
 # @AI:FN <=transition median checkbox ; gated emit
 func _on_transition_median_toggled(on: bool) -> void:
 	if _is_syncing:
 		return
-	# @AI:SIG emit=hud.junction_bus.transition_median_toggled ; connect=main.gd:_connect_hud
-	hud.junction_bus.transition_median_toggled.emit(on)
+	# @AI:SIG emit=HudJunctionBus.transition_median_toggled ; connect=main.gd:_connect_hud
+	HudJunctionBus.transition_median_toggled.emit(on)
 
 
 # @AI:FN <=median pairing dropdowns ; gated emit, mode values follow RoadGraph.MedianLink
@@ -445,21 +445,21 @@ func _on_transition_pair_selected(index: int, row: int) -> void:
 	if _is_syncing or row < 0 or row >= _transition_pair_entries.size():
 		return
 	var entry: MedianPairEntry = _transition_pair_entries[row]
-	# @AI:SIG emit=hud.junction_bus.transition_median_pair_changed ; connect=main.gd:_connect_hud
+	# @AI:SIG emit=HudJunctionBus.transition_median_pair_changed ; connect=main.gd:_connect_hud
 	if index == 0:
-		hud.junction_bus.transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.AUTO, -1, -1)
+		HudJunctionBus.transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.AUTO, -1, -1)
 		return
 	if index == 1:
-		hud.junction_bus.transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.NONE, -1, -1)
+		HudJunctionBus.transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.NONE, -1, -1)
 		return
 	var peer_index := index - 2
 	if peer_index < 0 or peer_index >= entry.peers.size():
 		return
 	var peer: Vector2i = entry.peers[peer_index]
 	if entry.mode == RoadGraph.MedianLink.PAIR and peer.x == entry.peer_edge and peer.y == entry.peer_lane:
-		hud.junction_bus.transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.NONE, -1, -1)
+		HudJunctionBus.transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.NONE, -1, -1)
 		return
-	hud.junction_bus.transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.PAIR, peer.x, peer.y)
+	HudJunctionBus.transition_median_pair_changed.emit(entry.edge, entry.lane, RoadGraph.MedianLink.PAIR, peer.x, peer.y)
 
 
 # @AI:BLOCK tags=junction.design,guide.line,channelization,wait.area
@@ -467,16 +467,16 @@ func _on_transition_pair_selected(index: int, row: int) -> void:
 func _on_junction_guide_edit_toggled(on: bool) -> void:
 	if _is_syncing:
 		return
-	# @AI:SIG emit=hud.junction_bus.junction_guide_edit_toggled ; connect=main.gd:_connect_hud
-	hud.junction_bus.junction_guide_edit_toggled.emit(on)
+	# @AI:SIG emit=HudJunctionBus.junction_guide_edit_toggled ; connect=main.gd:_connect_hud
+	HudJunctionBus.junction_guide_edit_toggled.emit(on)
 
 
 # @AI:FN <=清除导向连线 button ; gated emit, main drops every row of this node
 func _on_junction_guide_clear_requested() -> void:
 	if _is_syncing:
 		return
-	# @AI:SIG emit=hud.junction_bus.junction_guide_clear_requested ; connect=main.gd:_connect_hud
-	hud.junction_bus.junction_guide_clear_requested.emit()
+	# @AI:SIG emit=HudJunctionBus.junction_guide_clear_requested ; connect=main.gd:_connect_hud
+	HudJunctionBus.junction_guide_clear_requested.emit()
 
 
 # @AI:FN <=channel checkbox ; gated emit through the row snapshot
@@ -499,8 +499,8 @@ func _emit_channel(edge_id: int) -> void:
 	var island := _channel_island_rows.get(edge_id) as SpinBox
 	if check == null or lane == null or taper == null or island == null:
 		return
-	# @AI:SIG emit=hud.junction_bus.junction_channel_changed ; connect=main.gd:_connect_hud
-	hud.junction_bus.junction_channel_changed.emit(edge_id, check.button_pressed,
+	# @AI:SIG emit=HudJunctionBus.junction_channel_changed ; connect=main.gd:_connect_hud
+	HudJunctionBus.junction_channel_changed.emit(edge_id, check.button_pressed,
 		JunctionDesign.clamp_lane_width(lane.value),
 		JunctionDesign.clamp_taper(taper.value),
 		JunctionDesign.clamp_island_width(island.value))
@@ -525,7 +525,7 @@ func _emit_wait(edge_id: int) -> void:
 	var offset := _wait_offset_rows.get(edge_id) as SpinBox
 	if option == null or length == null or offset == null:
 		return
-	# @AI:SIG emit=hud.junction_bus.junction_wait_changed ; connect=main.gd:_connect_hud
-	hud.junction_bus.junction_wait_changed.emit(edge_id, JunctionDesign.clamp_wait_kind(option.selected),
+	# @AI:SIG emit=HudJunctionBus.junction_wait_changed ; connect=main.gd:_connect_hud
+	HudJunctionBus.junction_wait_changed.emit(edge_id, JunctionDesign.clamp_wait_kind(option.selected),
 		JunctionDesign.clamp_wait_length(length.value),
 		JunctionDesign.clamp_wait_offset(offset.value))

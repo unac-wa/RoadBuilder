@@ -4,7 +4,7 @@ extends HudBlock
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_status_panel|extends=HudBlock|deps=block_base.gd,hud_style.gd|callers=hud.gd|risk=1
 #@ai:tags=hud,status,pill,info,flash,layout
-# @AI:INVARIANT read only block: it renders session_bus text and never writes data
+# @AI:INVARIANT read only block: it renders HudSessionBus text and never writes data
 # @AI:WHY mouse ignore: the pill floats over the 3D view, clicks must reach the tools
 # @AI:WHY scene bound: status_panel.tscn owns the panel skin and the hint label
 
@@ -19,11 +19,11 @@ var _last := ""
 # @AI:BLOCK tags=build,status
 # @AI:FN <=attach ; the scene supplies the chrome, only the session bus stays here
 func build() -> void:
-	hud.session_bus.info_changed.connect(_on_info)
-	hud.session_bus.status_visible_changed.connect(_on_visible)
+	HudSessionBus.info_changed.connect(_on_info)
+	HudSessionBus.status_visible_changed.connect(_on_visible)
 
 
-# @AI:FN <=session_bus.info_changed ; status text + accent flash on real changes
+# @AI:FN <=HudSessionBus.info_changed ; status text + accent flash on real changes
 func _on_info(text: String) -> void:
 	if text == _last:
 		return
@@ -33,7 +33,7 @@ func _on_info(text: String) -> void:
 	_pulse()
 
 
-# @AI:FN <=session_bus.status_visible_changed ; hide or show the pill, text keeps flowing
+# @AI:FN <=HudSessionBus.status_visible_changed ; hide or show the pill, text keeps flowing
 func _on_visible(on: bool) -> void:
 	visible = on
 	if on:

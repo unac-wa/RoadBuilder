@@ -1,6 +1,4 @@
-class_name HudPropBus
-extends RefCounted
-
+extends Node
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_prop_bus|deps=sidewalk_prop_settings.gd|callers=hud.gd,props_page.gd,main.gd|risk=2
 #@ai:tags=hud,bus,signal,props,sidewalk,species,override

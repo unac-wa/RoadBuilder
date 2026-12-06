@@ -70,7 +70,7 @@ var _lane_row_remove_buttons: Array[Button] = []
 var _lane_button_group := ButtonGroup.new()
 var _hover_lane := -1
 
-# @AI:VAR bike stop-line retreat values mirrored from lane_bus
+# @AI:VAR bike stop-line retreat values mirrored from HudLaneBus
 var _bike_setback_l := 0.0
 var _bike_setback_r := 0.0
 
@@ -84,13 +84,13 @@ var _lane_speed_single := false
 func build() -> void:
 	HudStyle.adopt_collapsible(_lane_header, _lane_body, _lane_arrow_control, true)
 	_bind_options()
-	hud.lane_bus.lanes_changed.connect(_on_lanes_changed)
-	hud.lane_bus.lanes_cleared.connect(_on_lanes_cleared)
-	hud.lane_bus.bike_setbacks_changed.connect(_on_bike_setbacks_changed)
-	hud.surface_bus.road_width_state_changed.connect(_on_road_width_state)
-	hud.surface_bus.lane_width_lock_changed.connect(_on_width_lock_changed)
-	hud.surface_bus.lane_offset_changed.connect(_on_lane_offset_changed)
-	hud.surface_bus.lane_offset_state_changed.connect(_on_lane_offset_changed)
+	HudLaneBus.lanes_changed.connect(_on_lanes_changed)
+	HudLaneBus.lanes_cleared.connect(_on_lanes_cleared)
+	HudLaneBus.bike_setbacks_changed.connect(_on_bike_setbacks_changed)
+	HudSurfaceBus.road_width_state_changed.connect(_on_road_width_state)
+	HudSurfaceBus.lane_width_lock_changed.connect(_on_width_lock_changed)
+	HudSurfaceBus.lane_offset_changed.connect(_on_lane_offset_changed)
+	HudSurfaceBus.lane_offset_state_changed.connect(_on_lane_offset_changed)
 	_rebuild_lane_buttons()
 	_refresh_lane_controls()
 	_refresh_bike_row()
@@ -116,9 +116,9 @@ func _bind_options() -> void:
 	_lane_setback.value_changed.connect(_on_lane_setback_changed)
 	_lane_arrow.item_selected.connect(_on_lane_arrow_selected)
 	_lane_arrow_size.item_selected.connect(_on_lane_arrow_size_selected)
-	_lane_reverse.pressed.connect(func() -> void: hud.lane_bus.lane_group_reverse_requested.emit())
-	_lane_add.pressed.connect(func() -> void: hud.lane_bus.lane_add_requested.emit())
-	_lane_add_median.pressed.connect(func() -> void: hud.lane_bus.median_add_requested.emit())
+	_lane_reverse.pressed.connect(func() -> void: HudLaneBus.lane_group_reverse_requested.emit())
+	_lane_add.pressed.connect(func() -> void: HudLaneBus.lane_add_requested.emit())
+	_lane_add_median.pressed.connect(func() -> void: HudLaneBus.median_add_requested.emit())
 	for pos in _lane_insert_buttons.size():
 		_lane_insert_buttons[pos].pressed.connect(_on_lane_insert_pos_pressed.bind(pos))
 	_bike_setback_left.value_changed.connect(_on_bike_setback_changed.bind(true))
@@ -132,7 +132,7 @@ func _rebuild_lane_buttons() -> void:
 	# @AI:WHY before the early return: a stale hover must not relight on the next selection
 	if _hover_lane != -1:
 		_hover_lane = -1
-		hud.lane_bus.lane_hovered.emit(-1)
+		HudLaneBus.lane_hovered.emit(-1)
 	for i in _lanes.size():
 		if i >= _lane_row_pool.size():
 			_lane_row_pool.append(_create_lane_row(i))
@@ -175,7 +175,7 @@ func _on_lane_row_arrow_selected(arrow: int, index: int) -> void:
 	if index == _selected_lane:
 		_lane_arrow.selected = clamped
 	_is_syncing = false
-	hud.lane_bus.lane_arrow_changed.emit(index, clamped)
+	HudLaneBus.lane_arrow_changed.emit(index, clamped)
 
 
 # @AI:FN <=per-row x button ; select first so main removes exactly this index
@@ -183,7 +183,7 @@ func _on_lane_row_remove_pressed(index: int) -> void:
 	if _lanes.size() <= 1:
 		return
 	_on_lane_button_pressed(index)
-	hud.lane_bus.lane_remove_requested.emit()
+	HudLaneBus.lane_remove_requested.emit()
 
 
 # @AI:FN row format shared by rebuild/refresh: index, dir, width, kind label, speed
@@ -315,7 +315,7 @@ func _on_lane_button_pressed(index: int) -> void:
 	_selected_lane = index
 	_refresh_lane_buttons()
 	_refresh_lane_controls()
-	hud.lane_bus.lane_selected.emit(index)
+	HudLaneBus.lane_selected.emit(index)
 
 
 # @AI:FN <=insert position buttons ; only the mode changes, insertion happens on add
@@ -341,7 +341,7 @@ func _on_lane_hover(index: int) -> void:
 	if _hover_lane == index:
 		return
 	_hover_lane = index
-	hud.lane_bus.lane_hovered.emit(index)
+	HudLaneBus.lane_hovered.emit(index)
 
 
 # @AI:FN <=lane buttons ; -1 clears the 3D highlight
@@ -349,11 +349,11 @@ func _on_lane_unhover(index: int) -> void:
 	if _hover_lane != index:
 		return
 	_hover_lane = -1
-	hud.lane_bus.lane_hovered.emit(-1)
+	HudLaneBus.lane_hovered.emit(-1)
 
 
 # @AI:BLOCK tags=hud.lane,state
-# @AI:FN <=lane_bus.lanes_changed ; owns a copy so the graph stays authoritative until an edit
+# @AI:FN <=HudLaneBus.lanes_changed ; owns a copy so the graph stays authoritative until an edit
 func _on_lanes_changed(group: LaneGroup, selected: int) -> void:
 	_lanes.clear()
 	_lane_speeds.clear()
@@ -369,7 +369,7 @@ func _on_lanes_changed(group: LaneGroup, selected: int) -> void:
 	_refresh_lane_controls()
 
 
-# @AI:FN <=lane_bus.lanes_cleared ; drop the mirror and reset every lane widget
+# @AI:FN <=HudLaneBus.lanes_cleared ; drop the mirror and reset every lane widget
 func _on_lanes_cleared() -> void:
 	_lanes.clear()
 	_lane_speeds.clear()
@@ -378,26 +378,26 @@ func _on_lanes_cleared() -> void:
 	_refresh_lane_controls()
 
 
-# @AI:FN <=lane_bus.bike_setbacks_changed ; the edge owns both strip retreat values
+# @AI:FN <=HudLaneBus.bike_setbacks_changed ; the edge owns both strip retreat values
 func _on_bike_setbacks_changed(left: float, right: float) -> void:
 	_bike_setback_l = clampf(left, 0.0, Lane.SETBACK_MAX)
 	_bike_setback_r = clampf(right, 0.0, Lane.SETBACK_MAX)
 	_refresh_bike_row()
 
 
-# @AI:FN <=surface_bus.road_width_state_changed ; total line follows the road width
+# @AI:FN <=HudSurfaceBus.road_width_state_changed ; total line follows the road width
 func _on_road_width_state(width: float) -> void:
 	_road_width = width
 	_refresh_lane_total()
 
 
-# @AI:FN <=surface_bus.lane_width_lock_changed ; the lock gates the road width delta in main
+# @AI:FN <=HudSurfaceBus.lane_width_lock_changed ; the lock gates the road width delta in main
 func _on_width_lock_changed(on: bool) -> void:
 	_lane_width_locked = on
 	_refresh_lane_total()
 
 
-# @AI:FN <=surface_bus.lane_offset_changed, lane_offset_state_changed ; bike widths follow the group offset
+# @AI:FN <=HudSurfaceBus.lane_offset_changed, lane_offset_state_changed ; bike widths follow the group offset
 func _on_lane_offset_changed(value: float) -> void:
 	_lane_offset = value
 	_refresh_lane_total()
@@ -416,7 +416,7 @@ func _apply_group_speed(speed: int) -> void:
 	for i in _lane_speeds.size():
 		_lane_speeds[i] = speed
 	_refresh_lane_buttons()
-	hud.lane_bus.lane_speeds_changed.emit(_lane_speeds.duplicate())
+	HudLaneBus.lane_speeds_changed.emit(_lane_speeds.duplicate())
 
 
 # @AI:FN -> main_base.gd:_on_lane_forward_changed -> RoadGraph.set_lane_forward
@@ -426,7 +426,7 @@ func _on_lane_dir_selected(index: int) -> void:
 	var forward := index == HudStyle.LANE_DIRECTION_FORWARD
 	_lanes[_selected_lane].forward = forward
 	_refresh_lane_buttons()
-	hud.lane_bus.lane_forward_changed.emit(_selected_lane, forward)
+	HudLaneBus.lane_forward_changed.emit(_selected_lane, forward)
 
 
 # @AI:FN -> main_base.gd:_on_lane_width_changed ; mirror updated first so UI stays responsive
@@ -444,7 +444,7 @@ func _on_lane_width_changed(value: float) -> void:
 	lane.width = clamped
 	_refresh_lane_buttons()
 	_refresh_lane_total()
-	hud.lane_bus.lane_width_changed.emit(_selected_lane, clamped)
+	HudLaneBus.lane_width_changed.emit(_selected_lane, clamped)
 
 
 # @AI:FN -> main_base.gd:_on_lane_kind_changed ; option index == Lane.Kind
@@ -460,10 +460,10 @@ func _on_lane_kind_selected(index: int) -> void:
 	lane.width = fitted
 	_refresh_lane_buttons()
 	_refresh_lane_controls()
-	hud.lane_bus.lane_kind_changed.emit(_selected_lane, kind)
+	HudLaneBus.lane_kind_changed.emit(_selected_lane, kind)
 	# @AI:WHY second emit: turning a wide median into a road lane must not keep its old metres
 	if width_shifted:
-		hud.lane_bus.lane_width_changed.emit(_selected_lane, fitted)
+		HudLaneBus.lane_width_changed.emit(_selected_lane, fitted)
 
 
 # @AI:FN -> main_base.gd:_on_lane_setback_changed ; manual stop-line retreat of this lane
@@ -476,7 +476,7 @@ func _on_lane_setback_changed(value: float) -> void:
 	_is_syncing = false
 	_lanes[_selected_lane].setback = setback
 	_refresh_lane_buttons()
-	hud.lane_bus.lane_setback_changed.emit(_selected_lane, setback)
+	HudLaneBus.lane_setback_changed.emit(_selected_lane, setback)
 
 
 # @AI:FN -> main_base.gd:_on_lane_arrow_changed ; guidance arrow shape of this lane
@@ -486,7 +486,7 @@ func _on_lane_arrow_selected(arrow: int) -> void:
 	var clamped := Lane.clamp_arrow(arrow)
 	_lanes[_selected_lane].arrow = clamped
 	_refresh_lane_buttons()
-	hud.lane_bus.lane_arrow_changed.emit(_selected_lane, clamped)
+	HudLaneBus.lane_arrow_changed.emit(_selected_lane, clamped)
 
 
 # @AI:FN -> main_base.gd:_on_lane_arrow_size_changed ; manual size class override
@@ -495,7 +495,7 @@ func _on_lane_arrow_size_selected(size: int) -> void:
 		return
 	var clamped := Lane.clamp_arrow_size(size)
 	_lanes[_selected_lane].arrow_size = clamped
-	hud.lane_bus.lane_arrow_size_changed.emit(_selected_lane, clamped)
+	HudLaneBus.lane_arrow_size_changed.emit(_selected_lane, clamped)
 
 
 # @AI:FN -> main_base.gd:_on_bike_setback_changed ; side strip retreat, the edge owns the value
@@ -515,7 +515,7 @@ func _on_bike_setback_changed(value: float, left: bool) -> void:
 		_bike_setback_l = clamped
 	else:
 		_bike_setback_r = clamped
-	hud.lane_bus.bike_setback_changed.emit(left, clamped)
+	HudLaneBus.bike_setback_changed.emit(left, clamped)
 
 
 # @AI:FN <=speed mode lock ; pressed = whole group, released = single lane
@@ -541,6 +541,6 @@ func _on_lane_speed_changed(value: float) -> void:
 			_lane_speeds.resize(_lanes.size())
 		_lane_speeds[_selected_lane] = speed
 		_refresh_lane_buttons()
-		hud.lane_bus.lane_speed_changed.emit(_selected_lane, speed)
+		HudLaneBus.lane_speed_changed.emit(_selected_lane, speed)
 		return
 	_apply_group_speed(speed)

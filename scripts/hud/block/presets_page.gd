@@ -25,7 +25,7 @@ extends HudBlock
 # @AI:VAR stored preset list: persistence lives in LanePreset, the page keeps the list
 var _presets: Array[LanePreset] = []
 
-# @AI:VAR selected edge mirror, pushed by lane_bus and marking_bus
+# @AI:VAR selected edge mirror, pushed by HudLaneBus and HudMarkingBus
 var _lanes: Array[Lane] = []
 var _lane_speeds: PackedInt32Array = []
 var _forms: Dictionary = {}
@@ -44,10 +44,10 @@ func build() -> void:
 	_preset_save.confirmed.connect(_on_preset_save_pressed)
 	_preset_delete.confirmed.connect(_on_preset_delete_pressed)
 	_reload_presets()
-	hud.lane_bus.lanes_changed.connect(_on_lanes_changed)
-	hud.lane_bus.lanes_cleared.connect(_on_lanes_cleared)
-	hud.lane_bus.lane_speeds_changed.connect(_on_lane_speeds_changed)
-	hud.marking_bus.markings_changed.connect(_on_markings_changed)
+	HudLaneBus.lanes_changed.connect(_on_lanes_changed)
+	HudLaneBus.lanes_cleared.connect(_on_lanes_cleared)
+	HudLaneBus.lane_speeds_changed.connect(_on_lane_speeds_changed)
+	HudMarkingBus.markings_changed.connect(_on_markings_changed)
 
 
 # @AI:FN <=build, save/delete, option switch ; reload the stored list, item 0 = new preset
@@ -145,12 +145,12 @@ func _on_preset_save_pressed() -> void:
 
 
 # @AI:FN <=preset apply button ; the app writes the preset into the selected edge
-# @AI:SIG lane_bus.lane_preset_apply_requested.emit(preset) -> main.gd:_on_lane_preset_apply_requested
+# @AI:SIG HudLaneBus.lane_preset_apply_requested.emit(preset) -> main.gd:_on_lane_preset_apply_requested
 func _on_preset_apply_pressed() -> void:
 	var index := _selected_preset_index()
 	if index < 0:
 		return
-	hud.lane_bus.lane_preset_apply_requested.emit(_presets[index])
+	HudLaneBus.lane_preset_apply_requested.emit(_presets[index])
 
 
 # @AI:FN <=delete confirmed ; drop by index and rewrite the whole file
@@ -164,7 +164,7 @@ func _on_preset_delete_pressed() -> void:
 
 
 # @AI:BLOCK tags=lane.preset,state
-# @AI:FN <=lane_bus.lanes_changed ; owned lane copy + speeds keep saving local to this page
+# @AI:FN <=HudLaneBus.lanes_changed ; owned lane copy + speeds keep saving local to this page
 func _on_lanes_changed(group: LaneGroup, _selected: int) -> void:
 	_lanes.clear()
 	_lane_speeds.clear()
@@ -175,19 +175,19 @@ func _on_lanes_changed(group: LaneGroup, _selected: int) -> void:
 	_refresh_preset_buttons()
 
 
-# @AI:FN <=lane_bus.lanes_cleared ; no road selected, saving greys out
+# @AI:FN <=HudLaneBus.lanes_cleared ; no road selected, saving greys out
 func _on_lanes_cleared() -> void:
 	_lanes.clear()
 	_lane_speeds.clear()
 	_refresh_preset_buttons()
 
 
-# @AI:FN <=lane_bus.lane_speeds_changed ; group speed edit reaches the preset snapshot
+# @AI:FN <=HudLaneBus.lane_speeds_changed ; group speed edit reaches the preset snapshot
 func _on_lane_speeds_changed(speeds: PackedInt32Array) -> void:
 	_lane_speeds = speeds.duplicate()
 
 
-# @AI:FN <=marking_bus.markings_changed ; sparse marking overrides ride along with the preset
+# @AI:FN <=HudMarkingBus.markings_changed ; sparse marking overrides ride along with the preset
 func _on_markings_changed(forms: Dictionary, patterns: Dictionary, colors: Dictionary, _lane_count: int, _crosswalk_a: bool, _crosswalk_b: bool) -> void:
 	_forms = forms.duplicate()
 	_patterns = patterns.duplicate()
