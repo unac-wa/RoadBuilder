@@ -1,6 +1,8 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://scripts/hud/panel/hud_build_bar.gd" id="1_bar"]
+[ext_resource type="Script" path="res://scripts/hud/widget/drag_number.gd" id="2_drag"]
+[ext_resource type="Script" path="res://scripts/hud/widget/save_confirm_button.gd" id="3_confirm"]
 
 [sub_resource type="ButtonGroup" id="ButtonGroup_mode"]
 
@@ -31,10 +33,12 @@ script = ExtResource("1_bar")
 
 [node name="Box" type="VBoxContainer" parent="."]
 layout_mode = 2
+mouse_filter = 1
 theme_override_constants/separation = 6
 
 [node name="ModeRow" type="HBoxContainer" parent="Box"]
 layout_mode = 2
+mouse_filter = 1
 theme_override_constants/separation = 6
 
 [node name="ModeTitle" type="Label" parent="Box/ModeRow"]
@@ -95,6 +99,7 @@ text = "曲线保护"
 
 [node name="HeightRow" type="HBoxContainer" parent="Box"]
 layout_mode = 2
+mouse_filter = 1
 theme_override_constants/separation = 6
 
 [node name="HeightTitle" type="Label" parent="Box/HeightRow"]
@@ -104,26 +109,37 @@ theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
 text = "建造高度"
 
-[node name="HeightA" type="SpinBox" parent="Box/HeightRow"]
+[node name="HeightA" type="LineEdit" parent="Box/HeightRow"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(86, 0)
 layout_mode = 2
-tooltip_text = "起点高度: 落点处新建节点的标高(米)"
-min_value = -50.0
-max_value = 200.0
-step = 0.5
+tooltip_text = "起点高度: 左键拖动调整, 单击输入, 自动对齐 0.25 米"
+script = ExtResource("2_drag")
 
-[node name="HeightB" type="SpinBox" parent="Box/HeightRow"]
+[node name="HeightAZero" type="Button" parent="Box/HeightRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "起点高度归零"
+text = "0"
+
+[node name="HeightB" type="LineEdit" parent="Box/HeightRow"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(86, 0)
 layout_mode = 2
-tooltip_text = "终点高度: 目标点处新建节点的标高(米)"
-min_value = -50.0
-max_value = 200.0
-step = 0.5
+tooltip_text = "终点高度: 左键拖动调整, 单击输入, 自动对齐 0.25 米"
+script = ExtResource("2_drag")
+
+[node name="HeightBZero" type="Button" parent="Box/HeightRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "终点高度归零"
+text = "0"
 
 [node name="ConstraintRow" type="HBoxContainer" parent="Box"]
 layout_mode = 2
+mouse_filter = 1
 theme_override_constants/separation = 6
 
 [node name="ChkVertical" type="CheckButton" parent="Box/ConstraintRow"]
@@ -180,6 +196,7 @@ value = 60.0
 
 [node name="FilterRow" type="HBoxContainer" parent="Box"]
 layout_mode = 2
+mouse_filter = 1
 theme_override_constants/separation = 6
 
 [node name="Search" type="LineEdit" parent="Box/FilterRow"]
@@ -200,6 +217,17 @@ layout_mode = 2
 tooltip_text = "把当前参数或选中道路保存成一张常用道路卡片"
 text = "保存当前"
 
+[node name="RenameButton" type="Button" parent="Box/FilterRow"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "重命名选中的道路类型"
+text = "重命名"
+
+[node name="DeleteButton" type="HBoxContainer" parent="Box/FilterRow"]
+unique_name_in_owner = true
+layout_mode = 2
+script = ExtResource("3_confirm")
+
 [node name="SumLabel" type="Label" parent="Box/FilterRow"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -219,3 +247,42 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/h_separation = 6
 theme_override_constants/v_separation = 6
+
+[node name="RenamePopup" type="PopupPanel" parent="."]
+unique_name_in_owner = true
+title = "重命名道路类型"
+
+[node name="RenameBox" type="VBoxContainer" parent="RenamePopup"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 10.0
+offset_top = 10.0
+offset_right = -10.0
+offset_bottom = -10.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 8
+
+[node name="RenameTitle" type="Label" parent="RenamePopup/RenameBox"]
+layout_mode = 2
+text = "重命名道路类型"
+
+[node name="RenameEdit" type="LineEdit" parent="RenamePopup/RenameBox"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "道路类型名称"
+
+[node name="RenameButtons" type="HBoxContainer" parent="RenamePopup/RenameBox"]
+layout_mode = 2
+alignment = 2
+theme_override_constants/separation = 6
+
+[node name="RenameCancel" type="Button" parent="RenamePopup/RenameBox/RenameButtons"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "取消"
+
+[node name="RenameOk" type="Button" parent="RenamePopup/RenameBox/RenameButtons"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "确定"

@@ -4,7 +4,7 @@ extends RoadBuilderUI
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=scene_part6_input|extends=main_ui.gd|deps=main_ui.gd,ground_probe.gd,arm_pick.gd,chain_builder.gd,road_topology.gd,build_mode.gd,build_constraint.gd,road_replace.gd,road_preset.gd,point_util.gd,curve_util.gd,paint_mark.gd|callers=main.gd|risk=4
 #@ai:split=part6/7|prev=main_ui.gd|next=main.gd
-#@ai:tags=input,tool.fsm,input.radial,junction.drag,member.drag,guide.edit,guide.line,lane.arrow,split,merge,cross,line.tool,delete,eyedropper,curve.build,transition,replace,measure,focus,build.height,height.gate
+#@ai:tags=input,tool.fsm,input.radial,junction.drag,member.drag,guide.edit,guide.line,lane.arrow,split,merge,cross,line.tool,delete,eyedropper,curve.build,transition,replace,measure,focus,build.height,height.gate,tool.hud.sync
 # @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 2)
 # @AI:INVARIANT one click = one history transaction: _unhandled_input opens it before the tool dispatch
 # @AI:INVARIANT arm gizmo drag outranks member drag, member drag outranks node drag
@@ -20,6 +20,8 @@ const ARROW_MASK_U_TURN := 8
 # @AI:FN <=hud_base.gd:tool_changed ; clears chain/drag/handle state on any tool switch
 func _on_tool_changed(tool: int) -> void:
 	Log.info("tool switch -> %s" % _tool_name(tool), "main", "_on_tool_changed")
+	# @AI:WHY single writer: toolbar buttons emit the intent, only this handler mirrors the HUD state
+	hud.set_tool(tool)
 	# @AI:WHY close the open transaction: a lost mouse release must not merge into the next tool
 	_end_edit("mouse")
 	_sync_history_buttons()
@@ -70,7 +72,6 @@ func _on_tool_changed(tool: int) -> void:
 
 # @AI:FN <=_unhandled_input keyboard tool actions ; mirrors hud button state
 func _set_tool(tool: int) -> void:
-	hud.set_tool(tool)
 	_on_tool_changed(tool)
 
 

@@ -924,6 +924,7 @@ func _ensure_build_bar() -> void:
 	_build_bar.preset_save_requested.connect(func() -> void: HudBuildBus.road_preset_save_requested.emit())
 	_build_bar.preserve_curves_toggled.connect(func(on: bool) -> void: HudBuildBus.preserve_curves_toggled.emit(on))
 	_build_bar.build_height_changed.connect(_on_build_height_changed)
+	_build_bar.presets_changed.connect(func() -> void: HudBuildBus.road_presets_changed.emit(_build_presets))
 	_build_bar.set_mode(_bar_mode)
 	if _bar_constraint != null:
 		_build_bar.set_constraints(_bar_constraint)

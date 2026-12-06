@@ -3,7 +3,7 @@ extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=camera_rig|deps=project.input_map|callers=main.gd|risk=2
-#@ai:tags=camera,scene.node,orbit,input,zoom,focus,tween,jump,home,pan.limit,map.extent
+#@ai:tags=camera,scene.node,orbit,input,zoom,zoom.hud.gate,focus,tween,jump,home,pan.limit,map.extent
 # @AI:INVARIANT orbit space is XZ only; pitch clamped so eye never dips below target
 # @AI:INVARIANT zoom clamps ZOOM_MIN..ZOOM_MAX ; pan clamps +-PAN_LIMIT, which is the ground half extent
 
@@ -89,7 +89,11 @@ func _process(delta: float) -> void:
 # @AI:HAZARD runs before main_input.gd:_unhandled_input only if not consumed; orbit claims first
 # @AI:FN zoom is discrete wheel steps; orbit is press-hold drag
 func _unhandled_input(event: InputEvent) -> void:
+	# @AI:WHY HUD hover: the wheel belongs to the panel under the cursor, never the camera
+	var hud_hovered := get_viewport().gui_get_hovered_control() != null
 	if event.is_action_pressed("camera_zoom_in"):
+		if hud_hovered:
+			return
 		distance = clampf(distance * ZOOM_IN_FACTOR, ZOOM_MIN, ZOOM_MAX)
 		# @AI:WHY cancel: a manual zoom is a deliberate override of the focus framing
 		_cancel_focus()
@@ -98,6 +102,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("camera_zoom_out"):
+		if hud_hovered:
+			return
 		distance = clampf(distance * ZOOM_OUT_FACTOR, ZOOM_MIN, ZOOM_MAX)
 		_cancel_focus()
 		_apply()

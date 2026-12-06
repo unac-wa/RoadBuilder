@@ -3,7 +3,7 @@ extends PanelContainer
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_build_bar|deps=hud_build_bar.tscn,road_preset.gd,build_constraint.gd|callers=hud.gd|risk=2
-#@ai:tags=hud,build,panel,mode,constraint,preset,card,search,responsive,build.height,scene
+#@ai:tags=hud,build,panel,mode,constraint,preset,card,search,responsive,build.height,build.height.drag,build.preset.rename,build.preset.delete,blank.blur,wheel.gate,scene
 # @AI:INVARIANT the bar never writes the graph: every change leaves as a signal
 # @AI:INVARIANT every static row comes from hud_build_bar.tscn: this script only wires and filters
 # @AI:WHY its own scene: the build workflow must not bloat the inspector card
@@ -15,14 +15,22 @@ signal preset_selected(preset_id: String)  # @AI:SIG emit=_on_card_pressed ; con
 signal preset_save_requested  # @AI:SIG emit=_on_save_pressed ; connect=hud.gd:_ensure_build_bar
 signal preserve_curves_toggled(on: bool)  # @AI:SIG emit=_on_preserve_toggled ; connect=hud.gd:_ensure_build_bar
 signal build_height_changed(at_b: bool, value: float)  # @AI:SIG emit=_on_height_a_changed,_on_height_b_changed ; connect=hud.gd:_ensure_build_bar
+signal presets_changed  # @AI:SIG emit=_on_rename_confirmed,_on_delete_confirmed ; connect=hud.gd:_ensure_build_bar
 
 const BAR_WIDTH_RATIO := 0.64
 const BAR_WIDTH_MIN := 520.0
 const BAR_WIDTH_MAX := 980.0
 const CARD_MIN := Vector2(128.0, 58.0)
+const HEIGHT_MIN := -50.0
+const HEIGHT_MAX := 200.0
+const HEIGHT_STEP := 0.25
+const HEIGHT_DECIMALS := 2
 
 # @AI:VAR live preset list: built-ins + every saved row, filtered into cards
 var _presets: Array[RoadPreset] = []
+
+# @AI:VAR preset actions: id of the card picked last, empty disables rename/delete
+var _selected_id := ""
 
 # @AI:VAR seed from the adapter: the block loads the cards first, the bar adopts the same array
 # @AI:INVARIANT a seeded array stays shared with the block: a saved card lands on both sides
@@ -33,8 +41,16 @@ var _cards: Array[Button] = []
 var _card_group := ButtonGroup.new()
 
 # @AI:VAR scene widgets, unique names from hud_build_bar.tscn
-@onready var _height_a_field: SpinBox = %HeightA
-@onready var _height_b_field: SpinBox = %HeightB
+@onready var _height_a_field: DragNumber = %HeightA
+@onready var _height_b_field: DragNumber = %HeightB
+@onready var _zero_a_button: Button = %HeightAZero
+@onready var _zero_b_button: Button = %HeightBZero
+@onready var _rename_button: Button = %RenameButton
+@onready var _delete_button: SaveConfirmButton = %DeleteButton
+@onready var _rename_popup: PopupPanel = %RenamePopup
+@onready var _rename_edit: LineEdit = %RenameEdit
+@onready var _rename_cancel: Button = %RenameCancel
+@onready var _rename_ok: Button = %RenameOk
 @onready var _angle_field: SpinBox = %AngleField
 @onready var _distance_field: SpinBox = %DistanceField
 @onready var _search: LineEdit = %Search
@@ -54,6 +70,7 @@ var _constraint_buttons: Array[CheckButton] = []
 # @AI:FN <=hud.gd:_ensure_build_bar ; adopt the scene rows, then fill the filter and the cards
 # @AI:WHY seed: assign in place keeps the shell array shared, even when it starts empty
 func _ready() -> void:
+	_configure_height_fields()
 	_mode_buttons.assign([%ModeStraight, %ModeArc, %ModeComplex, %ModeTransition])
 	_constraint_buttons.assign([%ChkVertical, %ChkHorizontal, %ChkAngle, %ChkDistance])
 	if preset_seed.is_empty():
@@ -62,6 +79,16 @@ func _ready() -> void:
 	_wire_rows()
 	_fill_categories()
 	_refresh_cards()
+
+
+# @AI:FN <=_ready ; drag fields snap every value to the 0.25 m grid before clamping
+func _configure_height_fields() -> void:
+	for field in [_height_a_field, _height_b_field]:
+		field.min_value = HEIGHT_MIN
+		field.max_value = HEIGHT_MAX
+		field.step = HEIGHT_STEP
+		field.decimals = HEIGHT_DECIMALS
+		field.set_value(0.0)
 
 
 # @AI:FN <=_ready ; bind the scene widgets, no widget is created here
@@ -78,6 +105,18 @@ func _wire_rows() -> void:
 	_category_option.item_selected.connect(_on_category_selected)
 	_save_button.pressed.connect(_on_save_pressed)
 	_preserve_check.toggled.connect(_on_preserve_toggled)
+	_zero_a_button.pressed.connect(func() -> void: _height_a_field.set_value(0.0, true))
+	_zero_b_button.pressed.connect(func() -> void: _height_b_field.set_value(0.0, true))
+	_rename_button.pressed.connect(_on_rename_pressed)
+	_delete_button.set_action("删除", true)
+	_delete_button.set_action_tooltip("删除选中的道路类型")
+	_delete_button.set_enabled(false)
+	_delete_button.confirmed.connect(_on_delete_confirmed)
+	_rename_cancel.pressed.connect(func() -> void: _rename_popup.hide())
+	_rename_ok.pressed.connect(_on_rename_confirmed)
+	_rename_edit.text_submitted.connect(func(_text: String) -> void: _on_rename_confirmed())
+	# @AI:WHY blank press + wheel: the panel owns its empty area, same blur rule as the inspector
+	gui_input.connect(_on_bar_gui_input)
 
 
 # @AI:BLOCK tags=bar.filter,cards
@@ -105,10 +144,12 @@ func _refresh_cards() -> void:
 		card.focus_mode = Control.FOCUS_NONE
 		card.custom_minimum_size = CARD_MIN
 		card.pressed.connect(_on_card_pressed.bind(preset.id))
+		card.set_pressed_no_signal(preset.id == _selected_id)
 		_card_flow.add_child(card)
 		_cards.append(card)
 		shown += 1
 	_sum_label.text = "%d 项" % shown if shown != _presets.size() else ""
+	_sync_preset_actions()
 
 
 # @AI:FN <=_refresh_cards ; filter chips, the first one always shows every preset
@@ -172,8 +213,8 @@ func set_preserve_curves(on: bool) -> void:
 func set_build_heights(height_a: float, height_b: float) -> void:
 	if _height_a_field == null:
 		return
-	_height_a_field.set_value_no_signal(height_a)
-	_height_b_field.set_value_no_signal(height_b)
+	_height_a_field.set_value(height_a)
+	_height_b_field.set_value(height_b)
 
 
 # @AI:FN <=hud.gd:_layout_floats ; bar width follows the viewport
@@ -218,7 +259,75 @@ func _on_height_b_changed(value: float) -> void:
 
 # @AI:FN <=preset card ; the toggled card stays lit as the current road type
 func _on_card_pressed(preset_id: String) -> void:
+	_selected_id = preset_id
+	_sync_preset_actions()
 	preset_selected.emit(preset_id)
+
+
+# @AI:FN <=_refresh_cards, _on_card_pressed ; rename/delete need one picked card
+func _sync_preset_actions() -> void:
+	var picked := _find_preset(_selected_id)
+	_rename_button.disabled = picked == null
+	_delete_button.set_enabled(picked != null)
+
+
+# @AI:FN <=_sync_preset_actions, _on_rename_pressed, _on_delete_confirmed ; id lookup over the live list
+func _find_preset(preset_id: String) -> RoadPreset:
+	for preset in _presets:
+		if preset.id == preset_id:
+			return preset
+	return null
+
+
+# @AI:FN <=rename button ; prefill the popup with the picked card name
+func _on_rename_pressed() -> void:
+	var picked := _find_preset(_selected_id)
+	if picked == null:
+		return
+	_rename_edit.text = picked.name
+	_rename_popup.popup_centered(Vector2i(300, 136))
+	_rename_edit.grab_focus()
+	_rename_edit.select_all()
+
+
+# @AI:FN <=rename ok, rename enter ; trim, persist, rebuild cards
+func _on_rename_confirmed() -> void:
+	var picked := _find_preset(_selected_id)
+	var new_name := _rename_edit.text.strip_edges()
+	_rename_popup.hide()
+	if picked == null or new_name.is_empty() or new_name == picked.name:
+		return
+	picked.name = new_name
+	RoadPreset.save_all(_presets)
+	_refresh_cards()
+	presets_changed.emit()
+
+
+# @AI:FN <=delete confirmed ; erase the picked card, persist, rebuild
+func _on_delete_confirmed() -> void:
+	var picked := _find_preset(_selected_id)
+	if picked == null:
+		return
+	_presets.erase(picked)
+	_selected_id = ""
+	RoadPreset.save_all(_presets)
+	_fill_categories()
+	_refresh_cards()
+	presets_changed.emit()
+
+
+# @AI:FN <=bar.gui_input ; wheel never reaches the camera, a blank press commits field text
+func _on_bar_gui_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var button := event as InputEventMouseButton
+	if button.pressed and (button.button_index == MOUSE_BUTTON_WHEEL_UP or button.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+		accept_event()
+		return
+	if button.button_index == MOUSE_BUTTON_LEFT and button.pressed:
+		var focused := get_viewport().gui_get_focus_owner()
+		if focused is LineEdit:
+			focused.release_focus()
 
 
 # @AI:FN <=search field ; every keystroke refilters the cards
