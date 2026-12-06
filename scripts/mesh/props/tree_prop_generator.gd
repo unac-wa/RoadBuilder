@@ -3,10 +3,12 @@ extends PropGenerator
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=tree_prop_generator|deps=prop_generator.gd,prop_context.gd,sidewalk_prop.gd,sidewalk_prop_settings.gd,prop_side_settings.gd,prop_mesh_factory.gd,curve_sample.gd,road_geometry.gd|callers=sidewalk_prop_builder.gd|risk=4
-#@ai:tags=prop,tree,sidewalk,scatter,rng,deterministic,spacing,node.band,junction.prop,elevation,at_height,gltf.model,trunk.foot
+#@ai:tags=prop,tree,sidewalk,scatter,rng,deterministic,spacing,node.band,junction.prop,elevation,at_height,gltf.model,trunk.foot,root.align,random.yaw
 # @AI:INVARIANT lateral runs from the curb inward: origin + lateral * (offset_at(s) + (half_width + t) * sign)
 # @AI:INVARIANT left side uses sign=+1, right side sign=-1, matching road_mesh_edge_paint._build_sidewalk_side
 # @AI:INVARIANT y keeps the sampled road elevation plus SIDEWALK_TOP_Y: trees stand on the sidewalk top, never on the asphalt
+# @AI:INVARIANT the transform origin is the trunk foot: the builder shifts every lod mesh by MODEL_BASE, so the root sits on the sidewalk
+# @AI:INVARIANT yaw is a full random turn around that root: a random heading can never drift the trunk off its placement point
 # @AI:INVARIANT broadleaf lod level is chosen at upload time: generation always emits the same placements
 # @AI:INVARIANT every random value comes from a per-side seeded RNG: a rebuild reproduces the forest
 # @AI:INVARIANT transition bands are left-pair-then-right-pair: each side keeps its own species
@@ -20,8 +22,6 @@ const TREE_RADIUS := 0.00
 const MIN_CLEARANCE := 0.15
 # @AI:VAR hard cap per edge and side: a 1cm spacing must not explode the instance count
 const MAX_TREES_PER_EDGE := 400
-# @AI:VAR per-tree heading noise, radians
-const TREE_YAW_JITTER := 0.35
 # @AI:VAR sidewalk top surface, mirrors road_mesh_base.CURB_HEIGHT
 const SIDEWALK_TOP_Y := 0.16
 # @AI:VAR sampling: central difference probe distance and the shortest usable sidewalk span
@@ -192,12 +192,9 @@ func _collect_band(context: PropContext, result: Array[SidewalkProp], inner: Pac
 			var t := clampf(settings.lateral_offset_m + rng.randf_range(-settings.lateral_range_m, settings.lateral_range_m), MIN_CLEARANCE, width - MIN_CLEARANCE)
 			var pos := curb + across.normalized() * t
 			pos = RoadGeometry.at_height(pos, SIDEWALK_TOP_Y)
-			var tangent := _band_tangent(inner, outer, cursor)
-			var yaw := atan2(tangent.x, tangent.z)
-			# @AI:BOUNDARY a NaN station or a degenerate band heading skips the tree; the loop advances
-			if pos.is_finite() and is_finite(yaw) and tangent != Vector3.ZERO:
-				yaw += rng.randf_range(-TREE_YAW_JITTER, TREE_YAW_JITTER)
-				var basis := Basis(Vector3.UP, yaw)
+			# @AI:BOUNDARY a NaN station skips the tree; the loop advances
+			if pos.is_finite():
+				var basis := Basis(Vector3.UP, rng.randf() * TAU)
 				var prop := SidewalkProp.new()
 				prop.kind = SidewalkProp.Kind.TREE
 				prop.species = species
@@ -214,25 +211,6 @@ func _band_width(inner: PackedVector3Array, outer: PackedVector3Array) -> float:
 		if is_finite(width):
 			widest = maxf(widest, width)
 	return widest
-
-
-# @AI:FN <=_collect_band ; local heading from the inner polyline, the outer rim as fallback
-func _band_tangent(inner: PackedVector3Array, outer: PackedVector3Array, index: int) -> Vector3:
-	var next := mini(index + 1, inner.size() - 1)
-	if next >= outer.size() or next <= index:
-		return Vector3.ZERO
-	var dir := inner[next] - inner[index]
-	if _usable_dir(dir):
-		return dir.normalized()
-	dir = outer[next] - outer[index]
-	if _usable_dir(dir):
-		return dir.normalized()
-	return Vector3.ZERO
-
-
-# @AI:FN <=_band_tangent ; a direction must be finite and longer than the geometry epsilon
-func _usable_dir(dir: Vector3) -> bool:
-	return dir.is_finite() and dir.length() >= RoadGeometry.MIN_LENGTH
 
 
 # @AI:FN <=_collect_band ; per station stream: node, band and station index stay independent
@@ -284,11 +262,9 @@ func _collect(context: PropContext, result: Array[SidewalkProp], sign: float, sw
 		seg_hint = RoadGeometry.station_index_from(curve.cum, s, seg_hint)
 		var pos := RoadGeometry.point_at_station_from(curve, s, seg_hint) + lat * (curve.offset_at(s) + (curve.half_width + t) * sign)
 		pos = RoadGeometry.at_height(pos, SIDEWALK_TOP_Y)
-		var yaw := atan2(dir.x, dir.z)
-		# @AI:BOUNDARY a NaN station or heading skips the tree; the loop still advances
-		if pos.is_finite() and is_finite(yaw):
-			yaw += rng.randf_range(-TREE_YAW_JITTER, TREE_YAW_JITTER)
-			var basis := Basis(Vector3.UP, yaw)
+		# @AI:BOUNDARY a NaN station skips the tree; the loop still advances
+		if pos.is_finite():
+			var basis := Basis(Vector3.UP, rng.randf() * TAU)
 			var prop := SidewalkProp.new()
 			prop.kind = SidewalkProp.Kind.TREE
 			prop.species = species

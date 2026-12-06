@@ -15,20 +15,20 @@ const SPACING_MIN := 2.0
 const SPACING_MAX := 40.0
 const SPACING_DEFAULT := 6.0
 
-# @AI:VAR longitudinal clearance kept at both sidewalk ends, metres
+# @AI:VAR longitudinal clearance kept at both sidewalk ends, metres: the shipped layout runs to the seam
 const MARGIN_MIN := 0.0
 const MARGIN_MAX := 50.0
-const MARGIN_DEFAULT := 4.0
+const MARGIN_DEFAULT := 0.0
 
-# @AI:VAR lateral distance from the curb inward, metres
+# @AI:VAR lateral distance from the curb inward, metres: 0.75m keeps the trunk body inside the sidewalk band
 const LATERAL_OFFSET_MIN := 0.0
 const LATERAL_OFFSET_MAX := 10.0
-const LATERAL_OFFSET_DEFAULT := 0.8
+const LATERAL_OFFSET_DEFAULT := 0.75
 
-# @AI:VAR lateral jitter half-amplitude around the offset, metres
+# @AI:VAR lateral jitter half-amplitude around the offset, metres: 0 keeps one straight tree line per side
 const LATERAL_RANGE_MIN := 0.0
 const LATERAL_RANGE_MAX := 5.0
-const LATERAL_RANGE_DEFAULT := 0.4
+const LATERAL_RANGE_DEFAULT := 0.0
 
 # @AI:VAR quantisation step of every stored float
 const SNAP_STEP := 0.25

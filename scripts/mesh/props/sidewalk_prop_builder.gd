@@ -5,7 +5,7 @@ extends Node3D
 #@ai:role=sidewalk_prop_builder|deps=road_graph.gd,road_edge.gd,curve_sample.gd,sidewalk_prop_settings.gd,prop_side_settings.gd,prop_context.gd,prop_generator.gd,prop_bucket.gd,sidewalk_prop.gd,tree_prop_generator.gd,prop_mesh_factory.gd,road_mesh_builder.gd|callers=main.gd|risk=4
 #@ai:tags=prop,sidewalk,tree,multimesh,multimesh.buffer,packed.buffer,cell,dirty.cell,hysteresis,rebuild,pool,lod
 # @AI:INVARIANT one MultiMeshInstance3D per (cell, kind, species, lod); instances are reused, never freed by a rebuild
-# @AI:INVARIANT the nearest tree ring casts shadows through a lod2 shadow-only proxy; the visible batch never casts
+# @AI:INVARIANT every tree lod ring casts shadows through a lod2 shadow-only proxy; the visible batch never casts
 # @AI:INVARIANT a rebuild only reads the graph: trees are regenerated from the seeded generators
 # @AI:INVARIANT every instance transform is world space: this node never moves from the origin
 # @AI:INVARIANT node bands come from the mesh builder cache: this builder never samples geometry itself
@@ -37,12 +37,12 @@ const PERF_SPIKE := false
 const PERF_SPIKE_USEC := 3000
 
 # @AI:VAR lod band ends, metres: god view keeps the near ring tight, the baked far than the billboard
-const LOD_DISTANCES: PackedFloat32Array = [20.0, 200.0, 1000.0]
+const LOD_DISTANCES: PackedFloat32Array = [20.0, 80.0, 250.0]
 # @AI:VAR hysteresis: a level is entered at band_end * (1 + H) and left at band_end * (1 - H)
 const LOD_HYSTERESIS := 0.12
-# @AI:VAR every lod ring below the far level casts, through a cheap proxy: sun distance is 850m
-# @AI:WHY 3: a 1 level cap dropped the tree shadows at 20m, the road shadows still reached 850m
-const LOD_SHADOW_LEVELS := 3
+# @AI:VAR every lod ring casts, through a cheap proxy: sun distance is 850m
+# @AI:WHY 4: the billboard far level kept no shadow, so the forest went shadowless at 250m while the road still cast at 850m
+const LOD_SHADOW_LEVELS := 4
 const LOD_SHADOW_SOURCE := 2
 # @AI:VAR one flat instance run: 12 transform floats, then r, g, b, a
 const FLOATS_PER_INSTANCE := PropBucket.FLOATS_PER_TRANSFORM + 4
@@ -370,7 +370,7 @@ func _assign_cell_lod(buckets: Array, previous: PackedByteArray, cam_pos: Vector
 		var lod_supported := generator != null and generator.supports_lod(bucket.species)
 		for i in bucket.instance_count():
 			if lod_supported:
-				# @AI:WHY flat columns: transform_at packs a whole Transform3D per instance, the origin is 3 float reads
+				# @AI:WHY flat rows: transform_at packs a whole Transform3D per instance, the origin is 3 float reads
 				var row := i * PropBucket.FLOATS_PER_TRANSFORM
 				var origin := Vector3(bucket.data[row + 3], bucket.data[row + 7], bucket.data[row + 11])
 				var prev_lod := previous[cursor] if has_previous else 0
@@ -411,7 +411,7 @@ func _upload_cell_batches(cell: Vector2i, buckets: Array, lods: PackedByteArray,
 			var offset := Vector3.ZERO
 			if generator != null:
 				offset = generator.mesh_offset(bucket.species, lod)
-			# @AI:WHY lod 0 only: the far rings never cast, their proxy would submit nothing
+			# @AI:WHY every ring: the far billboard level casts too, its proxy is the cheap lod2 mesh
 			var wants_shadow := is_shadow and lod < LOD_SHADOW_LEVELS
 			for i in count:
 				if lods[base + i] != lod:

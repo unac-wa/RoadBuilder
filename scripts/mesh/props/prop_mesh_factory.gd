@@ -25,9 +25,11 @@ const SHRUB_CROWN := Color(0.28, 0.5, 0.2)
 #const LOD_PATH := "res://models/boader_trees/1/boarder_tree_lods.gltf" 
 const LOD_PATH := "res://models/boader_trees/1&2Mixed/LODS.gltf"
 const LOD_COUNT := 4
-# @AI:VAR local trunk foot of the exported mesh, derived from the gltf accessor bounds:
-# trunk xz centre and the lowest vertex; every level shares this local frame
-const MODEL_BASE := Vector3(0.082, -0.024, 0.765)
+# @AI:VAR local trunk foot of the exported mesh: the trunk axis sits on the model origin, the lowest
+# trunk vertex is 24mm below it; every level shares this local frame
+# @AI:WHY not the trunk bbox centre: the trunk surface reaches 0.77m backwards for a branch, so a bbox
+# anchor would hang the whole tree off its placement point and swing it with every random yaw
+const MODEL_BASE := Vector3(0.0, -0.024, 0.0)
 # @AI:VAR model height 4.56m -> about 6.8m street tree: a 1.5x uniform instance scale
 const MODEL_SCALE := 1.5
 const MODEL_ALPHA_SCISSOR := 0.5
@@ -183,6 +185,7 @@ static func take_lods_arrival() -> int:
 # @AI:FN <=lod_mesh,lod_offset ; blocking fallback when nobody started the worker
 # @AI:INVARIANT never blocks while the worker runs: the caller sees an empty lod set this frame
 static func _ensure_lods() -> void:
+	#return
 	if _lods_attempted or _lods_pending:
 		return
 	_lods_attempted = true
@@ -193,6 +196,7 @@ static func _ensure_lods() -> void:
 	if scene == null:
 		_lods_failed = true
 		return
+	
 	_extract(scene)
 	_arrival = ARRIVAL_READY
 
