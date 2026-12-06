@@ -717,8 +717,12 @@ func _mouse_ground_point() -> PointHit:
 
 
 # @AI:FN <=_process, _unhandled_input ; =>ground_probe.gd:ground_point_at
-func _ground_point_at(screen_pos: Vector2) -> PointHit:
-	return GroundProbe.ground_point_at(camera_rig.get_camera() if camera_rig != null else null, screen_pos)
+# @AI:VAR height: NAN = the deck under the cursor, a number pins the interaction plane (drag)
+func _ground_point_at(screen_pos: Vector2, height := NAN) -> PointHit:
+	var camera := camera_rig.get_camera() if camera_rig != null else null
+	if is_nan(height):
+		height = GroundProbe.surface_height(camera, screen_pos, graph, builder, node_pick, edge_pick)
+	return GroundProbe.ground_point_at(camera, screen_pos, height)
 
 
 # @AI:FN <=_settle_build_point ; =>ground_probe.gd:angle_snap

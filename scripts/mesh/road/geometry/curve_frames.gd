@@ -1,5 +1,4 @@
 class_name RoadCurveFrames
-extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_curve_frames|deps=road_geometry.gd,curve_sample.gd,curve_util.gd|callers=road_mesh_base.gd,paint/road_mesh_edge_paint.gd,paint/road_mesh_median.gd,paint/road_mesh_crosswalk.gd,road_mesh_builder.gd|risk=3
@@ -9,13 +8,14 @@ const END_DIR_TOLERANCE := 0.05
 
 
 # @AI:FN <=road_mesh_base.gd:pick_edge_at, road_mesh_builder.gd:pick_marking, road_mesh_builder.gd:_pick_edge_marking ; XZ footprint distance
-# @AI:WHY flatten y: an elevated deck must stay pickable from the plan view
+# @AI:WHY flatten both sides: an elevated deck must stay pickable, and the cursor point now sits on the deck it aims at
 static func distance_to_polyline(point: Vector3, points: PackedVector3Array) -> float:
+	var flat_point := RoadGeometry.at_height(point, -point.y)
 	var best := INF
 	for i in range(points.size() - 1):
 		var a := RoadGeometry.at_height(points[i], -points[i].y)
 		var b := RoadGeometry.at_height(points[i + 1], -points[i + 1].y)
-		best = minf(best, RoadGeometry.distance_to_segment(point, a, b))
+		best = minf(best, RoadGeometry.distance_to_segment(flat_point, a, b))
 	return best
 
 

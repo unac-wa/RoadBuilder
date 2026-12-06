@@ -1061,7 +1061,8 @@ func nearest_node(pos: Vector3, max_dist: float) -> int:
 	var best := -1
 	var best_d := max_dist
 	for nid in nodes:
-		var d := pos.distance_to(nodes[nid])
+		# @AI:WHY flat: the cursor already sits on the aimed deck, its y must not eat the pick radius
+		var d := RoadGeometry.flat_distance(pos, nodes[nid])
 		if d < best_d:
 			best_d = d
 			best = nid
@@ -1158,12 +1159,14 @@ func weld_nearby(radius: float, keep: PackedInt32Array = [], scope: PackedInt32A
 
 # @AI:FN <=main.gd select/delete pick
 # @AI:WHY tolerance widens by half road width: asphalt clicks must pick the edge
+# @AI:WHY flat: nodes are planar, an elevated cursor must not be measured against the plan plane in 3D
 func nearest_edge(pos: Vector3, max_dist: float) -> int:
 	var best := -1
 	var best_score := INF
+	var flat_pos := RoadGeometry.at_height(pos, -pos.y)
 	for eid in edges:
 		var edge := edges[eid]
-		var d := RoadGeometry.distance_to_segment(pos, nodes[edge.a], nodes[edge.b])
+		var d := RoadGeometry.distance_to_segment(flat_pos, nodes[edge.a], nodes[edge.b])
 		var allowance := max_dist + edge.width * 0.5
 		if d <= allowance and d < best_score:
 			best_score = d

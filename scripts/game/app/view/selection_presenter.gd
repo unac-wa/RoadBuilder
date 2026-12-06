@@ -60,7 +60,8 @@ func _update_markers() -> void:
 		_node_marker.visible = true
 		# @AI:WHY group centre: a junction is one logical node, its members are spread around it
 		var anchor := graph.junction_center(_selected_node) if graph.is_junction_member(_selected_node) else graph.nodes[_selected_node]
-		_node_marker.position = anchor + Vector3(0.0, NODE_MARKER_LIFT, 0.0)
+		# @AI:WHY 叠加节点高程: 高架上的选中环必须停在路面上, 不能埋在地面
+		_node_marker.position = anchor + Vector3(0.0, graph.get_node_height(_selected_node) + NODE_MARKER_LIFT, 0.0)
 	if builder != null:
 		builder.set_selected_edge(_selected_edge if graph.edges.has(_selected_edge) else -1)
 	_update_curve_markers()
@@ -91,7 +92,9 @@ func _sync_node_dots() -> void:
 	if multimesh.instance_count != ids.size():
 		multimesh.instance_count = ids.size()
 	for i in ids.size():
-		var pos: Vector3 = graph.nodes[int(ids[i])] + Vector3(0.0, NODE_DOT_LIFT, 0.0)
+		var nid := int(ids[i])
+		# @AI:WHY 抬到节点高程: 增/删节点圆点落在各自路面上
+		var pos: Vector3 = graph.nodes[nid] + Vector3(0.0, graph.get_node_height(nid) + NODE_DOT_LIFT, 0.0)
 		multimesh.set_instance_transform(i, Transform3D(Basis.IDENTITY, pos))
 	batch.visible = true
 
@@ -135,21 +138,25 @@ func _update_curve_markers() -> void:
 		_hide_curve_markers()
 		return
 	# @AI:VAR ends lifted 0.45m, handles 0.55m: handles must never hide behind endpoints
-	_ctrl_end_a.position = controls.p0 + Vector3(0.0, CONTROL_END_LIFT, 0.0)
-	_ctrl_end_b.position = controls.p3 + Vector3(0.0, CONTROL_END_LIFT, 0.0)
-	_ctrl_handle_a.position = controls.ctrl_a + Vector3(0.0, CONTROL_HANDLE_LIFT, 0.0)
-	_ctrl_handle_b.position = controls.ctrl_b + Vector3(0.0, CONTROL_HANDLE_LIFT, 0.0)
+	# @AI:WHY 端点与控制柄用曲线采样高程: 曲线控制点本身仍是平面坐标, 直接使用会掉回地面
+	var last := controls.points.size() - 1
+	var height_a := controls.points[0].y if last >= 0 else 0.0
+	var height_b := controls.points[last].y if last >= 0 else 0.0
+	_ctrl_end_a.position = controls.p0 + Vector3(0.0, height_a + CONTROL_END_LIFT, 0.0)
+	_ctrl_end_b.position = controls.p3 + Vector3(0.0, height_b + CONTROL_END_LIFT, 0.0)
+	_ctrl_handle_a.position = controls.ctrl_a + Vector3(0.0, height_a + CONTROL_HANDLE_LIFT, 0.0)
+	_ctrl_handle_b.position = controls.ctrl_b + Vector3(0.0, height_b + CONTROL_HANDLE_LIFT, 0.0)
 	_ctrl_end_a.visible = true
 	_ctrl_end_b.visible = true
 	_ctrl_handle_a.visible = true
 	_ctrl_handle_b.visible = true
-	_aim_link(_ctrl_link_a, controls.p0, controls.ctrl_a)
-	_aim_link(_ctrl_link_b, controls.p3, controls.ctrl_b)
+	_aim_link(_ctrl_link_a, controls.p0, controls.ctrl_a, height_a)
+	_aim_link(_ctrl_link_b, controls.p3, controls.ctrl_b, height_b)
 
 
-# @AI:FN <=_update_curve_markers ; unit rod stretched along the tangent, drawn flat on the asphalt
+# @AI:FN <=_update_curve_markers ; unit rod stretched along the tangent, drawn flat on the deck
 # @AI:WHY ground projection: the guide must not cut through the lifted core or the road mesh
-func _aim_link(link: MeshInstance3D, from: Vector3, to: Vector3) -> void:
+func _aim_link(link: MeshInstance3D, from: Vector3, to: Vector3, height := 0.0) -> void:
 	var delta := to - from
 	var length := delta.length()
 	link.visible = length > 0.05
@@ -158,7 +165,7 @@ func _aim_link(link: MeshInstance3D, from: Vector3, to: Vector3) -> void:
 	var axis := delta / length
 	var side := Vector3.UP.cross(axis).normalized()
 	var up := side.cross(axis)
-	var mid := (from + to) * 0.5 + Vector3(0.0, LINK_LIFT, 0.0)
+	var mid := (from + to) * 0.5 + Vector3(0.0, height + LINK_LIFT, 0.0)
 	link.transform = Transform3D(Basis(side, axis * length, up), mid)
 
 
@@ -222,7 +229,8 @@ func _rebuild_member_handles() -> void:
 		dot.material_override = _arm_mat_slide
 		dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		dot.scale = Vector3.ONE * MEMBER_HANDLE_SCALE
-		dot.position = graph.nodes[nid] + Vector3(0.0, MEMBER_HANDLE_LIFT, 0.0)
+		# @AI:WHY 成员球跟随各自节点高程: 路口成员可能有不同高度
+		dot.position = graph.nodes[nid] + Vector3(0.0, graph.get_node_height(nid) + MEMBER_HANDLE_LIFT, 0.0)
 		add_child(dot)
 		_member_handles.append(dot)
 		_member_handle_ids.append(nid)

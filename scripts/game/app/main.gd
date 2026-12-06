@@ -160,13 +160,13 @@ func _process_frame(_delta: float) -> void:
 		# @AI:WHY ghost follows the view: the same cursor lands on new ground while the camera glides
 		if _tool == RoadHUD.Tool.BUILD:
 			var moving_blocked := get_viewport().gui_get_hovered_control() != null
-			_refresh_build_ghost(PointHit.miss() if moving_blocked else _mouse_ground_point())
+			_refresh_build_ghost(PointHit.miss() if moving_blocked else _aim_point())
 		return
 	# @AI:WHY idle gate: a still cursor over a settled view must not sweep every polyline each frame
 	if not _hover_stale():
 		return
 	var blocked := get_viewport().gui_get_hovered_control() != null
-	var hit := PointHit.miss() if blocked else _mouse_ground_point()
+	var hit := PointHit.miss() if blocked else _aim_point()
 	# @AI:VAR preview start: staged curve head, chain anchor, pending split or the first transition arm
 	_refresh_build_ghost(hit)
 	if _tool == RoadHUD.Tool.LINE and builder != null and not blocked:
@@ -186,18 +186,29 @@ func _process_frame(_delta: float) -> void:
 	if hit.is_hit() and _tool != RoadHUD.Tool.LINE:
 		# @AI:WHY delete snaps the ring onto the node it would erase: the dozer has no ribbon
 		var hover_point := _snap_point(hit.point)
+		var hover_lift := hit.point.y
 		if _tool == RoadHUD.Tool.DELETE:
 			var dozer_node := graph.nearest_node(hit.point, node_pick)
 			if dozer_node != -1:
 				hover_point = graph.nodes[dozer_node]
+				hover_lift = graph.get_node_height(dozer_node)
 		_hover_marker.visible = true
-		_hover_marker.position = hover_point + Vector3(0.0, HOVER_LIFT, 0.0)
+		# @AI:WHY 抬到命中层: 高架路面上的 hover 环必须贴着路面, 而不是被压在桥下
+		_hover_marker.position = hover_point + Vector3(0.0, hover_lift + HOVER_LIFT, 0.0)
 	else:
 		_hover_marker.visible = false
 	_update_gizmo_hover(hit, blocked)
 	# @AI:VAR eyedropper hover: ribbon highlight only, the graph stays untouched
 	if _tool == RoadHUD.Tool.EYEDROPPER and builder != null:
 		builder.set_selected_edge(_eyedropper.probe_edge(hit.point) if hit.is_hit() and _eyedropper != null else -1)
+
+
+# @AI:FN <=_process ; build aims at the build bar height, every other tool at the deck under the cursor
+# @AI:WHY 建造高度独立于地形: 光标先投到目标标高, 预览与落点才一致
+func _aim_point() -> PointHit:
+	if _tool == RoadHUD.Tool.BUILD:
+		return _ground_point_at(get_viewport().get_mouse_position(), _build_height_b)
+	return _mouse_ground_point()
 
 
 # @AI:FN <=_process ; repick gate: a still cursor with a clean dirty flag reuses the last pick

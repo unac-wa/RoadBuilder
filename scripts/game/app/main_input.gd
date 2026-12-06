@@ -152,7 +152,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
-				var hit := _ground_point_at(mb.position)
+				# @AI:WHY 建造落点用建造高度: 新节点的高程由建造栏决定, 光标必须投在同一层
+				var aim_height := _build_height_b if _tool == RoadHUD.Tool.BUILD else NAN
+				var hit := _ground_point_at(mb.position, aim_height)
 				if not hit.is_hit():
 					return
 				_press_px = mb.position
@@ -209,7 +211,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		# @AI:VAR arm gizmo drag first: it outranks node drag while a junction is selected
 		if _dragging_arm.is_active():
-			var arm_hit := _ground_point_at(motion.position)
+			# @AI:WHY 锁定手臂高度: 拖动中重新探测会让滑移在高低层之间跳
+			var arm_hit := _ground_point_at(motion.position, _dragging_arm.anchor.y)
 			if arm_hit.is_hit():
 				_apply_arm_drag(arm_hit.point)
 			return
@@ -221,10 +224,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		# @AI:VAR handle drag branch: emits set_edge_curve, returns before node drag
 		if _dragging_handle != HandleId.NONE and _selected_edge != -1 and graph.edges.has(_selected_edge):
-			var hit := _ground_point_at(motion.position)
-			if hit.is_hit():
-				var controls := builder.get_edge_control_points(_selected_edge)
-				if controls != null:
+			var controls := builder.get_edge_control_points(_selected_edge)
+			if controls != null and not controls.points.is_empty():
+				var last := controls.points.size() - 1
+				# @AI:WHY 控制柄贴着自己那一端的路面: 拖动平面必须跟着这一端的高度
+				var handle_height := controls.points[0].y if _dragging_handle == HandleId.A else controls.points[last].y
+				var hit := _ground_point_at(motion.position, handle_height)
+				if hit.is_hit():
 					var offset_a := controls.ctrl_a - controls.p0
 					var offset_b := controls.ctrl_b - controls.p3
 					# @AI:WHY seed both handles from auto curve on first drag
@@ -241,7 +247,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if motion.position.distance_to(_press_px) < drag_threshold_px:
 					return
 				_drag_started = true
-			var member_hit := _ground_point_at(motion.position)
+			var member_hit := _ground_point_at(motion.position, graph.get_node_height(_dragging_member))
 			if member_hit.is_hit():
 				graph.move_node(_dragging_member, _snap_point(member_hit.point + _member_grab))
 			return
@@ -251,7 +257,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				if motion.position.distance_to(_press_px) < drag_threshold_px:
 					return
 				_drag_started = true
-			var hit := _ground_point_at(motion.position)
+			# @AI:WHY 锁定被拖节点高度: 悬空节点拖动时不能用地面平面判断
+			var hit := _ground_point_at(motion.position, graph.get_node_height(_drag_member))
 			if hit.is_hit():
 				# @AI:WHY junction: one delta for every member keeps the grouped shape rigid
 				if graph.junction_of(_selected_node) >= 0 and graph.nodes.has(_drag_member):
