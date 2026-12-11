@@ -785,6 +785,8 @@ func _draw_solid_polyline(builder: SurfaceBuilder, points: PackedVector3Array, w
 # @AI:BLOCK tags=paint,dash,solid,quad
 # @AI:FN <=_draw_offset_line dashed path ; dash length / period per MarkingForm
 # @AI:WHY distance accumulates across the polyline: dash phase continues over joins
+# @AI:WHY sagitta sampling gives unequal segment lengths, so the sum can land a hair off a dash boundary
+# @AI:HAZARD break on a collapsed run/skip freezes distance: every dash after that point vanishes
 # @AI:VAR phase_start = metres elapsed at points[0], so a seam can continue a road dash
 func _draw_dashed_polyline(builder: SurfaceBuilder, points: PackedVector3Array, width: float, dash_len: float, dash_period: float, y: float = MARK_Y, phase_start := 0.0) -> void:
 	# @AI:WHY degenerate dash spec (NaN / zero gap) would never advance: fall back to solid
@@ -803,6 +805,12 @@ func _draw_dashed_polyline(builder: SurfaceBuilder, points: PackedVector3Array, 
 		while t < seg_len - RoadGeometry.MIN_LENGTH and guard < DASH_LOOP_LIMIT:
 			guard += 1
 			var phase := fposmod(phase_start + distance, dash_period)
+			# @AI:WHY snap a residue onto the phase boundary: a phase a hair under dash_len
+			# made run collapse to ~0 and the break froze distance for the rest of the line
+			if phase > dash_period - RoadGeometry.MIN_LENGTH:
+				phase = 0.0
+			elif phase < dash_len and phase > dash_len - RoadGeometry.MIN_LENGTH:
+				phase = dash_len
 			if phase < dash_len:
 				var run := minf(dash_len - phase, seg_len - t)
 				if run <= RoadGeometry.MIN_LENGTH:
@@ -896,6 +904,11 @@ func _draw_dashed_polyline_cells(buckets: Dictionary, points: PackedVector3Array
 		while t < seg_len - RoadGeometry.MIN_LENGTH and guard < DASH_LOOP_LIMIT:
 			guard += 1
 			var phase := fposmod(phase_start + distance, dash_period)
+			# @AI:WHY same residue snap as _draw_dashed_polyline: a frozen phase drops the rest
+			if phase > dash_period - RoadGeometry.MIN_LENGTH:
+				phase = 0.0
+			elif phase < dash_len and phase > dash_len - RoadGeometry.MIN_LENGTH:
+				phase = dash_len
 			if phase < dash_len:
 				var run := minf(dash_len - phase, seg_len - t)
 				if run <= RoadGeometry.MIN_LENGTH:
