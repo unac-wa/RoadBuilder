@@ -123,9 +123,13 @@ var transition_median_pairs: Dictionary[int, Array]:
 # @AI:VAR dirty set: incremental rebuild scope; _dirty_all wins over the id lists
 var _dirty_edges: PackedInt32Array = PackedInt32Array()
 var _dirty_nodes: PackedInt32Array = PackedInt32Array()
+# @AI:VAR face-only scope: hull + seam paint of these nodes, their incident edges stay cached
+var _dirty_face_nodes: PackedInt32Array = PackedInt32Array()
 var _dirty_all := true
 # @AI:VAR decal-only marker: the mesh job still runs for the sticker pass, geometry stays untouched
 var _dirty_decal := false
+# @AI:VAR decal edges: empty means every edge, a list keeps the sticker pass on those roads only
+var _dirty_decal_edges: PackedInt32Array = PackedInt32Array()
 # @AI:VAR paint-only marker: rebuild the marking layers of these edges, keep every other part
 var _dirty_paint_edges: PackedInt32Array = PackedInt32Array()
 
@@ -252,7 +256,7 @@ func get_transition_form(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b
 func set_transition_form(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int, form: int) -> void:
 	if not _transitions.set_form(nid, edge_a, slot_a, edge_b, slot_b, form):
 		return
-	mark_node(nid)
+	mark_node_face(nid)
 	changed.emit()
 
 
@@ -265,7 +269,7 @@ func get_transition_color(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_
 func set_transition_color(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int, color: int) -> void:
 	if not _transitions.set_color(nid, edge_a, slot_a, edge_b, slot_b, color):
 		return
-	mark_node(nid)
+	mark_node_face(nid)
 	changed.emit()
 
 
@@ -278,7 +282,7 @@ func get_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slo
 func set_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int, pattern: int) -> void:
 	if not _transitions.set_pattern(nid, edge_a, slot_a, edge_b, slot_b, pattern):
 		return
-	mark_node(nid)
+	mark_node_face(nid)
 	changed.emit()
 
 
@@ -291,7 +295,7 @@ func get_transition_median(nid: int) -> bool:
 func set_transition_median(nid: int, on: bool) -> void:
 	if not _transitions.set_median(nid, on):
 		return
-	mark_node(nid)
+	mark_node_face(nid)
 	changed.emit()
 
 
@@ -309,7 +313,7 @@ func set_transition_median_link(nid: int, edge: int, lane: int, mode: int, peer_
 	if mode == MedianLink.PAIR and (peer_edge < 0 or peer_lane < 0):
 		return
 	_transitions.set_median_link(nid, edge, lane, mode, peer_edge, peer_lane)
-	mark_node(nid)
+	mark_node_face(nid)
 	changed.emit()
 
 
@@ -367,14 +371,16 @@ func set_node_height(nid: int, height: float) -> void:
 
 
 # @AI:FN <=main.gd node drag (select tool)
+# @AI:WHY curve-handle flow: every incident road rebuilds both its faces and its deg-2 partner,
+# so the seam band stitches on both sides, while the roads beyond that node stay cached
 func move_node(id: int, pos: Vector3) -> void:
 	if not nodes.has(id):
 		return
 	nodes[id] = Vector3(pos.x, 0.0, pos.z)
-	# @AI:WHY incident curves follow the node: both the edges and the node faces change
-	mark_node(id)
 	for eid in incident_edges(id):
-		mark_edge(eid)
+		_mark_tangent_scope(eid)
+	mark_node_face(id)
+	mark_sim_node(id)
 	_mark_junction_group(id)
 	changed.emit()
 
@@ -395,9 +401,10 @@ func move_junction(jid: int, delta: Vector3) -> void:
 		nodes[nid] = Vector3(pos.x + delta.x, 0.0, pos.z + delta.z)
 	refresh_junction(jid)
 	for nid in group.members:
-		mark_node(nid)
 		for eid in incident_edges(nid):
-			mark_edge(eid)
+			_mark_tangent_scope(eid)
+		mark_node_face(nid)
+		mark_sim_node(nid)
 	changed.emit()
 
 
@@ -868,7 +875,7 @@ func set_lane_arrow(edge_id: int, lane_index: int, arrow: int) -> void:
 		return
 	lane.arrow = Lane.clamp_arrow(arrow)
 	# @AI:WHY decal only: the arrow is a sticker, rebuilding the ribbon and the node hull was waste
-	mark_decal()
+	mark_decal(edge_id)
 	mark_sim_edge(edge_id)
 	changed.emit()
 
@@ -880,7 +887,7 @@ func set_lane_arrow_size(edge_id: int, lane_index: int, size: int) -> void:
 		return
 	lane.arrow_size = Lane.clamp_arrow_size(size)
 	# @AI:WHY decal only: the size class changes the sticker quad, never the road surface
-	mark_decal()
+	mark_decal(edge_id)
 	mark_sim_edge(edge_id)
 	changed.emit()
 
@@ -1469,10 +1476,12 @@ func _mark_junction_group(nid: int) -> void:
 		return
 	refresh_junction(jid)
 	var group := junction_group(jid)
+	# @AI:WHY tangent scope: an arm rebuild must pull its deg-2 partner along, else the seam band splits
 	for member in group.members:
-		mark_node(member)
+		mark_node_face(member)
+		mark_sim_node(member)
 		for eid in incident_edges(member):
-			mark_edge(eid)
+			_mark_tangent_scope(eid)
 
 
 # @AI:FN <=road_topology.gd:junction_pair_from_seam ; drops the cached adjacency after an endpoint rewrite
@@ -1557,8 +1566,22 @@ func mark_node(nid: int) -> void:
 
 
 # @AI:FN <=set_lane_arrow, set_lane_arrow_size, toggle_junction_guide_override ; decal pass only
-func mark_decal() -> void:
+# @AI:VAR eid: -1 = every edge, a concrete id scopes the sticker pass to one road
+func mark_decal(eid := -1) -> void:
 	_dirty_decal = true
+	if eid < 0:
+		return
+	if not _dirty_decal_edges.has(eid):
+		_dirty_decal_edges.append(eid)
+
+
+# @AI:FN <=curve/tangent edits, transition seam and median edits ; hull and seam paint only
+# @AI:WHY no incident edge: an arm sweep changes only with its own curve or lane data
+func mark_node_face(nid: int) -> void:
+	if nid < 0:
+		return
+	if not _dirty_face_nodes.has(nid):
+		_dirty_face_nodes.append(nid)
 
 
 # @AI:FN <=set_marking_form, set_marking_color, set_marking_pattern ; marking layers only
@@ -1593,15 +1616,15 @@ func mark_all() -> void:
 	_sim_dirty_all = true
 
 
-# @AI:FN <=set_edge_curve, reset_edge_curve, set_edge_tangents ; edge + its ends + deg-2 partners
-# @AI:WHY a degree-2 node resolves one shared travel tangent: the far edge sweeps with it too
+# @AI:FN <=set_edge_curve, reset_edge_curve, set_edge_tangents ; edge + its two face ends + deg-2 partners
+# @AI:WHY face scope: the handle bends this road only, its neighbours keep their cached sweep
 func _mark_tangent_scope(eid: int) -> void:
 	mark_edge(eid)
 	var edge := _edge_or_null(eid)
 	if edge == null:
 		return
 	for nid in [edge.a, edge.b]:
-		mark_node(nid)
+		mark_node_face(nid)
 		if degree(nid) != 2:
 			continue
 		for inc in incident_edges(nid):
@@ -1610,24 +1633,31 @@ func _mark_tangent_scope(eid: int) -> void:
 
 
 # @AI:FN =>mesh builder:_begin_rebuild ; take-and-clear, one frame of writes merges
-# @AI:SCHEMA dirty: all:bool ; edges:PackedInt32Array ; nodes:PackedInt32Array ; paint_edges:PackedInt32Array ; decal:bool
+# @AI:SCHEMA dirty: all:bool ; edges:PackedInt32Array ; nodes:PackedInt32Array ; face_nodes:PackedInt32Array ; paint_edges:PackedInt32Array ; decal:bool ; decal_edges:PackedInt32Array
 # @AI:INVARIANT empty scope escalates to all: an unscoped rebuild must never guess
 # @AI:INVARIANT a decal-only or paint-only marker keeps the scope non-empty, so the job stays narrow
 # @AI:SYNC road_mesh_builder.gd:_begin_rebuild
 func take_dirty() -> Dictionary:
-	var all := _dirty_all or (_dirty_edges.is_empty() and _dirty_nodes.is_empty() and _dirty_paint_edges.is_empty() and not _dirty_decal)
+	var all := _dirty_all or (
+		_dirty_edges.is_empty() and _dirty_nodes.is_empty() and _dirty_face_nodes.is_empty()
+		and _dirty_paint_edges.is_empty() and not _dirty_decal
+	)
 	var result := {
 		"all": all,
 		"edges": _dirty_edges,
 		"nodes": _dirty_nodes,
+		"face_nodes": _dirty_face_nodes,
 		"paint_edges": _dirty_paint_edges,
 		"decal": _dirty_decal,
+		"decal_edges": _dirty_decal_edges,
 	}
 	_dirty_edges = PackedInt32Array()
 	_dirty_nodes = PackedInt32Array()
+	_dirty_face_nodes = PackedInt32Array()
 	_dirty_paint_edges = PackedInt32Array()
 	_dirty_all = false
 	_dirty_decal = false
+	_dirty_decal_edges = PackedInt32Array()
 	return result
 
 

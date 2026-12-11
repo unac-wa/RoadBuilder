@@ -233,6 +233,7 @@ var _spatial_stale: Dictionary[int, bool] = {}
 # @AI:VAR edges whose arrow has no sticker file and needs the vector marking geometry pass
 var _arrow_paint_edges: Dictionary[int, bool] = {}
 # @AI:VAR edges the last decal pass found sticker-less, consumed by the builder's job scope
+# @AI:WHY scope only: a bare curve drag never reprojects the arrows of the whole network
 var _arrow_paint_needed: Dictionary[int, bool] = {}
 
 # @AI:VAR HUD hover state: lane index of the selected edge, marking slot (0 = none)

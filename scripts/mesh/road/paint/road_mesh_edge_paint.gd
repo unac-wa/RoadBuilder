@@ -677,30 +677,138 @@ func _arrow_segment(painter: SurfaceBuilder, curve: CurveSample, center: float, 
 
 
 # @AI:BLOCK tags=direction.arrow,sticker,texture,decal
-# @AI:FN <=_step_rebuild CUSTOM phase ; rebuild every sticker decal on the main thread
+# @AI:VAR per-edge sticker quads: eid -> (key:int -> (cell:Vector2i -> SurfaceBuilder))
+var _arrow_edge_parts: Dictionary[int, Dictionary] = {}
+# @AI:VAR cell ownership: key:int -> (cell:Vector2i -> (eid:int -> bool))
+var _arrow_cell_owners: Dictionary[int, Dictionary] = {}
+
+
+# @AI:FN <=road_mesh_builder._setup_arrow_stickers ; drop every cached decal of the previous layer set
+# @AI:WHY a kept overlay plan would upload the quads of the previous sticker table
+func _reset_arrow_decals() -> void:
+	_arrow_edge_parts.clear()
+	_arrow_cell_owners.clear()
+	for key: int in _arrow_sticker_layers:
+		_overlay_cells.erase(_overlay_id_arrow(key))
+
+
+# @AI:FN <=road_mesh_builder._arrow_decal_scope CUSTOM phase ; repaint the sticker decals of this job scope only
 # @AI:INVARIANT decals read live edge lane data, so arrow type / width edits need no worker pass
-# @AI:WHY cell buckets: a decal set spans the whole map, one mesh per cell lets the sector plan cull it
-func _rebuild_arrow_stickers() -> void:
+# @AI:WHY per-edge cache: a curve drag used to reproject every arrow of the whole network
+# @AI:VAR scope: edge ids of this job, resolved by the builder which owns the job scope fields
+func _rebuild_arrow_stickers(scope: PackedInt32Array) -> void:
 	if _arrow_sticker_layers.is_empty():
 		return
-	var builders: Dictionary[int, Dictionary] = {}
-	for key: int in _arrow_sticker_layers:
-		var buckets: Dictionary[Vector2i, SurfaceBuilder] = {}
-		builders[key] = buckets
+	_prune_arrow_parts()
+	if scope.is_empty():
+		return
+	var touched: Dictionary[int, Dictionary] = {}
+	for eid in scope:
+		_arrow_drop_edge(eid, touched)
 	var paint_needed: Dictionary[int, bool] = {}
-	for key in graph.edges.keys():
-		var eid := int(key)
+	for eid in scope:
 		var curve: CurveSample = _edge_curves.get(eid)
 		if curve == null:
 			continue
 		var edge := _snap_edge(eid)
 		if edge == null:
 			continue
+		var builders: Dictionary[int, Dictionary] = {}
+		for key: int in _arrow_sticker_layers:
+			builders[key] = {}
 		_build_edge_arrow_stickers(eid, curve, edge, builders, paint_needed)
-	for key: int in builders:
-		_commit_overlay(_overlay_id_arrow(key), builders[key])
+		_arrow_store_edge(eid, builders, touched)
+	_commit_arrow_cells(touched)
 	# @AI:WHY handed to the builder: this class sits below it and cannot reach the job scope
 	_arrow_paint_needed = paint_needed
+
+
+# @AI:FN <=_rebuild_arrow_stickers ; forget one edge's quads, its cells join the repaint set
+func _arrow_drop_edge(eid: int, touched: Dictionary[int, Dictionary]) -> void:
+	var parts: Dictionary = _arrow_edge_parts.get(eid, {})
+	for key in parts:
+		var owner_cells: Dictionary = _arrow_cell_owners.get(int(key), {})
+		var buckets: Dictionary = parts[key]
+		for cell in buckets:
+			var owners: Dictionary = owner_cells.get(cell, {})
+			owners.erase(eid)
+			if owners.is_empty():
+				owner_cells.erase(cell)
+			_touch_arrow_cell(touched, int(key), cell)
+		_arrow_cell_owners[int(key)] = owner_cells
+	_arrow_edge_parts.erase(eid)
+
+
+# @AI:FN <=_rebuild_arrow_stickers ; keep one edge's quads and register its cell ownership
+func _arrow_store_edge(eid: int, builders: Dictionary[int, Dictionary], touched: Dictionary[int, Dictionary]) -> void:
+	var stored := {}
+	for key in builders:
+		var buckets: Dictionary = builders[key]
+		if buckets.is_empty():
+			continue
+		stored[int(key)] = buckets
+		var owner_cells: Dictionary = _arrow_cell_owners.get(int(key), {})
+		for cell in buckets:
+			var owners: Dictionary = owner_cells.get(cell, {})
+			owners[eid] = true
+			owner_cells[cell] = owners
+			_touch_arrow_cell(touched, int(key), cell)
+		_arrow_cell_owners[int(key)] = owner_cells
+	if not stored.is_empty():
+		_arrow_edge_parts[eid] = stored
+
+
+# @AI:FN <=_arrow_drop_edge, _arrow_store_edge ; one (sticker key, base cell) pair, dedup
+func _touch_arrow_cell(touched: Dictionary[int, Dictionary], key: int, cell: Vector2i) -> void:
+	var cells: Dictionary = touched.get(key, {})
+	cells[cell] = true
+	touched[key] = cells
+
+
+# @AI:FN <=_rebuild_arrow_stickers ; recompose the touched cells only
+func _commit_arrow_cells(touched: Dictionary[int, Dictionary]) -> void:
+	for key in touched:
+		var cells: Dictionary = touched[key]
+		for cell in cells:
+			_commit_arrow_cell(int(key), cell)
+
+
+# @AI:FN <=_commit_arrow_cells ; one overlay cell from its owner quads, empty clears the chunk
+# @AI:INVARIANT mirrors _commit_overlay: a repainted cell is cleared first so its mesh is swapped
+func _commit_arrow_cell(key: int, cell: Vector2i) -> void:
+	var id := _overlay_id_arrow(key)
+	var cells: Dictionary = _overlay_cells.get(id, {})
+	var owner_cells: Dictionary = _arrow_cell_owners.get(key, {})
+	var owners: Dictionary = owner_cells.get(cell, {})
+	var surface: SurfaceBuilder = null
+	if not owners.is_empty():
+		surface = SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+		for eid in owners:
+			var parts: Dictionary = _arrow_edge_parts.get(int(eid), {})
+			var buckets: Dictionary = parts.get(key, {})
+			var part: SurfaceBuilder = buckets.get(cell)
+			if part != null:
+				surface.append_from(part)
+	if surface == null or surface.is_empty():
+		cells.erase(cell)
+	else:
+		cells[cell] = surface
+	_overlay_cells[id] = cells
+	var sector: SectorLayer = _overlay_layers.get(id)
+	if sector != null:
+		sector.clear_cell(SectorGrid.BASE_CELL, cell)
+	_enqueue_overlay(cell)
+
+
+# @AI:FN <=_rebuild_arrow_stickers ; drop quads of edges that vanished, never a full pass
+func _prune_arrow_parts() -> void:
+	if _arrow_edge_parts.is_empty():
+		return
+	var touched: Dictionary[int, Dictionary] = {}
+	for eid in _arrow_edge_parts.keys():
+		if not graph.edges.has(eid):
+			_arrow_drop_edge(int(eid), touched)
+	_commit_arrow_cells(touched)
 
 
 # @AI:FN <=_rebuild_arrow_stickers ; one decal group per sticker-backed lane
@@ -829,5 +937,3 @@ func _bike_end_trim(edge: RoadEdge, left: bool, at_a: bool) -> float:
 	if forward != at_a:
 		return 0.0
 	return edge.bike_setback_left if left else edge.bike_setback_right
-
-

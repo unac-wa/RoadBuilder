@@ -131,6 +131,7 @@ func _setup_arrow_stickers() -> void:
 		_overlay_layers.erase(id)
 	_arrow_sticker_layers.clear()
 	_arrow_stickers.clear()
+	_reset_arrow_decals()
 	for arrow_index in ARROW_STICKER_NAMES.size():
 		var arrow := Lane.Arrow.STRAIGHT + arrow_index
 		for suffix_id in [ARROW_STICKER_S3, ARROW_STICKER_S6, ARROW_STICKER_S9, ARROW_STICKER_S4_5]:
@@ -287,10 +288,13 @@ var _job_edges: PackedInt32Array = []
 var _job_nodes: PackedInt32Array = []
 # @AI:VAR paint-only scope: marking layers of these edges, base parts and node info stay untouched
 var _job_paint: PackedInt32Array = []
-# @AI:VAR paint-only nodes: seam paint reads the marking overrides, the hull itself never changes
-var _job_paint_nodes: PackedInt32Array = []
+# @AI:VAR face-node scope: hull, seam paint and zebra of these nodes only, no incident edge sweep
+# @AI:SCHEMA fed by dirty.face_nodes, curve edits and transition overrides; _collect_paint_nodes appends
+var _job_face_nodes: PackedInt32Array = []
 # @AI:VAR decal-only marker: lane arrow and guide edits need the sticker pass only
 var _job_decal := false
+# @AI:VAR decal scope: empty = every edge, otherwise only these roads rebuild their stickers
+var _job_decal_edges: PackedInt32Array = []
 var _job_cursor := 0
 var _job_info: Dictionary[int, NodeInfo] = {}
 
@@ -456,8 +460,9 @@ func _begin_rebuild() -> void:
 	_job_edges = PackedInt32Array()
 	_job_nodes = PackedInt32Array()
 	_job_paint = PackedInt32Array()
-	_job_paint_nodes = PackedInt32Array()
+	_job_face_nodes = PackedInt32Array()
 	_job_decal = bool(dirty.get("decal", false))
+	_job_decal_edges = dirty["decal_edges"]
 	if _job_all:
 		# @AI:WHY escalation: an unscoped or incomplete cache would leave stale geometry
 		if not _cache_ready and not bool(dirty["all"]):
@@ -482,7 +487,7 @@ func _begin_rebuild() -> void:
 				_job_paint.append(eid)
 		_collect_paint_nodes()
 	# @AI:WHY scoped only: a decal or paint job leaves the bands, the node info and the spatial hash intact
-	var geometry_scope := _job_all or not _job_edges.is_empty() or not _job_nodes.is_empty()
+	var geometry_scope := _job_all or not _job_edges.is_empty() or not _job_nodes.is_empty() or not _job_face_nodes.is_empty()
 	if geometry_scope:
 		_node_prop_band_map.clear()
 		_info_dirty = true
@@ -499,33 +504,58 @@ func _collect_all_scope() -> void:
 		_job_nodes.append(nid)
 
 
-# @AI:FN <=_begin_rebuild incremental branch ; dirty ids + both ends of every dirty edge
-# @AI:WHY endpoints join the node set: hull, trim and seam paint read both faces
+# @AI:FN <=_begin_rebuild incremental branch ; dirty ids expanded by exactly one hop
+# @AI:INVARIANT an edge edit reaches its two faces, a node edit reaches every incident edge, never twice
+# @AI:WHY no second hop: the old endpoint escalation rebuilt a whole junction for one handle drag
 func _merge_dirty_scope(dirty: Dictionary) -> void:
 	_job_edges = dirty["edges"]
 	_job_nodes = dirty["nodes"]
+	for nid in dirty["face_nodes"]:
+		_add_face_node(int(nid))
+	# @AI:WHY face only: a bent curve reshapes its own road, the neighbour sweeps stay cached
 	for eid in _job_edges:
 		var edge: RoadEdge = graph.edges.get(eid)
 		if edge == null:
 			continue
-		if not _job_nodes.has(edge.a):
-			_job_nodes.append(edge.a)
-		if not _job_nodes.has(edge.b):
-			_job_nodes.append(edge.b)
-	# @AI:WHY junction trim reads every arm width: a width edit reshapes the neighbour ribbons too
+		_add_face_node(edge.a)
+		_add_face_node(edge.b)
+	# @AI:WHY one hop: a moved node reshapes every road touching it, and nothing further out
 	for nid in _job_nodes:
 		for inc in graph.incident_edges(nid):
 			if not _job_edges.has(inc):
 				_job_edges.append(inc)
 	# @AI:WHY rep joins: the group panel owns every member face, one member edit reshapes it whole
-	var scoped := _job_nodes.size()
-	for index in scoped:
-		var nid := _job_nodes[index]
-		if not graph.is_junction_member(nid):
-			continue
-		var rep := graph.junction_rep(nid)
-		if not _job_nodes.has(rep):
-			_job_nodes.append(rep)
+	for index in _job_nodes.size():
+		_add_face_node(_job_nodes[index])
+
+
+# @AI:FN <=_merge_dirty_scope ; dedup face-node scope, a junction member maps to its panel rep
+func _add_face_node(nid: int) -> void:
+	var target := graph.junction_rep(nid) if graph.is_junction_member(nid) else nid
+	if not graph.nodes.has(target):
+		return
+	if _job_nodes.has(target) or _job_face_nodes.has(target):
+		return
+	_job_face_nodes.append(target)
+
+
+# @AI:FN <=_step_rebuild CUSTOM phase ; edges whose sticker decals this job repaints
+# @AI:INVARIANT whole graph only for an all job or a decal job without edge ids
+func _arrow_decal_scope() -> PackedInt32Array:
+	var scope := PackedInt32Array()
+	if _job_all or (_job_decal and _job_decal_edges.is_empty()):
+		for eid in graph.edges:
+			scope.append(eid)
+		return scope
+	for eid in _job_edges:
+		if not scope.has(eid):
+			scope.append(eid)
+	if not _job_decal:
+		return scope
+	for eid in _job_decal_edges:
+		if not scope.has(eid):
+			scope.append(eid)
+	return scope
 
 
 # @AI:FN <=_step_rebuild CUSTOM phase ; sticker-less arrows fall back to vector marking geometry
@@ -547,9 +577,7 @@ func _collect_paint_nodes() -> void:
 		if edge == null:
 			continue
 		for nid in [edge.a, edge.b]:
-			if _job_nodes.has(nid) or _job_paint_nodes.has(nid):
-				continue
-			_job_paint_nodes.append(nid)
+			_add_face_node(nid)
 
 
 # @AI:FN <=_prepare_scope ; one node drop: parts, crosswalk parts and every pick cache
@@ -566,14 +594,14 @@ func _drop_node_scope(nid: int) -> void:
 # @AI:FN <=_begin_rebuild ; custom links resolve node anchors: any touched node needs the pass
 # @AI:WHY skipped pass keeps the previous custom layers: they are separate from the base layers
 func _custom_links_touched() -> bool:
-	if _job_nodes.is_empty() and _job_edges.is_empty():
+	if _job_nodes.is_empty() and _job_edges.is_empty() and _job_face_nodes.is_empty():
 		# @AI:WHY short circuit: a paint or decal job cannot move a custom link anchor
 		return false
 	for link in graph.custom_markings:
 		for key in ["a", "b"]:
 			var vertex: Dictionary = link[key]
 			var nid := int(vertex.get("node", -1))
-			if _job_nodes.has(nid):
+			if _job_nodes.has(nid) or _job_face_nodes.has(nid):
 				return true
 			for eid in graph.incident_edges(nid):
 				if _job_edges.has(eid):
@@ -618,7 +646,7 @@ func _step_rebuild() -> void:
 					_rebuild_custom_layer()
 				# @AI:WHY gated: a paint-only job cannot move an arrow, the sticker pass is pure waste
 				if _job_all or _job_decal or not _job_edges.is_empty() or not _job_nodes.is_empty():
-					_rebuild_arrow_stickers()
+					_rebuild_arrow_stickers(_arrow_decal_scope())
 					_apply_arrow_paint_fallback()
 				_upload_layers.clear()
 				for layer in UPLOAD_MARKING_LAYERS:
@@ -661,7 +689,7 @@ func _finish_rebuild() -> void:
 	_mesh_dispatched = false
 	# @AI:WHY here: the prop builder reads the bands right after mesh_rebuilt, main thread only
 	# @AI:WHY scoped only: a decal-only job moved no geometry, the previous bands stay valid
-	var scoped := _job_all or not _job_edges.is_empty() or not _job_nodes.is_empty()
+	var scoped := _job_all or not _job_edges.is_empty() or not _job_nodes.is_empty() or not _job_face_nodes.is_empty()
 	if scoped:
 		var band_info: Dictionary[int, NodeInfo] = _job_info
 		if band_info.is_empty():
@@ -745,8 +773,8 @@ func _prepare_scope() -> void:
 			_edge_curves.erase(eid)
 	for nid in _job_nodes:
 		_drop_node_scope(nid)
-	# @AI:WHY paint nodes: the seam paint reads marking overrides, the hull is rebuilt from unchanged info
-	for nid in _job_paint_nodes:
+	# @AI:WHY face nodes: the seam paint reads marking overrides, the hull is rebuilt from unchanged arms
+	for nid in _job_face_nodes:
 		_drop_node_scope(nid)
 
 
@@ -775,8 +803,8 @@ func _freeze_snapshot() -> void:
 		frozen.freeze_transition(graph, nid)
 		frozen.freeze_design(graph, nid)
 		frozen.freeze_junction(graph, nid)
-	# @AI:WHY paint nodes need the same frozen view: the seam pairing reads every arm
-	for nid in _job_paint_nodes:
+	# @AI:WHY face nodes need the same frozen view: the seam pairing reads every arm
+	for nid in _job_face_nodes:
 		if frozen.incident.has(nid) or not graph.nodes.has(nid):
 			continue
 		frozen.incident[nid] = graph.incident_edges(nid)
@@ -811,7 +839,7 @@ func _dispatch_mesh() -> void:
 		paint_task.paint_only = true
 		_run_mesh_task(paint_task)
 		_tasks.append(paint_task)
-	for nid in _job_paint_nodes:
+	for nid in _job_face_nodes:
 		# @AI:WHY full node task: the seam paint and its anchor cache come out of the same pass
 		var seam_task := MeshTask.new(MeshTask.Kind.NODE, PackedInt32Array([nid]))
 		_run_mesh_task(seam_task)
