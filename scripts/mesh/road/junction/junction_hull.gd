@@ -55,6 +55,7 @@ static func convex_hull(points: PackedVector2Array) -> PackedVector2Array:
 
 # @AI:FN <=road_mesh_junction._loop_valid ; false when two non adjacent edges cross
 # @AI:WHY crossings are the fold signature of a reversed fillet: the panel would self shade
+# @AI:WHY inlined cross plus box reject: four static calls per pair measured ~1us, a 36 point loop has 600 pairs
 static func is_simple(loop: PackedVector2Array) -> bool:
 	var count := loop.size()
 	if count < 3:
@@ -62,11 +63,31 @@ static func is_simple(loop: PackedVector2Array) -> bool:
 	for i in count:
 		var a0 := loop[i]
 		var a1 := loop[(i + 1) % count]
+		var a_min_x := minf(a0.x, a1.x)
+		var a_max_x := maxf(a0.x, a1.x)
+		var a_min_y := minf(a0.y, a1.y)
+		var a_max_y := maxf(a0.y, a1.y)
+		var ax := a1.x - a0.x
+		var ay := a1.y - a0.y
 		for j in range(i + 1, count):
 			# @AI:WHY shared vertex: adjacent edges always touch, only far pairs may cross
 			if j == (i + 1) % count or (j + 1) % count == i:
 				continue
-			if _segments_cross(a0, a1, loop[j], loop[(j + 1) % count]):
+			var b0 := loop[j]
+			var b1 := loop[(j + 1) % count]
+			if a_max_x < minf(b0.x, b1.x) or maxf(b0.x, b1.x) < a_min_x:
+				continue
+			if a_max_y < minf(b0.y, b1.y) or maxf(b0.y, b1.y) < a_min_y:
+				continue
+			var d1 := ax * (b0.y - a0.y) - ay * (b0.x - a0.x)
+			var d2 := ax * (b1.y - a0.y) - ay * (b1.x - a0.x)
+			if not (d1 > EPS and d2 < -EPS) and not (d1 < -EPS and d2 > EPS):
+				continue
+			var bx := b1.x - b0.x
+			var by := b1.y - b0.y
+			var d3 := bx * (a0.y - b0.y) - by * (a0.x - b0.x)
+			var d4 := bx * (a1.y - b0.y) - by * (a1.x - b0.x)
+			if (d3 > EPS and d4 < -EPS) or (d3 < -EPS and d4 > EPS):
 				return false
 	return true
 
@@ -104,7 +125,7 @@ static func blend_height(point: Vector3, center_a: Vector3, height_a: float, cen
 	return (w_a * height_a + w_b * height_b) / (w_a + w_b)
 
 
-# @AI:FN <=_segments_cross ; 2D cross product of o->a and o->b
+# @AI:FN <=convex_hull ; 2D cross product of o->a and o->b
 static func _cross(o: Vector2, a: Vector2, b: Vector2) -> float:
 	return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
 
@@ -114,14 +135,3 @@ static func _point_less(a: Vector2, b: Vector2) -> bool:
 	if is_equal_approx(a.x, b.x):
 		return a.y < b.y
 	return a.x < b.x
-
-
-# @AI:FN <=is_simple ; proper crossing only: a touching or collinear pair stays simple
-static func _segments_cross(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vector2) -> bool:
-	var d1 := _cross(a0, a1, b0)
-	var d2 := _cross(a0, a1, b1)
-	var d3 := _cross(b0, b1, a0)
-	var d4 := _cross(b0, b1, a1)
-	var split_a := (d1 > EPS and d2 < -EPS) or (d1 < -EPS and d2 > EPS)
-	var split_b := (d3 > EPS and d4 < -EPS) or (d3 < -EPS and d4 > EPS)
-	return split_a and split_b

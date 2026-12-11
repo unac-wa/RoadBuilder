@@ -2006,12 +2006,13 @@ func get_transition_seams(nid: int) -> Array[Dictionary]:
 
 
 
-# @AI:BLOCK tags=node.info,arm.face
+# @AI:BLOCK tags=node.info,arm.face,node.info.scope
 # @AI:FN <=rebuild, get_edge_control_points, get_arm_face ; derives arms, trim, loop and bands
 # @AI:INVARIANT trim = max(own half width, every apex projection + CORNER_RADIUS), one pass
 # @AI:WHY shared corners kill the road/junction seam: both meshes use identical points
 # @AI:WHY three passes: the pair budget needs both raw trims before any face is placed
 # @AI:INVARIANT a junction member owns no arms: its panel, bands and dead end belong to the group rep
+# @AI:WHY incremental: only the panels of this job are derived, the rest keep hull and corner bands
 func _collect_node_info() -> Dictionary[int, NodeInfo]:
 	# @AI:WHY reuse the frozen info: recomputing would clear the tangent tables a worker is reading
 	if snap != null:
@@ -2022,43 +2023,20 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 			return _info_cache
 		_info_dirty = true
 	_resolve_node_tangents()
-	var info: Dictionary[int, NodeInfo] = {}
-	for nid in graph.nodes:
-		info[nid] = NodeInfo.new(graph.nodes[nid], graph.get_node_height(nid))
-	_collect_junction_nodes(info)
-	for eid in graph.edges:
-		var edge := graph.edges[eid]
-		var a_id := edge.a
-		var b_id := edge.b
-		if graph.nodes[a_id].distance_to(graph.nodes[b_id]) < MIN_EDGE_LENGTH:
-			continue
-		# @AI:WHY group internal edge: the panel hull bridges it, a ribbon there would cut the junction
-		if graph.junction_of(a_id) != -1 and graph.junction_of(a_id) == graph.junction_of(b_id):
-			continue
-		var half_width := edge.width * 0.5
-		var arm_a := ArmInfo.new(eid, _outward(a_id, eid))
-		arm_a.at_a = true
-		arm_a.half_width = half_width
-		arm_a.sidewalk_left = edge.sidewalk_left
-		arm_a.sidewalk_right = edge.sidewalk_right
-		arm_a.origin = graph.nodes[a_id]
-		_arm_owner(info, a_id).arms.append(arm_a)
-		# @AI:WHY mirrored at b: arm-left width acts on edge sidewalk_right
-		var arm_b := ArmInfo.new(eid, _outward(b_id, eid))
-		arm_b.at_a = false
-		arm_b.half_width = half_width
-		arm_b.sidewalk_left = edge.sidewalk_right
-		arm_b.sidewalk_right = edge.sidewalk_left
-		arm_b.origin = graph.nodes[b_id]
-		_arm_owner(info, b_id).arms.append(arm_b)
-	# @AI:VAR one curve per edge, sampled once; trim lookups fall back to 0 in this pass
-	var curves: Dictionary[int, CurveSample] = {}
-	for eid in graph.edges:
-		curves[eid] = _sample_edge(eid, info)
+	# @AI:VAR empty scope = full rebuild: first build, node add/remove, or a broken job view
+	var scope := _info_scope_reps()
+	if scope.is_empty():
+		_info_cache.clear()
+		scope = _info_all_reps()
+	_info_rebuild_nodes(scope)
+	var info := _info_cache
+	_info_rebuild_arms(scope)
+	# @AI:VAR one curve per rebuilt panel arm; an untouched edge keeps its cached sample
+	var curves := _info_scope_curves(scope)
 	# @AI:VAR pass 1: raw trims + hull corners; no face is placed yet
 	var corners_by_node: Dictionary[int, PackedVector3Array] = {}
 	var raw_trim: Dictionary[int, Vector2] = {}
-	for nid in info:
+	for nid in scope:
 		var node: NodeInfo = info[nid]
 		node.arms.sort_custom(_arm_angle_less)
 		# @AI:VAR deg-2 mismatch splits the vertex: both faces + a transition band
@@ -2095,7 +2073,7 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 			raw_trim[arm.edge_id] = pair
 	# @AI:VAR pass 1.5: too-short edge -> junction ends absorb, hull bridges the mouth
 	# @AI:WHY clamping alone pulled the face inside the hull and notched every neighbor
-	for nid in info:
+	for nid in scope:
 		var short_node: NodeInfo = info[nid]
 		if not short_node.is_junction():
 			continue
@@ -2107,7 +2085,7 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 			if short_pair.x + short_pair.y > short_curve.total - MIN_MID_SEGMENT:
 				short_arm.absorbed = true
 	# @AI:VAR pass 2: drawable trims, clamped per end, then scaled to the pair budget
-	for nid in info:
+	for nid in scope:
 		var node: NodeInfo = info[nid]
 		# @AI:WHY junction ratio: a group face may reach further than a plain node end
 		var ratio := JunctionConfig.max_trim_ratio if node.junction else TRIM_MAX_RATIO
@@ -2135,7 +2113,7 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 		node_a.trim[eid] = node_a.get_trim(eid) * scale
 		node_b.trim[eid] = node_b.get_trim(eid) * scale
 	# @AI:WHY mirror after the budget: _sample_edge reads the member entry, the panel reads the group
-	for nid in info:
+	for nid in scope:
 		var group_node: NodeInfo = info[nid]
 		if not group_node.junction:
 			continue
@@ -2149,7 +2127,7 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 			if member_node != null and member_node != group_node:
 				member_node.trim[arm.edge_id] = reach
 	# @AI:VAR pass 3: end faces, ribbons and the junction loop from the final trims
-	for nid in info:
+	for nid in scope:
 		var node: NodeInfo = info[nid]
 		for arm in node.arms:
 			var curve: CurveSample = curves.get(arm.edge_id)
@@ -2184,44 +2162,141 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 		if not node.is_junction():
 			continue
 		node.hull = _build_junction_loop(node, corners_by_node.get(nid, PackedVector3Array()))
-	_info_cache = info
 	_info_dirty = false
 	return info
 
 
-# @AI:FN <=_collect_node_info ; one synthetic panel node per group, keyed by rep
+# @AI:FN <=_collect_node_info ; panels to rebuild this job, empty = full rebuild
+# @AI:INVARIANT same scope as the mesh job: a panel whose part is not re-meshed keeps its old info
+# @AI:WHY not global: one drag used to rebuild 64 panels and 36 junction hulls for 2..4 moved edges
+func _info_scope_reps() -> PackedInt32Array:
+	# @AI:WHY phase guard: a getter outside COLLECT holds the previous job scope, only a full pass is safe
+	# @AI:WHY count guard: a node added or removed leaves a hole the patch cannot fill
+	if _phase != RebuildPhase.COLLECT or _job_all or _info_cache.size() != graph.nodes.size():
+		return PackedInt32Array()
+	var seeds := PackedInt32Array()
+	seeds.append_array(_job_nodes)
+	seeds.append_array(_job_face_nodes)
+	for eid in _job_edges:
+		var edge: RoadEdge = graph.edges.get(eid)
+		if edge == null:
+			return PackedInt32Array()
+		seeds.append(edge.a)
+		seeds.append(edge.b)
+	if seeds.is_empty():
+		return PackedInt32Array()
+	var reps := PackedInt32Array()
+	for nid in seeds:
+		if not graph.nodes.has(nid):
+			return PackedInt32Array()
+		var rep := graph.junction_rep(nid)
+		if reps.has(rep):
+			continue
+		# @AI:WHY miss: a panel without a cached entry cannot be patched, only rebuilt whole
+		if not _info_cache.has(rep):
+			return PackedInt32Array()
+		reps.append(rep)
+	return reps
+
+
+# @AI:FN <=_collect_node_info full branch ; every node in one list
+func _info_all_reps() -> PackedInt32Array:
+	var scope := PackedInt32Array()
+	for nid in graph.nodes:
+		scope.append(nid)
+	return scope
+
+
+# @AI:FN <=_collect_node_info ; fresh entries for the scope, cached entries stay untouched
+# @AI:WHY untouched entries carry hull, corner bands and face corners: rebuilding them is the cost
+func _info_rebuild_nodes(scope: PackedInt32Array) -> void:
+	for nid in scope:
+		_info_cache[nid] = NodeInfo.new(graph.nodes[nid], graph.get_node_height(nid))
+	for nid in scope:
+		if graph.is_junction_member(nid) and graph.junction_rep(nid) == nid:
+			_info_cache[nid] = _info_group_node(nid)
+
+
+# @AI:FN <=_info_rebuild_nodes ; synthetic panel: one node per group, keyed by rep
 # @AI:INVARIANT the panel replaces info[rep]: arms, hull and paint all read the group centre
-func _collect_junction_nodes(info: Dictionary[int, NodeInfo]) -> void:
-	for jid in graph.junctions:
-		var group: JunctionGroup = graph.junctions[jid]
-		if group.members.size() < JunctionGroup.MIN_MEMBERS:
+func _info_group_node(rep: int) -> NodeInfo:
+	var group: JunctionGroup = graph.junction_group(graph.junction_of(rep))
+	if group == null or group.members.size() < JunctionGroup.MIN_MEMBERS:
+		return _info_cache[rep]
+	var total := 0.0
+	var count := 0
+	for member in group.members:
+		if not graph.nodes.has(member):
 			continue
-		var rep := group.rep
-		if not graph.nodes.has(rep):
+		total += graph.get_node_height(member)
+		count += 1
+	if count == 0:
+		return _info_cache[rep]
+	var node := NodeInfo.new(graph.junction_center(rep), total / float(count))
+	node.group = rep
+	node.junction = true
+	return node
+
+
+# @AI:FN <=_collect_node_info ; arms of every rebuilt panel, both ends resolved by ownership
+func _info_rebuild_arms(scope: PackedInt32Array) -> void:
+	for nid in scope:
+		# @AI:WHY rep only: a group member forwards every arm to its panel
+		if graph.junction_rep(nid) != nid:
 			continue
-		var total := 0.0
-		var count := 0
-		for member in group.members:
-			if not graph.nodes.has(member):
+		_info_append_arms(nid)
+
+
+# @AI:FN <=_info_rebuild_arms ; one arm per incident edge end owned by this panel
+func _info_append_arms(rep: int) -> void:
+	var owner: NodeInfo = _info_cache[rep]
+	for eid in _rep_edges(rep):
+		var edge: RoadEdge = graph.edges.get(eid)
+		if edge == null:
+			continue
+		var a_id := edge.a
+		var b_id := edge.b
+		if graph.nodes[a_id].distance_to(graph.nodes[b_id]) < MIN_EDGE_LENGTH:
+			continue
+		# @AI:WHY group internal edge: the panel hull bridges it, a ribbon there would cut the junction
+		if graph.junction_of(a_id) != -1 and graph.junction_of(a_id) == graph.junction_of(b_id):
+			continue
+		var half_width := edge.width * 0.5
+		if graph.junction_rep(a_id) == rep:
+			var arm_a := ArmInfo.new(eid, _outward(a_id, eid))
+			arm_a.at_a = true
+			arm_a.half_width = half_width
+			arm_a.sidewalk_left = edge.sidewalk_left
+			arm_a.sidewalk_right = edge.sidewalk_right
+			arm_a.origin = graph.nodes[a_id]
+			owner.arms.append(arm_a)
+		# @AI:WHY mirrored at b: arm-left width acts on edge sidewalk_right
+		if graph.junction_rep(b_id) == rep:
+			var arm_b := ArmInfo.new(eid, _outward(b_id, eid))
+			arm_b.at_a = false
+			arm_b.half_width = half_width
+			arm_b.sidewalk_left = edge.sidewalk_right
+			arm_b.sidewalk_right = edge.sidewalk_left
+			arm_b.origin = graph.nodes[b_id]
+			owner.arms.append(arm_b)
+
+
+# @AI:FN <=_info_append_arms ; every edge leaving this panel, group members included
+func _rep_edges(rep: int) -> PackedInt32Array:
+	if graph.is_junction_member(rep):
+		return graph.junction_incident_edges(rep)
+	return graph.incident_edges(rep)
+
+
+# @AI:FN <=_collect_node_info ; one sample per rebuilt arm edge, shared by both of its ends
+func _info_scope_curves(scope: PackedInt32Array) -> Dictionary[int, CurveSample]:
+	var curves: Dictionary[int, CurveSample] = {}
+	for nid in scope:
+		for arm in _info_cache[nid].arms:
+			if curves.has(arm.edge_id):
 				continue
-			total += graph.get_node_height(member)
-			count += 1
-		if count == 0:
-			continue
-		var node := NodeInfo.new(graph.junction_center(rep), total / float(count))
-		node.group = rep
-		node.junction = true
-		info[rep] = node
-
-
-# @AI:FN <=_collect_node_info ; junction members feed the group panel, plain nodes keep their arms
-# @AI:INVARIANT a member never owns an arm: its hull, corner bands and dead end belong to the group
-func _arm_owner(info: Dictionary[int, NodeInfo], nid: int) -> NodeInfo:
-	if graph.is_junction_member(nid):
-		var owner: NodeInfo = info.get(graph.junction_rep(nid))
-		if owner != null:
-			return owner
-	return info[nid]
+			curves[arm.edge_id] = _sample_edge(arm.edge_id, _info_cache)
+	return curves
 
 
 # @AI:FN <=_collect_node_info trim budget ; the info entry that carries this end's trim
