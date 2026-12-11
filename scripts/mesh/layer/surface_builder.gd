@@ -6,7 +6,7 @@ extends RefCounted
 #@ai:tags=mesh,surface.builder,vertex,triangle,bounds.minmax,buffer.reuse
 # @AI:INVARIANT winding normalized so geo normal opposes requested normal; prevents backface artifacts
 # @AI:INVARIANT unindexed triangles: no ARRAY_INDEX, vertex order IS the triangle order
-# @AI:INVARIANT planar uv = (world-XZ - uv_origin) / uv_scale; wall and paint uv stay local
+# @AI:INVARIANT planar uv = (world-XZ - uv_origin) * _inv_uv_scale; wall and paint uv stay local
 # @AI:INVARIANT paint quads carry band-local uv instead: x = 0..1 across the band, y = metres along
 # @AI:INVARIANT _bounds accumulates the same expand/merge arithmetic as AABB, only allocation-free
 # @AI:HAZARD buffers are append-only: to change geometry, discard instance and rebuild layer
@@ -18,16 +18,14 @@ const MARKING_UV_SCALE := 1.0
 const MIN_WALL_HEIGHT := 0.001
 
 var uv_scale := ASPHALT_UV_SCALE
+# @AI:VAR reciprocal of uv_scale: one multiply per vertex instead of a divide
+var _inv_uv_scale := 1.0 / ASPHALT_UV_SCALE
 # @AI:VAR uv base point, XZ metres: one chunk origin keeps float32 uv precise at 16km
 var uv_origin := Vector2.ZERO
 
 var _verts := PackedVector3Array()
 var _normals := PackedVector3Array()
 var _uvs := PackedVector2Array()
-# @AI:VAR per-vertex uv kind: 1 = planar world projection (rebased on compose), 0 = local
-var _uv_planar := PackedByteArray()
-# @AI:VAR planar uv vertex count: lets append_from skip the per vertex shift for walls
-var _planar_count := 0
 # @AI:VAR geometry bounds, accumulated on append; drives the sector part index
 var _bounds := AABB()
 var _has_bounds := false
@@ -39,6 +37,7 @@ var _arrays: Array = []
 # @AI:FN <=road_mesh_builder.rebuild (SurfaceBuilder.new(scale))
 func _init(scale: float = ASPHALT_UV_SCALE) -> void:
 	uv_scale = scale
+	_inv_uv_scale = 1.0 / scale
 	_arrays.resize(Mesh.ARRAY_MAX)
 
 
@@ -49,7 +48,7 @@ func is_empty() -> bool:
 
 # @AI:FN planar uv: XZ projection keeps texture continuous across swept quads
 func _uv(p: Vector3) -> Vector2:
-	return (PointUtil.point_to_xz(p) - uv_origin) / uv_scale
+	return (PointUtil.point_to_xz(p) - uv_origin) * _inv_uv_scale
 
 
 # @AI:FN <=hull/fillet flat polygons
@@ -60,59 +59,41 @@ func add_tri(a: Vector3, b: Vector3, c: Vector3, normal: Vector3) -> void:
 # @AI:FN <=all swept quads (asphalt/sidewalk/markings/tints/selection)
 # @AI:WHY shared corners are projected once: two triangles reuse the same uv
 func add_quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3) -> void:
-	var ua := _uv(a)
-	var ub := _uv(b)
-	var uc := _uv(c)
-	_append_tri(a, b, c, normal, ua, ub, uc)
-	_append_tri(a, c, d, normal, ua, uc, _uv(d))
+	_append_quad(a, b, c, d, normal, _uv(a), _uv(b), _uv(c), _uv(d))
 
 
 # @AI:FN <=_marking_quad, _add_stop_band, crosswalk stripes ; explicit band-local uv for paint bevels
 func add_band_quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, ud: Vector2) -> void:
-	_append_tri(a, b, c, normal, ua, ub, uc, false)
-	_append_tri(a, c, d, normal, ua, uc, ud, false)
+	_append_quad(a, b, c, d, normal, ua, ub, uc, ud)
 
 
 # @AI:FN <=curb faces + corner outer walls
 # @AI:INVARIANT p0/p1 carry their own elevation; the wall spans p.y..p.y+top
-# @AI:WHY wall uv is edge-length based, not world XZ: compose must never rebase it
+# @AI:WHY wall uv is edge-length based, not world XZ: one face keeps its local 0..u_len span
 func add_wall(p0: Vector3, p1: Vector3, top: float, normal: Vector3) -> void:
 	var t0 := Vector3(p0.x, p0.y + top, p0.z)
 	var t1 := Vector3(p1.x, p1.y + top, p1.z)
 	var u_len := p0.distance_to(p1) / uv_scale
 	var v_len := maxf(top, MIN_WALL_HEIGHT) / uv_scale
-	_append_tri(p0, p1, t1, normal, Vector2(0.0, 0.0), Vector2(u_len, 0.0), Vector2(u_len, v_len), false)
-	_append_tri(p0, t1, t0, normal, Vector2(0.0, 0.0), Vector2(u_len, v_len), Vector2(0.0, v_len), false)
+	_append_quad(p0, p1, t1, t0, normal, Vector2(0.0, 0.0), Vector2(u_len, 0.0), Vector2(u_len, v_len), Vector2(0.0, v_len))
 
 
-# @AI:HAZARD single choke point for all triangles; do not append elsewhere
-# @AI:WHY resize then index write: three appends per buffer re-check capacity every call
+# @AI:HAZARD only triangle writer besides _append_quad; do not append elsewhere
+# @AI:WHY reserve then index write: three appends per buffer re-check capacity every call
 # @AI:WHY flip by write order: swapping three locals per backface cost more than two conditional picks
-# @AI:VAR world_uv=false keeps band-local and wall uvs out of the chunk rebase
-func _append_tri(a: Vector3, b: Vector3, c: Vector3, normal: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, world_uv := true) -> void:
+func _append_tri(a: Vector3, b: Vector3, c: Vector3, normal: Vector3, ua: Vector2, ub: Vector2, uc: Vector2) -> void:
 	# @AI:WHY double-sided material flips backface normals
 	var flip := (b - a).cross(c - a).dot(normal) > 0.0
-	var base := _verts.size()
-	var next := base + 3
-	_verts.resize(next)
+	var base := _reserve(3)
 	_verts[base] = a
 	_verts[base + 1] = c if flip else b
 	_verts[base + 2] = b if flip else c
-	_normals.resize(next)
 	_normals[base] = normal
 	_normals[base + 1] = normal
 	_normals[base + 2] = normal
-	_uvs.resize(next)
 	_uvs[base] = ua
 	_uvs[base + 1] = uc if flip else ub
 	_uvs[base + 2] = ub if flip else uc
-	_uv_planar.resize(next)
-	var flag := 1 if world_uv else 0
-	_uv_planar[base] = flag
-	_uv_planar[base + 1] = flag
-	_uv_planar[base + 2] = flag
-	if world_uv:
-		_planar_count += 3
 	# @AI:WHY inline min/max: AABB(a, ZERO) plus two expand plus one merge built four boxes per triangle
 	# @AI:INVARIANT arithmetic mirrors expand_to/merge_with exactly: same float ops, no AABB allocation
 	var lo := a.min(b)
@@ -130,31 +111,68 @@ func _append_tri(a: Vector3, b: Vector3, c: Vector3, normal: Vector3, ua: Vector
 		_has_bounds = true
 
 
+# @AI:FN <=_append_tri, _append_quad ; one capacity grow for the whole primitive
+# @AI:WHY per append resize re-checked three buffers per triangle, eight times for one quad
+func _reserve(count: int) -> int:
+	var base := _verts.size()
+	var next := base + count
+	_verts.resize(next)
+	_normals.resize(next)
+	_uvs.resize(next)
+	return base
+
+
+# @AI:FN <=add_quad, add_band_quad, add_wall ; two triangles, one capacity grow, one bounds pass
+# @AI:WHY flip per triangle: a folded ribbon can invert one half of a quad only
+func _append_quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, ud: Vector2) -> void:
+	var flip_first := (b - a).cross(c - a).dot(normal) > 0.0
+	var flip_second := (c - a).cross(d - a).dot(normal) > 0.0
+	var base := _reserve(6)
+	_verts[base] = a
+	_verts[base + 1] = c if flip_first else b
+	_verts[base + 2] = b if flip_first else c
+	_verts[base + 3] = a
+	_verts[base + 4] = d if flip_second else c
+	_verts[base + 5] = c if flip_second else d
+	_uvs[base] = ua
+	_uvs[base + 1] = uc if flip_first else ub
+	_uvs[base + 2] = ub if flip_first else uc
+	_uvs[base + 3] = ua
+	_uvs[base + 4] = ud if flip_second else uc
+	_uvs[base + 5] = uc if flip_second else ud
+	_normals[base] = normal
+	_normals[base + 1] = normal
+	_normals[base + 2] = normal
+	_normals[base + 3] = normal
+	_normals[base + 4] = normal
+	_normals[base + 5] = normal
+	_expand_bounds(a, b, c, d)
+
+
+# @AI:FN <=_append_quad ; one min/max chain over the four corners
+# @AI:INVARIANT merge arithmetic mirrors expand_to/merge_with exactly, no AABB allocation
+func _expand_bounds(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	var lo := a.min(b).min(c).min(d)
+	var hi := a.max(b).max(c).max(d)
+	var prim_size := hi - lo
+	if _has_bounds:
+		var cur_end := _bounds.position + _bounds.size
+		_bounds.position = _bounds.position.min(lo)
+		_bounds.size = cur_end.max(lo + prim_size) - _bounds.position
+	else:
+		_bounds.position = lo
+		_bounds.size = prim_size
+		_has_bounds = true
+
+
 # @AI:FN <=road_mesh_builder._compose_cell ; concatenate another append-only surface
 # @AI:WHY no index buffer: every vertex already indexes itself, so an index array only cost a full copy
-# @AI:VAR uv_shift: metres-of-origin / uv_scale; planar uvs drop it, local uvs stay untouched
-func append_from(other: SurfaceBuilder, uv_shift := Vector2.ZERO) -> void:
+func append_from(other: SurfaceBuilder) -> void:
 	if other == null or other._verts.is_empty():
 		return
 	_verts.append_array(other._verts)
 	_normals.append_array(other._normals)
-	# @AI:WHY append then fix the tail in place: duplicating the whole uv buffer copied it twice
-	# @AI:WHY pure-wall parts skip the tail walk: no planar vertex means no uv to rebase
-	if not uv_shift.is_zero_approx() and other._planar_count > 0:
-		var start := _uvs.size()
-		_uvs.append_array(other._uvs)
-		var flags := other._uv_planar
-		var i := start
-		var stop := start + flags.size()
-		while i < stop:
-			if flags[i - start] != 0:
-				_uvs[i] = _uvs[i] - uv_shift
-			i += 1
-	else:
-		_uvs.append_array(other._uvs)
-	_uv_planar.append_array(other._uv_planar)
-	# @AI:INVARIANT the planar counter follows the uv flags appended above
-	_planar_count += other._planar_count
+	_uvs.append_array(other._uvs)
 	if other._has_bounds:
 		if _has_bounds:
 			_bounds = _bounds.merge(other._bounds)

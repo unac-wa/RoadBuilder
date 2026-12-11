@@ -211,10 +211,6 @@ const REBUILD_BUDGET_USEC := 5000
 # @AI:VAR 尖峰探针: 本节点单帧超过阈值就打印一行, 用于定位卡顿来源
 const PERF_SPIKE := false
 const PERF_SPIKE_USEC := 3000
-# @AI:VAR compose uv rebase: cache parts are built with uv_origin 0, so a chunk only copies them
-# @AI:WHY off: the per vertex rebase was a 3~8ms GDScript loop per chunk, the 900m map keeps
-# @AI:WHY float32 uv precise without it, and every chunk ends up with the same world uv grid
-const COMPOSE_UV_REBASE := false
 # @AI:VAR compose 与 overlay 的每帧预算: 相机移动时它们每帧都在跑, 共用 5ms 会把帧预算吃满
 # @AI:WHY 900: the drain now resumes per layer, so a slice costs a fraction of a chunk
 const COMPOSE_BUDGET_USEC := 900
@@ -1248,16 +1244,12 @@ func _upload_chunk_cell(layer: String, chunk_size: float, key: Vector2i) -> void
 # @AI:WHY owner filter: a part is indexed in every cell it crosses AND a subdivided cell hands its
 # whole bucket to each leaf chunk, so membership alone pasted one part into 2..16 chunk meshes
 # @AI:INVARIANT one part reaches one chunk mesh only, the chunk holding its _part_slot
-# @AI:INVARIANT uv grid: with COMPOSE_UV_REBASE off every chunk keeps the part world uv, which is
-# the same world grid the rebase produced, only without the per vertex shift
+# @AI:INVARIANT uv grid: parts are built with uv_origin 0, so every chunk shares one world uv grid
 # @AI:CONSTRAINT SurfaceBuilder.append_from copies buffers, no triangle is recomputed
 func _compose_cell(layer: String, chunk_size: float, key: Vector2i) -> SurfaceBuilder:
 	var result := SurfaceBuilder.new(_layer_uv_scale(layer))
 	var origin := Vector2(key.x, key.y) * chunk_size
 	result.uv_origin = origin
-	var shift := Vector2.ZERO
-	if COMPOSE_UV_REBASE:
-		shift = origin / result.uv_scale
 	var cells := _base_cells_for(chunk_size, key)
 	if cells.size() == 1:
 		# @AI:WHY single base cell: handles are unique inside one bucket, so seen dedup is dead weight
@@ -1267,7 +1259,7 @@ func _compose_cell(layer: String, chunk_size: float, key: Vector2i) -> SurfaceBu
 			if not _chunk_owns(_part_slot[id2], chunk_size, key):
 				continue
 			var only_parts: Dictionary = only_bucket[id2]
-			result.append_from(only_parts.get(layer), shift)
+			result.append_from(only_parts.get(layer))
 		return result
 	var seen: Dictionary[int, bool] = {}
 	for base_key in cells:
@@ -1280,7 +1272,7 @@ func _compose_cell(layer: String, chunk_size: float, key: Vector2i) -> SurfaceBu
 			if not _chunk_owns(_part_slot[id], chunk_size, key):
 				continue
 			var parts: Dictionary = bucket[id]
-			result.append_from(parts.get(layer), shift)
+			result.append_from(parts.get(layer))
 	return result
 
 

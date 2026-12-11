@@ -3,7 +3,7 @@ extends RoadMeshBase
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_paint_edge|extends=road_mesh_base.gd|deps=road_mesh_base.gd,marking_row.gd,edge_paint_context.gd,curve_sample.gd,node_info.gd,surface_builder.gd|next=road_mesh_median.gd|risk=5
-#@ai:tags=mesh,edge.sweep,sidewalk,selection,marking,stop.line,direction.arrow,arrow.sticker,lane.tint
+#@ai:tags=mesh,edge.sweep,sweep.span,sidewalk,selection,marking,stop.line,direction.arrow,arrow.sticker,lane.tint
 # @AI:INVARIANT layer heights and mesh layer vars live in road_mesh_base.gd
 # @AI:INVARIANT paint order: MARK_Y > TINT_Y > ROAD_Y, defined in road_mesh_base.gd
 
@@ -27,8 +27,24 @@ const ARROW_UTURN_HEAD := 100.0
 const ARROW_CENTIMETRE := 0.01
 
 
-# @AI:BLOCK tags=edge,sweep,sidewalk,selection
-# @AI:FN <=rebuild per edge ; asphalt ribbon +/-hw, then independent left/right sidewalks
+# @AI:BLOCK tags=edge,sweep,sweep.span,sidewalk,selection
+# @AI:SCHEMA points/laterals/stations/offsets share one index; stations are true arc positions
+class SweepSpan:
+	var points := PackedVector3Array()
+	var laterals := PackedVector3Array()
+	var stations := PackedFloat64Array()
+	var offsets := PackedFloat64Array()
+
+
+	# @AI:FN <=_slice_sweep ; append one interpolated cut
+	func append_cut(curve: CurveSample, point: Vector3, lateral: Vector3, station: float) -> void:
+		points.append(point)
+		laterals.append(lateral)
+		stations.append(station)
+		offsets.append(curve.offset_at(station))
+
+
+# @AI:FN <=rebuild per edge ; one span table, asphalt ribbon +/-hw, then left/right sidewalks
 # @AI:INVARIANT asphalt sweeps [trim-1.2, total-trim+1.2]; sidewalks sweep exact trims
 # @AI:WHY sidewalk walls only at outer edges + dead ends: junction corners get patches
 func _build_edge_surface(eid: int, curve: CurveSample, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder) -> void:
@@ -41,33 +57,104 @@ func _build_edge_surface(eid: int, curve: CurveSample, asphalt: SurfaceBuilder, 
 	#@!begin critical (reason=asphalt_overlap_hides_junction_seam)
 	var trim_a := maxf(0.0, curve.trim_a - ASPHALT_END_OVERLAY)
 	var trim_b := maxf(0.0, curve.trim_b - ASPHALT_END_OVERLAY)
-	var asphalt_points := RoadGeometry.clip_curve(curve, trim_a, curve.total - trim_b)
-	if asphalt_points.size() >= 2:
-		var laterals := RoadCurveFrames.build_laterals(asphalt_points, curve, trim_a, curve.total - trim_b)
-		var offsets := RoadCurveFrames.point_offsets(asphalt_points, trim_a, curve)
-		for i in range(asphalt_points.size() - 1):
-			var a := asphalt_points[i]
-			var b := asphalt_points[i + 1]
-			var la := laterals[i]
-			var lb := laterals[i + 1]
-			var oa := offsets[i]
-			var ob := offsets[i + 1]
-			asphalt.add_quad(
-				RoadGeometry.at_height(a + la * (oa - half_width), road_y),
-				RoadGeometry.at_height(b + lb * (ob - half_width), road_y),
-				RoadGeometry.at_height(b + lb * (ob + half_width), road_y),
-				RoadGeometry.at_height(a + la * (oa + half_width), road_y), UP)
+	var span := _build_sweep_span(curve, trim_a, curve.total - trim_b)
+	if span.points.size() >= 2:
+		_build_asphalt_ribbon(span, half_width, road_y, asphalt)
 	#@!end critical
 	# @AI:WHY both sidewalks empty => skip wall work entirely (lane-only visual)
 	if edge.sidewalk_left <= MIN_SIDEWALK and edge.sidewalk_right <= MIN_SIDEWALK:
 		return
-	_build_sidewalk_side(curve, sidewalk, 1.0, edge.sidewalk_left)
-	_build_sidewalk_side(curve, sidewalk, -1.0, edge.sidewalk_right)
+	_build_sidewalk_side(curve, span, sidewalk, 1.0, edge.sidewalk_left)
+	_build_sidewalk_side(curve, span, sidewalk, -1.0, edge.sidewalk_right)
+
+
+# @AI:FN <=_build_edge_surface ; one clip + lateral + offset pass, reused by both sidewalks
+# @AI:WHY one table per edge: the sidewalks only inset their ends, so their middle samples match
+func _build_sweep_span(curve: CurveSample, from_s: float, to_s: float) -> SweepSpan:
+	var span := SweepSpan.new()
+	span.points = RoadGeometry.clip_curve(curve, from_s, to_s)
+	var count := span.points.size()
+	if count < 2:
+		return span
+	span.laterals = RoadCurveFrames.build_laterals(span.points, curve, from_s, to_s)
+	span.stations.resize(count)
+	span.offsets.resize(count)
+	var s := from_s
+	for i in count:
+		if i > 0:
+			s += span.points[i - 1].distance_to(span.points[i])
+		span.stations[i] = s
+		span.offsets[i] = curve.offset_at(s)
+	return span
+
+
+# @AI:FN <=_build_sidewalk_side ; ends interpolated, middle shared with the asphalt span
+# @AI:WHY never snap to the nearest sample: the inset runs 0.3~3m, snapping would open a corner gap
+func _slice_sweep(curve: CurveSample, span: SweepSpan, from_s: float, to_s: float) -> SweepSpan:
+	var slice := SweepSpan.new()
+	if span.points.size() < 2:
+		return slice
+	slice.append_cut(curve, RoadGeometry.point_at_station(curve, from_s), _station_lateral(curve, from_s), from_s)
+	for i in span.points.size():
+		var station := span.stations[i]
+		if station <= from_s + RoadGeometry.MIN_LENGTH or station >= to_s - RoadGeometry.MIN_LENGTH:
+			continue
+		slice.points.append(span.points[i])
+		slice.laterals.append(span.laterals[i])
+		slice.stations.append(station)
+		slice.offsets.append(span.offsets[i])
+	slice.append_cut(curve, RoadGeometry.point_at_station(curve, to_s), _station_lateral(curve, to_s), to_s)
+	_refine_cut_laterals(slice)
+	return slice
+
+
+# @AI:FN <=_slice_sweep ; lateral at an interpolated cut, mirrors build_laterals end frames
+func _station_lateral(curve: CurveSample, s: float) -> Vector3:
+	var dir := RoadCurveFrames.dir_at(curve, s)
+	if dir.length() < RoadGeometry.MIN_LENGTH:
+		dir = Vector3.FORWARD
+	return RoadGeometry.lateral(dir).normalized()
+
+
+# @AI:FN <=_slice_sweep ; rebuild the ring beside each cut, its neighbour is the moved cut point
+# @AI:WHY the master table saw a full step neighbour there, the cut ring must match the old span
+func _refine_cut_laterals(slice: SweepSpan) -> void:
+	var count := slice.points.size()
+	if count < 3:
+		return
+	slice.laterals[1] = _chord_lateral(slice.points[0], slice.points[2])
+	slice.laterals[count - 2] = _chord_lateral(slice.points[count - 3], slice.points[count - 1])
+
+
+# @AI:FN <=_refine_cut_laterals ; side dir of one chord, mirrors calc_tangents + calc_sidedirs
+func _chord_lateral(from: Vector3, to: Vector3) -> Vector3:
+	var dir := to - from
+	if dir.length() < RoadGeometry.MIN_LENGTH:
+		dir = Vector3.FORWARD
+	return RoadGeometry.lateral(dir.normalized()).normalized()
+
+
+# @AI:FN <=_build_edge_surface ; one two-corner ring per sample, shared by neighbouring quads
+# @AI:WHY ring cache: segment i's end ring is segment i+1's start ring, so each corner is built once
+func _build_asphalt_ribbon(span: SweepSpan, half_width: float, road_y: float, asphalt: SurfaceBuilder) -> void:
+	var count := span.points.size()
+	var left_ring := PackedVector3Array()
+	var right_ring := PackedVector3Array()
+	left_ring.resize(count)
+	right_ring.resize(count)
+	for i in count:
+		var point := span.points[i]
+		var lateral := span.laterals[i]
+		var offset := span.offsets[i]
+		left_ring[i] = RoadGeometry.at_height(point + lateral * (offset - half_width), road_y)
+		right_ring[i] = RoadGeometry.at_height(point + lateral * (offset + half_width), road_y)
+	for i in range(count - 1):
+		asphalt.add_quad(left_ring[i], left_ring[i + 1], right_ring[i + 1], right_ring[i], UP)
 
 
 # @AI:FN <=_build_edge_surface twice (left/right) ; one sidewalk ribbon + walls + caps
 # @AI:WHY inset per side: corner patch owns the pocket square, ribbon starts past it
-func _build_sidewalk_side(curve: CurveSample, sidewalk: SurfaceBuilder, sign: float, sw_width: float) -> void:
+func _build_sidewalk_side(curve: CurveSample, span: SweepSpan, sidewalk: SurfaceBuilder, sign: float, sw_width: float) -> void:
 	if sw_width <= MIN_SIDEWALK:
 		return
 	var from_inset := curve.inset_left_a if sign > 0.0 else curve.inset_right_a
@@ -76,49 +163,39 @@ func _build_sidewalk_side(curve: CurveSample, sidewalk: SurfaceBuilder, sign: fl
 	var to_s := curve.total - curve.trim_b - to_inset
 	if to_s - from_s < MIN_SIDEWALK_SPAN:
 		return
-	var points := RoadGeometry.clip_curve(curve, from_s, to_s)
-	if points.size() < 2:
+	var slice := _slice_sweep(curve, span, from_s, to_s)
+	var count := slice.points.size()
+	if count < 2:
 		return
-	var laterals := RoadCurveFrames.build_laterals(points, curve, from_s, to_s)
-	var offsets := RoadCurveFrames.point_offsets(points, from_s, curve)
 	var half_width := curve.half_width
-	for i in range(points.size() - 1):
-		var a := points[i]
-		var b := points[i + 1]
-		var la := laterals[i]
-		var lb := laterals[i + 1]
-		var oa := offsets[i]
-		var ob := offsets[i + 1]
-		var inner0 := a + la * (oa + half_width * sign)
-		var inner1 := b + lb * (ob + half_width * sign)
-		var outer0 := a + la * (oa + (half_width + sw_width) * sign)
-		var outer1 := b + lb * (ob + (half_width + sw_width) * sign)
-		sidewalk.add_quad(
-			RoadGeometry.at_height(inner0, CURB_HEIGHT), RoadGeometry.at_height(inner1, CURB_HEIGHT),
-			RoadGeometry.at_height(outer1, CURB_HEIGHT), RoadGeometry.at_height(outer0, CURB_HEIGHT), UP)
-		sidewalk.add_wall(RoadGeometry.at_height(inner0, 0.0), RoadGeometry.at_height(inner1, 0.0), CURB_HEIGHT, -la * sign)
-		sidewalk.add_wall(RoadGeometry.at_height(outer0, 0.0), RoadGeometry.at_height(outer1, 0.0), CURB_HEIGHT, la * sign)
+	var inner_foot := PackedVector3Array()
+	var outer_foot := PackedVector3Array()
+	var inner_top := PackedVector3Array()
+	var outer_top := PackedVector3Array()
+	inner_foot.resize(count)
+	outer_foot.resize(count)
+	inner_top.resize(count)
+	outer_top.resize(count)
+	for i in count:
+		var point := slice.points[i]
+		var lateral := slice.laterals[i]
+		var offset := slice.offsets[i]
+		inner_foot[i] = point + lateral * (offset + half_width * sign)
+		outer_foot[i] = point + lateral * (offset + (half_width + sw_width) * sign)
+		inner_top[i] = RoadGeometry.at_height(inner_foot[i], CURB_HEIGHT)
+		outer_top[i] = RoadGeometry.at_height(outer_foot[i], CURB_HEIGHT)
+	for i in range(count - 1):
+		sidewalk.add_quad(inner_top[i], inner_top[i + 1], outer_top[i + 1], outer_top[i], UP)
+		sidewalk.add_wall(inner_foot[i], inner_foot[i + 1], CURB_HEIGHT, -slice.laterals[i] * sign)
+		sidewalk.add_wall(outer_foot[i], outer_foot[i + 1], CURB_HEIGHT, slice.laterals[i] * sign)
 	# @AI:WHY dead-end caps: degree<=1 has no junction patch, the ribbon would float open
+	var last := count - 1
 	if _snap_degree(curve.a) <= 1:
-		var lat0 := laterals[0]
-		var start := points[0]
-		var s0 := offsets[0]
-		var inner_start := start + lat0 * (s0 + half_width * sign)
-		var outer_start := start + lat0 * (s0 + (half_width + sw_width) * sign)
-		var dir0 := RoadGeometry.travel_from_lateral(lat0)
-		sidewalk.add_wall(
-			RoadGeometry.at_height(inner_start, 0.0), RoadGeometry.at_height(outer_start, 0.0),
-			CURB_HEIGHT, -dir0)
+		sidewalk.add_wall(inner_foot[0], outer_foot[0], CURB_HEIGHT,
+			-RoadGeometry.travel_from_lateral(slice.laterals[0]))
 	if _snap_degree(curve.b) <= 1:
-		var lat1 := laterals[laterals.size() - 1]
-		var finish := points[points.size() - 1]
-		var s1 := offsets[offsets.size() - 1]
-		var inner_end := finish + lat1 * (s1 + half_width * sign)
-		var outer_end := finish + lat1 * (s1 + (half_width + sw_width) * sign)
-		var dir1 := RoadGeometry.travel_from_lateral(lat1)
-		sidewalk.add_wall(
-			RoadGeometry.at_height(inner_end, 0.0), RoadGeometry.at_height(outer_end, 0.0),
-			CURB_HEIGHT, dir1)
+		sidewalk.add_wall(inner_foot[last], outer_foot[last], CURB_HEIGHT,
+			RoadGeometry.travel_from_lateral(slice.laterals[last]))
 
 
 # @AI:FN <=road_mesh_builder._flush_selection when selected_edge valid ; translucent ribbon inset from trims
