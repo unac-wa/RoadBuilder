@@ -380,6 +380,10 @@ var _compose_queue: Array[Vector3i] = []
 var _compose_cursor := 0
 # @AI:VAR layer cursor inside the current chunk: the drain resumes at the next layer, not the next chunk
 var _compose_layer := 0
+# @AI:VAR queue membership probe: rebuilding the plan must not append the same chunk twice
+var _queued_scratch: Dictionary[Vector3i, bool] = {}
+# @AI:VAR near-first compose: the queue is sorted by distance to this camera each plan refresh
+var _compose_cam := Vector3.ZERO
 # @AI:VAR reused per-layer visibility probe: SectorLayer.hide_others only reads it, never keeps it
 var _wanted_scratch: Dictionary[Vector3i, bool] = {}
 
@@ -1194,6 +1198,12 @@ func _mark_chunks_dirty(box: AABB) -> void:
 
 # @AI:FN <=setup, _begin_rebuild all branch ; full job drops the index, the build repopulates it
 func _clear_sector_index() -> void:
+	for layer in LAYER_ORDER:
+		var sector: SectorLayer = _sector_layers.get(layer)
+		if sector != null:
+			sector.clear_cache()
+	for id: int in _overlay_layers:
+		_overlay_layers[id].clear_cache()
 	_cell_index.clear()
 	_part_cells.clear()
 	_part_aabb.clear()
@@ -1204,6 +1214,7 @@ func _clear_sector_index() -> void:
 	_compose_queue.clear()
 	_compose_cursor = 0
 	_compose_layer = 0
+	_queued_scratch.clear()
 	_overlay_queue.clear()
 	_overlay_queued.clear()
 	_overlay_dirty.clear()
@@ -1258,7 +1269,7 @@ func _upload_base_layers() -> bool:
 
 
 # @AI:FN <=_upload_layer ; dirty chunks this layer must repaint, visible ones only
-# @AI:WHY hidden chunks are skipped: they recompose fresh the next time they become visible
+# @AI:WHY hidden chunks are evicted: a retained mesh would keep stale geometry until it shows again
 func _collect_dirty_chunks(layer: String) -> Array[Vector3i]:
 	var keys: Array[Vector3i] = []
 	var bit := MeshChunkMath.layer_bit(layer)
@@ -1270,10 +1281,14 @@ func _collect_dirty_chunks(layer: String) -> Array[Vector3i]:
 			if (_visible_chunks[cell] & bit) != 0:
 				keys.append(cell)
 		return keys
+	var sector: SectorLayer = _sector_layers.get(layer)
 	for chunk in _dirty_chunks:
 		var cell: Vector3i = chunk
-		if _visible_chunks.has(cell) and (_visible_chunks[cell] & bit) != 0:
-			keys.append(cell)
+		if not _visible_chunks.has(cell) or (_visible_chunks[cell] & bit) == 0:
+			if sector != null:
+				sector.clear_cell(float(cell.x), Vector2i(cell.y, cell.z))
+			continue
+		keys.append(cell)
 	return keys
 
 
@@ -1295,7 +1310,7 @@ func _upload_chunk_cell(layer: String, chunk_size: float, key: Vector2i) -> void
 		if composed - probe >= 1000:
 			print("PERF CHUNK compose layer=%s size=%.0f key=%s verts=%d cost=%.2fms" % [layer, chunk_size, str(key), surface._verts.size(), (composed - probe) / 1000.0])
 	if surface.is_empty():
-		sector.clear_cell(chunk_size, key)
+		sector.mark_empty(chunk_size, key)
 	else:
 		sector.upload_cell(chunk_size, key, surface)
 	if PERF_SPIKE:
@@ -1441,7 +1456,7 @@ func _rebuild_visible_plan(cam: Vector3) -> void:
 	if not changed:
 		return
 	_visible_chunks = plan
-	_apply_visibility()
+	_apply_visibility(cam)
 
 
 # @AI:FN <=_rebuild_visible_plan ; LOD0 follows the leaf size, coarser tiers merge cells
@@ -1475,7 +1490,10 @@ func _tier_mask(tier: int) -> int:
 
 # @AI:FN <=_rebuild_visible_plan ; visibility toggles only, missing meshes go to the queue
 # @AI:WHY pooled instances: a tier switch reuses the node, only mesh and visible change
-func _apply_visibility() -> void:
+# @AI:WHY cached show: a chunk that left the frustum and came back must not compose again
+func _apply_visibility(cam: Vector3) -> void:
+	_compose_cam = cam
+	_keep_pending_compose()
 	for layer in LAYER_ORDER:
 		var sector: SectorLayer = _sector_layers.get(layer)
 		if sector == null:
@@ -1488,18 +1506,71 @@ func _apply_visibility() -> void:
 			if (_visible_chunks[cell] & bit) == 0:
 				continue
 			_wanted_scratch[cell] = true
+			var key := Vector2i(cell.y, cell.z)
 			# @AI:WHY invalidated index: a full job rebuilt every part, so a kept chunk mesh is stale
-			if _dirty_all_cells or not sector.has_cell(float(cell.x), Vector2i(cell.y, cell.z)):
+			if _dirty_all_cells or not sector.has_cell(float(cell.x), key):
 				_enqueue_compose(cell)
+			else:
+				sector.show_cell(float(cell.x), key)
+		# @AI:WHY deferred: the old chunk keeps drawing until the compose drain lands its replacement
 		sector.hide_others(_wanted_scratch)
 	_queue_overlay_visibility()
+	_sort_compose_queue()
+	if _compose_queue.is_empty():
+		_flush_deferred_hides()
+
+
+# @AI:FN <=_apply_visibility ; the unfinished tail survives a plan refresh, stale ids are dropped
+# @AI:WHY no reset: a refresh every 100ms would restart the queue and starve the far chunks
+func _keep_pending_compose() -> void:
+	var pending: Array[Vector3i] = []
+	for index in range(_compose_cursor, _compose_queue.size()):
+		var waiting: Vector3i = _compose_queue[index]
+		if _visible_chunks.has(waiting):
+			pending.append(waiting)
+	_compose_queue = pending
+	_compose_cursor = 0
+	_compose_layer = 0
+	_queued_scratch.clear()
+	for chunk in _compose_queue:
+		_queued_scratch[chunk] = true
 
 
 # @AI:FN <=_apply_visibility ; a chunk joins the queue once, the drain clears it
 func _enqueue_compose(chunk: Vector3i) -> void:
-	if _compose_queue.has(chunk):
+	if _queued_scratch.has(chunk):
 		return
+	_queued_scratch[chunk] = true
 	_compose_queue.append(chunk)
+
+
+# @AI:FN <=_apply_visibility ; near chunks compose first, a far hole stays unnoticed
+func _sort_compose_queue() -> void:
+	if _compose_queue.size() > 1:
+		_compose_queue.sort_custom(_chunk_nearer)
+
+
+# @AI:FN <=_sort_compose_queue ; flat squared distance from the chunk centre to the camera
+func _chunk_nearer(a: Vector3i, b: Vector3i) -> bool:
+	return _chunk_distance(a) < _chunk_distance(b)
+
+
+# @AI:FN <=_chunk_nearer ; squared XZ distance, no sqrt per comparison
+func _chunk_distance(chunk: Vector3i) -> float:
+	var edge := float(chunk.x)
+	var dx := (float(chunk.y) + 0.5) * edge - _compose_cam.x
+	var dz := (float(chunk.z) + 0.5) * edge - _compose_cam.z
+	return dx * dx + dz * dz
+
+
+# @AI:FN <=_apply_visibility, _drain_compose ; swap in every deferred chunk only once nothing waits
+func _flush_deferred_hides() -> void:
+	for layer in LAYER_ORDER:
+		var sector: SectorLayer = _sector_layers.get(layer)
+		if sector != null:
+			sector.flush_deferred()
+	for id: int in _overlay_layers:
+		_overlay_layers[id].flush_deferred()
 
 
 # @AI:FN <=_process ; compose visible chunks that carry no mesh yet, one budget slice
@@ -1509,6 +1580,8 @@ func _drain_compose() -> void:
 		_compose_queue.clear()
 		_compose_cursor = 0
 		_compose_layer = 0
+		# @AI:WHY here: every wanted chunk is drawn, the replaced chunks can hide without a hole
+		_flush_deferred_hides()
 		return
 	var deadline := Time.get_ticks_usec() + COMPOSE_BUDGET_USEC
 	while _compose_cursor < _compose_queue.size():
@@ -1530,6 +1603,7 @@ func _drain_compose() -> void:
 		_compose_layer = 0
 	_compose_queue.clear()
 	_compose_cursor = 0
+	_flush_deferred_hides()
 
 
 # @AI:BLOCK tags=overlay,chunk,sector,upload
@@ -1547,9 +1621,10 @@ func _drain_overlay() -> void:
 			return
 
 
-# @AI:FN <=_drain_overlay ; one base cell, every overlay id: upload when wanted, clear otherwise
+# @AI:FN <=_drain_overlay ; one base cell, every overlay id: upload when wanted, hide otherwise
 # @AI:INVARIANT has_cell guard: an unchanged visible cell keeps its mesh across plan refreshes
 # @AI:WHY dirty swap: a repainted cell keeps its old mesh until this upload, so no sticker blinks
+# @AI:WHY hide not clear: the cached surface survives, a returning cell shows without a re-upload
 func _sync_overlay_cell(cell: Vector2i) -> void:
 	var wanted := _overlay_cell_visible(cell)
 	var dirty := _overlay_dirty.has(cell)
@@ -1558,11 +1633,18 @@ func _sync_overlay_cell(cell: Vector2i) -> void:
 		var sector: SectorLayer = _overlay_layers[id]
 		var buckets: Dictionary = _overlay_cells.get(id, {})
 		var surface: SurfaceBuilder = buckets.get(cell)
-		if wanted and surface != null and not surface.is_empty():
+		var composed := surface != null and not surface.is_empty()
+		if wanted and composed:
 			if dirty or not sector.has_cell(SectorGrid.BASE_CELL, cell):
 				sector.upload_cell(SectorGrid.BASE_CELL, cell, surface)
+			else:
+				sector.show_cell(SectorGrid.BASE_CELL, cell)
 			continue
-		sector.clear_cell(SectorGrid.BASE_CELL, cell)
+		# @AI:WHY dirty clears: a hidden cell that lost its content must not keep the old mesh
+		if composed and not dirty:
+			sector.hide_cell(SectorGrid.BASE_CELL, cell)
+		else:
+			sector.clear_cell(SectorGrid.BASE_CELL, cell)
 
 
 # @AI:FN <=_sync_overlay_cell ; overlays draw on the near and mid tiers only
@@ -1600,7 +1682,7 @@ func _update_frustum() -> bool:
 
 
 # @AI:FN <=_rebuild_visible_plan ; padded box test plus a hidden streak so a turn cannot thrash
-# @AI:WHY streak: hide_others drops the mesh, so a cell re-entering the view would recompose
+# @AI:WHY streak: leaving the plan costs a deferred hide plus a draw call, a short turn must not spend it
 func _cell_survives_cull(base_key: Vector2i, box: AABB) -> bool:
 	if _box_overlaps_frustum(box.grow(FRUSTUM_PAD)):
 		_cull_misses.erase(base_key)
