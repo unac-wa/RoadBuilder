@@ -251,6 +251,9 @@ var _overlay_layers: Dictionary[int, SectorLayer] = {}
 var _overlay_cells: Dictionary[int, Dictionary] = {}
 var _overlay_queue: Array[Vector2i] = []
 var _overlay_queued: Dictionary[Vector2i, bool] = {}
+# @AI:VAR cells whose own surface changed: the drain swaps the mesh in place instead of hiding it
+# @AI:WHY dirty: clear then rebuild leaves a one frame hole, the arrow sticker blinks on every drag job
+var _overlay_dirty: Dictionary[Vector2i, bool] = {}
 var _hover_marking := 0
 
 # @AI:VAR line tool state: exposed face vertices, hovered/pending vertex, painted links
@@ -928,17 +931,16 @@ func _draw_dashed_polyline_cells(buckets: Dictionary, points: PackedVector3Array
 
 
 # @AI:FN <=_rebuild_custom_layer, _rebuild_arrow_stickers ; publish the per-cell buckets of one overlay
-# @AI:WHY clear first: a repainted cell must swap its mesh even when the plan still shows it
+# @AI:WHY dirty instead of clear: a repainted cell keeps its old mesh until the drain swaps it
 # @AI:INVARIANT only the cells of the new or the previous bucket set change, every other cell is untouched
 func _commit_overlay(id: int, buckets: Dictionary) -> void:
-	var sector: SectorLayer = _overlay_layers.get(id)
 	var previous: Dictionary = _overlay_cells.get(id, {})
 	_overlay_cells[id] = buckets
 	for cell: Vector2i in previous:
-		if sector != null:
-			sector.clear_cell(SectorGrid.BASE_CELL, cell)
+		_overlay_dirty[cell] = true
 		_enqueue_overlay(cell)
 	for cell: Vector2i in buckets:
+		_overlay_dirty[cell] = true
 		_enqueue_overlay(cell)
 
 

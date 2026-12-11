@@ -412,6 +412,8 @@ func _process(delta: float) -> void:
 func _process_frame(delta: float) -> void:
 	if _phase != RebuildPhase.IDLE:
 		_step_rebuild()
+		# @AI:WHY same slice: the CUSTOM phase swapped a decal surface, the upload must land before the render
+		_drain_overlay()
 		return
 	var probe_start := Time.get_ticks_usec() if PERF_SPIKE else 0
 	_tick_lod()
@@ -1171,6 +1173,7 @@ func _clear_sector_index() -> void:
 	_compose_layer = 0
 	_overlay_queue.clear()
 	_overlay_queued.clear()
+	_overlay_dirty.clear()
 	_visible_chunks.clear()
 	_cell_tier.clear()
 	_cull_misses.clear()
@@ -1513,14 +1516,17 @@ func _drain_overlay() -> void:
 
 # @AI:FN <=_drain_overlay ; one base cell, every overlay id: upload when wanted, clear otherwise
 # @AI:INVARIANT has_cell guard: an unchanged visible cell keeps its mesh across plan refreshes
+# @AI:WHY dirty swap: a repainted cell keeps its old mesh until this upload, so no sticker blinks
 func _sync_overlay_cell(cell: Vector2i) -> void:
 	var wanted := _overlay_cell_visible(cell)
+	var dirty := _overlay_dirty.has(cell)
+	_overlay_dirty.erase(cell)
 	for id: int in _overlay_layers:
 		var sector: SectorLayer = _overlay_layers[id]
 		var buckets: Dictionary = _overlay_cells.get(id, {})
 		var surface: SurfaceBuilder = buckets.get(cell)
 		if wanted and surface != null and not surface.is_empty():
-			if not sector.has_cell(SectorGrid.BASE_CELL, cell):
+			if dirty or not sector.has_cell(SectorGrid.BASE_CELL, cell):
 				sector.upload_cell(SectorGrid.BASE_CELL, cell, surface)
 			continue
 		sector.clear_cell(SectorGrid.BASE_CELL, cell)

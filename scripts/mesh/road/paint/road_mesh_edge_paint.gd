@@ -774,7 +774,7 @@ func _commit_arrow_cells(touched: Dictionary[int, Dictionary]) -> void:
 
 
 # @AI:FN <=_commit_arrow_cells ; one overlay cell from its owner quads, empty clears the chunk
-# @AI:INVARIANT mirrors _commit_overlay: a repainted cell is cleared first so its mesh is swapped
+# @AI:INVARIANT mirrors _commit_overlay: the cell is marked dirty, the drain swaps its mesh
 func _commit_arrow_cell(key: int, cell: Vector2i) -> void:
 	var id := _overlay_id_arrow(key)
 	var cells: Dictionary = _overlay_cells.get(id, {})
@@ -794,9 +794,7 @@ func _commit_arrow_cell(key: int, cell: Vector2i) -> void:
 	else:
 		cells[cell] = surface
 	_overlay_cells[id] = cells
-	var sector: SectorLayer = _overlay_layers.get(id)
-	if sector != null:
-		sector.clear_cell(SectorGrid.BASE_CELL, cell)
+	_overlay_dirty[cell] = true
 	_enqueue_overlay(cell)
 
 
