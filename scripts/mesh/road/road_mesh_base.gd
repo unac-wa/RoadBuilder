@@ -30,15 +30,16 @@ const EDGE_JITTER_STRIDE := 13
 const EDGE_JITTER_MOD := 7
 const EDGE_JITTER_STEP := 0.0005
 
-# @AI:VAR curve sampling: overlay hides trim mismatch; ~1 point per 1m, 8..112 segments
+# @AI:VAR curve sampling: overlay hides trim mismatch; sagitta driven, no fixed step
 const ASPHALT_END_OVERLAY := 1.2
 const MIN_EDGE_LENGTH := 0.1
 const TRIM_MAX_RATIO := 0.45
 # @AI:VAR shortest asphalt kept between the two end faces of one edge
 const MIN_MID_SEGMENT := 0.5
+# @AI:VAR chord error of one edge segment, metres
+const CURVE_SAGITTA := 0.05
+# @AI:WHY kept for paint/road_mesh_custom_paint.gd: the edge sweep is sagitta driven now
 const CURVE_STEP_LENGTH := 1.0
-const CURVE_MIN_STEPS := 8
-const CURVE_MAX_STEPS := 112
 const HANDLE_LENGTH_DIVISOR := 3.0
 const HANDLE_CHORD_DIVISOR := 6.0
 const HANDLE_MIN_RATIO := 0.08

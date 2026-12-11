@@ -2,7 +2,7 @@ class_name RoadMeshBuilder
 extends RoadMeshJunctionDesign
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_orchestrator|extends=road_mesh_junction_design.gd|deps=road_mesh_junction_design.gd,road_mesh_junction.gd,paint/road_mesh_edge_paint.gd,road_mesh_base.gd,mesh_snapshot.gd,mesh_task.gd,paint_sink.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,marking_row.gd,paint_mark.gd|callers=main.gd,main_base.gd|risk=5
+#@ai:role=mesh_orchestrator|extends=road_mesh_junction_design.gd|deps=road_mesh_junction_design.gd,road_mesh_junction.gd,paint/road_mesh_edge_paint.gd,road_mesh_base.gd,road_sampler.gd,mesh_snapshot.gd,mesh_task.gd,paint_sink.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,marking_row.gd,paint_mark.gd|callers=main.gd,main_base.gd|risk=5
 #@ai:chain=road_mesh_base.gd,paint/road_mesh_edge_paint.gd,paint/road_mesh_median.gd,paint/road_mesh_transition_paint.gd,paint/road_mesh_anchor_store.gd,paint/road_mesh_crosswalk.gd,paint/road_mesh_custom_paint.gd,road_mesh_junction.gd,junction/road_mesh_junction_design.gd,road_mesh_builder.gd
 #@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb,sector,lod,chunk,worker.thread,parallel,snapshot,junction.prop,node.band,frustum.cull,owner.slot,part.owner,dedupe,overdraw,arm.face,junction.rep
 # @AI:INVARIANT full mesh invariant list + layer heights live in road_mesh_base.gd
@@ -1744,7 +1744,9 @@ func _sample_edge(eid: int, info: Dictionary[int, NodeInfo]) -> CurveSample:
 		end_dir = chord.normalized()
 	else:
 		end_dir = end_dir.normalized()
-	var steps := clampi(int(ceil(length / CURVE_STEP_LENGTH)), CURVE_MIN_STEPS, CURVE_MAX_STEPS)
+	# @AI:WHY sagitta driven: a 1m connector no longer pays 8 steps, a long bend keeps its arc
+	# @AI:WHY endpoint band comes from sample_cubic: junction trim walks samples from the face
+	var samples := RoadSampler.sample_cubic(a_pos, c1, c2, b_pos, CURVE_SAGITTA)
 	var curve := CurveSample.new()
 	curve.a = a_id
 	curve.b = b_id
@@ -1757,14 +1759,13 @@ func _sample_edge(eid: int, info: Dictionary[int, NodeInfo]) -> CurveSample:
 	curve.manual = edge.manual_curve
 	curve.half_width = edge.width * 0.5
 	# @AI:WHY fused arclength: cum feeds clip_curve binary search, no second polyline pass
+	curve.points = samples
+	curve.cum.resize(samples.size())
+	curve.cum[0] = 0.0
 	var acc := 0.0
-	curve.points.append(RoadGeometry.bezier_point(a_pos, c1, c2, b_pos, 0.0))
-	curve.cum.append(0.0)
-	for i in range(1, steps + 1):
-		var point := RoadGeometry.bezier_point(a_pos, c1, c2, b_pos, float(i) / float(steps))
-		acc += curve.points[i - 1].distance_to(point)
-		curve.points.append(point)
-		curve.cum.append(acc)
+	for i in range(1, samples.size()):
+		acc += samples[i - 1].distance_to(samples[i])
+		curve.cum[i] = acc
 	curve.total = acc
 	_apply_elevation(eid, edge, curve)
 	# @AI:VAR corner insets keep arm sidewalk ribbons out of the junction pocket square
