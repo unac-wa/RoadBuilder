@@ -57,19 +57,21 @@ func lane_count() -> int:
 
 
 # @AI:FN <=_auto_boundary ; lanes driving from a to b
+# @AI:WHY median skipped: a median carries no driving direction, its forward only picks the retreat end
 func forward_count() -> int:
 	var total := 0
 	for lane in lanes:
-		if lane.forward:
+		if lane.forward and not Lane.is_median(lane.kind):
 			total += 1
 	return total
 
 
 # @AI:FN <=_auto_boundary ; lanes driving from b to a
+# @AI:WHY median skipped: a median carries no driving direction, its forward only picks the retreat end
 func backward_count() -> int:
 	var total := 0
 	for lane in lanes:
-		if not lane.forward:
+		if not lane.forward and not Lane.is_median(lane.kind):
 			total += 1
 	return total
 

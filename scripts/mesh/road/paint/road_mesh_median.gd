@@ -22,8 +22,13 @@ func _build_edge_median(edge: RoadEdge, curve: CurveSample, green: SurfaceBuilde
 			if lane.kind == Lane.Kind.MEDIAN_RAIL:
 				target = rail
 			# @AI:WHY median follows its own two edge lines: each side resolves separately
-			var strip_a := span.x + maxf(_boundary_trim(edge, lane_index, true), _boundary_trim(edge, lane_index + 1, true))
-			var strip_b := maxf(strip_a, span.y - maxf(_boundary_trim(edge, lane_index, false), _boundary_trim(edge, lane_index + 1, false)))
+			var retreat_a := maxf(_boundary_trim(edge, lane_index, true), _boundary_trim(edge, lane_index + 1, true))
+			var retreat_b := maxf(_boundary_trim(edge, lane_index, false), _boundary_trim(edge, lane_index + 1, false))
+			# @AI:WHY own retreat on top: the min rule of _boundary_trim may swallow it
+			retreat_a = maxf(retreat_a, _lane_end_trim(edge, lane_index, true))
+			retreat_b = maxf(retreat_b, _lane_end_trim(edge, lane_index, false))
+			var strip_a := span.x + retreat_a
+			var strip_b := maxf(strip_a, span.y - retreat_b)
 			_build_median_strip(curve, Vector2(strip_a, strip_b), cursor, cursor + lane.width, lane.kind, target)
 		cursor += lane.width
 
@@ -311,5 +316,3 @@ func _median_height(kind: int) -> float:
 	if kind == Lane.Kind.MEDIAN_RAIL:
 		return MEDIAN_RAIL_HEIGHT
 	return MEDIAN_GREEN_HEIGHT
-
-

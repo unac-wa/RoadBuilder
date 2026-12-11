@@ -269,18 +269,18 @@ func _set_bike_side(label: Label, prefix: String, width: float, forward: bool) -
 # @AI:FN visibility/enable matrix + mirror->widget push (guarded)
 func _refresh_lane_controls() -> void:
 	var has_lane := _selected_lane >= 0 and _selected_lane < _lanes.size()
-	# @AI:WHY median rows carry no travel direction and no speed limit: both stay read-only
+	# @AI:WHY median rows carry no speed limit; direction picks the retreat end and stays editable
 	var is_median := has_lane and Lane.is_median(_lanes[_selected_lane].kind)
 	# @AI:WHY rail width is fixed at Lane.RAIL_WIDTH: the field is read-only for that kind
 	var is_rail := has_lane and _lanes[_selected_lane].kind == Lane.Kind.MEDIAN_RAIL
 	_lane_scroll.visible = has_lane
 	_lane_props.visible = has_lane
 	_lane_hint.visible = not has_lane
-	_lane_dir.disabled = not has_lane or is_median
+	_lane_dir.disabled = not has_lane
 	_lane_width.editable = has_lane and not is_rail
 	_lane_kind.disabled = not has_lane
 	_lane_speed.editable = has_lane and not is_median
-	_lane_setback.editable = has_lane and not is_median
+	_lane_setback.editable = has_lane
 	_lane_arrow.disabled = not has_lane or is_median
 	_lane_arrow_size.disabled = not has_lane or is_median
 	_lane_add.disabled = _lanes.is_empty()
@@ -301,7 +301,7 @@ func _refresh_lane_controls() -> void:
 		_lane_kind.selected = Lane.clamp_kind(lane.kind)
 		var speed := 0 if is_median else (_lane_speeds[_selected_lane] if _selected_lane < _lane_speeds.size() else 0)
 		_lane_speed.set_value(float(speed))
-		_lane_setback.set_value(0.0 if is_median else lane.setback)
+		_lane_setback.set_value(lane.setback)
 		_lane_arrow.selected = Lane.clamp_arrow(lane.arrow)
 		_lane_arrow_size.selected = Lane.clamp_arrow_size(lane.arrow_size)
 	_is_syncing = false

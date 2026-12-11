@@ -894,7 +894,8 @@ func _lane_end_trim(edge: RoadEdge, index: int, at_a: bool) -> float:
 	if not Lane.is_median(lane.kind):
 		return lane.setback if lane.forward == at_a else 0.0
 	# @AI:WHY walk across the whole median run: a wide strip still belongs to both road sides
-	var trim := 0.0
+	# @AI:WHY own setback first: the median retreat must join the flank retreats, not be dropped
+	var trim := lane.setback if lane.forward == at_a else 0.0
 	var i := index - 1
 	while i >= 0:
 		if not Lane.is_median(lanes[i].kind):
