@@ -2,7 +2,7 @@ class_name RoadCurveFrames
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_curve_frames|deps=road_geometry.gd,curve_sample.gd,curve_util.gd|callers=road_mesh_base.gd,paint/road_mesh_edge_paint.gd,paint/road_mesh_median.gd,paint/road_mesh_crosswalk.gd,road_mesh_builder.gd|risk=3
-#@ai:tags=curve,offset,lateral,dir,end.tangent,pick,distance
+#@ai:tags=curve,offset,lateral,dir,end.tangent,pick,distance,height,layer
 # @AI:VAR endpoint tangent snap: matches the ribbon endpoint laterals exactly
 const END_DIR_TOLERANCE := 0.05
 
@@ -17,6 +17,28 @@ static func distance_to_polyline(point: Vector3, points: PackedVector3Array) -> 
 		var b := RoadGeometry.at_height(points[i + 1], -points[i + 1].y)
 		best = minf(best, RoadGeometry.distance_to_segment(flat_point, a, b))
 	return best
+
+
+# @AI:FN <=road_mesh_base.gd:pick_edge_at ; XZ distance to one polyline plus the deck height there
+# @AI:INVARIANT result.x = flat distance ; result.y = span height at that same flat projection
+# @AI:WHY one pass: the layer gate needs exactly the span the distance already walks
+static func pick_metrics(point: Vector3, points: PackedVector3Array) -> Vector2:
+	var flat_point := RoadGeometry.at_height(point, -point.y)
+	var best := INF
+	var best_height := point.y
+	for i in range(points.size() - 1):
+		var a := points[i]
+		var b := points[i + 1]
+		var ab := b - a
+		ab.y = 0.0
+		var flat_a := RoadGeometry.at_height(a, -a.y)
+		var length_sq := maxf(ab.length_squared(), RoadGeometry.MIN_LENGTH)
+		var t := clampf((flat_point - flat_a).dot(ab) / length_sq, 0.0, 1.0)
+		var distance := (flat_point - flat_a - ab * t).length()
+		if distance < best:
+			best = distance
+			best_height = lerpf(a.y, b.y, t)
+	return Vector2(best, best_height)
 
 
 # @AI:FN <=road_mesh_base.gd:_offset_points, _build_lane_tint ; <=paint/road_mesh_edge_paint.gd, paint/road_mesh_median.gd paint passes

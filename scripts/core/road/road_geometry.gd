@@ -182,7 +182,7 @@ static func clip_polyline(points: PackedVector3Array, from_s: float, to_s: float
 	return result
 
 
-# @AI:FN <=RoadGraph.nearest_edge ; 3D point-segment distance (flat in practice)
+# @AI:FN <=road_topology.gd weld/absorb gates, chain_builder.gd clearance ; 3D point-segment distance
 static func distance_to_segment(p: Vector3, a: Vector3, b: Vector3) -> float:
 	var ab := b - a
 	var length_sq := maxf(ab.length_squared(), MIN_LENGTH)

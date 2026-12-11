@@ -34,7 +34,7 @@ func probe(point: Vector3, ctx: PickContext) -> float:
 	_ctx = ctx
 	if ctx == null or ctx.graph == null or ctx.builder == null:
 		return -1.0
-	var edge_id := ctx.builder.pick_edge_at(point, PICK_DIST)
+	var edge_id := ctx.builder.pick_edge_at(point, PICK_DIST, point.y)
 	if edge_id == -1 or not ctx.graph.edges.has(edge_id):
 		return -1.0
 	_hit_edge = edge_id

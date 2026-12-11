@@ -115,7 +115,8 @@ static func _deck_at(point: Vector3, layer: float, graph: RoadGraph, builder: Ro
 		return deck
 	if builder == null:
 		return NAN
-	var edge_id := builder.pick_edge_at(point, edge_pick)
+	# @AI:WHY layer gate: only a road on the probed deck may answer, a deck above must not steal it
+	var edge_id := builder.pick_edge_at(point, edge_pick, layer)
 	if edge_id == -1:
 		return NAN
 	var curve: CurveSample = builder.get_edge_curve(edge_id)

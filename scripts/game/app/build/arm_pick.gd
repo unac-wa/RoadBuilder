@@ -66,7 +66,7 @@ static func pick_road_arm(graph: RoadGraph, builder: RoadMeshBuilder, topology: 
 			"free": false,
 			"kappa": arm_curvature(builder, node_id, leave_edge, true),
 		}
-	var edge_id := builder.pick_edge_at(point, edge_pick)
+	var edge_id := builder.pick_edge_at(point, edge_pick, point.y)
 	if edge_id == -1:
 		return {}
 	var curve: CurveSample = builder.get_edge_curve(edge_id)

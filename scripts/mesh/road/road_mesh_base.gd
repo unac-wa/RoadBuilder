@@ -3,7 +3,7 @@ extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_core_state|deps=road_graph.gd,road_edge.gd,lane.gd,curve_sample.gd,node_info.gd,mesh_snapshot.gd,mesh_layer.gd,sector_layer.gd,surface_builder.gd,road_spatial_index.gd,marking_row.gd,slot_geometry.gd,paint_mark.gd,math_util.gd,mesh_util.gd,point_util.gd|callers=paint/road_mesh_edge_paint.gd|next=paint/road_mesh_edge_paint.gd|risk=5
-#@ai:tags=mesh,paint,marking.style,slot.geometry,dash,solid,lane.tint,sidewalk.curve,spatial.hash,curve.trim,sector,snapshot
+#@ai:tags=mesh,paint,marking.style,slot.geometry,dash,solid,lane.tint,sidewalk.curve,spatial.hash,curve.trim,sector,snapshot,pick,layer.gate
 # @AI:INVARIANT arm asphalt overlaps the junction by 1.2m; hull lift 0.004 covers the seam
 # @AI:INVARIANT degree-2 marking pads=0; dashed lines get 1.2m stubs only without a seam band
 # @AI:INVARIANT left/right sidewalk widths are independent per edge
@@ -405,9 +405,11 @@ func query_edges_near_segment(a: Vector3, b: Vector3, margin: float) -> PackedIn
 	return _spatial.query_segment(a, b, margin)
 
 
-# @AI:FN <=main.gd split/cross tools ; centreline pick with asphalt allowance
+# @AI:FN <=main_input.gd select/delete/split/cross/replace, ground_probe.gd deck probe, road_pick_target.gd, arm_pick.gd ; centreline pick with asphalt allowance
+# @AI:VAR height: NAN = every deck ; a number = only the deck at that height
 # @AI:WHY hash prefilter: O(E) polyline scans per click do not scale with a road grid
-func pick_edge_at(point: Vector3, max_dist: float) -> int:
+# @AI:WHY layer gate: an upper deck must not swallow a click aimed at the object below it
+func pick_edge_at(point: Vector3, max_dist: float, height := NAN) -> int:
 	if graph == null:
 		return -1
 	_ensure_spatial()
@@ -419,12 +421,14 @@ func pick_edge_at(point: Vector3, max_dist: float) -> int:
 		var curve: CurveSample = _edge_curves.get(eid)
 		if curve == null:
 			continue
-		var distance := RoadCurveFrames.distance_to_polyline(point, curve.points)
-		if distance <= max_dist + graph.edges[eid].width * 0.5 and distance < best_d:
-			best_d = distance
-			best = eid
+		var metrics := RoadCurveFrames.pick_metrics(point, curve.points)
+		if metrics.x > max_dist + graph.edges[eid].width * 0.5 or metrics.x >= best_d:
+			continue
+		if not is_nan(height) and absf(metrics.y - height) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
+			continue
+		best_d = metrics.x
+		best = eid
 	return best
-
 
 
 # @AI:BLOCK tags=spatial,pick,index
