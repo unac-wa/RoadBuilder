@@ -2,13 +2,15 @@ class_name CurveSample
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=edge_curve_sample|deps=math_util.gd|callers=road_mesh_builder.gd|risk=4
-#@ai:tags=curve,sample,offset,dash,length
+#@ai:role=edge_curve_sample|deps=math_util.gd,curve_util.gd|callers=road_mesh_builder.gd|risk=4
+#@ai:tags=curve,sample,offset,dash,length,lateral.table,cache
 # @AI:INVARIANT trim_* = arc hidden under junction hull; total includes both trims
 # @AI:INVARIANT offset_* stay constant at the face and ramp to 0 over OFFSET_BLEND
 
 const OFFSET_BLEND := 8.0
 const MIN_SPAN := 0.001
+# @AI:VAR mirrors RoadGeometry.MIN_LENGTH: keeps this file free of a cyclic class dep
+const MIN_DIR_LENGTH := 0.0001
 
 # @AI:VAR sampled polyline + arclength
 var points: PackedVector3Array = []
@@ -40,6 +42,11 @@ var inset_right_a := 0.0
 var inset_left_b := 0.0
 var inset_right_b := 0.0
 
+# @AI:VAR lazy whole-curve tables: one entry per sample point, built on first use
+var _laterals := PackedVector3Array()
+var _stations := PackedFloat64Array()
+var _offsets := PackedFloat64Array()
+
 
 # @AI:FN <=all sweep/marking callers ; drawn span between trims
 func drawn_length() -> float:
@@ -61,3 +68,51 @@ func _ramp(d: float, blend: float) -> float:
 	if blend < MIN_SPAN or d >= blend:
 		return 0.0
 	return 1.0 - MathUtil.smoothstep01(d / blend)
+
+
+# @AI:FN <=RoadCurveFrames.build_laterals ; per-sample side dirs over the whole curve
+func lateral_table() -> PackedVector3Array:
+	if _laterals.size() != points.size():
+		_laterals = _build_laterals()
+	return _laterals
+
+
+# @AI:FN <=lateral_table ; calc_tangents + face snap + sidedirs, mirrors build_laterals ends
+func _build_laterals() -> PackedVector3Array:
+	var count := points.size()
+	if count < 2:
+		return PackedVector3Array()
+	var tangents := CurveUtil.calc_tangents(points)
+	tangents[0] = start_dir
+	tangents[count - 1] = end_dir
+	for i in count:
+		if tangents[i].length() < MIN_DIR_LENGTH:
+			tangents[i] = Vector3.FORWARD
+	return CurveUtil.calc_sidedirs(tangents)
+
+
+# @AI:FN <=RoadCurveFrames.point_offsets ; lateral shift at every sample station
+func offset_table() -> PackedFloat64Array:
+	if _offsets.size() != points.size():
+		_build_offsets()
+	return _offsets
+
+
+# @AI:FN <=RoadCurveFrames.point_offsets ; float64 arclength at every sample index
+func station_table() -> PackedFloat64Array:
+	if _stations.size() != points.size():
+		_build_offsets()
+	return _stations
+
+
+# @AI:FN <=offset_table, station_table ; one accumulation pass from s = 0
+func _build_offsets() -> void:
+	var count := points.size()
+	_stations.resize(count)
+	_offsets.resize(count)
+	var s := 0.0
+	for i in count:
+		if i > 0:
+			s += points[i - 1].distance_to(points[i])
+		_stations[i] = s
+		_offsets[i] = offset_at(s)

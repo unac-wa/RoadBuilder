@@ -20,7 +20,31 @@ static func distance_to_polyline(point: Vector3, points: PackedVector3Array) -> 
 
 
 # @AI:FN <=road_mesh_base.gd:_offset_points, _build_lane_tint ; <=paint/road_mesh_edge_paint.gd, paint/road_mesh_median.gd paint passes
+# @AI:WHY lazy table: a clipped span reuses the curve sample offsets, only the two cut ends are evaluated
 static func point_offsets(points: PackedVector3Array, start_s: float, curve: CurveSample) -> PackedFloat64Array:
+	var count := points.size()
+	var result: PackedFloat64Array = []
+	if count == 0:
+		return result
+	var run := sample_run(curve, points, start_s)
+	if run.x < 0 or run.y + run.z < count - 1:
+		return _calc_point_offsets(points, start_s, curve)
+	var head := run.y
+	var matched := run.z
+	var table := curve.offset_table()
+	result.resize(count)
+	result[0] = curve.offset_at(start_s)
+	for k in range(1, head + matched):
+		result[k] = table[run.x + k - head]
+	if head + matched < count:
+		var last := count - 1
+		var station := curve.station_table()[run.x + matched - 1]
+		result[last] = curve.offset_at(station + points[last - 1].distance_to(points[last]))
+	return result
+
+
+# @AI:FN <=point_offsets fallback ; accumulate the span arclength, no table reuse
+static func _calc_point_offsets(points: PackedVector3Array, start_s: float, curve: CurveSample) -> PackedFloat64Array:
 	var result: PackedFloat64Array = []
 	var s := start_s
 	for i in points.size():
@@ -60,12 +84,67 @@ static func segment_dir_at(curve: CurveSample, s: float) -> Vector3:
 	return dir.normalized()
 
 
+# @AI:FN <=build_laterals, point_offsets ; longest sample run of points: (sample_start, head, matched)
+# @AI:INVARIANT head is 0 or 1 (one interpolated span start); (-1, -1, 0) means no reuse
+# @AI:WHY hint narrowed by station: the cut sits next to the sample that holds its station
+static func sample_run(curve: CurveSample, points: PackedVector3Array, from_s: float) -> Vector3i:
+	var samples := curve.points
+	var count := points.size()
+	if count == 0 or samples.size() < 2:
+		return Vector3i(-1, -1, 0)
+	var hint := 0
+	if curve.cum.size() == samples.size():
+		hint = RoadGeometry.station_index(curve.cum, clampf(from_s, 0.0, curve.total))
+	var lo := maxi(hint - 1, 0)
+	var hi := mini(hint + 2, samples.size() - 1)
+	for head in range(2):
+		if head >= count:
+			break
+		for start in range(lo, hi + 1):
+			if samples[start] != points[head]:
+				continue
+			var matched := 0
+			while (
+				head + matched < count
+				and start + matched < samples.size()
+				and samples[start + matched] == points[head + matched]
+			):
+				matched += 1
+			if matched > 0:
+				return Vector3i(start, head, matched)
+	return Vector3i(-1, -1, 0)
+
+
 # @AI:FN <=paint/road_mesh_edge_paint.gd:_build_edge_surface, _build_sidewalk_side, _build_selection_ribbon ; <=paint/road_mesh_median.gd:_build_median_strip ; per-point lateral
 # @AI:WHY interior points use central difference: calc_tangents already does, endpoints snap to the stored face dirs
+# @AI:WHY lazy table: a clipped span only rebuilds its two cut ends, the samples come from the curve
 static func build_laterals(points: PackedVector3Array, curve: CurveSample, from_s: float, to_s: float) -> PackedVector3Array:
 	var point_count := points.size()
 	if point_count < 2:
 		return PackedVector3Array()
+	var run := sample_run(curve, points, from_s)
+	if run.x < 0 or run.y + run.z < point_count - 1:
+		return _calc_laterals(points, curve, from_s, to_s)
+	var head := run.y
+	var matched := run.z
+	var table := curve.lateral_table()
+	var laterals := PackedVector3Array()
+	laterals.resize(point_count)
+	for k in matched:
+		laterals[head + k] = table[run.x + k]
+	laterals[0] = _start_lateral(points, curve, from_s)
+	laterals[point_count - 1] = _end_lateral(points, curve, to_s)
+	# @AI:WHY rings beside a cut: their neighbour is the interpolated end, not a sample
+	if head > 0 and point_count > 2:
+		laterals[1] = _chord_lateral(points[2] - points[0])
+	if head + matched < point_count and point_count > 2:
+		laterals[point_count - 2] = _chord_lateral(points[point_count - 1] - points[point_count - 3])
+	return laterals
+
+
+# @AI:FN <=build_laterals fallback ; tangents over the clipped span, no table reuse
+static func _calc_laterals(points: PackedVector3Array, curve: CurveSample, from_s: float, to_s: float) -> PackedVector3Array:
+	var point_count := points.size()
 	var tangents := CurveUtil.calc_tangents(points)
 	if from_s <= END_DIR_TOLERANCE:
 		tangents[0] = curve.start_dir
@@ -75,3 +154,33 @@ static func build_laterals(points: PackedVector3Array, curve: CurveSample, from_
 		if tangents[i].length() < RoadGeometry.MIN_LENGTH:
 			tangents[i] = Vector3.FORWARD
 	return CurveUtil.calc_sidedirs(tangents)
+
+
+# @AI:FN <=build_laterals ; span start lateral: face dir when it reaches the face, else chord diff
+static func _start_lateral(points: PackedVector3Array, curve: CurveSample, from_s: float) -> Vector3:
+	if from_s <= END_DIR_TOLERANCE:
+		return _face_lateral(curve.start_dir)
+	return _chord_lateral(points[1] - points[0])
+
+
+# @AI:FN <=build_laterals ; span end lateral: face dir when it reaches the face, else chord diff
+static func _end_lateral(points: PackedVector3Array, curve: CurveSample, to_s: float) -> Vector3:
+	if to_s >= curve.total - END_DIR_TOLERANCE:
+		return _face_lateral(curve.end_dir)
+	return _chord_lateral(points[points.size() - 1] - points[points.size() - 2])
+
+
+# @AI:FN <=_start_lateral, _end_lateral ; stored face dir already is a tangent
+static func _face_lateral(dir: Vector3) -> Vector3:
+	var tangent := dir
+	if tangent.length() < RoadGeometry.MIN_LENGTH:
+		tangent = Vector3.FORWARD
+	return tangent.cross(Vector3.UP).normalized()
+
+
+# @AI:FN <=_start_lateral, _end_lateral ; chord dir normalized first, mirrors calc_tangents
+static func _chord_lateral(dir: Vector3) -> Vector3:
+	var tangent := dir.normalized()
+	if tangent.length() < RoadGeometry.MIN_LENGTH:
+		tangent = Vector3.FORWARD
+	return tangent.cross(Vector3.UP).normalized()
