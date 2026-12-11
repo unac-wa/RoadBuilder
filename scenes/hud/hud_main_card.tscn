@@ -185,16 +185,16 @@ toggle_mode = true
 button_group = SubResource("ButtonGroup_tools")
 text = "删节点 [6]"
 
-[node name="CrossButton" type="Button" parent="Body/Scroll/Content/ToolBottom" unique_id=312226286]
+[node name="NodeMergeButton" type="Button" parent="Body/Scroll/Content/ToolBottom" unique_id=312226286]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 38)
 layout_mode = 2
 size_flags_horizontal = 3
-tooltip_text = "成交口 · 快捷键 7
-在两条道路交叉处生成路口"
+tooltip_text = "合并节点 · 快捷键 7
+先后点击两个节点,合并为一个路口"
 toggle_mode = true
 button_group = SubResource("ButtonGroup_tools")
-text = "成交口 [7]"
+text = "合并节点 [7]"
 
 [node name="HistoryRow" type="HBoxContainer" parent="Body/Scroll/Content" unique_id=1183963104]
 layout_mode = 2

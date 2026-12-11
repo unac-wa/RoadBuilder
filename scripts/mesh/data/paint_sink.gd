@@ -13,6 +13,7 @@ var anchors: Dictionary[int, Array] = {}
 var transition_paints: Array[Dictionary] = []
 # @AI:SCHEMA crosswalk_paints[]: node ; edge ; slot ; center ; dir ; lat ; half ; length
 var crosswalk_paints: Array[Dictionary] = []
-# @AI:SCHEMA guide_points: nid:int -> Array[Dictionary{edge:int, lane:int, pos:Vector3, dir:Vector3, in:bool}]
+# @AI:SCHEMA guide_points: junction rep:int -> Array[Dictionary{edge:int, lane:int, pos:Vector3, dir:Vector3, in:bool}]
 # @AI:VAR lane link endpoints (in=true 进口, false 出口), written by the workers, merged on the main thread
+# @AI:WHY rep key: a hull-less merged group collects every member arm under its rep
 var guide_points: Dictionary[int, Array] = {}

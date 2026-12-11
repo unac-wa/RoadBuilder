@@ -26,7 +26,8 @@ enum Tool {
 	SELECT,
 	DELETE,
 	SPLIT,
-	CROSS,
+	# @AI:VAR node merge: two node picks become one junction panel, id 4 keeps old saves valid
+	NODE_MERGE,
 	LINE,
 	MERGE,
 	# @AI:VAR appended last so stored tool ids stay valid

@@ -24,7 +24,7 @@ const WINDOW_MATCH_TOLERANCE := 8
 @onready var _line_button: Button = %LineButton
 @onready var _split_button: Button = %SplitButton
 @onready var _merge_button: Button = %MergeButton
-@onready var _cross_button: Button = %CrossButton
+@onready var _node_merge_button: Button = %NodeMergeButton
 @onready var _undo_button: Button = %UndoButton
 @onready var _redo_button: Button = %RedoButton
 
@@ -97,7 +97,7 @@ func _wire_toolbar() -> void:
 	_select_button.pressed.connect(_emit_tool.bind(RoadHUD.Tool.SELECT))
 	_delete_button.pressed.connect(_emit_tool.bind(RoadHUD.Tool.DELETE))
 	_split_button.pressed.connect(_emit_tool.bind(RoadHUD.Tool.SPLIT))
-	_cross_button.pressed.connect(_emit_tool.bind(RoadHUD.Tool.CROSS))
+	_node_merge_button.pressed.connect(_emit_tool.bind(RoadHUD.Tool.NODE_MERGE))
 	_line_button.pressed.connect(_emit_tool.bind(RoadHUD.Tool.LINE))
 	_merge_button.pressed.connect(_emit_tool.bind(RoadHUD.Tool.MERGE))
 	# @AI:WHY plain buttons, not toggles: undo/redo fire once per click and keep no state
@@ -180,7 +180,7 @@ func _sync_tool_visuals(tool: int) -> void:
 	_select_button.set_pressed_no_signal(tool == RoadHUD.Tool.SELECT)
 	_delete_button.set_pressed_no_signal(tool == RoadHUD.Tool.DELETE)
 	_split_button.set_pressed_no_signal(tool == RoadHUD.Tool.SPLIT)
-	_cross_button.set_pressed_no_signal(tool == RoadHUD.Tool.CROSS)
+	_node_merge_button.set_pressed_no_signal(tool == RoadHUD.Tool.NODE_MERGE)
 	_line_button.set_pressed_no_signal(tool == RoadHUD.Tool.LINE)
 	_merge_button.set_pressed_no_signal(tool == RoadHUD.Tool.MERGE)
 	_auto_junction_check.visible = tool == RoadHUD.Tool.BUILD

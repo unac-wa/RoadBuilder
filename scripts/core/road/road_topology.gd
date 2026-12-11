@@ -685,16 +685,15 @@ func _capture(point: Vector3, jid: int, dir: Vector3, half_width: float, allow_s
 	for member in group.members:
 		if not graph.nodes.has(member):
 			continue
-		var arm := _member_arm(member)
-		if arm.is_empty():
-			continue
-		var arm_dir: Vector3 = arm["dir"]
-		var arm_far: Vector3 = arm["far"]
-		var deg := rad_to_deg(acos(clampf(absf(outward.dot(arm_dir)), 0.0, 1.0)))
-		if deg < angle:
-			angle = deg
-			arm_edge = int(arm["edge"])
-		gap = minf(gap, RoadGeometry.distance_to_segment(seam, graph.nodes[member], arm_far))
+		# @AI:WHY every arm: a merged member owns several roads, one arm would skew the angle test
+		for arm in _member_arms(member):
+			var arm_dir: Vector3 = arm["dir"]
+			var arm_far: Vector3 = arm["far"]
+			var deg := rad_to_deg(acos(clampf(absf(outward.dot(arm_dir)), 0.0, 1.0)))
+			if deg < angle:
+				angle = deg
+				arm_edge = int(arm["edge"])
+			gap = minf(gap, RoadGeometry.distance_to_segment(seam, graph.nodes[member], arm_far))
 	if gap == INF:
 		gap = distance
 	if angle < JunctionConfig.min_arm_angle_deg:
@@ -730,20 +729,22 @@ func _capture_miss(point: Vector3, reason: String, group: JunctionGroup, arm: in
 	return {"ok": false, "point": point, "node": -1, "reason": reason}
 
 
-# @AI:FN <=_capture ; outward direction and far end position of one member arm
-func _member_arm(member: int) -> Dictionary:
-	var ids := graph.incident_edges(member)
-	if ids.is_empty() or not graph.edges.has(ids[0]):
-		return {}
-	var eid := int(ids[0])
-	var edge: RoadEdge = graph.edges[eid]
-	var dir := _arm_outward(member, eid)
-	if dir.length() < RoadGeometry.EPS:
-		return {}
-	var far := edge.other_node(member)
-	if not graph.nodes.has(far):
-		far = member
-	return {"edge": eid, "dir": dir, "far": graph.nodes[far]}
+# @AI:FN <=_capture ; outward direction and far end of every road leaving one member
+# @AI:WHY list: a merged group may own several arms on the same member node
+func _member_arms(member: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for eid in graph.incident_edges(member):
+		if not graph.edges.has(eid):
+			continue
+		var edge: RoadEdge = graph.edges[eid]
+		var dir := _arm_outward(member, eid)
+		if dir.length() < RoadGeometry.EPS:
+			continue
+		var far := edge.other_node(member)
+		if not graph.nodes.has(far):
+			far = member
+		result.append({"edge": int(eid), "dir": dir, "far": graph.nodes[far]})
+	return result
 
 
 # @AI:FN <=body_reach, junction_at_point, _capture ; widest arm half width of one group, 0 when empty
@@ -763,7 +764,7 @@ func _group_arm_half(jid: int) -> float:
 
 
 # @AI:BLOCK tags=join,edge.cross,junction.finish
-# @AI:FN <=main.gd cross tool ; split both roads at the crossing nearest to `near`
+# @AI:FN <=road surgery callers ; split both roads at the crossing nearest to `near`
 # @AI:WHY validate before mutating: a failed second split must not orphan the first
 # @AI:WHY reuse an existing node near the hit: duplicate coincident nodes break the junction
 func join_edges(edge_a: int, edge_b: int, near: Vector3) -> int:

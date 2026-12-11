@@ -351,7 +351,7 @@ static func _copy_junctions(source: Dictionary[int, JunctionGroup]) -> Array[Jun
 	return result
 
 
-# @AI:FN <=to_dict ; [jid, rep, kind, [members...], legacy] rows that ConfigFile can hold
+# @AI:FN <=to_dict ; [jid, rep, kind, [members...], legacy, merged, [panel...]] rows that ConfigFile can hold
 static func _junction_rows(source: Array[JunctionGroup]) -> Array[Array]:
 	var rows: Array[Array] = []
 	for group in source:

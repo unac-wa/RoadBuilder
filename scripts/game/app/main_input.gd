@@ -36,7 +36,7 @@ func _on_tool_changed(tool: int) -> void:
 	_dragging = false
 	_dragging_handle = HandleId.NONE
 	_dragging_arm.clear()
-	_cross_first_edge = -1
+	_node_merge_first = -1
 	_line_first = {}
 	_popup_mark = null
 	_drag_grab = Vector3.ZERO
@@ -50,8 +50,8 @@ func _on_tool_changed(tool: int) -> void:
 	if _replace_active and tool != RoadHUD.Tool.LINE:
 		_replace_active = false
 		hud.set_replace_mode(false)
-	# @AI:WHY drop the selection: absorb mode needs a clean pick, not a stale inspector
-	if tool == RoadHUD.Tool.EYEDROPPER:
+	# @AI:WHY drop the selection: absorb and node merge need a clean pick, not a stale inspector
+	if tool == RoadHUD.Tool.EYEDROPPER or tool == RoadHUD.Tool.NODE_MERGE:
 		_selected_node = -1
 		_selected_edge = -1
 		_selected_lane = -1
@@ -283,11 +283,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			_focus_network()
 			return
 		# @AI:WHY first: undo/redo must win over tool shortcuts sharing the same keys
-		if event.is_action_pressed("edit_undo"):
-			_history_undo()
-			return
-		if event.is_action_pressed("edit_redo"):
+		# @AI:WHY exact_match: a ctrl-only undo action would otherwise also match the ctrl+shift redo chord
+		if event.is_action_pressed("edit_redo", false, true):
 			_history_redo()
+			return
+		if event.is_action_pressed("edit_undo", false, true):
+			_history_undo()
 			return
 		if event.is_action_pressed("cancel"):
 			# @AI:WHY wheel first: Esc aborts the pick without touching chain or selection
@@ -318,8 +319,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_set_tool(RoadHUD.Tool.DELETE)
 		elif event.is_action_pressed("tool_split"):
 			_set_tool(RoadHUD.Tool.SPLIT)
-		elif event.is_action_pressed("tool_cross"):
-			_set_tool(RoadHUD.Tool.CROSS)
+		elif event.is_action_pressed("tool_node_merge"):
+			_set_tool(RoadHUD.Tool.NODE_MERGE)
 		elif event.is_action_pressed("tool_line"):
 			_set_tool(RoadHUD.Tool.LINE)
 		elif event.is_action_pressed("tool_merge"):
@@ -341,8 +342,8 @@ func _handle_left_click(point: Vector3) -> void:
 			_delete_click(point)
 		RoadHUD.Tool.SPLIT:
 			_split_click(point)
-		RoadHUD.Tool.CROSS:
-			_cross_click(point)
+		RoadHUD.Tool.NODE_MERGE:
+			_node_merge_click(point)
 		RoadHUD.Tool.LINE:
 			_line_click(point)
 		RoadHUD.Tool.MERGE:
@@ -451,7 +452,7 @@ func _begin_anchor(point: Vector3) -> int:
 	if node_id != -1 and graph.junction_of(node_id) < 0:
 		return node_id
 	if auto_junction and builder != null:
-		var edge_id := builder.pick_edge_at(point, edge_pick)
+		var edge_id := builder.pick_edge_at(point, edge_pick, point.y)
 		if edge_id != -1:
 			_chain_pending_edge = edge_id
 			_chain_pending_point = point
@@ -476,7 +477,7 @@ func _build_target(point: Vector3, leg_hint: Vector3 = Vector3.ZERO, target_heig
 			return -1
 		return leg
 	if auto_junction and builder != null:
-		var edge_id := builder.pick_edge_at(point, edge_pick)
+		var edge_id := builder.pick_edge_at(point, edge_pick, point.y)
 		if edge_id != -1:
 			# @AI:WHY height gate: a deck far from this leg never fuses, the node stays a separate level
 			if not _edge_height_allows(edge_id, point, target_height):
@@ -541,7 +542,8 @@ func _attach_fresh_node(node_id: int, target_height := 0.0) -> int:
 			return member
 		# @AI:WHY refusal keeps the fresh node: a capture may not split or weld a member of that group
 		return node_id
-	var edge_id := builder.pick_edge_at(placed, edge_pick)
+	# @AI:WHY build height: placed carries y=0, the gate must read the deck this leg aims at
+	var edge_id := builder.pick_edge_at(placed, edge_pick, target_height)
 	if edge_id == -1 or not graph.edges.has(edge_id):
 		return node_id
 	# @AI:WHY height gate: a deck far from this leg never splits, the node stays a separate level
@@ -622,7 +624,7 @@ func _settle_junction_groups() -> void:
 func _split_click(point: Vector3) -> void:
 	if builder == null:
 		return
-	var edge_id := builder.pick_edge_at(point, edge_pick)
+	var edge_id := builder.pick_edge_at(point, edge_pick, point.y)
 	if edge_id == -1:
 		Log.warn("split rejected: no edge at (%.1f, %.1f)" % [point.x, point.z], "main", "_split_click")
 		hud.set_info("增节点: 点击道路在点击处插入节点")
@@ -668,43 +670,43 @@ func _merge_click(point: Vector3) -> void:
 	_update_info()
 
 
-# @AI:BLOCK tags=cross,topology
-# @AI:FN <=_handle_left_click ; first click arms, second click joins at the crossing
-func _cross_click(point: Vector3) -> void:
+# @AI:BLOCK tags=node.merge,junction.build
+# @AI:FN <=_handle_left_click ; first click arms, second click fuses both nodes into one junction
+# @AI:WHY no edge surgery: merge_nodes only groups the nodes, every road keeps its curve
+func _node_merge_click(point: Vector3) -> void:
 	if builder == null:
 		return
-	var edge_id := builder.pick_edge_at(point, edge_pick)
-	if edge_id == -1:
-		Log.warn("cross rejected: no edge at (%.1f, %.1f)" % [point.x, point.z], "main", "_cross_click")
+	var node_id := graph.nearest_node(point, merge_pick_radius)
+	if node_id == -1:
+		Log.warn("node merge rejected: no node near (%.1f, %.1f)" % [point.x, point.z], "main", "_node_merge_click")
+		hud.set_info("合并节点: 点击道路节点,先后点两个节点合成一个路口")
 		return
-	if _cross_first_edge == -1:
-		_selected_node = -1
+	if _node_merge_first == -1:
+		_node_merge_first = node_id
+		_selected_node = graph.junction_rep(node_id)
 		_selected_edge = -1
 		_selected_lane = -1
 		_update_markers()
-		_cross_first_edge = edge_id
-		builder.set_selected_edge(edge_id)
-		Log.info("cross armed edge=%d" % edge_id, "main", "_cross_click")
-		hud.set_info("已选道路 #%d,再点击另一条道路在交叉处生成路口" % edge_id)
+		_update_info()
+		Log.info("node merge armed node=%d" % node_id, "main", "_node_merge_click")
 		return
-	if edge_id == _cross_first_edge:
-		Log.warn("cross rejected: same edge %d" % edge_id, "main", "_cross_click")
-		hud.set_info("请选择另一条道路")
+	if node_id == _node_merge_first:
+		hud.set_info("请选择另一个节点")
 		return
-	var first_edge := _cross_first_edge
-	var node_id := _topology.join_edges(first_edge, edge_id, point)
-	Log.info("cross join edges=%d,%d -> node=%d" % [first_edge, edge_id, node_id], "main", "_cross_click")
-	_cross_first_edge = -1
-	builder.set_selected_edge(-1)
-	if node_id == -1:
-		Log.warn("cross failed: no intersection between %d and %d" % [first_edge, edge_id], "main", "_cross_click")
-		hud.set_info("两条道路没有可用的交叉点,无法生成路口")
+	var first := _node_merge_first
+	_node_merge_first = -1
+	var rep := graph.merge_nodes(first, node_id)
+	if rep == -1:
+		Log.warn("node merge failed: %d+%d" % [first, node_id], "main", "_node_merge_click")
+		hud.set_info("无法合并:已属路口、分属两个路口、存在直连道路、道路不足三条或高差过大")
 		return
-	_selected_node = graph.junction_rep(node_id)
+	Log.info("node merge nodes=%d,%d -> rep=%d" % [first, node_id, rep], "main", "_node_merge_click")
+	_selected_node = rep
 	_selected_edge = -1
 	_selected_lane = -1
 	_update_markers()
 	_update_info()
+	hud.set_info("节点 #%d 与 #%d 已合并为路口 #%d" % [first, node_id, rep])
 
 
 # @AI:BLOCK tags=line.tool,paint
@@ -757,7 +759,7 @@ func _line_click(point: Vector3) -> void:
 
 # @AI:FN <=_line_click replace branch ; one click swaps the road under the cursor
 func _replace_click(point: Vector3) -> void:
-	var edge_id := builder.pick_edge_at(point, edge_pick)
+	var edge_id := builder.pick_edge_at(point, edge_pick, point.y)
 	if edge_id == -1:
 		hud.set_info("道路替换: 点击道路直接替换,或按住左键拖出选框批量替换")
 		return
@@ -828,7 +830,9 @@ func _select_click(point: Vector3) -> void:
 				_select_node_for_paint(graph.junction_rep(owner))
 				return
 		_selected_node = -1
-		_selected_edge = graph.nearest_edge(point, edge_pick)
+		# @AI:WHY curve pick: the straight node-to-node rectangle missed bent roads and their ends
+		# @AI:WHY deck gate: a road above keeps its own layer, the object below stays clickable
+		_selected_edge = -1 if builder == null else builder.pick_edge_at(point, edge_pick, point.y)
 		_selected_lane = 0
 		_dragging = false
 		_drag_grab = Vector3.ZERO
@@ -1048,7 +1052,8 @@ func _delete_click(point: Vector3) -> void:
 		_update_markers()
 		_update_info()
 		return
-	var edge_id := graph.nearest_edge(point, edge_pick)
+	# @AI:WHY curve pick: the straight node-to-node rectangle missed bent roads and their ends
+	var edge_id := -1 if builder == null else builder.pick_edge_at(point, edge_pick, point.y)
 	if edge_id != -1:
 		Log.info("delete edge=%d" % edge_id, "main", "_delete_click")
 		graph.remove_edge_cascade(edge_id)
@@ -1322,8 +1327,8 @@ func _tool_name(tool: int) -> String:
 			return "delete"
 		RoadHUD.Tool.SPLIT:
 			return "split"
-		RoadHUD.Tool.CROSS:
-			return "cross"
+		RoadHUD.Tool.NODE_MERGE:
+			return "node_merge"
 		RoadHUD.Tool.LINE:
 			return "line"
 		RoadHUD.Tool.MERGE:

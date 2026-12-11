@@ -149,8 +149,8 @@ var _dragging: bool = false:
 		_dragging = value
 		_sync_builder_dragging()
 
-# @AI:VAR cross tool first pick; -1 = waiting for the first road
-var _cross_first_edge := -1
+# @AI:VAR node merge tool first pick; -1 = waiting for the first node
+var _node_merge_first := -1
 
 # @AI:VAR line tool first vertex; empty = waiting for the first pick
 # @AI:SCHEMA _line_first: node:int ; group:int ; index:int ; pos:Vector3
@@ -287,7 +287,7 @@ func _clear_selection() -> void:
 	_drag_member = -1
 	_dragging_member = -1
 	_member_grab = Vector3.ZERO
-	_cross_first_edge = -1
+	_node_merge_first = -1
 	_line_first = {}
 	_popup_mark = null
 	if builder != null:

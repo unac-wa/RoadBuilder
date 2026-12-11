@@ -27,17 +27,30 @@ const WAIT_MAX_LANES := 2
 
 # @AI:FN <=road_mesh_junction._build_intersection_surface ; design paint after hull, bands and anchors
 func _build_junction_design(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, sink: PaintSink) -> void:
+	# @AI:WHY junction key: a hull-less merged group collects every member arm under one rep
+	var key := _junction_key(nid)
 	# @AI:WHY 只排除死胡同: deg-2 过渡段同样需要导向端点做车道变更
-	if node.arms.size() < 2:
+	# @AI:WHY grouped dead end: a member merged onto a junction still needs its guide endpoints
+	if node.arms.is_empty() or (node.arms.size() < 2 and key == nid):
 		return
-	var safe: JunctionDesign = _junction_design(nid)
+	var safe: JunctionDesign = _junction_design(key)
 	if safe == null:
 		safe = JunctionDesign.new()
-	_collect_guide_points(nid, node, sink)
+	_collect_guide_points(key, node, sink)
 	# @AI:WHY 渠化与待行区只属于真交口: 过渡段只采集端点
 	if node.is_junction():
 		_build_channelization(node, safe, asphalt, sidewalk, white)
 		_build_wait_areas(node, safe, white)
+
+
+# @AI:FN <=_build_junction_design ; rep of the group this node renders for, plain node keeps its id
+# @AI:WHY snapshot first: the worker must not read the live group table mid job
+func _junction_key(nid: int) -> int:
+	if snap != null:
+		var group_row: JunctionGroup = snap.junction(nid)
+		if group_row != null:
+			return group_row.rep
+	return nid
 
 
 # @AI:FN <=_build_junction_design ; frozen row on a worker, live row on the main thread

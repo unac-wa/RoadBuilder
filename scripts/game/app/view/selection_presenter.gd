@@ -71,11 +71,11 @@ func _update_markers() -> void:
 	_sync_node_dots()
 
 
-# @AI:FN <=_update_markers ; every node gets a dot while split or merge is active
-# @AI:WHY both tools act on a node the user must see: no hidden pick target
+# @AI:FN <=_update_markers ; every node gets a dot while split, merge or node merge is active
+# @AI:WHY these tools act on a node the user must see: no hidden pick target
 # @AI:WHY one MultiMesh batch: a per-node MeshInstance3D costs one draw call per node
 func _sync_node_dots() -> void:
-	var wanted := _tool == RoadHUD.Tool.SPLIT or _tool == RoadHUD.Tool.MERGE
+	var wanted := _tool == RoadHUD.Tool.SPLIT or _tool == RoadHUD.Tool.MERGE or _tool == RoadHUD.Tool.NODE_MERGE
 	if not wanted or _node_dot_mesh == null:
 		_hide_node_dots()
 		return
@@ -83,7 +83,10 @@ func _sync_node_dots() -> void:
 	for nid in graph.nodes:
 		# @AI:WHY rep only: member dots would stack on the group centre and hide the pick target
 		if graph.is_junction_member(int(nid)) and graph.junction_rep(int(nid)) != int(nid):
-			continue
+			# @AI:WHY merged members: they sit on their own road ends, a hidden dot would be a blind pick
+			var group := graph.junction_group(graph.junction_of(int(nid)))
+			if group == null or not group.merged:
+				continue
 		ids.append(int(nid))
 	ids.sort()
 	var batch := _ensure_node_dot_batch()
@@ -628,11 +631,6 @@ func _update_info(reload_lanes: bool = true) -> void:
 			hud.set_info("点击节点或路段进行选择,拖动节点形成曲线")
 		elif _tool == RoadHUD.Tool.SPLIT:
 			hud.set_info("增节点: 点击道路在点击处插入节点")
-		elif _tool == RoadHUD.Tool.CROSS:
-			if _cross_first_edge == -1:
-				hud.set_info("成交口: 先后点击两条道路,在交叉处生成路口")
-			else:
-				hud.set_info("已选道路 #%d,再点击另一条道路\n在两条道路的交叉处生成路口" % _cross_first_edge)
 		elif _tool == RoadHUD.Tool.LINE:
 			if _replace_active:
 				hud.set_info("道路替换: 点击道路直接替换,或按住左键拖出选框批量替换\n只替换类型与标线,原位置、走向与曲线保持")
@@ -649,6 +647,12 @@ func _update_info(reload_lanes: bool = true) -> void:
 				hud.set_info("吸管: 点击一条道路吸取其全部参数\n吸取后自动进入建造模式,新道路与原道路完全一致")
 		else:
 			hud.set_info("点击节点或路段将其删除")
+	# @AI:WHY merge hint wins: the staged node pick must stay readable over the junction panel text
+	if _tool == RoadHUD.Tool.NODE_MERGE:
+		if _node_merge_first == -1:
+			hud.set_info("合并节点: 先后点击两个节点,合并为一个路口\n只登记路口,不改变道路与任何网格")
+		else:
+			hud.set_info("已选节点 #%d,再点击另一个节点\n两个节点将合并为一个统一的路口" % _node_merge_first)
 	_refresh_network_stats()
 
 

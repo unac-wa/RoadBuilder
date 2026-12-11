@@ -510,6 +510,8 @@ func _begin_rebuild() -> void:
 		_paint_anchors.clear()
 		_transition_paints.clear()
 		_crosswalk_paints.clear()
+		# @AI:WHY clear: guide rows append per member task, a full pass must not stack the old rows
+		_guide_points.clear()
 		_clear_sector_index()
 		_collect_all_scope()
 		_mark_dirty(UPLOAD_BASE_LAYERS)
@@ -566,14 +568,30 @@ func _merge_dirty_scope(dirty: Dictionary) -> void:
 		_add_face_node(_job_nodes[index])
 
 
-# @AI:FN <=_merge_dirty_scope ; dedup face-node scope, a junction member maps to its panel rep
+# @AI:FN <=_merge_dirty_scope ; dedup face-node scope, a panel member maps to its panel rep
 func _add_face_node(nid: int) -> void:
-	var target := graph.junction_rep(nid) if graph.is_junction_member(nid) else nid
+	var target := _render_owner(nid)
 	if not graph.nodes.has(target):
 		return
 	if _job_nodes.has(target) or _job_face_nodes.has(target):
 		return
 	_job_face_nodes.append(target)
+
+
+# @AI:FN <=_add_face_node, _trim_owner, _info_rebuild_arms ; the info entry that renders this node end
+# @AI:WHY hull-less merge: its members keep their own face entry, the group only shares junction data
+func _render_owner(nid: int) -> int:
+	if not _renders_panel(nid):
+		return nid
+	return graph.junction_rep(nid)
+
+
+# @AI:FN <=_render_owner ; true when this member feeds the synthetic hull
+func _renders_panel(nid: int) -> bool:
+	if not graph.is_junction_member(nid):
+		return false
+	var group := graph.junction_group(graph.junction_of(nid))
+	return group != null and group.panel_members.has(nid)
 
 
 # @AI:FN <=_step_rebuild CUSTOM phase ; edges whose sticker decals this job repaints
@@ -733,6 +751,8 @@ func _finish_rebuild() -> void:
 			band_info = _collect_node_info()
 		_build_node_prop_band_cache(band_info)
 	_job_info = {}
+	# @AI:WHY before the flush: 端点行必须在 mesh_rebuilt 之前就位, 否则小球要等下一次作业
+	_refresh_merged_guide_rows()
 	# @AI:WHY only the rebuilt edges entered the index: no need to rasterise the whole network
 	if _job_all:
 		_spatial_dirty = true
@@ -1055,8 +1075,49 @@ func _merge_sink(sink: PaintSink) -> void:
 		_crosswalk_paints.append_array(sink.crosswalk_paints)
 	if not sink.guide_points.is_empty():
 		for node_id in sink.guide_points:
-			_guide_points[int(node_id)] = sink.guide_points[node_id]
+			var key := int(node_id)
+			# @AI:WHY merge by edge+lane: a hull-less merged group fills one rep key from several tasks
+			var rows: Array = _guide_points.get(key, []).duplicate()
+			for row in sink.guide_points[node_id]:
+				var replaced := false
+				for index in rows.size():
+					if int(rows[index].get("edge", -1)) == int(row.get("edge", -1)) and int(rows[index].get("lane", -1)) == int(row.get("lane", -1)):
+						rows[index] = row
+						replaced = true
+						break
+				if not replaced:
+					rows.append(row)
+			_guide_points[key] = rows
 
+
+
+# @AI:BLOCK tags=junction.design,guide.line,node.merge
+# @AI:FN <=_finish_rebuild ; merged group keys get a live fallback row set, every member arm owns a ball
+# @AI:WHY 主线程重算: 成员任务可能不在本次作业作用域内, 只靠 worker sink 会让并入路段端点整批缺失
+# @AI:INVARIANT key = group.rep ; 面板手臂先入, 成员手臂后入, 由 _merge_sink 按 edge+lane 去重
+func _refresh_merged_guide_rows() -> void:
+	if graph == null:
+		return
+	var info := _collect_node_info()
+	for jid in graph.junctions:
+		var group: JunctionGroup = graph.junctions[jid]
+		if group == null or not group.merged:
+			continue
+		var key := group.rep
+		var sink := PaintSink.new()
+		# @AI:WHY panel first: 面板组的成员条目没有手臂, 手臂只挂在合成 NodeInfo 上
+		if _renders_panel(key):
+			var panel_node: NodeInfo = info.get(key)
+			if panel_node != null:
+				_collect_guide_points(key, panel_node, sink)
+		for member in group.members:
+			var node: NodeInfo = info.get(member)
+			if node == null or node.arms.is_empty():
+				continue
+			_collect_guide_points(key, node, sink)
+		# @AI:WHY erase first: 旧行可能属于已解散的并入成员, 整键重建比增量合并更稳
+		_guide_points.erase(key)
+		_merge_sink(sink)
 
 
 # @AI:FN <=_prepare_scope ; forget one node's seam paint and vertex anchors
@@ -2010,22 +2071,29 @@ func get_edge_control_points(eid: int) -> CurveSample:
 
 # @AI:FN <=selection_presenter.gd:_build_junction_arms, _rebuild_arm_handles ; arm face frame for gizmos
 # @AI:INVARIANT center == arm end node + outward*trim + left*lateral
-# @AI:WHY group aware: every arm of a junction leaves from its own member node, the info key is the rep
+# @AI:WHY group aware: a panel owns every member arm, a hull-less merge owns one arm per member info
 # @AI:HAZARD recomputes node info: O(E) per call; selection/graph-change rate only
 func get_arm_face(nid: int, eid: int) -> ArmFace:
 	if graph == null or not graph.nodes.has(nid) or not graph.edges.has(eid):
 		return null
 	var info := _collect_node_info()
-	var node: NodeInfo = info.get(graph.junction_rep(nid))
-	if node == null:
-		return null
-	# @AI:WHY arm lookup instead of edge.has_node: a member owns one arm, the group owns them all
-	var arm: ArmInfo = null
-	for candidate in node.arms:
-		if candidate.edge_id == eid:
-			arm = candidate
+	var rep := graph.junction_rep(nid) if graph.is_junction_member(nid) else nid
+	var node: NodeInfo = info.get(rep)
+	var arm := _find_arm(node, eid)
+	# @AI:WHY fallback: a hull-less merged group keeps every arm on its own member info
+	if arm == null and graph.is_junction_member(nid):
+		var memb_edge: RoadEdge = graph.edges[eid]
+		for end_nid in PackedInt32Array([memb_edge.a, memb_edge.b]):
+			if graph.junction_rep(end_nid) != rep:
+				continue
+			var end_node: NodeInfo = info.get(_render_owner(end_nid))
+			var found := _find_arm(end_node, eid)
+			if found == null:
+				continue
+			node = end_node
+			arm = found
 			break
-	if arm == null:
+	if node == null or arm == null:
 		return null
 	var curve := _sample_edge(eid, info)
 	if curve == null:
@@ -2051,6 +2119,16 @@ func get_arm_face(nid: int, eid: int) -> ArmFace:
 	face.lateral = lateral
 	face.slide = edge.get_slide(not at_a)
 	return face
+
+
+# @AI:FN <=get_arm_face ; first arm of this info entry that leaves through eid
+func _find_arm(node: NodeInfo, eid: int) -> ArmInfo:
+	if node == null:
+		return null
+	for candidate in node.arms:
+		if candidate.edge_id == eid:
+			return candidate
+	return null
 
 
 # @AI:FN <=selection_presenter.gd:_build_junction_markings ; seam pairs the transition node really paints
@@ -2271,7 +2349,8 @@ func _info_scope_reps() -> PackedInt32Array:
 	for nid in seeds:
 		if not graph.nodes.has(nid):
 			return PackedInt32Array()
-		var rep := graph.junction_rep(nid)
+		# @AI:WHY render owner: a hull-less member keeps its own entry, a panel member shares the rep
+		var rep := _render_owner(nid)
 		if reps.has(rep):
 			continue
 		# @AI:WHY miss: a panel without a cached entry cannot be patched, only rebuilt whole
@@ -2295,19 +2374,21 @@ func _info_rebuild_nodes(scope: PackedInt32Array) -> void:
 	for nid in scope:
 		_info_cache[nid] = NodeInfo.new(graph.nodes[nid], graph.get_node_height(nid))
 	for nid in scope:
-		if graph.is_junction_member(nid) and graph.junction_rep(nid) == nid:
+		# @AI:WHY panel rep only: a hull-less group keeps every member entry as its own surface
+		if graph.is_junction_member(nid) and graph.junction_rep(nid) == nid and _renders_panel(nid):
 			_info_cache[nid] = _info_group_node(nid)
 
 
-# @AI:FN <=_info_rebuild_nodes ; synthetic panel: one node per group, keyed by rep
-# @AI:INVARIANT the panel replaces info[rep]: arms, hull and paint all read the group centre
+# @AI:FN <=_info_rebuild_nodes ; synthetic panel: one node per hull group, keyed by rep
+# @AI:INVARIANT the panel replaces info[rep]: panel arms, hull and paint all read the group centre
+# @AI:WHY has_panel gate: a merge-only group renders every member itself, the mesh must not change
 func _info_group_node(rep: int) -> NodeInfo:
 	var group: JunctionGroup = graph.junction_group(graph.junction_of(rep))
-	if group == null or group.members.size() < JunctionGroup.MIN_MEMBERS:
+	if group == null or not group.has_panel() or not group.panel_members.has(rep):
 		return _info_cache[rep]
 	var total := 0.0
 	var count := 0
-	for member in group.members:
+	for member in group.panel_members:
 		if not graph.nodes.has(member):
 			continue
 		total += graph.get_node_height(member)
@@ -2320,19 +2401,28 @@ func _info_group_node(rep: int) -> NodeInfo:
 	return node
 
 
-# @AI:FN <=_collect_node_info ; arms of every rebuilt panel, both ends resolved by ownership
+# @AI:FN <=_collect_node_info ; arms of every rebuilt hull panel and of every self rendering member
 func _info_rebuild_arms(scope: PackedInt32Array) -> void:
 	for nid in scope:
-		# @AI:WHY rep only: a group member forwards every arm to its panel
-		if graph.junction_rep(nid) != nid:
+		# @AI:WHY panel members forward their arm to the rep, which is rebuilt in the same scope
+		if _render_owner(nid) != nid:
 			continue
-		_info_append_arms(nid)
+		_info_append_arms(nid, _info_ring(nid))
 
 
-# @AI:FN <=_info_rebuild_arms ; one arm per incident edge end owned by this panel
-func _info_append_arms(rep: int) -> void:
-	var owner: NodeInfo = _info_cache[rep]
-	for eid in _rep_edges(rep):
+# @AI:FN <=_info_rebuild_arms ; the members whose arms this info entry draws
+func _info_ring(nid: int) -> PackedInt32Array:
+	if graph.is_junction_member(nid) and graph.junction_rep(nid) == nid:
+		var group := graph.junction_group(graph.junction_of(nid))
+		if group != null and group.has_panel() and group.panel_members.has(nid):
+			return group.panel_members
+	return PackedInt32Array([nid])
+
+
+# @AI:FN <=_info_rebuild_arms ; one arm per incident edge end owned by this ring
+func _info_append_arms(key: int, ring: PackedInt32Array) -> void:
+	var owner: NodeInfo = _info_cache[key]
+	for eid in _ring_edges(ring):
 		var edge: RoadEdge = graph.edges.get(eid)
 		if edge == null:
 			continue
@@ -2344,7 +2434,7 @@ func _info_append_arms(rep: int) -> void:
 		if graph.junction_of(a_id) != -1 and graph.junction_of(a_id) == graph.junction_of(b_id):
 			continue
 		var half_width := edge.width * 0.5
-		if graph.junction_rep(a_id) == rep:
+		if ring.has(a_id):
 			var arm_a := ArmInfo.new(eid, _outward(a_id, eid))
 			arm_a.at_a = true
 			arm_a.half_width = half_width
@@ -2353,7 +2443,7 @@ func _info_append_arms(rep: int) -> void:
 			arm_a.origin = graph.nodes[a_id]
 			owner.arms.append(arm_a)
 		# @AI:WHY mirrored at b: arm-left width acts on edge sidewalk_right
-		if graph.junction_rep(b_id) == rep:
+		if ring.has(b_id):
 			var arm_b := ArmInfo.new(eid, _outward(b_id, eid))
 			arm_b.at_a = false
 			arm_b.half_width = half_width
@@ -2363,11 +2453,17 @@ func _info_append_arms(rep: int) -> void:
 			owner.arms.append(arm_b)
 
 
-# @AI:FN <=_info_append_arms ; every edge leaving this panel, group members included
-func _rep_edges(rep: int) -> PackedInt32Array:
-	if graph.is_junction_member(rep):
-		return graph.junction_incident_edges(rep)
-	return graph.incident_edges(rep)
+# @AI:FN <=_info_append_arms ; every edge leaving one ring member, overlaps counted once
+func _ring_edges(ring: PackedInt32Array) -> PackedInt32Array:
+	if ring.size() == 1:
+		return graph.incident_edges(ring[0])
+	var result := PackedInt32Array()
+	for member in ring:
+		for eid in graph.incident_edges(member):
+			if not result.has(eid):
+				result.append(eid)
+	result.sort()
+	return result
 
 
 # @AI:FN <=_collect_node_info ; one sample per rebuilt arm edge, shared by both of its ends
@@ -2383,9 +2479,7 @@ func _info_scope_curves(scope: PackedInt32Array) -> Dictionary[int, CurveSample]
 
 # @AI:FN <=_collect_node_info trim budget ; the info entry that carries this end's trim
 func _trim_owner(info: Dictionary[int, NodeInfo], nid: int) -> NodeInfo:
-	if graph.is_junction_member(nid):
-		return info.get(graph.junction_rep(nid))
-	return info.get(nid)
+	return info.get(_render_owner(nid))
 
 
 # @AI:FN <=_group_clip ; the two apexes flanking one arm of a sorted group ring

@@ -178,8 +178,8 @@ func _on_graph_changed() -> void:
 	if _dragging_member != -1 and not graph.nodes.has(_dragging_member):
 		_dragging_member = -1
 		_member_grab = Vector3.ZERO
-	if _cross_first_edge != -1 and not graph.edges.has(_cross_first_edge):
-		_cross_first_edge = -1
+	if _node_merge_first != -1 and not graph.nodes.has(_node_merge_first):
+		_node_merge_first = -1
 	if _popup_mark != null:
 		if _popup_mark.kind == PaintMark.Kind.CUSTOM:
 			if not graph.has_custom_marking(_popup_mark.id):
@@ -528,7 +528,7 @@ func _reset_before_load() -> void:
 	_dragging = false
 	_dragging_handle = HandleId.NONE
 	_dragging_arm.clear()
-	_cross_first_edge = -1
+	_node_merge_first = -1
 	_line_first = {}
 	_popup_mark = null
 	_preview.visible = false

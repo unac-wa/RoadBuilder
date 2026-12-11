@@ -3,19 +3,19 @@ extends Node
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd,custom_marking_store.gd,transition_override_store.gd,junction_design.gd,graph_adjacency.gd|callers=main.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,junction.height.gate,adjacency,incident,seam.key,dirty.set,id.alloc,weld.guard,scope,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration
+#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,junction.height.gate,adjacency,incident,seam.key,dirty.set,id.alloc,weld.guard,scope,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration,node.merge
 # @AI:INVARIANT road width independent of lane widths; lane widths only drive markings
 # @AI:INVARIANT node positions stay planar(y=0); elevation lives in node_heights only
 # @AI:INVARIANT every mutation emits changed; mesh builder rebuilds via deferred flush
 # @AI:INVARIANT every changed.emit is preceded by mark_all/mark_edge/mark_node
 # @AI:INVARIANT structural edits(clear/add/remove/weld/restore/bulk) always mark_all
-# @AI:INVARIANT a junction group keeps >= MIN_MEMBERS live members; prune_junction dissolves the rest
+# @AI:INVARIANT a junction group keeps >= survival_floor live members; prune_junction dissolves the rest
 # @AI:INVARIANT no graph edge joins two members of one group: the lane graph links them by rep
 # @AI:HAZARD never edit edge/lane fields from outside: use setters so changed fires
 # @AI:WHY the paint maps live in stores: this class owns topology, signals and the dirty set only
 # @AI:SYNC custom_marking_store.gd:links ; transition_override_store.gd:markings,colors,patterns,medians,pairs
 
-signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,clear_junction_markings,move_node,set_node_height,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,apply_road_presets,reverse_lane_group,set_node_prop_override,set_junction_design,toggle_junction_guide_override,rebuild ; connect=main.gd:_ready,road_mesh_builder.gd:setup
+signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,clear_junction_markings,move_node,set_node_height,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,apply_road_presets,reverse_lane_group,set_node_prop_override,set_junction_design,toggle_junction_guide_override,rebuild,merge_nodes ; connect=main.gd:_ready,road_mesh_builder.gd:setup
 
 # @AI:VAR custom link bulge default, percent of chord; stored per link so links never share a curve
 const DEFAULT_CUSTOM_CURVE := 50.0
@@ -1177,23 +1177,6 @@ func weld_nearby(radius: float, keep: PackedInt32Array = [], scope: PackedInt32A
 		Log.debug("weld nearby skipped junction pairs=%d" % skipped, "road_graph", "weld_nearby")
 
 
-# @AI:FN <=main.gd select/delete pick
-# @AI:WHY tolerance widens by half road width: asphalt clicks must pick the edge
-# @AI:WHY flat: nodes are planar, an elevated cursor must not be measured against the plan plane in 3D
-func nearest_edge(pos: Vector3, max_dist: float) -> int:
-	var best := -1
-	var best_score := INF
-	var flat_pos := RoadGeometry.at_height(pos, -pos.y)
-	for eid in edges:
-		var edge := edges[eid]
-		var d := RoadGeometry.distance_to_segment(flat_pos, nodes[edge.a], nodes[edge.b])
-		var allowance := max_dist + edge.width * 0.5
-		if d <= allowance and d < best_score:
-			best_score = d
-			best = eid
-	return best
-
-
 # @AI:FN <=set_edge_param, set_edge_end_offset, lane setters
 func _edge_or_null(id: int) -> RoadEdge:
 	if not edges.has(id):
@@ -1228,10 +1211,11 @@ func junction_center(nid: int) -> Vector3:
 	return nodes.get(nid, Vector3.ZERO)
 
 
-# @AI:FN <=HUD junction panel "connect N roads", selection presenter ; group size instead of arm count
+# @AI:FN <=HUD junction panel "connect N roads", selection presenter ; arm count instead of member count
+# @AI:WHY arms: a merged group owns every arm of its members, its size is not the road count
 func junction_degree(nid: int) -> int:
 	var group := junction_group(junction_of(nid))
-	return group.member_count() if group != null else degree(nid)
+	return junction_incident_edges(nid).size() if group != null else degree(nid)
 
 
 # @AI:FN <=mesh trim pass, HUD arm rows ; sorted union over every member
@@ -1258,9 +1242,9 @@ func junction_group(jid: int) -> JunctionGroup:
 	return junctions.get(jid, null)
 
 
-# @AI:FN <=road_topology junction split, chain builder ; allocates an id, never emits changed
+# @AI:FN <=merge_nodes ; allocates an id, never emits changed
 # @AI:INVARIANT every member exists and is unowned: a half built group is never created
-# @AI:VAR two members allowed: a split creates the pair first, the crossing arm joins right after
+# @AI:VAR panel_members stays empty: a created group is logical only, the caller opts into a hull
 func create_junction(members: PackedInt32Array, kind: int = 0, rep: int = -1) -> int:
 	if members.is_empty():
 		Log.warn("junction create rejected: members=0", "junction", "create_junction")
@@ -1290,17 +1274,100 @@ func create_junction(members: PackedInt32Array, kind: int = 0, rep: int = -1) ->
 	return group.id
 
 
-# @AI:FN <=junction capture rule, migrate_legacy_junctions ; no emit, the caller rebuilds
-func add_junction_member(jid: int, nid: int) -> bool:
+# @AI:FN <=road_topology junction capture, merge_nodes ; no emit, the caller rebuilds
+# @AI:VAR as_panel: a captured leg joins the hull, a merged node stays a self rendering member
+func add_junction_member(jid: int, nid: int, as_panel := true) -> bool:
 	var group := junction_group(jid)
 	if group == null or not nodes.has(nid) or node_junction.has(nid):
 		Log.warn("group=%d add rejected: node=%d missing or owned" % [jid, nid], "junction", "add_junction_member")
 		return false
 	group.add_member(nid)
+	if as_panel:
+		# @AI:WHY promote on capture: a leg drawn into a merge-only group turns it into a real hull junction
+		if group.panel_members.is_empty():
+			group.panel_members = group.members.duplicate()
+		elif not group.panel_members.has(nid):
+			group.panel_members.append(nid)
 	node_junction[nid] = jid
 	refresh_junction(jid)
 	Log.info("group=%d rep=%d members=%d node=%d" % [jid, group.rep, group.member_count(), nid], "junction", "add_junction_member")
 	return true
+
+
+# @AI:BLOCK tags=node.merge,junction.group
+# @AI:FN <=main_input.gd:_node_merge_click ; fuse two picked nodes into one logical junction
+# @AI:INVARIANT no edge endpoint moves and no panel_members change: the mesh stays exactly as it was
+# @AI:WHY direct edge pair refused: an internal edge would leave a road inside the junction
+# @AI:WHY two groups refused: fusing hulls would delete one panel, the merge must stay invisible
+# @AI:WHY height gate: two decks far apart would fold a ramp into a cliff
+# @AI:VAR merged: the group survives with two members, survival_floor drops to MERGED_MIN_MEMBERS
+func merge_nodes(first: int, second: int) -> int:
+	if first == second or not nodes.has(first) or not nodes.has(second):
+		Log.warn("node merge rejected: invalid pair %d-%d" % [first, second], "junction", "merge_nodes")
+		return -1
+	var jid_first := junction_of(first)
+	var jid_second := junction_of(second)
+	if jid_first >= 0 and jid_first == jid_second:
+		Log.warn("node merge rejected: %d-%d already share group %d" % [first, second, jid_first], "junction", "merge_nodes")
+		return -1
+	if jid_first >= 0 and jid_second >= 0:
+		Log.warn("node merge rejected: %d-%d belong to two different junctions" % [first, second], "junction", "merge_nodes")
+		return -1
+	if _has_internal_edge(first, second):
+		Log.warn("node merge rejected: %d-%d would leave a road inside the junction" % [first, second], "junction", "merge_nodes")
+		return -1
+	if _union_arm_count(first, second) < 3:
+		Log.warn("node merge rejected: %d-%d own less than three roads" % [first, second], "junction", "merge_nodes")
+		return -1
+	if absf(get_node_height(first) - get_node_height(second)) > JUNCTION_HEIGHT_THRESHOLD:
+		Log.warn("node merge rejected: %d-%d height gap too large" % [first, second], "junction", "merge_nodes")
+		return -1
+	var jid := jid_first
+	if jid_first >= 0:
+		if not add_junction_member(jid_first, second, false):
+			return -1
+	elif jid_second >= 0:
+		jid = jid_second
+		if not add_junction_member(jid, first, false):
+			return -1
+	else:
+		jid = create_junction(PackedInt32Array([first, second]), JunctionGroup.Kind.INTERSECTION, first)
+	if jid < 0:
+		return -1
+	var group := junction_group(jid)
+	if group == null:
+		return -1
+	group.merged = true
+	refresh_junction(jid)
+	mark_all()
+	Log.info("node merge %d+%d -> group=%d rep=%d members=%d panel=%d" % [first, second, jid, group.rep, group.member_count(), group.panel_members.size()], "junction", "merge_nodes")
+	changed.emit()
+	return group.rep
+
+
+# @AI:FN <=merge_nodes ; true when any member pair of both sides already shares a road
+# @AI:WHY internal edge refused: a group never owns an edge between two of its members
+func _has_internal_edge(first: int, second: int) -> bool:
+	var left := junction_members(first)
+	var right := junction_members(second)
+	if left.is_empty():
+		left = PackedInt32Array([first])
+	if right.is_empty():
+		right = PackedInt32Array([second])
+	for a in left:
+		for b in right:
+			if edge_between(a, b) != -1:
+				return true
+	return false
+
+
+# @AI:FN <=merge_nodes ; distinct roads leaving the merged node set, overlaps counted once
+func _union_arm_count(first: int, second: int) -> int:
+	var arms := junction_incident_edges(first)
+	for eid in junction_incident_edges(second):
+		if not arms.has(eid):
+			arms.append(eid)
+	return arms.size()
 
 
 # @AI:FN <=_detach_junction, mesh delete ; prune follows, so a group below the floor dissolves
@@ -1309,8 +1376,7 @@ func remove_junction_member(jid: int, nid: int) -> void:
 	if group == null or not group.remove_member(nid):
 		return
 	node_junction.erase(nid)
-	if group.rep == nid:
-		group.rep = _min_member(group.members)
+	# @AI:WHY prune picks the next rep: it prefers a hull member, a plain pick would orphan the panel
 	prune_junction(jid)
 
 
@@ -1321,7 +1387,8 @@ func refresh_junction(jid: int) -> void:
 		return
 	var sum := Vector3.ZERO
 	var count := 0
-	for nid in group.members:
+	# @AI:WHY anchor members: a hull must not shift when the merge tool attaches a far node
+	for nid in group.anchor_members():
 		var pos: Variant = nodes.get(nid, null)
 		if pos == null:
 			continue
@@ -1343,13 +1410,21 @@ func prune_junction(jid: int) -> void:
 		elif node_junction.get(nid, -1) == jid:
 			node_junction.erase(nid)
 	group.members = alive
-	if group.members.size() < JunctionGroup.MIN_MEMBERS:
+	var panel_alive := PackedInt32Array()
+	for nid in group.panel_members:
+		if alive.has(nid):
+			panel_alive.append(nid)
+	group.panel_members = panel_alive
+	if group.members.size() < group.survival_floor():
 		for nid in group.members:
 			node_junction.erase(nid)
 		junctions.erase(jid)
 		Log.info("group=%d rep=%d members=%d reason=dissolve" % [jid, group.rep, group.members.size()], "junction", "prune_junction")
 		return
-	if not group.members.has(group.rep):
+	# @AI:WHY panel first: the rep key must stay inside the hull ring, or the panel loses its arms
+	if group.has_panel() and not group.panel_members.has(group.rep):
+		group.rep = _min_member(group.panel_members)
+	elif not group.members.has(group.rep):
 		group.rep = _min_member(group.members)
 	refresh_junction(jid)
 
@@ -1393,6 +1468,8 @@ func explode_junction_node(nid: int, legacy := false) -> int:
 		node_junction[fresh] = group.id
 		moved.append(eid)
 	junctions[group.id] = group
+	# @AI:WHY panel members: an exploded node keeps its hull, every member owns exactly one arm
+	group.panel_members = group.members.duplicate()
 	refresh_junction(group.id)
 	Log.info("group=%d rep=%d members=%d arms=%s legacy=%s" % [group.id, group.rep, group.member_count(), str(moved), str(legacy)], "junction", "explode_junction_node")
 	return group.id

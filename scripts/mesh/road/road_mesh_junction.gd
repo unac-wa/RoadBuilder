@@ -24,6 +24,9 @@ const NOSE_SPLIT_WEDGE_DEG := 90.0
 # @AI:INVARIANT pickup caches go to sink: a worker must not touch the builder's _paint_anchors
 func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, green: SurfaceBuilder, rail: SurfaceBuilder, sink: PaintSink) -> void:
 	var node: NodeInfo = info[nid]
+	# @AI:WHY merged rep: 重建 rep 时补齐全部成员端面的顶点与导向端点, 否则成员交互器会随 rep 重浇丢失
+	if _is_merged_rep(nid):
+		_collect_merged_faces(nid, info, sink)
 	if node.transition_length > 0.0:
 		_build_transition(nid, node, asphalt, sidewalk, white, yellow, orange, green, rail, sink)
 		# @AI:WHY 过渡段也采集导向端点: 车道变更连线靠 guide_points 拿到小球
@@ -31,7 +34,11 @@ func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asph
 		return
 	if not node.is_junction():
 		# @AI:WHY 普通 deg-2 接缝没有过渡带, 但仍需导向端点, 否则默认/手动对接无法画线
-		if node.arms.size() == DEGREE_PASS_THROUGH:
+		# @AI:WHY deg-1: a dead end merged onto a junction still needs its guide endpoints, plain ones return
+		if node.arms.size() <= DEGREE_PASS_THROUGH:
+			# @AI:WHY 并入成员: 没有 hull 也要有端面标线顶点, 否则设置标线拿不到交互器
+			if _is_merged_face(nid):
+				_cache_junction_anchors(nid, node, sink)
 			_build_junction_design(nid, node, asphalt, sidewalk, white, yellow, sink)
 		return
 	#@!begin critical (reason=hull_y_must_beat_arm_jitter)
@@ -42,6 +49,44 @@ func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asph
 	_cache_junction_anchors(nid, node, sink)
 	# @AI:WHY last: design paint sits above the hull, corner bands and pick caches
 	_build_junction_design(nid, node, asphalt, sidewalk, white, yellow, sink)
+
+
+# @AI:FN <=_build_intersection_surface ; rep of a group that owns at least one self rendered member
+# @AI:WHY snapshot only: a worker must not read the live group table
+func _is_merged_rep(nid: int) -> bool:
+	if snap == null:
+		return false
+	var group_row: JunctionGroup = snap.junction(nid)
+	if group_row == null or group_row.rep != nid:
+		return false
+	return group_row.members.size() != group_row.panel_members.size()
+
+
+# @AI:FN <=_build_intersection_surface ; true when this node renders itself beside a hull
+func _is_merged_face(nid: int) -> bool:
+	if snap == null:
+		return false
+	var group_row: JunctionGroup = snap.junction(nid)
+	return group_row != null and not group_row.panel_members.has(nid)
+
+
+# @AI:FN <=_build_intersection_surface ; rep task refills every member face pick cache
+# @AI:WHY one task owns the caches: rep 单独重浇时只写回自己, 成员端面顶点会整批消失
+# @AI:WHY no guide rows and no design paint here: 导向行由 builder 主线程刷新统一补齐,
+# @AI:WHY 成员标线由它自己的任务绘制, rep 任务里重画会与成员网格叠面 (基类也调不到子类函数)
+func _collect_merged_faces(rep: int, info: Dictionary[int, NodeInfo], sink: PaintSink) -> void:
+	var group_row: JunctionGroup = snap.junction(rep)
+	if group_row == null:
+		return
+	for member in group_row.members:
+		if member == rep:
+			continue
+		var member_node: NodeInfo = info.get(member)
+		if member_node == null or member_node.arms.is_empty():
+			continue
+		# @AI:WHY transition owns its own anchors: 过渡段已有自己的顶点缓存, 不重复写
+		if member_node.transition_length <= 0.0:
+			_cache_junction_anchors(member, member_node, sink)
 
 
 # @AI:FN <=_build_intersection_surface ; hull elevations lifted to the asphalt layer

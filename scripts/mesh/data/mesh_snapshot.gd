@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_job_snapshot|deps=road_graph.gd,road_edge.gd,node_info.gd,junction_design.gd,junction_group.gd|callers=road_mesh_base.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=mesh,snapshot,thread,read.only,job.scope,junction.design,junction.group,member.degree
+#@ai:tags=mesh,snapshot,thread,read.only,job.scope,junction.design,junction.group,member.degree,merged.degree
 # @AI:INVARIANT frozen by the main thread in _begin_rebuild, read by every worker, never written after
 # @AI:INVARIANT nodes table is complete; edges, incident and transition overrides cover the job scope only
 # @AI:HAZARD an out-of-scope edge falls back to the live RoadEdge: the main thread must not edit it mid-job
@@ -31,6 +31,8 @@ var designs: Dictionary[int, JunctionDesign] = {}
 # @AI:SCHEMA junctions: rep:int -> JunctionGroup copy ; _junction_of: member:int -> rep:int
 var junctions: Dictionary[int, JunctionGroup] = {}
 var _junction_of: Dictionary[int, int] = {}
+# @AI:VAR hull arm count per rep: frozen on the main thread so a worker never walks the members
+var panel_degrees: Dictionary[int, int] = {}
 
 var _live: RoadGraph = null
 
@@ -76,16 +78,27 @@ func height(nid: int) -> float:
 
 
 # @AI:FN <=road_mesh_base._snap_degree
-# @AI:WHY a member reports the whole group: one arm must not read as a dead end
+# @AI:WHY a panel member reports the whole hull: one arm must not read as a dead end
 func degree(nid: int) -> int:
 	var group_row := junction(nid)
-	if group_row != null:
-		return group_row.member_count()
+	if group_row != null and group_row.panel_members.has(nid):
+		var cached: int = panel_degrees.get(group_row.rep, -1)
+		return cached if cached >= 0 else _panel_degree(group_row)
 	if incident.has(nid):
 		return incident[nid].size()
 	if _live == null:
 		return 0
 	return _live.degree(nid)
+
+
+# @AI:FN <=degree ; distinct roads leaving the hull ring, merged self members excluded
+func _panel_degree(group_row: JunctionGroup) -> int:
+	var seen := PackedInt32Array()
+	for member in group_row.panel_members:
+		for eid in incident_edges(member):
+			if not seen.has(eid):
+				seen.append(eid)
+	return seen.size()
 
 
 # @AI:FN <=road_mesh_base._snap_incident
@@ -191,3 +204,10 @@ func freeze_junction(src: RoadGraph, nid: int) -> void:
 	junctions[live.rep] = live.copy()
 	for member in live.members:
 		_junction_of[member] = live.rep
+	# @AI:WHY frozen count: a worker stop line test must not read the live group table
+	var arms := PackedInt32Array()
+	for member in live.panel_members:
+		for eid in src.incident_edges(member):
+			if not arms.has(eid):
+				arms.append(eid)
+	panel_degrees[live.rep] = arms.size()
