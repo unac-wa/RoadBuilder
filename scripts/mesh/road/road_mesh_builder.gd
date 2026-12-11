@@ -4,7 +4,7 @@ extends RoadMeshJunctionDesign
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_orchestrator|extends=road_mesh_junction_design.gd|deps=road_mesh_junction_design.gd,road_mesh_junction.gd,paint/road_mesh_edge_paint.gd,road_mesh_base.gd,road_sampler.gd,mesh_snapshot.gd,mesh_task.gd,paint_sink.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,marking_row.gd,paint_mark.gd|callers=main.gd,main_base.gd|risk=5
 #@ai:chain=road_mesh_base.gd,paint/road_mesh_edge_paint.gd,paint/road_mesh_median.gd,paint/road_mesh_transition_paint.gd,paint/road_mesh_anchor_store.gd,paint/road_mesh_crosswalk.gd,paint/road_mesh_custom_paint.gd,road_mesh_junction.gd,junction/road_mesh_junction_design.gd,road_mesh_builder.gd
-#@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,node.info,tangent,pick,highlight,anchor,trim.absorb,sector,lod,chunk,worker.thread,parallel,snapshot,junction.prop,node.band,frustum.cull,owner.slot,part.owner,dedupe,overdraw,arm.face,junction.rep
+#@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,curve.cache,curve.planar,node.info,tangent,pick,highlight,anchor,trim.absorb,sector,lod,chunk,worker.thread,parallel,snapshot,junction.prop,node.band,frustum.cull,owner.slot,part.owner,dedupe,overdraw,arm.face,junction.rep
 # @AI:INVARIANT full mesh invariant list + layer heights live in road_mesh_base.gd
 # @AI:INVARIANT every upload composes cached clean parts + this job parts; no part is dropped
 # @AI:INVARIANT geometry of MESH phase runs on worker threads against a frozen MeshSnapshot
@@ -27,6 +27,36 @@ signal mesh_rebuilt
 # @AI:VAR node info reuse: pick/gizmo paths must not recompute the whole graph per call
 var _info_cache: Dictionary[int, NodeInfo] = {}
 var _info_dirty := true
+
+# @AI:SCHEMA CurveGeo: p0:Vector3 ; ctrl_a:Vector3 ; ctrl_b:Vector3 ; p3:Vector3 ; h_a:float ; h_b:float ; m_a:float ; m_b:float ; planar:PackedVector3Array ; points:PackedVector3Array ; cum:PackedFloat32Array ; total:float
+# @AI:WHY two signatures: a ramp edit moves y only, the planar polyline stays reusable
+class CurveGeo:
+	var p0 := Vector3.ZERO
+	var ctrl_a := Vector3.ZERO
+	var ctrl_b := Vector3.ZERO
+	var p3 := Vector3.ZERO
+
+	var h_a := 0.0
+	var h_b := 0.0
+	var m_a := 0.0
+	var m_b := 0.0
+
+	var planar := PackedVector3Array()
+	var points := PackedVector3Array()
+	var cum := PackedFloat32Array()
+	var total := 0.0
+
+
+	# @AI:FN <=_sample_edge ; identical cubic inputs mean an identical polyline
+	func matches_planar(point_a: Vector3, control_a: Vector3, control_b: Vector3, point_b: Vector3) -> bool:
+		return p0 == point_a and ctrl_a == control_a and ctrl_b == control_b and p3 == point_b
+
+
+# @AI:VAR per-edge sample cache: points/cum/total reused while the cubic inputs stay identical
+# @AI:WHY a drag moves 2..4 edges, yet every drag frame used to resample the whole network
+# @AI:INVARIANT main thread only: the worker path passes use_cache = false
+var _edge_geo: Dictionary[int, CurveGeo] = {}
+
 
 # @AI:VAR junction lane link endpoints: nid -> Array[Dictionary{edge, lane, pos, dir, in}]
 # @AI:INVARIANT filled by _merge_sink on the main thread, read only by pick/presenter code
@@ -56,6 +86,7 @@ func setup(g: RoadGraph) -> void:
 	_tasks.clear()
 	_info_cache.clear()
 	_info_dirty = true
+	_edge_geo.clear()
 	_guide_points.clear()
 	_edge_parts.clear()
 	_node_parts.clear()
@@ -738,6 +769,7 @@ func _prune_dead_parts() -> void:
 	for eid in _edge_curves.keys():
 		if not graph.edges.has(eid):
 			_edge_curves.erase(eid)
+			_edge_geo.erase(eid)
 			# @AI:WHY immediate: a deleted edge must leave the spatial hash even mid job
 			_spatial_stale[eid] = true
 	for eid in _edge_parts.keys():
@@ -877,7 +909,8 @@ func _run_mesh_task(task: MeshTask) -> void:
 
 # @AI:FN <=_run_mesh_task ; one edge: ribbon sweep plus its paint rows, worker thread
 func _task_edge(eid: int, task: MeshTask) -> void:
-	var curve := _sample_edge(eid, snap.info)
+	# @AI:WHY no cache: _edge_geo is main-thread only, a worker would race on it
+	var curve := _sample_edge(eid, snap.info, false)
 	if curve == null:
 		# @AI:WHY still report: a too-short edge must drop its stale curve on merge
 		task.edge_results.append({"eid": eid, "curve": null, "parts": {}})
@@ -1731,11 +1764,13 @@ func _handle_length(nid: int, eid: int, chord_len: float) -> float:
 
 
 
-# @AI:BLOCK tags=sample,curve,control.point
+# @AI:BLOCK tags=sample,curve,control.point,curve.cache
 # @AI:FN <=rebuild, get_edge_control_points, get_arm_face
 # @AI:INVARIANT manual handles are endpoint-relative offsets
 # @AI:WHY trim/insets copied from node info: arc hidden under junction asphalt
-func _sample_edge(eid: int, info: Dictionary[int, NodeInfo]) -> CurveSample:
+# @AI:WHY cache: a drag resamples only the edges it moved, the rest reuse polyline and arclength
+# @AI:HAZARD use_cache = false on worker threads: _edge_geo is a main-thread table
+func _sample_edge(eid: int, info: Dictionary[int, NodeInfo], use_cache := true) -> CurveSample:
 	var edge := _snap_edge(eid)
 	if edge == null:
 		return null
@@ -1770,9 +1805,42 @@ func _sample_edge(eid: int, info: Dictionary[int, NodeInfo]) -> CurveSample:
 		end_dir = chord.normalized()
 	else:
 		end_dir = end_dir.normalized()
-	# @AI:WHY sagitta driven: a 1m connector no longer pays 8 steps, a long bend keeps its arc
-	# @AI:WHY endpoint band comes from sample_cubic: junction trim walks samples from the face
-	var samples := RoadSampler.sample_cubic(a_pos, c1, c2, b_pos, CURVE_SAGITTA)
+	# @AI:WHY cache hit: the cubic inputs are identical, so the polyline cannot differ
+	var geo: CurveGeo = null
+	if use_cache:
+		geo = _edge_geo.get(eid)
+	if geo == null or not geo.matches_planar(a_pos, c1, c2, b_pos):
+		# @AI:WHY sagitta driven: a 1m connector no longer pays 8 steps, a long bend keeps its arc
+		# @AI:WHY endpoint band comes from sample_cubic: junction trim walks samples from the face
+		var samples := RoadSampler.sample_cubic(a_pos, c1, c2, b_pos, CURVE_SAGITTA)
+		geo = CurveGeo.new()
+		geo.p0 = a_pos
+		geo.ctrl_a = c1
+		geo.ctrl_b = c2
+		geo.p3 = b_pos
+		geo.planar = samples
+		# @AI:WHY fused arclength: cum feeds clip_curve binary search, no second polyline pass
+		geo.cum.resize(samples.size())
+		geo.cum[0] = 0.0
+		var acc := 0.0
+		for i in range(1, samples.size()):
+			acc += samples[i - 1].distance_to(samples[i])
+			geo.cum[i] = acc
+		geo.total = acc
+		if use_cache:
+			_edge_geo[eid] = geo
+	# @AI:WHY separate elevation signature: a ramp edit rewrites y only, the planar polyline stays valid
+	var span := maxf(geo.total, RoadGeometry.MIN_LENGTH)
+	var h_a := _snap_height(a_id)
+	var h_b := _snap_height(b_id)
+	var m_a := _limit_tangent(_end_grade(eid, edge, a_id, false, span) * span, h_a, h_b)
+	var m_b := _limit_tangent(_end_grade(eid, edge, b_id, true, span) * span, h_a, h_b)
+	if geo.points.is_empty() or geo.h_a != h_a or geo.h_b != h_b or geo.m_a != m_a or geo.m_b != m_b:
+		geo.points = _apply_elevation(geo.planar, geo.cum, span, h_a, h_b, m_a, m_b)
+		geo.h_a = h_a
+		geo.h_b = h_b
+		geo.m_a = m_a
+		geo.m_b = m_b
 	var curve := CurveSample.new()
 	curve.a = a_id
 	curve.b = b_id
@@ -1784,16 +1852,9 @@ func _sample_edge(eid: int, info: Dictionary[int, NodeInfo]) -> CurveSample:
 	curve.end_dir = end_dir
 	curve.manual = edge.manual_curve
 	curve.half_width = edge.width * 0.5
-	# @AI:WHY fused arclength: cum feeds clip_curve binary search, no second polyline pass
-	curve.points = samples
-	curve.cum.resize(samples.size())
-	curve.cum[0] = 0.0
-	var acc := 0.0
-	for i in range(1, samples.size()):
-		acc += samples[i - 1].distance_to(samples[i])
-		curve.cum[i] = acc
-	curve.total = acc
-	_apply_elevation(eid, edge, curve)
+	curve.points = geo.points
+	curve.cum = geo.cum
+	curve.total = geo.total
 	# @AI:VAR corner insets keep arm sidewalk ribbons out of the junction pocket square
 	var node_a: NodeInfo = info[a_id]
 	var node_b: NodeInfo = info[b_id]
@@ -1808,20 +1869,18 @@ func _sample_edge(eid: int, info: Dictionary[int, NodeInfo]) -> CurveSample:
 	return curve
 
 
-# @AI:FN <=_sample_edge ; write y on every sample so at_height lifts inherit the grade
+# @AI:FN <=_sample_edge ; copy with y written on every sample so at_height lifts inherit the grade
 # @AI:INVARIANT cum keeps the planar arc length: trims, clips and markings never shift
 # @AI:WHY cubic Hermite: a ramp eases out of the node instead of kinking at the seam
-func _apply_elevation(eid: int, edge: RoadEdge, curve: CurveSample) -> void:
-	var span := maxf(curve.total, RoadGeometry.MIN_LENGTH)
-	var h_a := _snap_height(curve.a)
-	var h_b := _snap_height(curve.b)
-	var m_a := _limit_tangent(_end_grade(eid, edge, curve.a, false, span) * span, h_a, h_b)
-	var m_b := _limit_tangent(_end_grade(eid, edge, curve.b, true, span) * span, h_a, h_b)
-	for i in curve.points.size():
-		var t := clampf(curve.cum[i] / span, 0.0, 1.0)
-		var point := curve.points[i]
+# @AI:WHY returns a copy: the planar polyline stays cached and unmodified
+func _apply_elevation(planar: PackedVector3Array, cum: PackedFloat32Array, span: float, h_a: float, h_b: float, m_a: float, m_b: float) -> PackedVector3Array:
+	var points := planar
+	for i in points.size():
+		var t := clampf(cum[i] / span, 0.0, 1.0)
+		var point := points[i]
 		point.y = MeshChunkMath.hermite_scalar(h_a, h_b, m_a, m_b, t)
-		curve.points[i] = point
+		points[i] = point
+	return points
 
 
 # @AI:FN <=_apply_elevation ; monotone limit: a tangent may not overshoot the end heights
