@@ -812,6 +812,21 @@ static func polygon_reversed(points: PackedVector2Array) -> PackedVector2Array:
 	return polyline_reversed(points)
 
 
+# @AI:FN <=road_polygon.normalize ; adjacent duplicates at delta dropped, then the closing duplicate
+# @AI:INVARIANT first occurrence kept ; input order preserved
+static func dedupe_ring_2d(points: PackedVector2Array, delta: float) -> PackedVector2Array:
+	var limit := maxf(delta, EPS)
+	var limit_sq := limit * limit
+	var merged := PackedVector2Array()
+	for point in points:
+		if not merged.is_empty() and merged[merged.size() - 1].distance_squared_to(point) <= limit_sq:
+			continue
+		merged.append(point)
+	if merged.size() >= 2 and merged[0].distance_squared_to(merged[merged.size() - 1]) <= limit_sq:
+		merged.remove_at(merged.size() - 1)
+	return merged
+
+
 # @AI:BLOCK tags=helper,internal
 
 # @AI:INVARIANT degenerate line -> point distance

@@ -158,15 +158,13 @@ func clear() -> void:
 	_next_node = 1
 	_next_edge = 1
 	_next_junction = 1
-	mark_all()
-	changed.emit()
+	_commit_all()
 
 
 # @AI:FN <=main.gd line tool ; returns the new link id, emits changed
 func add_custom_marking(a: Dictionary, b: Dictionary, form: int, color: int = RoadEdge.MarkingColor.AUTO, pattern: int = RoadEdge.MarkingPattern.AUTO, curve: float = DEFAULT_CUSTOM_CURVE) -> int:
 	var id := _custom.add(a, b, form, color, pattern, curve)
-	mark_all()
-	changed.emit()
+	_commit_all()
 	return id
 
 
@@ -174,24 +172,21 @@ func add_custom_marking(a: Dictionary, b: Dictionary, form: int, color: int = Ro
 func remove_custom_marking(id: int) -> void:
 	if not _custom.remove(id):
 		return
-	mark_all()
-	changed.emit()
+	_commit_all()
 
 
 # @AI:FN <=main.gd paint popup ; form index == RoadEdge.MarkingForm
 func set_custom_marking_form(id: int, form: int) -> void:
 	if not _custom.set_form(id, form):
 		return
-	mark_all()
-	changed.emit()
+	_commit_all()
 
 
 # @AI:FN <=main.gd paint popup ; colour index == RoadEdge.MarkingColor
 func set_custom_marking_color(id: int, color: int) -> void:
 	if not _custom.set_color(id, color):
 		return
-	mark_all()
-	changed.emit()
+	_commit_all()
 
 
 # @AI:FN <=main.gd line click toggle ; undirected endpoint match, -1 = not linked
@@ -223,8 +218,7 @@ func get_custom_marking_pattern(id: int) -> int:
 func set_custom_marking_pattern(id: int, pattern: int) -> void:
 	if not _custom.set_pattern(id, pattern):
 		return
-	mark_all()
-	changed.emit()
+	_commit_all()
 
 
 # @AI:FN <=main.gd paint popup ; curve percent of one link, default when absent
@@ -236,8 +230,7 @@ func get_custom_marking_curve(id: int) -> float:
 func set_custom_marking_curve(id: int, curve: float) -> void:
 	if not _custom.set_curve(id, curve, DEFAULT_CUSTOM_CURVE):
 		return
-	mark_all()
-	changed.emit()
+	_commit_all()
 
 
 # @AI:BLOCK tags=transition.override,seam.key
@@ -328,8 +321,7 @@ func clear_junction_markings(node_id: int, seam_keys: PackedStringArray = Packed
 		dirty = true
 	if not dirty:
 		return
-	mark_all()
-	changed.emit()
+	_commit_all()
 
 
 # @AI:BLOCK tags=node.crud,edge.crud,face.offset,curve,node.height,elevation
@@ -420,8 +412,7 @@ func remove_node(id: int) -> void:
 	_adjacency.invalidate()
 	_forget_node(id)
 	Log.info("node remove id=%d cascade_edges=%d" % [id, doomed.size()], "road_graph", "remove_node")
-	mark_all()
-	changed.emit()
+	_commit_all()
 
 
 # @AI:FN <=main.gd delete tool, delete selection ; removes every member edge and node of one group
@@ -446,8 +437,7 @@ func remove_junction(jid: int) -> void:
 		if nodes.has(nid):
 			_forget_node(nid)
 	Log.info("group=%d rep=%d edges=%d nodes=%d" % [jid, group.rep, doomed.size(), group.members.size()], "junction", "remove_junction")
-	mark_all()
-	changed.emit()
+	_commit_all()
 
 
 # @AI:FN <=remove_node, remove_edge_cascade ; drops one node and its junction side data
@@ -493,8 +483,7 @@ func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: LaneGr
 	_queue_guide_node(a)
 	_queue_guide_node(b)
 	Log.info("edge add id=%d %d-%d width=%.2f lanes=%d" % [id, a, b, edge.width, edge.lane_group.lane_count()], "road_graph", "add_edge")
-	mark_all()
-	changed.emit()
+	_commit_all()
 	return id
 
 
@@ -526,8 +515,7 @@ func add_edge_from_template(a: int, b: int, template: RoadEdge) -> int:
 	_queue_guide_node(a)
 	_queue_guide_node(b)
 	Log.info("edge add from template id=%d %d-%d width=%.2f lanes=%d" % [id, a, b, edge.width, edge.lane_group.lane_count()], "road_graph", "add_edge_from_template")
-	mark_all()
-	changed.emit()
+	_commit_all()
 	return id
 
 
@@ -540,8 +528,7 @@ func remove_edge(id: int) -> void:
 	_adjacency.invalidate()
 	_transitions.prune_links(id)
 	Log.info("edge remove id=%d" % id, "road_graph", "remove_edge")
-	mark_all()
-	changed.emit()
+	_commit_all()
 
 
 # @AI:FN <=main.gd delete handlers ; removes the road, then any endpoint left with no arm
@@ -561,8 +548,7 @@ func remove_edge_cascade(id: int) -> void:
 			_forget_node(nid)
 			pruned += 1
 	Log.info("edge cascade remove id=%d pruned_nodes=%d" % [id, pruned], "road_graph", "remove_edge_cascade")
-	mark_all()
-	changed.emit()
+	_commit_all()
 
 
 # @AI:FN <=main_ui.gd:_on_setting_changed ; RoadEdge.Param whitelist
@@ -1603,8 +1589,7 @@ func rebuild() -> void:
 	_validate_junctions()
 	_adjacency.invalidate()
 	Log.debug("graph rebuild nodes=%d edges=%d custom=%d groups=%d" % [nodes.size(), edges.size(), custom_markings.size(), junctions.size()], "road_graph", "rebuild")
-	mark_all()
-	changed.emit()
+	_commit_all()
 
 
 # @AI:FN <=restore_ids ; highest key of a node/edge map, 0 when empty
@@ -1691,6 +1676,13 @@ func mark_sim_node(nid: int) -> void:
 func mark_all() -> void:
 	_dirty_all = true
 	_sim_dirty_all = true
+
+
+# @AI:FN <=every graph mutator ; one change broadcast for the mesh and the HUD
+# @AI:WHY pair: store classes never emit, the graph is the single notification source
+func _commit_all() -> void:
+	mark_all()
+	changed.emit()
 
 
 # @AI:FN <=set_edge_curve, reset_edge_curve, set_edge_tangents ; edge + its two face ends + deg-2 partners

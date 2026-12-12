@@ -63,70 +63,42 @@ func has_link(id: int) -> bool:
 
 # @AI:FN <=road_graph.gd:get_custom_marking_form ; form index, AUTO when absent
 func form_of(id: int) -> int:
-	var index := index_of(id)
-	if index == -1:
-		return RoadEdge.MarkingForm.AUTO
-	return int(links[index]["form"])
+	return _field_int(id, "form", RoadEdge.MarkingForm.AUTO)
 
 
 # @AI:FN <=road_graph.gd:get_custom_marking_color ; colour index, AUTO when absent
 func color_of(id: int) -> int:
-	var index := index_of(id)
-	if index == -1:
-		return RoadEdge.MarkingColor.AUTO
-	return int(links[index].get("color", RoadEdge.MarkingColor.AUTO))
+	return _field_int(id, "color", RoadEdge.MarkingColor.AUTO)
 
 
 # @AI:FN <=road_graph.gd:get_custom_marking_pattern ; pattern index, AUTO when absent
 func pattern_of(id: int) -> int:
-	var index := index_of(id)
-	if index == -1:
-		return RoadEdge.MarkingPattern.AUTO
-	return int(links[index].get("pattern", RoadEdge.MarkingPattern.AUTO))
+	return _field_int(id, "pattern", RoadEdge.MarkingPattern.AUTO)
 
 
 # @AI:FN <=road_graph.gd:get_custom_marking_curve ; curve percent, fallback when absent
 func curve_of(id: int, fallback: float) -> float:
-	var index := index_of(id)
-	if index == -1:
-		return fallback
-	return float(links[index].get("curve", fallback))
+	return _field_float(id, "curve", fallback)
 
 
 # @AI:FN <=road_graph.gd:set_custom_marking_form ; false when unknown or unchanged
 func set_form(id: int, form: int) -> bool:
-	var index := index_of(id)
-	if index == -1 or int(links[index]["form"]) == form:
-		return false
-	links[index]["form"] = int(form)
-	return true
+	return _write_int(id, "form", form, RoadEdge.MarkingForm.AUTO)
 
 
 # @AI:FN <=road_graph.gd:set_custom_marking_color ; false when unknown or unchanged
 func set_color(id: int, color: int) -> bool:
-	var index := index_of(id)
-	if index == -1 or int(links[index].get("color", RoadEdge.MarkingColor.AUTO)) == color:
-		return false
-	links[index]["color"] = int(color)
-	return true
+	return _write_int(id, "color", color, RoadEdge.MarkingColor.AUTO)
 
 
 # @AI:FN <=road_graph.gd:set_custom_marking_pattern ; false when unknown or unchanged
 func set_pattern(id: int, pattern: int) -> bool:
-	var index := index_of(id)
-	if index == -1 or int(links[index].get("pattern", RoadEdge.MarkingPattern.AUTO)) == pattern:
-		return false
-	links[index]["pattern"] = int(pattern)
-	return true
+	return _write_int(id, "pattern", pattern, RoadEdge.MarkingPattern.AUTO)
 
 
 # @AI:FN <=road_graph.gd:set_custom_marking_curve ; writes this link only, siblings untouched
 func set_curve(id: int, curve: float, fallback: float) -> bool:
-	var index := index_of(id)
-	if index == -1 or is_equal_approx(float(links[index].get("curve", fallback)), curve):
-		return false
-	links[index]["curve"] = float(curve)
-	return true
+	return _write_float(id, "curve", curve, fallback)
 
 
 # @AI:FN <=road_graph.gd:clear ; drops every link and resets the id allocation
@@ -200,3 +172,37 @@ func index_of(id: int) -> int:
 		if int(links[i]["id"]) == id:
 			return i
 	return -1
+
+
+# @AI:FN <=form_of, color_of, pattern_of ; stored int field, fallback when the link or key is absent
+func _field_int(id: int, field: String, fallback: int) -> int:
+	var index := index_of(id)
+	if index == -1:
+		return fallback
+	return int(links[index].get(field, fallback))
+
+
+# @AI:FN <=curve_of ; stored float field, fallback when the link or key is absent
+func _field_float(id: int, field: String, fallback: float) -> float:
+	var index := index_of(id)
+	if index == -1:
+		return fallback
+	return float(links[index].get(field, fallback))
+
+
+# @AI:FN <=set_form, set_color, set_pattern ; false when unknown or unchanged
+func _write_int(id: int, field: String, value: int, fallback: int) -> bool:
+	var index := index_of(id)
+	if index == -1 or int(links[index].get(field, fallback)) == value:
+		return false
+	links[index][field] = value
+	return true
+
+
+# @AI:FN <=set_curve ; false when unknown or approximately unchanged
+func _write_float(id: int, field: String, value: float, fallback: float) -> bool:
+	var index := index_of(id)
+	if index == -1 or is_equal_approx(float(links[index].get(field, fallback)), value):
+		return false
+	links[index][field] = value
+	return true

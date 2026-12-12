@@ -2,8 +2,8 @@ class_name PointUtil
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=point_util|deps=math_util.gd|callers=curve_util.gd,mesh_util.gd,road_geometry.gd,road_topology.gd,surface_builder.gd,road_mesh_base.gd,junction_hull.gd,main.gd|risk=1
-#@ai:tags=point,aabb,center,cluster,project,simplify
+#@ai:role=point_util|deps=none|callers=curve_util.gd,mesh_util.gd,road_geometry.gd,road_topology.gd,surface_builder.gd,road_mesh_base.gd,junction_hull.gd,main.gd|risk=1
+#@ai:tags=point,aabb,center,project,simplify
 # @AI:INVARIANT every entry point is static: the class is never instantiated
 # @AI:INVARIANT 3D <-> 2D conversion always drops/restores y (xz plane)
 # @AI:INVARIANT SPARE marks an entry point no project file calls yet
@@ -54,39 +54,6 @@ static func median_center_2d(points: PackedVector2Array) -> Vector2:
 	ys.sort()
 	var mid := points.size() >> 1
 	return Vector2(xs[mid], ys[mid])
-
-
-# @AI:BLOCK tags=point,cluster,hash
-# @AI:SPARE
-## grid-hash + BFS grouping: samples closer than threshold end up in one group
-static func group_by_distance(points: PackedVector2Array, threshold: float) -> Array[PackedVector2Array]:
-	assert(threshold > 0.0, "threshold must be positive")
-	var groups := [] as Array[PackedVector2Array]
-	var grids := {} as Dictionary[Vector2i, PackedVector2Array]
-	var visited := {} as Dictionary[Vector2i, bool]
-	for point: Vector2 in points:
-		var key := Vector2i(floori(point.x / threshold), floori(point.y / threshold))
-		var bucket: PackedVector2Array = grids.get(key, PackedVector2Array())
-		bucket.append(point)
-		grids[key] = bucket
-	for key: Vector2i in grids.keys():
-		if visited.has(key):
-			continue
-		var group := PackedVector2Array()
-		var stack := [key] as Array[Vector2i]
-		visited[key] = true
-		while not stack.is_empty():
-			var cur_key: Vector2i = stack.pop_back()
-			group.append_array(grids[cur_key])
-			for offset: Vector2i in MathUtil.ADJOINING_OFFSET2D:
-				var neighbor_key := cur_key + offset
-				if not grids.has(neighbor_key) or visited.has(neighbor_key):
-					continue
-				stack.append(neighbor_key)
-				visited[neighbor_key] = true
-		if not group.is_empty():
-			groups.append(group)
-	return groups
 
 
 # @AI:BLOCK tags=point,project
