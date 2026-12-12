@@ -57,7 +57,7 @@ static func line_intersection(p1: Vector3, d1: Vector3, p2: Vector3, d2: Vector3
 	return PointHit.hit(Vector3(point.x, 0.0, point.y))
 
 
-# @AI:BLOCK tags=station,arc.clip
+# @AI:BLOCK tags=station,arc.clip,bezier.param,param.between
 # @AI:FN <=clip_curve, road_mesh_base._curve_dir_at ; segment index whose span holds s
 # @AI:INVARIANT returns i in [0, cum.size()-2]: cum[i] <= s < cum[i+1] unless clamped
 static func station_index(cum: PackedFloat32Array, s: float) -> int:
@@ -122,6 +122,43 @@ static func _lerp_station(points: PackedVector3Array, cum: PackedFloat32Array, i
 	if span < MIN_LENGTH:
 		return points[i]
 	return points[i].lerp(points[i + 1], clampf((s - cum[i]) / span, 0.0, 1.0))
+
+
+# @AI:FN <=road_topology._curve_param, _collect_crossings, _collect_curve_crossings
+# @AI:WHY adaptive sampling is not uniform in t: the index fraction must be mapped through params
+# @AI:BOUNDARY a curve without params falls back to the uniform index fraction
+static func param_between(curve: CurveSample, i: int, frac: float) -> float:
+	var params := curve.params
+	if params.size() != curve.points.size() or i < 0 or i + 1 >= params.size():
+		return (float(i) + frac) / maxf(float(curve.points.size() - 1), 1.0)
+	return lerpf(params[i], params[i + 1], frac)
+
+
+# @AI:FN <=road_topology._arc_at_param, split_edge elevation ; arclength at bezier t
+# @AI:WHY the inverse of param_between: trims and guards are metres, a t of a sample is not
+# @AI:BOUNDARY a curve without params or cum falls back to the uniform index mapping
+static func station_at_param(curve: CurveSample, t: float) -> float:
+	var params := curve.params
+	var cum := curve.cum
+	if params.size() != curve.points.size() or cum.size() != params.size() or params.size() < 2:
+		return clampf(t, 0.0, 1.0) * curve.total
+	var last := params.size() - 1
+	if t <= params[0]:
+		return 0.0
+	if t >= params[last]:
+		return cum[last]
+	var lo := 0
+	var hi := last
+	while lo + 1 < hi:
+		var mid := (lo + hi) >> 1
+		if params[mid] <= t:
+			lo = mid
+		else:
+			hi = mid
+	var span := params[lo + 1] - params[lo]
+	if span < MIN_LENGTH:
+		return cum[lo]
+	return lerpf(cum[lo], cum[lo + 1], (t - params[lo]) / span)
 
 
 # @AI:FN <=sweep/markings/selection ; arclength clip using the cached prefix lengths

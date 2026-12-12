@@ -28,7 +28,7 @@ signal mesh_rebuilt
 var _info_cache: Dictionary[int, NodeInfo] = {}
 var _info_dirty := true
 
-# @AI:SCHEMA CurveGeo: p0:Vector3 ; ctrl_a:Vector3 ; ctrl_b:Vector3 ; p3:Vector3 ; h_a:float ; h_b:float ; m_a:float ; m_b:float ; planar:PackedVector3Array ; points:PackedVector3Array ; cum:PackedFloat32Array ; total:float
+# @AI:SCHEMA CurveGeo: p0:Vector3 ; ctrl_a:Vector3 ; ctrl_b:Vector3 ; p3:Vector3 ; h_a:float ; h_b:float ; m_a:float ; m_b:float ; planar:PackedVector3Array ; params:PackedFloat32Array ; points:PackedVector3Array ; cum:PackedFloat32Array ; total:float
 # @AI:WHY two signatures: a ramp edit moves y only, the planar polyline stays reusable
 class CurveGeo:
 	var p0 := Vector3.ZERO
@@ -42,6 +42,8 @@ class CurveGeo:
 	var m_b := 0.0
 
 	var planar := PackedVector3Array()
+	# @AI:VAR bezier t per planar sample: topology needs it, an index fraction is not a parameter
+	var params := PackedFloat32Array()
 	var points := PackedVector3Array()
 	var cum := PackedFloat32Array()
 	var total := 0.0
@@ -1955,13 +1957,16 @@ func _sample_edge(eid: int, info: Dictionary[int, NodeInfo], use_cache := true) 
 	if geo == null or not geo.matches_planar(a_pos, c1, c2, b_pos):
 		# @AI:WHY sagitta driven: a 1m connector no longer pays 8 steps, a long bend keeps its arc
 		# @AI:WHY endpoint band comes from sample_cubic: junction trim walks samples from the face
-		var samples := RoadSampler.sample_cubic(a_pos, c1, c2, b_pos, CURVE_SAGITTA)
+		var sampled := RoadSampler.sample_cubic(a_pos, c1, c2, b_pos, CURVE_SAGITTA)
+		var samples := sampled.points
 		geo = CurveGeo.new()
 		geo.p0 = a_pos
 		geo.ctrl_a = c1
 		geo.ctrl_b = c2
 		geo.p3 = b_pos
 		geo.planar = samples
+		# @AI:WHY cached with the polyline: both derive from the same planar cubic
+		geo.params = sampled.params
 		# @AI:WHY fused arclength: cum feeds clip_curve binary search, no second polyline pass
 		geo.cum.resize(samples.size())
 		geo.cum[0] = 0.0
@@ -1997,6 +2002,7 @@ func _sample_edge(eid: int, info: Dictionary[int, NodeInfo], use_cache := true) 
 	curve.half_width = edge.width * 0.5
 	curve.points = geo.points
 	curve.cum = geo.cum
+	curve.params = geo.params
 	curve.total = geo.total
 	# @AI:VAR corner insets keep arm sidewalk ribbons out of the junction pocket square
 	var node_a: NodeInfo = info[a_id]

@@ -3,12 +3,13 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_topology_surgery|deps=road_graph.gd,road_edge.gd,curve_sample.gd,road_geometry.gd,point_hit.gd,junction_config.gd,geometry2d_util.gd,point_util.gd|callers=main.gd,chain_builder.gd|risk=4
-#@ai:tags=topology,split,cross,junction.auto,merge,body.reach,curve.cross,absorb.guard,weld.guard,junction.capture,group.reach,leg.attach,seam.pair,member.guard,height.gate,junction.near.cleanup,node.prune,seam.dissolve
+#@ai:tags=topology,split,cross,junction.auto,merge,body.reach,curve.cross,curve.param,bezier.param,absorb.guard,weld.guard,junction.capture,group.reach,leg.attach,seam.pair,member.guard,height.gate,junction.near.cleanup,node.prune,seam.dissolve
 # @AI:INVARIANT a split keeps every painted attribute: the road reads identical through the new node
 # @AI:INVARIANT the new node gets explicit face tangents: deg-2 seams stay smooth, junctions stay square
 # @AI:INVARIANT crossings closer than MIN_SPLIT_OFFSET to a face are rejected: junction trim needs room
 # @AI:INVARIANT a split half under SHORT_STUB_LENGTH with a leaf far node is pruned into the junction
 # @AI:INVARIANT a junction member never takes part in a weld, an absorb or a split: one member owns one arm
+# @AI:INVARIANT curve t always comes from RoadGeometry.param_between, never from an index fraction
 # @AI:HAZARD graph mutates in place: every id the caller cached may die on split
 
 const MIN_SPLIT_OFFSET := 2.0
@@ -56,7 +57,8 @@ func split_edge(edge_id: int, point: Vector3, reuse_node: int = -1, lock_tangent
 	var t := float(params["t"])
 	var split_point: Vector3 = params["point"]
 	# @AI:WHY curve sample: a split on a ramp must place the new node on the deck, not the ground
-	var elevation := RoadGeometry.point_at_station(curve, t * curve.total).y
+	# @AI:WHY station from t: an adaptive polyline makes t * total a nonsense arclength
+	var elevation := RoadGeometry.point_at_station(curve, RoadGeometry.station_at_param(curve, t)).y
 	var node_id := reuse_node
 	if node_id == -1:
 		node_id = graph.add_node(split_point, elevation)
@@ -889,7 +891,7 @@ func split_for_junction(edge_id: int, point: Vector3, reuse_node: int = -1) -> D
 
 
 # @AI:FN <=_split_params ; Bezier t of the nearest point on the sampled polyline
-# @AI:WHY samples are uniform in t: the index fraction IS the Bezier parameter, no arclength guess
+# @AI:WHY params map: samples are NOT uniform in t, so the index fraction alone is wrong
 func _curve_param(curve: CurveSample, point: Vector3) -> float:
 	var count := curve.points.size()
 	var best_t := 0.0
@@ -903,19 +905,13 @@ func _curve_param(curve: CurveSample, point: Vector3) -> float:
 		var distance := point.distance_to(a + ab * frac)
 		if distance < best_d:
 			best_d = distance
-			best_t = (i + frac) / float(count - 1)
+			best_t = RoadGeometry.param_between(curve, i, frac)
 	return best_t
 
 
 # @AI:FN <=_split_params ; arc length at Bezier t, trims and guards are metres
 func _arc_at_param(curve: CurveSample, t: float) -> float:
-	var count := curve.points.size() - 1
-	var scaled := clampf(t, 0.0, 1.0) * count
-	var index := mini(int(scaled), count - 1)
-	var s := 0.0
-	for i in index:
-		s += curve.points[i].distance_to(curve.points[i + 1])
-	return s + curve.points[index].distance_to(curve.points[index + 1]) * (scaled - index)
+	return RoadGeometry.station_at_param(curve, t)
 
 
 # @AI:FN <=split_edge manual path ; de Casteljau control points, endpoint-relative
@@ -983,7 +979,7 @@ func _collect_crossings(eid: int, a: Vector3, b: Vector3, skip_nodes: PackedInt3
 						continue
 					# @AI:WHY height gate: a deck far from this leg must not generate a junction
 					if absf(hit_point.y - lerpf(height_a, height_b, ta)) <= RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
-						var te := (i + float(hit["u"])) / float(point_count - 1)
+						var te := RoadGeometry.param_between(curve, i, float(hit["u"]))
 						records.append({
 							"edge": eid,
 							"ta": ta,
@@ -1027,7 +1023,7 @@ func _collect_curve_crossings(eid: int, a: Vector3, b: Vector3, ahead: float, le
 					# @AI:WHY a hit inside a junction body is no split: node reuse connects it instead
 					# @AI:WHY height gate: a deck far from this curve must not generate a junction
 					if not _inside_body(hit_point) and absf(hit_point.y - lerpf(height_a, height_b, along / leg_total)) <= RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
-						var te := (i + u) / float(point_count - 1)
+						var te := RoadGeometry.param_between(curve, i, u)
 						records.append({
 							"edge": eid,
 							"ta": along / leg_total,

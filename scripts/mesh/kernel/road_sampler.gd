@@ -2,10 +2,11 @@ class_name RoadSampler
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=adaptive_curve_sampler|deps=road_geometry.gd|callers=road_fillet.gd,road_mesh_builder.gd|risk=3
-#@ai:tags=curve,sample,sagitta,curvature,adaptive,arc.length,bezier,fillet
+#@ai:role=adaptive_curve_sampler|deps=road_geometry.gd,sampled_cubic.gd|callers=road_fillet.gd,road_mesh_builder.gd,tests/test_mesh_kernel.gd|risk=3
+#@ai:tags=curve,sample,sagitta,curvature,adaptive,arc.length,bezier,bezier.param,fillet
 # @AI:INVARIANT every entry point is static: the class is never instantiated
-# @AI:INVARIANT output keeps the exact endpoints: result[0] == p0 and result[last] == p3
+# @AI:INVARIANT output keeps the exact endpoints: result.points[0] == p0 and result.points[last] == p3
+# @AI:INVARIANT sample_cubic returns the bezier t of every point: t is NOT an index fraction
 # @AI:INVARIANT sampling is planar: y is copied from the bezier, no layer lift is applied here
 # @AI:WHY sagitta not a fixed metre step: a 1 m step under-samples a 6 m corner and over-samples a straight
 # @AI:HAZARD end densification is mandatory: junction trim resolves by walking samples from the face
@@ -102,8 +103,9 @@ static func has_cusp(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3) -> bool
 
 # @AI:FN <=road_mesh_builder._sample_edge ; adaptive polyline of one cubic bezier
 # @AI:WHY dt = step / speed: marching in arc length, not in parameter, keeps the chord error uniform
+# @AI:WHY params travel with the points: a dense end band would break any index -> t guess
 # @AI:BOUNDARY a flat span still returns its two faces plus the end band, never an empty array
-static func sample_cubic(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, sagitta := SAGITTA_DEFAULT, density := 1.0) -> PackedVector3Array:
+static func sample_cubic(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, sagitta := SAGITTA_DEFAULT, density := 1.0) -> SampledCubic:
 	var error := clampf(sagitta, SAGITTA_MIN, SAGITTA_MAX) / clampf(density, DENSITY_MIN, DENSITY_MAX)
 	var chord_cap := p0.distance_to(p3) * STEP_CHORD_RATIO
 	var points := PackedVector3Array()
@@ -132,7 +134,10 @@ static func sample_cubic(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, sag
 		params.append(1.0)
 	_split_by_error(p0, p1, p2, p3, points, params, error)
 	_refine_ends(p0, p1, p2, p3, points, params)
-	return points
+	var result := SampledCubic.new()
+	result.points = points
+	result.params = params
+	return result
 
 
 # @AI:FN <=sample_cubic ; split any segment whose curve midpoint leaves the chord by more than the error

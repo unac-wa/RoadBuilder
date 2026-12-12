@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=edge_curve_sample|deps=math_util.gd,curve_util.gd|callers=road_mesh_builder.gd|risk=4
-#@ai:tags=curve,sample,offset,dash,length,lateral.table,cache
+#@ai:tags=curve,sample,offset,dash,length,lateral.table,cache,bezier.param
 # @AI:INVARIANT trim_* = arc hidden under junction hull; total includes both trims
 # @AI:INVARIANT offset_* stay constant at the face and ramp to 0 over OFFSET_BLEND
 
@@ -17,6 +17,8 @@ var points: PackedVector3Array = []
 var total := 0.0
 # @AI:VAR prefix arclength: cum[i] == arclength at points[i]; lets clip_curve binary search
 var cum: PackedFloat32Array = []
+# @AI:VAR bezier t of every sample: adaptive sampling is NOT uniform in t, so index != parameter
+var params: PackedFloat32Array = []
 
 # @AI:VAR endpoint identity + bezier frame
 var a := 0
