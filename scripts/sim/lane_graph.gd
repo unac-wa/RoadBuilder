@@ -706,11 +706,7 @@ func _add_port(buckets: Dictionary[int, Array], key: int, edge_id: int, dir: Vec
 
 # @AI:FN <=_build_ports ; outward direction with three fallbacks: edge override, curve dir, chord
 func _outward(curve: CurveSample, edge, node: int) -> Vector3:
-	var dir := Vector3.ZERO
-	if node == curve.a:
-		dir = curve.start_dir
-	elif node == curve.b:
-		dir = -curve.end_dir
+	var dir := RoadGeometry.arm_outward_curve(curve, node)
 	if dir.length_squared() < MIN_DIR and edge != null:
 		dir = edge.get_tangent(node)
 	if dir.length_squared() < MIN_DIR:

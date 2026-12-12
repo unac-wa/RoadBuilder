@@ -1840,10 +1840,10 @@ func _shared_travel(nid: int, e1: int, e2: int) -> Vector3:
 	# @AI:WHY both auto: chord through both neighbour nodes keeps the seam straight
 	var other1 := _snap_other(e1, nid)
 	var other2 := _snap_other(e2, nid)
-	var chord := _snap_node(other2) - _snap_node(other1)
-	if chord.length() < RoadGeometry.EPS:
+	var chord := RoadGeometry.arm_outward_chord(_snap_node(other2), _snap_node(other1))
+	if chord == Vector3.ZERO:
 		return (-_raw_outward(nid, e1)).normalized()
-	return chord.normalized()
+	return chord
 
 
 # @AI:FN <=_collect_node_info, _sample_edge ; single source of endpoint tangents
@@ -1882,10 +1882,10 @@ func _raw_outward(nid: int, eid: int) -> Vector3:
 		if offset.length() > RoadGeometry.EPS:
 			return offset.normalized()
 	var other := _snap_other(eid, nid)
-	var base := _snap_node(other) - _snap_node(nid)
-	if base.length() < RoadGeometry.EPS:
+	var chord := RoadGeometry.arm_outward_chord(_snap_node(other), _snap_node(nid))
+	if chord == Vector3.ZERO:
 		return Vector3.FORWARD
-	return base.normalized()
+	return chord
 
 
 # @AI:FN <=_sample_edge auto-curve lengths ; degree-2 scaled by neighbour span, clamped

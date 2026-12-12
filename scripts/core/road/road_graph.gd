@@ -241,10 +241,10 @@ func set_custom_marking_curve(id: int, curve: float) -> void:
 
 
 # @AI:BLOCK tags=transition.override,seam.key
-# @AI:FN =>TransitionOverrideStore.transition_mark_key ; <=marking_popup.gd, mesh_snapshot.gd ; seam key joins both slot ends, order-independent
+# @AI:FN =>MarkingRowKey.seam ; <=marking_popup.gd, mesh_snapshot.gd ; seam key joins both slot ends, order-independent
 # @AI:WHY static: the mesh snapshot rebuilds the same key without a live graph instance
 static func transition_mark_key(edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> String:
-	return TransitionOverrideStore.transition_mark_key(edge_a, slot_a, edge_b, slot_b)
+	return MarkingRowKey.seam(edge_a, slot_a, edge_b, slot_b)
 
 
 # @AI:FN <=road_mesh_base.gd:_snap_transition_form, marking_popup.gd:_open_marking_popup ; AUTO when no override

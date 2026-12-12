@@ -633,45 +633,37 @@ func _edge_touches_node(edge_id: int, nid: int) -> bool:
 	return edge.a == nid or edge.b == nid
 
 
-# @AI:FN <=_build_junction_markings ; row key of one edge crosswalk slot
+# @AI:FN <=_build_junction_markings ; =>MarkingRowKey.crosswalk
 func _junction_crosswalk_key(edge_id: int, slot: int) -> String:
-	return "x:%d:%d" % [edge_id, slot]
+	return MarkingRowKey.crosswalk(edge_id, slot)
 
 
 # @AI:FN <=crosswalk handlers, main_ui.gd junction handlers ; "x:<edge>:<slot>" -> [edge, slot]
 # @AI:INVARIANT empty array when the key is malformed: callers skip the write
 func _parse_crosswalk_key(key: String) -> PackedInt32Array:
-	return _parse_int_fields(key, "x:", 2)
+	return MarkingRowKey.parse(key, MarkingRowKey.CROSSWALK_PREFIX, 2)
 
 
-# @AI:FN <=_build_junction_markings ; row key of one custom paint link
+# @AI:FN <=_build_junction_markings ; =>MarkingRowKey.custom
 func _junction_custom_key(id: int) -> String:
-	return "c:%d" % id
+	return MarkingRowKey.custom(id)
 
 
-# @AI:FN <=_build_junction_markings, _junction_marking_key_for ; row key of one transition seam
+# @AI:FN <=_build_junction_markings, _junction_marking_key_for ; =>MarkingRowKey.transition
 func _junction_transition_key(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> String:
-	return "t:%d:%d:%d:%d:%d" % [nid, edge_a, slot_a, edge_b, slot_b]
+	return MarkingRowKey.transition(nid, edge_a, slot_a, edge_b, slot_b)
 
 
 # @AI:FN <=junction marking handlers ; "t:" key -> [node, edge_a, slot_a, edge_b, slot_b]
 # @AI:INVARIANT empty array when the key is malformed: callers skip the write
 func _parse_transition_key(key: String) -> PackedInt32Array:
-	return _parse_int_fields(key, "t:", 5)
+	return MarkingRowKey.parse(key, MarkingRowKey.TRANSITION_PREFIX, 5)
 
 
 # @AI:FN <=_parse_crosswalk_key, _parse_transition_key ; shared "<prefix>i:i.." field parser
 # @AI:INVARIANT empty array on prefix mismatch or wrong field count
 func _parse_int_fields(key: String, prefix: String, field_count: int) -> PackedInt32Array:
-	var ids := PackedInt32Array()
-	if not key.begins_with(prefix):
-		return ids
-	var parts := key.substr(prefix.length()).split(":")
-	if parts.size() != field_count:
-		return ids
-	for part in parts:
-		ids.append(int(part))
-	return ids
+	return MarkingRowKey.parse(key, prefix, field_count)
 
 
 # @AI:FN <=_build_junction_markings ; true when either link vertex sits on the node

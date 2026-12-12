@@ -33,14 +33,10 @@ enum MedianLink {
 
 
 # @AI:BLOCK tags=seam.key,transition.override
-# @AI:FN <=road_graph.gd:transition_mark_key,_main,mesh_snapshot ; seam key joins both slot ends, order-independent
+# @AI:FN <=road_graph.gd:transition_mark_key,_main,mesh_snapshot ; =>MarkingRowKey.seam
 # @AI:WHY static: the mesh snapshot rebuilds the same key without a live graph instance
 static func transition_mark_key(edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> String:
-	var key_a := "%d:%d" % [edge_a, slot_a]
-	var key_b := "%d:%d" % [edge_b, slot_b]
-	if key_a <= key_b:
-		return "%s|%s" % [key_a, key_b]
-	return "%s|%s" % [key_b, key_a]
+	return MarkingRowKey.seam(edge_a, slot_a, edge_b, slot_b)
 
 
 # @AI:FN <=road_graph.gd:get_transition_form ; AUTO when no override

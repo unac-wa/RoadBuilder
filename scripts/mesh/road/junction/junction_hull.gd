@@ -2,7 +2,7 @@ class_name JunctionHull
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=junction_hull|deps=arm_info.gd,curve_util.gd,point_util.gd|callers=road_mesh_junction.gd|risk=3
+#@ai:role=junction_hull|deps=arm_info.gd,point_util.gd,geometry2d_util.gd|callers=road_mesh_junction.gd|risk=3
 #@ai:tags=junction.hull,convex.hull,nose,large.angle,simple.polygon,height.blend,arm.face
 # @AI:INVARIANT pure functions only: no node, no graph, no mesh, no log access
 # @AI:INVARIANT loop results are planar XZ; convex_hull is CCW and keeps no collinear point
@@ -99,7 +99,7 @@ static func nose_polygon(arm_a: ArmInfo, arm_b: ArmInfo, extension: float) -> Pa
 	var a0 := PointUtil.point_to_xz(arm_a.c_left)
 	var b0 := PointUtil.point_to_xz(arm_b.c_right)
 	var mid := (a0 + b0) * 0.5
-	var apex := CurveUtil.line_hit_2d(
+	var apex := Geometry2DUtil.line_intersection_2d(
 		a0, PointUtil.point_to_xz(arm_a.dir),
 		b0, PointUtil.point_to_xz(arm_b.dir),
 		EPS

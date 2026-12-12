@@ -2,7 +2,7 @@ class_name RoadTopology
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=road_topology_surgery|deps=road_graph.gd,road_edge.gd,curve_sample.gd,road_geometry.gd,point_hit.gd,junction_config.gd,curve_util.gd,point_util.gd|callers=main.gd,chain_builder.gd|risk=4
+#@ai:role=road_topology_surgery|deps=road_graph.gd,road_edge.gd,curve_sample.gd,road_geometry.gd,point_hit.gd,junction_config.gd,geometry2d_util.gd,point_util.gd|callers=main.gd,chain_builder.gd|risk=4
 #@ai:tags=topology,split,cross,junction.auto,merge,body.reach,curve.cross,absorb.guard,weld.guard,junction.capture,group.reach,leg.attach,seam.pair,member.guard,height.gate,junction.near.cleanup,node.prune,seam.dissolve
 # @AI:INVARIANT a split keeps every painted attribute: the road reads identical through the new node
 # @AI:INVARIANT the new node gets explicit face tangents: deg-2 seams stay smooth, junctions stay square
@@ -535,14 +535,10 @@ func _reach_against(base: Vector3, p_a: Vector3, dir: Vector3, other_dir: Vector
 	return (hit.point - base).dot(dir) + JUNCTION_ARM_PAD
 
 
-# @AI:FN <=_arm_reach ; outward face dir of one arm at the node, same source as the mesh sweep
+# @AI:FN <=_arm_reach ; outward face dir of one arm at the node, delegated to RoadGeometry
 func _arm_outward(node_id: int, edge_id: int) -> Vector3:
 	var curve: CurveSample = _curve_source.call(edge_id)
-	if curve == null:
-		return Vector3.ZERO
-	if curve.a == node_id:
-		return curve.start_dir
-	return -curve.end_dir
+	return RoadGeometry.arm_outward_curve(curve, node_id)
 
 
 # @AI:BLOCK tags=junction.capture,group.reach,leg.attach,seam.pair,member.guard
@@ -1086,21 +1082,21 @@ func _inside_body(point: Vector3) -> bool:
 	return false
 
 
-# @AI:FN <=_collect_crossings, edge_crossing ; XZ segment intersection, {} when none
+# @AI:FN <=_collect_crossings, edge_crossing ; XZ proper segment crossing, {} when none
 # @AI:SCHEMA seg_hit: t:float (0..1 along a->b) ; u:float (0..1 along c->d)
 func _segment_hit(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> Dictionary:
-	var params := CurveUtil.segment_params_2d(
+	var hit := Geometry2DUtil.segment_intersection(
 		PointUtil.point_to_xz(a), PointUtil.point_to_xz(b),
 		PointUtil.point_to_xz(c), PointUtil.point_to_xz(d),
 		PARALLEL_EPS
 	)
-	if not params.is_finite():
+	if hit.kind != Geometry2DUtil.SegmentHit.Kind.POINT:
 		return {}
-	if params.x <= 0.0 or params.x >= 1.0:
+	if hit.lambda <= 0.0 or hit.lambda >= 1.0:
 		return {}
-	if params.y <= 0.0 or params.y >= 1.0:
+	if hit.mu <= 0.0 or hit.mu >= 1.0:
 		return {}
-	return {"t": params.x, "u": params.y}
+	return {"t": hit.lambda, "u": hit.mu}
 
 
 # @AI:FN <=segment_crossings, apply_crossings ; nearest to the leg start first

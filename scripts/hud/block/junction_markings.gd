@@ -219,7 +219,7 @@ func _bind_row(entry: JunctionMarkingEntry, index: int) -> void:
 		pattern_option.set_item_text(0, "自动(%s)" % HudStyle.MARKING_PATTERN_SHORT[spec.z])
 		color_option.set_item_text(0, "自动(%s)" % HudStyle.MARKING_COLOR_SHORT[spec.y])
 	# @AI:WHY crosswalk rows are structural: deleting them would erase the sidewalk passage
-	var deletable := not entry.key.begins_with("x:")
+	var deletable := not entry.key.begins_with(MarkingRowKey.CROSSWALK_PREFIX)
 	remove.disabled = not deletable
 	remove.tooltip_text = "删除标线" if deletable else "人行道标线不可删除"
 	row.visible = true

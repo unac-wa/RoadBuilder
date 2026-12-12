@@ -909,11 +909,7 @@ func _arm_outward(nid: int, edge_id: int) -> Vector3:
 	var other := edge.b if edge.a == nid else edge.a
 	if not graph.nodes.has(other):
 		return Vector3.ZERO
-	var dir := graph.nodes[nid] - graph.nodes[other]
-	dir.y = 0.0
-	if dir.length_squared() < 0.0001:
-		return Vector3.ZERO
-	return dir.normalized()
+	return RoadGeometry.arm_outward_chord(graph.nodes[nid], graph.nodes[other])
 
 
 # @AI:FN <=_guide_pick_click ; turn class of both arm faces, same 45/135 deg windows as the mesh

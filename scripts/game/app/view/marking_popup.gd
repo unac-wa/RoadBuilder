@@ -283,13 +283,13 @@ func _on_popup_delete_requested() -> void:
 # @AI:FN <=hud.junction_marking_form_changed ; "c:" custom link, "x:" crosswalk, "t:" transition seam
 func _on_junction_marking_form_changed(key: String, form: int) -> void:
 	_history.begin(graph)
-	if key.begins_with("c:"):
+	if key.begins_with(MarkingRowKey.CUSTOM_PREFIX):
 		graph.set_custom_marking_form(int(key.substr(2)), form)
-	elif key.begins_with("x:"):
+	elif key.begins_with(MarkingRowKey.CROSSWALK_PREFIX):
 		var parts := _parse_crosswalk_key(key)
 		if parts.size() == 2:
 			graph.set_marking_form(parts[0], parts[1], form)
-	elif key.begins_with("t:"):
+	elif key.begins_with(MarkingRowKey.TRANSITION_PREFIX):
 		var ids := _parse_transition_key(key)
 		if ids.size() == 5:
 			graph.set_transition_form(ids[0], ids[1], ids[2], ids[3], ids[4], form)
@@ -300,13 +300,13 @@ func _on_junction_marking_form_changed(key: String, form: int) -> void:
 # @AI:FN <=hud.junction_marking_pattern_changed ; same key scheme as the form rows
 func _on_junction_marking_pattern_changed(key: String, pattern: int) -> void:
 	_history.begin(graph)
-	if key.begins_with("c:"):
+	if key.begins_with(MarkingRowKey.CUSTOM_PREFIX):
 		graph.set_custom_marking_pattern(int(key.substr(2)), pattern)
-	elif key.begins_with("x:"):
+	elif key.begins_with(MarkingRowKey.CROSSWALK_PREFIX):
 		var parts := _parse_crosswalk_key(key)
 		if parts.size() == 2:
 			graph.set_marking_pattern(parts[0], parts[1], pattern)
-	elif key.begins_with("t:"):
+	elif key.begins_with(MarkingRowKey.TRANSITION_PREFIX):
 		var ids := _parse_transition_key(key)
 		if ids.size() == 5:
 			graph.set_transition_pattern(ids[0], ids[1], ids[2], ids[3], ids[4], pattern)
@@ -317,13 +317,13 @@ func _on_junction_marking_pattern_changed(key: String, pattern: int) -> void:
 # @AI:FN <=hud.junction_marking_color_changed ; same key scheme as the form rows
 func _on_junction_marking_color_changed(key: String, color: int) -> void:
 	_history.begin(graph)
-	if key.begins_with("c:"):
+	if key.begins_with(MarkingRowKey.CUSTOM_PREFIX):
 		graph.set_custom_marking_color(int(key.substr(2)), color)
-	elif key.begins_with("x:"):
+	elif key.begins_with(MarkingRowKey.CROSSWALK_PREFIX):
 		var parts := _parse_crosswalk_key(key)
 		if parts.size() == 2:
 			graph.set_marking_color(parts[0], parts[1], color)
-	elif key.begins_with("t:"):
+	elif key.begins_with(MarkingRowKey.TRANSITION_PREFIX):
 		var ids := _parse_transition_key(key)
 		if ids.size() == 5:
 			graph.set_transition_color(ids[0], ids[1], ids[2], ids[3], ids[4], color)
@@ -334,13 +334,13 @@ func _on_junction_marking_color_changed(key: String, color: int) -> void:
 # @AI:FN <=hud.junction_marking_remove_requested ; custom link dropped, other rows reset to NONE
 func _on_junction_marking_remove_requested(key: String) -> void:
 	_history.begin(graph)
-	if key.begins_with("c:"):
+	if key.begins_with(MarkingRowKey.CUSTOM_PREFIX):
 		graph.remove_custom_marking(int(key.substr(2)))
-	elif key.begins_with("x:"):
+	elif key.begins_with(MarkingRowKey.CROSSWALK_PREFIX):
 		var parts := _parse_crosswalk_key(key)
 		if parts.size() == 2:
 			graph.set_marking_form(parts[0], parts[1], RoadEdge.MarkingForm.NONE)
-	elif key.begins_with("t:"):
+	elif key.begins_with(MarkingRowKey.TRANSITION_PREFIX):
 		var ids := _parse_transition_key(key)
 		if ids.size() == 5:
 			graph.set_transition_form(ids[0], ids[1], ids[2], ids[3], ids[4], RoadEdge.MarkingForm.NONE)
@@ -393,13 +393,13 @@ func _on_crosswalk_color_changed(key: String, color: int) -> void:
 func _on_junction_marking_hovered(key: String) -> void:
 	if builder == null:
 		return
-	if key.begins_with("c:"):
+	if key.begins_with(MarkingRowKey.CUSTOM_PREFIX):
 		var mark := PaintMark.new()
 		mark.kind = PaintMark.Kind.CUSTOM
 		mark.id = int(key.substr(2))
 		builder.set_hover_paint(mark)
 		return
-	if key.begins_with("x:"):
+	if key.begins_with(MarkingRowKey.CROSSWALK_PREFIX):
 		var parts := _parse_crosswalk_key(key)
 		if parts.size() == 2:
 			var crosswalk_mark := PaintMark.new()
@@ -408,7 +408,7 @@ func _on_junction_marking_hovered(key: String) -> void:
 			crosswalk_mark.slot = parts[1]
 			builder.set_hover_paint(crosswalk_mark)
 			return
-	if key.begins_with("t:"):
+	if key.begins_with(MarkingRowKey.TRANSITION_PREFIX):
 		var ids := _parse_transition_key(key)
 		if ids.size() == 5:
 			var seam_mark := PaintMark.new()

@@ -47,16 +47,13 @@ static func signed_area(poly: PackedVector2Array) -> float:
 
 # @AI:FN <=corner metrics ; XZ infinite-line intersection, miss when parallel
 static func line_intersection(p1: Vector3, d1: Vector3, p2: Vector3, d2: Vector3) -> PointHit:
-	var p1_xz := Vector2(p1.x, p1.z)
-	var d1_xz := Vector2(d1.x, d1.z)
-	var p2_xz := Vector2(p2.x, p2.z)
-	var d2_xz := Vector2(d2.x, d2.z)
-	var denom := d1_xz.x * d2_xz.y - d1_xz.y * d2_xz.x
-	if absf(denom) < PARALLEL_EPS:
+	var point := Geometry2DUtil.line_intersection_2d(
+		Vector2(p1.x, p1.z), Vector2(d1.x, d1.z),
+		Vector2(p2.x, p2.z), Vector2(d2.x, d2.z),
+		PARALLEL_EPS
+	)
+	if not point.is_finite():
 		return PointHit.miss()
-	var diff := p2_xz - p1_xz
-	var t := (diff.x * d2_xz.y - diff.y * d2_xz.x) / denom
-	var point := p1_xz + d1_xz * t
 	return PointHit.hit(Vector3(point.x, 0.0, point.y))
 
 
@@ -201,3 +198,24 @@ static func flat_normalized(v: Vector3) -> Vector3:
 	if flat.length() < EPS:
 		return Vector3.ZERO
 	return flat.normalized()
+
+
+# @AI:BLOCK tags=arm.outward,tangent
+# @AI:FN <=road_topology._arm_outward, lane_graph._outward ; curve tangent leaving node_id
+# @AI:INVARIANT ZERO when curve is null or node_id is neither end
+static func arm_outward_curve(curve: CurveSample, node_id: int) -> Vector3:
+	if curve == null:
+		return Vector3.ZERO
+	if node_id == curve.a:
+		return curve.start_dir
+	if node_id == curve.b:
+		return -curve.end_dir
+	return Vector3.ZERO
+
+
+# @AI:FN <=main_input._arm_outward, road_mesh_builder._raw_outward ; flat unit chord tip minus base, ZERO when degenerate
+static func arm_outward_chord(tip: Vector3, base: Vector3) -> Vector3:
+	var dir := Vector3(tip.x - base.x, 0.0, tip.z - base.z)
+	if dir.length() < EPS:
+		return Vector3.ZERO
+	return dir.normalized()

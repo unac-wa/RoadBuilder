@@ -2,14 +2,12 @@ class_name CurveUtil
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=curve_util|deps=point_util.gd,math_util.gd|callers=mesh/road/geometry/curve_frames.gd,core/road/road_topology.gd,mesh/road/junction/junction_hull.gd,game/app/main.gd|risk=2
+#@ai:role=curve_util|deps=none|callers=mesh/road/geometry/curve_frames.gd,game/app/main.gd|risk=2
 #@ai:tags=curve,tangent,offset,arc,bezier,intersection,segment,nearest,split
 # @AI:INVARIANT every entry point is static: the class is never instantiated
 # @AI:INVARIANT sampled polylines keep index 0 / size-1 as the real endpoints
 # @AI:HAZARD offset_curve edits the input; offsetted_curve duplicates first
 # @AI:INVARIANT SPARE marks an entry point no project file calls yet
-
-const PARALLEL_EPS := 1e-9
 
 
 # @AI:BLOCK tags=curve,tangent,sidedir,offset
@@ -101,103 +99,6 @@ static func calc_arc_length_uv(curve: PackedVector3Array, tile_size := 10.0) -> 
 		accum += curve[i].distance_to(curve[i - 1])
 		uv_u[i] = accum * t
 	return uv_u
-
-
-# @AI:BLOCK tags=curve,intersection,segment,aabb
-## infinite-line hit in 2D: p + d * t; Vector2.INF when the directions are parallel
-# @AI:WHY eps is a parameter: callers treat near-parallel differently (spike guard vs pure parallel)
-# @AI:FN =>mesh/road/junction/junction_hull.gd:nose_polygon
-static func line_hit_2d(p: Vector2, dir_p: Vector2, q: Vector2, dir_q: Vector2, eps := PARALLEL_EPS) -> Vector2:
-	var denom := dir_p.x * dir_q.y - dir_p.y * dir_q.x
-	if absf(denom) < eps:
-		return Vector2.INF
-	var diff := q - p
-	return p + dir_p * ((diff.x * dir_q.y - diff.y * dir_q.x) / denom)
-
-
-## segment a->b vs c->d: returns (t, u) params, Vector2.INF when parallel
-# @AI:WHY eps is a parameter: crossing detection rejects near-parallel pairs with a wider band
-# @AI:FN =>core/road/road_topology.gd:_segment_hit ; =>find_intersections_2d
-static func segment_params_2d(a: Vector2, b: Vector2, c: Vector2, d: Vector2, eps := PARALLEL_EPS) -> Vector2:
-	var r := b - a
-	var s := d - c
-	var denom := r.x * s.y - r.y * s.x
-	if absf(denom) < eps:
-		return Vector2.INF
-	var q := c - a
-	return Vector2(
-		(q.x * s.y - q.y * s.x) / denom,
-		(q.x * r.y - q.y * r.x) / denom
-	)
-
-
-# @AI:SPARE
-## intersection points of two 2D polylines; global AABB + blocked AABB prune first
-static func find_intersections_2d(
-	curve_a        : PackedVector2Array,
-	curve_b        : PackedVector2Array,
-	stop_at_any_hit := false
-) -> PackedVector2Array:
-	var result := PackedVector2Array()
-	if curve_a.size() < 2 or curve_b.size() < 2:
-		return result
-	if not PointUtil.compute_aabb_2d(curve_a).intersects(PointUtil.compute_aabb_2d(curve_b)):
-		return result
-	var block_size := clampi(
-		int(log(float(curve_a.size())) * MathUtil.INVERSE_LN2 + 0.5), 2, 16
-	)
-	var blocks_a := _blocked_aabb_2d(curve_a, block_size)
-	var blocks_b := _blocked_aabb_2d(curve_b, block_size)
-	var aabbs_a: Array[Rect2] = blocks_a["aabbs"]
-	var starts_a: PackedInt32Array = blocks_a["starts"]
-	var ends_a: PackedInt32Array = blocks_a["ends"]
-	var aabbs_b: Array[Rect2] = blocks_b["aabbs"]
-	var starts_b: PackedInt32Array = blocks_b["starts"]
-	var ends_b: PackedInt32Array = blocks_b["ends"]
-	for bi: int in range(aabbs_a.size()):
-		var s1 := starts_a[bi]
-		var e1 := ends_a[bi]
-		if e1 - s1 < 2:
-			continue
-		for bj: int in range(aabbs_b.size()):
-			if not aabbs_a[bi].intersects(aabbs_b[bj]):
-				continue
-			var s2 := starts_b[bj]
-			var e2 := ends_b[bj]
-			if e2 - s2 < 2:
-				continue
-			for i: int in range(s1, e1 - 1):
-				for j: int in range(s2, e2 - 1):
-					var hit := segment_params_2d(curve_a[i], curve_a[i + 1], curve_b[j], curve_b[j + 1])
-					if not hit.is_finite():
-						continue
-					if hit.x < 0.0 or hit.x > 1.0 or hit.y < 0.0 or hit.y > 1.0:
-						continue
-					result.append(curve_a[i].lerp(curve_a[i + 1], hit.x))
-					if stop_at_any_hit:
-						return result
-	return result
-
-
-## @AI:SCHEMA blocks: aabbs:Array[Rect2] ; starts:PackedInt32Array ; ends:PackedInt32Array
-static func _blocked_aabb_2d(points: PackedVector2Array, block_size := 16) -> Dictionary:
-	var point_count := points.size()
-	var step := maxi(block_size - 1, 1)
-	var block_count := mini(point_count, int(point_count / float(step))) + 1
-	var aabbs := [] as Array[Rect2]
-	var starts := PackedInt32Array()
-	var ends := PackedInt32Array()
-	aabbs.resize(block_count)
-	starts.resize(block_count)
-	ends.resize(block_count)
-	var i := 0
-	for idx: int in range(0, point_count - 1, step):
-		var end_idx := mini(idx + block_size, point_count)
-		aabbs[i] = PointUtil.compute_aabb_2d(points.slice(idx, end_idx))
-		starts[i] = idx
-		ends[i] = end_idx
-		i += 1
-	return {"aabbs": aabbs, "starts": starts, "ends": ends}
 
 
 # @AI:BLOCK tags=curve,bezier,build,split
@@ -413,50 +314,3 @@ static func nearest_point_on_polyline_3d(points: PackedVector3Array, p: Vector3)
 			best_dist = dist
 			best = candidate
 	return best
-
-
-# @AI:SPARE
-## closest point on a 2D polyline, plus its arclength ratio
-# @AI:SCHEMA nearest: t:float ; point:Vector2
-static func nearest_point_on_polyline_2d(points: PackedVector2Array, p: Vector2) -> Dictionary:
-	assert(points.size() >= 2, "polyline needs at least 2 samples")
-	var point_count := points.size()
-	var seg_lens := PackedFloat32Array()
-	seg_lens.resize(point_count - 1)
-	var total_len := 0.0
-	for i: int in range(1, point_count):
-		var seg_len := points[i].distance_to(points[i - 1])
-		seg_lens[i - 1] = seg_len
-		total_len += seg_len
-	if total_len <= 0.01:
-		return {"t": 0.0, "point": points[0]}
-	var min_dist := +INF
-	var min_seg_idx := -1
-	var min_seg_ratio := 0.0
-	var min_point := points[0]
-	for i: int in range(point_count - 1):
-		var closest := Geometry2D.get_closest_point_to_segment(p, points[i], points[i + 1])
-		var dist := p.distance_squared_to(closest)
-		if dist < min_dist:
-			min_dist = dist
-			min_seg_idx = i
-			min_seg_ratio = (
-				points[i].distance_to(closest) / seg_lens[i]
-				if seg_lens[i] > 0.0 else 0.0
-			)
-			min_point = closest
-	if min_seg_idx < 0:
-		return {"t": 0.0, "point": min_point}
-	var accum := 0.0
-	for i: int in range(min_seg_idx):
-		accum += seg_lens[i]
-	return {
-		"t": (accum + seg_lens[min_seg_idx] * min_seg_ratio) / total_len,
-		"point": min_point,
-	}
-
-
-# @AI:SPARE
-## arclength ratio of the closest point on a 2D polyline
-static func nearest_param_on_polyline_2d(points: PackedVector2Array, p: Vector2) -> float:
-	return nearest_point_on_polyline_2d(points, p)["t"]
