@@ -2,8 +2,8 @@ class_name RoadMeshBuilder
 extends RoadMeshRebuildPipeline
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_orchestrator|extends=road_mesh_rebuild_pipeline.gd|deps=road_mesh_junction_design.gd,road_mesh_junction.gd,paint/road_mesh_edge_paint.gd,road_mesh_base.gd,road_sampler.gd,mesh_snapshot.gd,mesh_task.gd,paint_sink.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,marking_row.gd,paint_mark.gd|callers=main.gd,main_base.gd|risk=5
-#@ai:chain=road_mesh_base.gd,paint/road_mesh_edge_paint.gd,paint/road_mesh_median.gd,paint/road_mesh_transition_paint.gd,paint/road_mesh_anchor_store.gd,paint/road_mesh_highlight.gd,paint/road_mesh_crosswalk.gd,paint/road_mesh_custom_paint.gd,road_mesh_junction.gd,junction/road_mesh_junction_design.gd,road_mesh_state.gd,road_mesh_node_info.gd,road_mesh_sector_upload.gd,road_mesh_lod_planner.gd,road_mesh_task_merge.gd,road_mesh_rebuild_pipeline.gd,road_mesh_builder.gd
+#@ai:role=mesh_orchestrator|extends=road_mesh_rebuild_pipeline.gd|deps=road_mesh_junction_design.gd,road_mesh_junction.gd,paint/road_mesh_edge_paint.gd,road_mesh_base.gd,road_sampler.gd,mesh_snapshot.gd,mesh_task.gd,paint_sink.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,marking_row.gd,paint_mark.gd,upload/mesh_sector_publisher.gd,upload/mesh_lod_planner.gd|callers=main.gd,main_base.gd|risk=5
+#@ai:chain=road_mesh_base.gd,paint/road_mesh_edge_paint.gd,paint/road_mesh_median.gd,paint/road_mesh_transition_paint.gd,paint/road_mesh_anchor_store.gd,paint/road_mesh_highlight.gd,paint/road_mesh_crosswalk.gd,paint/road_mesh_custom_paint.gd,road_mesh_junction.gd,junction/road_mesh_junction_design.gd,road_mesh_state.gd,road_mesh_node_info.gd,road_mesh_task_merge.gd,road_mesh_rebuild_pipeline.gd,road_mesh_builder.gd
 #@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,curve.cache,curve.planar,node.info,tangent,pick,highlight,anchor,trim.absorb,sector,lod,chunk,worker.thread,parallel,snapshot,junction.prop,node.band,frustum.cull,owner.slot,part.owner,dedupe,overdraw,arm.face,junction.rep
 # @AI:INVARIANT full mesh invariant list + layer heights live in road_mesh_base.gd
 # @AI:INVARIANT every upload composes cached clean parts + this job parts; no part is dropped
@@ -22,7 +22,7 @@ extends RoadMeshRebuildPipeline
 
 # @AI:FN <=pick/presenter ; empty when the node owns no guide endpoint row
 func get_junction_guide_points(nid: int) -> Array:
-	return _guide_points.get(nid, [])
+	return info_cache.guide_points.get(nid, [])
 
 
 # @AI:FN scene node of main.tscn ; self-wires to %RoadGraph, standalone instances keep calling setup()
@@ -41,15 +41,17 @@ func setup(g: RoadGraph) -> void:
 	graph = g
 	snap = null
 	_tasks.clear()
-	_info_cache.clear()
-	_info_dirty = true
-	_edge_geo.clear()
-	_guide_points.clear()
-	_edge_parts.clear()
-	_node_parts.clear()
-	_crosswalk_parts.clear()
+	publisher.setup(parts, sector_index)
+	planner.setup(get_viewport(), publisher, sector_index)
+	info_cache.info.clear()
+	info_cache.dirty = true
+	info_cache.edge_geo.clear()
+	info_cache.guide_points.clear()
+	parts.edge_parts.clear()
+	parts.node_parts.clear()
+	parts.crosswalk_parts.clear()
 	_clear_sector_index()
-	_cache_ready = false
+	parts.ready = false
 	_asphalt = SectorLayer.new(self, "Asphalt", ProceduralTextures.asphalt_material(), true)
 	_sidewalk = SectorLayer.new(self, "Sidewalk", ProceduralTextures.sidewalk_material(), true)
 	_markings_white = SectorLayer.new(self, "MarkingsWhite", ProceduralTextures.marking_material(Color(0.72, 0.73, 0.7)))
@@ -71,7 +73,7 @@ func setup(g: RoadGraph) -> void:
 	bike_tint.set_shader_parameter("tint_luma", 0.22)
 	_median_green = SectorLayer.new(self, "MedianGreen", ProceduralTextures.median_green_material(), true)
 	_median_rail = SectorLayer.new(self, "MedianRail", ProceduralTextures.median_rail_material(), true)
-	_sector_layers = {
+	publisher.sector_layers = {
 		LAYER_ASPHALT: _asphalt,
 		LAYER_SIDEWALK: _sidewalk,
 		LAYER_WHITE: _markings_white,
@@ -92,6 +94,8 @@ func setup(g: RoadGraph) -> void:
 		OVERLAY_CUSTOM_YELLOW: _custom_yellow,
 		OVERLAY_CUSTOM_ORANGE: _custom_orange,
 	}
+	# @AI:WHY by reference: the paint scripts keep publishing into these tables, the planner drains them
+	planner.bind_overlay(_overlay_layers, _overlay_cells, _overlay_dirty, _overlay_queue, _overlay_queued)
 	_setup_arrow_stickers()
 	_traffic = TrafficLightSystem.new()
 	_traffic.name = "TrafficLights"
@@ -178,6 +182,22 @@ func last_job_all() -> bool:
 	return _job_all
 
 
+# @AI:FN <=sidewalk_prop_builder._refresh_visibility ; the visible plan is owned by upload/mesh_lod_planner.gd
+# @AI:WHY forwarder: external callers keep the frozen facade, the part stays private
+func has_visible_plan() -> bool:
+	return publisher.has_visible_plan()
+
+
+# @AI:FN <=sidewalk_prop_builder._refresh_visibility ; plan keys as a list, caller must not mutate
+func visible_cells() -> Array[Vector2i]:
+	return publisher.visible_cells()
+
+
+# @AI:FN <=sidewalk_prop_builder._cell_visible ; one name for the shared 128m cell grid
+func is_cell_visible(cell: Vector2i) -> bool:
+	return publisher.is_cell_visible(cell)
+
+
 
 # @AI:FN engine loop ; drives the staged rebuild, one budget slice per frame
 # @AI:WHY probe wrapper: a spike line names the subsystem that broke the frame budget
@@ -189,7 +209,7 @@ func _process(delta: float) -> void:
 	_process_frame(delta)
 	var elapsed := Time.get_ticks_usec() - start
 	if elapsed >= PERF_SPIKE_USEC:
-		print("PERF SPIKE road_mesh %.2fms phase=%d queue=%d" % [elapsed / 1000.0, _phase, _compose_queue.size()])
+		print("PERF SPIKE road_mesh %.2fms phase=%d queue=%d" % [elapsed / 1000.0, _phase, planner.compose_pending()])
 
 
 # @AI:FN <=main_base.gd drag mirror ; only records the flag, drag skips the stagger delay

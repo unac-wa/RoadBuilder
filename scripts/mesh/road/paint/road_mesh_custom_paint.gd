@@ -2,7 +2,7 @@ class_name RoadMeshCustomPaint
 extends RoadMeshCrosswalk
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_paint_custom_line|extends=road_mesh_crosswalk.gd|deps=road_graph.gd,road_edge.gd,curve_sample.gd,surface_builder.gd|next=road_mesh_junction.gd|risk=4
+#@ai:role=mesh_paint_custom_line|extends=road_mesh_crosswalk.gd|deps=road_graph.gd,road_edge.gd,curve_sample.gd,surface_builder.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|next=road_mesh_junction.gd|risk=4
 #@ai:tags=custom.line,bezier,bulge,tool,paint.cache
 
 
@@ -56,9 +56,9 @@ func _build_custom_lines(white: Dictionary, yellow: Dictionary, orange: Dictiona
 		var color := int(link.get("color", RoadEdge.MarkingColor.AUTO))
 		if color == RoadEdge.MarkingColor.AUTO:
 			color = RoadEdge.MarkingColor.YELLOW if (bool(a["yellow"]) or bool(b["yellow"])) else RoadEdge.MarkingColor.WHITE
-		for row in _form_rows(form, 0.0, CUSTOM_LINE_WIDTH, RoadEdge.MarkingForm.SOLID, color, int(link.get("pattern", RoadEdge.MarkingPattern.AUTO))):
+		for row in MeshMarkingRules.form_rows(form, 0.0, CUSTOM_LINE_WIDTH, RoadEdge.MarkingForm.SOLID, color, int(link.get("pattern", RoadEdge.MarkingPattern.AUTO))):
 			var target := _paint_buckets(painters, row.color)
-			var row_points := _offset_polyline(points, row.offset)
+			var row_points := MeshRibbon.offset_polyline(points, row.offset)
 			if row_points.size() < 2:
 				continue
 			if row.dash_len > 0.0:
@@ -98,6 +98,3 @@ func _custom_line_points(a: Vector3, b: Vector3, dir_a: Vector3, dir_b: Vector3,
 	for i in range(steps + 1):
 		points.append(RoadGeometry.bezier_point(a, c1, c2, b, float(i) / float(steps)))
 	return points
-
-
-

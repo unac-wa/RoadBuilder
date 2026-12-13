@@ -2,7 +2,7 @@ class_name RoadMeshCrosswalk
 extends RoadMeshHighlight
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_paint_crosswalk|extends=road_mesh_highlight.gd|deps=node_info.gd,road_edge.gd,signal_spec.gd,traffic_light_system.gd,surface_builder.gd|next=road_mesh_custom_paint.gd|risk=4
+#@ai:role=mesh_paint_crosswalk|extends=road_mesh_highlight.gd|deps=node_info.gd,road_edge.gd,signal_spec.gd,traffic_light_system.gd,surface_builder.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|next=road_mesh_custom_paint.gd|risk=4
 #@ai:tags=crosswalk,zebra,stop.line,target.pad,traffic.light
 
 
@@ -100,7 +100,7 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 
 # @AI:FN <=_build_crosswalks ; explicit form replaces zebra with line rows across the arm
 func _draw_crosswalk_form(center: Vector3, dir: Vector3, lat: Vector3, reach: float, form: int, painters: Dictionary[String, SurfaceBuilder], color: int, yv: Vector3, pattern := RoadEdge.MarkingPattern.AUTO) -> void:
-	for row in _form_rows(form, 0.0, CROSSWALK_LINE_WIDTH, RoadEdge.MarkingForm.SOLID, color, pattern):
+	for row in MeshMarkingRules.form_rows(form, 0.0, CROSSWALK_LINE_WIDTH, RoadEdge.MarkingForm.SOLID, color, pattern):
 		var painter := _paint_builder(painters, row.color)
 		var shift := row.offset
 		# @AI:VAR row offset runs along the arm: strands stay parallel to the crossing line
@@ -108,9 +108,9 @@ func _draw_crosswalk_form(center: Vector3, dir: Vector3, lat: Vector3, reach: fl
 		var b := center + dir * shift + lat * reach + yv
 		var points: PackedVector3Array = [a, b]
 		if row.dash_len > 0.0:
-			_draw_dashed_polyline(painter, points, row.width, row.dash_len, row.dash_period)
+			MeshRibbon.draw_dashed_polyline(painter, points, row.width, row.dash_len, row.dash_period)
 		else:
-			_draw_solid_polyline(painter, points, row.width)
+			MeshRibbon.draw_solid_polyline(painter, points, row.width)
 
 
 # @AI:SYNC traffic_light_system.gd:rebuild

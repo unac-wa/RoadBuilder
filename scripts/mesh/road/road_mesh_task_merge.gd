@@ -1,8 +1,8 @@
 class_name RoadMeshTaskMerge
-extends RoadMeshLodPlanner
+extends RoadMeshNodeInfo
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_task_merge|extends=road_mesh_lod_planner.gd|deps=road_mesh_lod_planner.gd,mesh_task.gd,mesh_snapshot.gd,paint_sink.gd,node_info.gd,arm_face.gd|next=road_mesh_rebuild_pipeline.gd|risk=5
+#@ai:role=mesh_task_merge|extends=road_mesh_node_info.gd|deps=road_mesh_node_info.gd,mesh_task.gd,mesh_snapshot.gd,paint_sink.gd,node_info.gd,arm_face.gd,upload/mesh_sector_publisher.gd|next=road_mesh_rebuild_pipeline.gd|risk=5
 #@ai:tags=worker.thread,parallel,task,merge,paint.sink,guide.row,part.cache
 # @AI:INVARIANT geometry of the MESH phase runs on worker threads against a frozen MeshSnapshot
 # @AI:INVARIANT a worker writes its own MeshTask only: no builder field, no Node, no material
@@ -67,7 +67,7 @@ func _run_mesh_task(task: MeshTask) -> void:
 
 # @AI:FN <=_run_mesh_task ; one edge: ribbon sweep plus its paint rows, worker thread
 func _task_edge(eid: int, task: MeshTask) -> void:
-	# @AI:WHY no cache: _edge_geo is main-thread only, a worker would race on it
+	# @AI:WHY no cache: info_cache.edge_geo is main-thread only, a worker would race on it
 	var curve := _sample_edge(eid, snap.info, false)
 	if curve == null:
 		# @AI:WHY still report: a too-short edge must drop its stale curve on merge
@@ -103,17 +103,17 @@ func _task_edge(eid: int, task: MeshTask) -> void:
 	var edge := _snap_edge(eid)
 	if edge != null:
 		_build_edge_median(edge, curve, median_green, median_rail)
-	var parts := {}
-	_store_part(parts, LAYER_ASPHALT, asphalt)
-	_store_part(parts, LAYER_SIDEWALK, sidewalk)
-	_store_part(parts, LAYER_WHITE, white)
-	_store_part(parts, LAYER_YELLOW, yellow)
-	_store_part(parts, LAYER_ORANGE, orange)
-	_store_part(parts, LAYER_BUS, bus)
-	_store_part(parts, LAYER_BIKE, bike)
-	_store_part(parts, LAYER_MEDIAN_GREEN, median_green)
-	_store_part(parts, LAYER_MEDIAN_RAIL, median_rail)
-	task.edge_results.append({"eid": eid, "curve": curve, "parts": parts})
+	var layer_parts := {}
+	_store_part(layer_parts, LAYER_ASPHALT, asphalt)
+	_store_part(layer_parts, LAYER_SIDEWALK, sidewalk)
+	_store_part(layer_parts, LAYER_WHITE, white)
+	_store_part(layer_parts, LAYER_YELLOW, yellow)
+	_store_part(layer_parts, LAYER_ORANGE, orange)
+	_store_part(layer_parts, LAYER_BUS, bus)
+	_store_part(layer_parts, LAYER_BIKE, bike)
+	_store_part(layer_parts, LAYER_MEDIAN_GREEN, median_green)
+	_store_part(layer_parts, LAYER_MEDIAN_RAIL, median_rail)
+	task.edge_results.append({"eid": eid, "curve": curve, "parts": layer_parts})
 
 
 # @AI:FN <=_run_mesh_task ; one node: hull or seam band, its paint and its zebra, worker thread
@@ -131,14 +131,14 @@ func _task_node(nid: int, task: MeshTask) -> void:
 	var median_green := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
 	var median_rail := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
 	_build_intersection_surface(nid, snap.info, asphalt, sidewalk, white, yellow, orange, median_green, median_rail, task.sink)
-	var parts := {}
-	_store_part(parts, LAYER_ASPHALT, asphalt)
-	_store_part(parts, LAYER_SIDEWALK, sidewalk)
-	_store_part(parts, LAYER_WHITE, white)
-	_store_part(parts, LAYER_YELLOW, yellow)
-	_store_part(parts, LAYER_ORANGE, orange)
-	_store_part(parts, LAYER_MEDIAN_GREEN, median_green)
-	_store_part(parts, LAYER_MEDIAN_RAIL, median_rail)
+	var layer_parts := {}
+	_store_part(layer_parts, LAYER_ASPHALT, asphalt)
+	_store_part(layer_parts, LAYER_SIDEWALK, sidewalk)
+	_store_part(layer_parts, LAYER_WHITE, white)
+	_store_part(layer_parts, LAYER_YELLOW, yellow)
+	_store_part(layer_parts, LAYER_ORANGE, orange)
+	_store_part(layer_parts, LAYER_MEDIAN_GREEN, median_green)
+	_store_part(layer_parts, LAYER_MEDIAN_RAIL, median_rail)
 	var crosswalks := {}
 	if node.is_junction() and show_crosswalks:
 		var scope: Dictionary[int, NodeInfo] = {}
@@ -150,7 +150,7 @@ func _task_node(nid: int, task: MeshTask) -> void:
 		_store_part(crosswalks, LAYER_WHITE, cw_white)
 		_store_part(crosswalks, LAYER_YELLOW, cw_yellow)
 		_store_part(crosswalks, LAYER_ORANGE, cw_orange)
-	task.node_results.append({"nid": nid, "parts": parts, "crosswalks": crosswalks})
+	task.node_results.append({"nid": nid, "parts": layer_parts, "crosswalks": crosswalks})
 
 
 # @AI:FN <=_harvest_mesh ; main thread only: curves, parts, sector index and pick caches land here
@@ -167,36 +167,36 @@ func _merge_task(task: MeshTask) -> void:
 				_edge_curves[eid] = curve
 			continue
 		_edge_curves[eid] = curve
-		var parts: Dictionary = result["parts"]
-		_edge_parts[eid] = parts
-		_index_part(PART_EDGE, eid, parts)
+		var edge_row: Dictionary = result["parts"]
+		parts.edge_parts[eid] = edge_row
+		publisher.index_part(PART_EDGE, eid, edge_row)
 	for result in task.node_results:
 		var nid := int(result["nid"])
-		var parts: Dictionary = result["parts"]
-		_node_parts[nid] = parts
-		_index_part(PART_NODE, nid, parts)
+		var node_row: Dictionary = result["parts"]
+		parts.node_parts[nid] = node_row
+		publisher.index_part(PART_NODE, nid, node_row)
 		var crosswalks: Dictionary = result["crosswalks"]
 		if crosswalks.is_empty():
 			continue
-		_crosswalk_parts[nid] = crosswalks
-		_index_part(PART_CROSSWALK, nid, crosswalks)
+		parts.crosswalk_parts[nid] = crosswalks
+		publisher.index_part(PART_CROSSWALK, nid, crosswalks)
 	_merge_sink(task.sink)
 
 
 # @AI:FN <=_merge_task paint-only result ; swap the marking layers, keep asphalt, sidewalk, median
 # @AI:INVARIANT the parts dictionary is shared with the cell index: mutate in place, then reindex
 func _merge_paint_parts(eid: int, paint: Dictionary) -> void:
-	var parts: Dictionary = _edge_parts.get(eid, {})
+	var row: Dictionary = parts.edge_parts.get(eid, {})
 	for layer in EDGE_PAINT_LAYERS:
-		parts.erase(layer)
+		row.erase(layer)
 	for layer in paint:
-		parts[layer] = paint[layer]
-	if parts.is_empty():
-		_edge_parts.erase(eid)
-		_unindex_part(MeshChunkMath.part_handle(PART_EDGE, eid))
+		row[layer] = paint[layer]
+	if row.is_empty():
+		parts.edge_parts.erase(eid)
+		publisher.unindex_part(MeshChunkMath.part_handle(PART_EDGE, eid))
 		return
-	_edge_parts[eid] = parts
-	_index_part(PART_EDGE, eid, parts)
+	parts.edge_parts[eid] = row
+	publisher.index_part(PART_EDGE, eid, row)
 
 
 # @AI:FN <=_merge_task ; worker paint caches folded back, one node owns one anchor entry
@@ -211,7 +211,7 @@ func _merge_sink(sink: PaintSink) -> void:
 		for node_id in sink.guide_points:
 			var key := int(node_id)
 			# @AI:WHY merge by edge+lane: a hull-less merged group fills one rep key from several tasks
-			var rows: Array = _guide_points.get(key, []).duplicate()
+			var rows: Array = info_cache.guide_points.get(key, []).duplicate()
 			for row in sink.guide_points[node_id]:
 				var replaced := false
 				for index in rows.size():
@@ -221,7 +221,7 @@ func _merge_sink(sink: PaintSink) -> void:
 						break
 				if not replaced:
 					rows.append(row)
-			_guide_points[key] = rows
+			info_cache.guide_points[key] = rows
 
 
 
@@ -250,7 +250,7 @@ func _refresh_merged_guide_rows() -> void:
 				continue
 			_collect_guide_points(key, node, sink)
 		# @AI:WHY erase first: 旧行可能属于已解散的并入成员, 整键重建比增量合并更稳
-		_guide_points.erase(key)
+		info_cache.guide_points.erase(key)
 		_merge_sink(sink)
 
 
@@ -279,6 +279,6 @@ func _drop_crosswalk_paint(nid: int) -> void:
 
 # @AI:FN <=_task_edge, _task_node
 # @AI:WHY empty parts are dropped: the cache must stay small on lane-only or paint-free edges
-func _store_part(parts: Dictionary, layer: String, builder: SurfaceBuilder) -> void:
+func _store_part(layer_parts: Dictionary, layer: String, builder: SurfaceBuilder) -> void:
 	if builder != null and not builder.is_empty():
-		parts[layer] = builder
+		layer_parts[layer] = builder

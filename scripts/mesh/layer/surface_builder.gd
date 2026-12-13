@@ -41,7 +41,7 @@ func _init(scale: float = ASPHALT_UV_SCALE) -> void:
 	_arrays.resize(Mesh.ARRAY_MAX)
 
 
-# @AI:FN <=road_mesh_builder._store_part, _index_part, _upload_chunk_cell, sector_layer.upload_cell ; empty parts never enter the cache
+# @AI:FN <=road_mesh_builder._store_part, upload/mesh_sector_publisher.gd:index_part, upload_chunk_cell, sector_layer.upload_cell ; empty parts never enter the cache
 func is_empty() -> bool:
 	return _verts.is_empty()
 
@@ -181,12 +181,12 @@ func append_from(other: SurfaceBuilder) -> void:
 			_has_bounds = true
 
 
-# @AI:FN <=road_mesh_builder._index_part ; flat world box of every vertex appended so far
+# @AI:FN <=upload/mesh_sector_publisher.gd:index_part ; flat world box of every vertex appended so far
 func bounds() -> AABB:
 	return _bounds
 
 
-# @AI:FN <=road_mesh_builder._upload_chunk_cell, sector_layer.upload_cell ; empty buffers still return a mesh so callers can clear layers
+# @AI:FN <=upload/mesh_sector_publisher.gd:upload_chunk_cell, sector_layer.upload_cell ; empty buffers still return a mesh so callers can clear layers
 func build(material: Material) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	build_into(mesh, material)

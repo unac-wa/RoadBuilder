@@ -2,53 +2,23 @@ class_name RoadMeshState
 extends RoadMeshJunctionDesign
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_state|extends=junction/road_mesh_junction_design.gd|deps=none|next=road_mesh_node_info.gd|risk=5
-#@ai:tags=mesh,state,job.scope,lod,sector,layer,part.cache
+#@ai:role=mesh_state|extends=junction/road_mesh_junction_design.gd|deps=cache/mesh_part_cache.gd,cache/mesh_node_info_cache.gd,cache/mesh_sector_index.gd,upload/mesh_sector_publisher.gd,upload/mesh_lod_planner.gd,sector_grid.gd,sector_lod.gd|next=road_mesh_node_info.gd|risk=5
+#@ai:tags=mesh,state,job.scope,lod,sector,layer,part.cache,upload,compose
 # @AI:INVARIANT pure data: constants, tables and flags only, no function body lives here
 # @AI:INVARIANT higher layers read and write these fields, never the reverse
 # @AI:FN <=_finish_rebuild ; one emit per completed staged job, after caches and selection settle
 # @AI:SIG emit=_finish_rebuild ; connect=road_area_builder.gd:setup,sidewalk_prop_builder.gd:_on_road_rebuilt,tests/test_mesh_hash.gd:_ready
 signal mesh_rebuilt
 
-# @AI:VAR node info reuse: pick/gizmo paths must not recompute the whole graph per call
-var _info_cache: Dictionary[int, NodeInfo] = {}
-var _info_dirty := true
-
-# @AI:SCHEMA CurveGeo: p0:Vector3 ; ctrl_a:Vector3 ; ctrl_b:Vector3 ; p3:Vector3 ; h_a:float ; h_b:float ; m_a:float ; m_b:float ; planar:PackedVector3Array ; params:PackedFloat32Array ; points:PackedVector3Array ; cum:PackedFloat32Array ; total:float
-# @AI:WHY two signatures: a ramp edit moves y only, the planar polyline stays reusable
-class CurveGeo:
-	var p0 := Vector3.ZERO
-	var ctrl_a := Vector3.ZERO
-	var ctrl_b := Vector3.ZERO
-	var p3 := Vector3.ZERO
-
-	var h_a := 0.0
-	var h_b := 0.0
-	var m_a := 0.0
-	var m_b := 0.0
-
-	var planar := PackedVector3Array()
-	# @AI:VAR bezier t per planar sample: topology needs it, an index fraction is not a parameter
-	var params := PackedFloat32Array()
-	var points := PackedVector3Array()
-	var cum := PackedFloat32Array()
-	var total := 0.0
-
-
-	# @AI:FN <=_sample_edge ; identical cubic inputs mean an identical polyline
-	func matches_planar(point_a: Vector3, control_a: Vector3, control_b: Vector3, point_b: Vector3) -> bool:
-		return p0 == point_a and ctrl_a == control_a and ctrl_b == control_b and p3 == point_b
-
-
-# @AI:VAR per-edge sample cache: points/cum/total reused while the cubic inputs stay identical
-# @AI:WHY a drag moves 2..4 edges, yet every drag frame used to resample the whole network
-# @AI:INVARIANT main thread only: the worker path passes use_cache = false
-var _edge_geo: Dictionary[int, CurveGeo] = {}
-
-
-# @AI:VAR junction lane link endpoints: nid -> Array[Dictionary{edge, lane, pos, dir, in}]
-# @AI:INVARIANT filled by _merge_sink on the main thread, read only by pick/presenter code
-var _guide_points: Dictionary[int, Array] = {}
+# @AI:VAR shared state parts: every layer above this file reads and writes them, composition only
+# @AI:SCHEMA parts: eid/nid -> (layer:String -> SurfaceBuilder) ; info_cache: nid -> NodeInfo ; sector_index: chunk plan
+var parts := MeshPartCache.new()
+var info_cache := MeshNodeInfoCache.new()
+var sector_index := MeshSectorIndex.new()
+# @AI:VAR flow parts: resumable upload and the visible chunk plan, wired by road_mesh_builder.setup
+# @AI:SCHEMA publisher: sector layers + dirty layers ; planner: viewport + plan + compose queue
+var publisher := MeshSectorPublisher.new()
+var planner := MeshLodPlanner.new()
 
 
 # @AI:BLOCK tags=rebuild,layer,staged,parallel
@@ -62,6 +32,7 @@ const PERF_SPIKE := false
 const PERF_SPIKE_USEC := 3000
 # @AI:VAR compose 与 overlay 的每帧预算: 相机移动时它们每帧都在跑, 共用 5ms 会把帧预算吃满
 # @AI:WHY 900: the drain now resumes per layer, so a slice costs a fraction of a chunk
+# @AI:SYNC upload/mesh_lod_planner.gd:COMPOSE_BUDGET_USEC ; keep both values equal
 const COMPOSE_BUDGET_USEC := 900
 const REBUILD_DELAY_MAX := 0.2
 const REBUILD_CONTINUOUS_MS := 700
@@ -146,73 +117,21 @@ var _job_decal_edges: PackedInt32Array = []
 var _job_cursor := 0
 var _job_info: Dictionary[int, NodeInfo] = {}
 
-# @AI:VAR upload gating: layers touched by this job, erased one by one as they upload
-var _dirty_layers: Dictionary[String, bool] = {}
+# @AI:VAR upload gating: marking layers of this job, a job scope list only
+# @AI:WHY kept here: a Packed array cannot be shared with a part, the pipeline owns this scope
 var _upload_layers: PackedStringArray = []
-var _upload_usec := 0
 
 # @AI:VAR drag state: input frames schedule the next job at a fixed throttle
 var _dragging := false
 
-# @AI:VAR true once the part cache mirrors the whole graph: incremental jobs are then safe
-var _cache_ready := false
+# @AI:VAR test-facing forwarder: tests/test_junction_ribbon.gd reads the node part cache directly
+var _node_parts: Dictionary[int, Dictionary]:
+	get:
+		return parts.node_parts
+	set(value):
+		parts.node_parts = value
 
-# @AI:VAR part cache: unchanged geometry survives every upload, only dirty parts are rebuilt
-# @AI:SCHEMA _edge_parts: eid:int -> (layer:String -> SurfaceBuilder)
-var _edge_parts: Dictionary[int, Dictionary] = {}
-# @AI:SCHEMA _node_parts: nid:int -> (layer:String -> SurfaceBuilder)
-var _node_parts: Dictionary[int, Dictionary] = {}
-# @AI:SCHEMA _crosswalk_parts: nid:int -> (layer:String -> SurfaceBuilder)
-var _crosswalk_parts: Dictionary[int, Dictionary] = {}
-
-# @AI:VAR sector plan: content-driven grid, per-cell LOD tier table, pooled chunk layers
-# @AI:SCHEMA _sector_layers: layer:String -> SectorLayer ; nine base layers only, overlays chunk per base cell
-var _grid := SectorGrid.new()
-var _lod := SectorLod.new()
-var _sector_layers: Dictionary[String, SectorLayer] = {}
-
-# @AI:VAR sector part index: one record per owner, values are the cached part dictionaries
-# @AI:SCHEMA _cell_index: base:Vector2i -> (handle:int -> (layer:String -> SurfaceBuilder))
-# @AI:SCHEMA _part_cells: handle:int -> Array[Vector2i] ; _part_aabb: handle:int -> AABB
-var _cell_index: Dictionary[Vector2i, Dictionary] = {}
-var _part_cells: Dictionary[int, Array] = {}
-var _part_aabb: Dictionary[int, AABB] = {}
-
-# @AI:VAR drawing ownership: the 32m slot of each part, the only chunk that may compose it
-# @AI:SCHEMA _part_slot: handle:int -> Vector2i ; kept apart from _part_cells, pick reads those
-var _part_slot: Dictionary[int, Vector2i] = {}
-
-# @AI:VAR visible chunk plan, key = (cell_size:int, key.x, key.y) -> layer bit mask
-var _visible_chunks: Dictionary[Vector3i, int] = {}
-var _cell_tier: Dictionary[Vector2i, int] = {}
-
-# @AI:VAR frustum cull state: world planes of the viewport camera + hidden streak per base cell
-var _frustum_planes: Array[Plane] = []
-var _cull_misses: Dictionary[Vector2i, int] = {}
-
-# @AI:VAR chunk upload state: dirty chunks + the compose queue of chunks that lost their mesh
-var _dirty_chunks: Dictionary[Vector3i, bool] = {}
-var _dirty_all_cells := false
-var _compose_queue: Array[Vector3i] = []
-var _compose_cursor := 0
-# @AI:VAR layer cursor inside the current chunk: the drain resumes at the next layer, not the next chunk
-var _compose_layer := 0
-# @AI:VAR queue membership probe: rebuilding the plan must not append the same chunk twice
-var _queued_scratch: Dictionary[Vector3i, bool] = {}
-# @AI:VAR near-first compose: the queue is sorted by distance to this camera each plan refresh
-var _compose_cam := Vector3.ZERO
-# @AI:VAR reused per-layer visibility probe: SectorLayer.hide_others only reads it, never keeps it
-var _wanted_scratch: Dictionary[Vector3i, bool] = {}
-
-# @AI:VAR resumable chunk upload: one layer may own hundreds of chunks across frames
-var _upload_layer_name := ""
-var _upload_chunk_keys: Array[Vector3i] = []
-var _upload_cursor := 0
-var _upload_base_cursor := 0
-var _budget_deadline := 0
-
-# @AI:VAR LOD refresh throttle: camera step, view turn or timeout only, never per frame
-var _lod_cam := Vector3(INF, INF, INF)
-var _lod_dir := Vector3.ZERO
-var _lod_last_ms := -1000
-var _lod_force := true
+# @AI:VAR moved out: sector layers, dirty layers, dirty chunks and the upload cursors
+# @AI:SYNC upload/mesh_sector_publisher.gd ; owner of every upload field
+# @AI:VAR moved out: visible plan, cell tiers, frustum cull, compose queue and the LOD throttle
+# @AI:SYNC upload/mesh_lod_planner.gd ; owner of every plan field

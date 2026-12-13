@@ -2,7 +2,7 @@ class_name RoadMeshTransitionPaint
 extends RoadMeshMedian
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_paint_transition|extends=road_mesh_median.gd|deps=road_mesh_median.gd,seam_spec.gd,arm_info.gd,surface_builder.gd,paint_sink.gd|next=road_mesh_anchor_store.gd|risk=5
+#@ai:role=mesh_paint_transition|extends=road_mesh_median.gd|deps=road_mesh_median.gd,seam_spec.gd,arm_info.gd,surface_builder.gd,paint_sink.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|next=road_mesh_anchor_store.gd|risk=5
 #@ai:tags=mesh,transition.marking,seam,spec.pairing,dash.continuation,anchor
 
 
@@ -148,7 +148,7 @@ func _arm_marking_specs(arm: ArmInfo, band_sign: float) -> Array[SeamSpec]:
 			var boundary := cursor + lane_offset
 			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half - EDGE_LINE_INSET:
 				var auto := _auto_boundary(edge, lane_index)
-				_add_slot_specs(specs, edge, arm, band_sign, lane_index, boundary + _median_line_shift(lane_group.lanes, lane_index), LINE_WIDTH, auto.x, auto.y, auto.z)
+				_add_slot_specs(specs, edge, arm, band_sign, lane_index, boundary + MeshMarkingRules.median_line_shift(lane_group.lanes, lane_index), LINE_WIDTH, auto.x, auto.y, auto.z)
 		cursor += lane.width
 	var layout_left := lane_total * 0.5 + lane_offset
 	var layout_right := -lane_total * 0.5 + lane_offset
@@ -169,7 +169,7 @@ func _arm_marking_specs(arm: ArmInfo, band_sign: float) -> Array[SeamSpec]:
 func _add_slot_specs(specs: Array[SeamSpec], edge: RoadEdge, arm: ArmInfo, band_sign: float, slot: int, offset: float, width: float, auto_form: int, auto_color: int, auto_pattern: int) -> void:
 	var color := _slot_color(edge, slot, auto_color)
 	var pattern := edge.get_marking_pattern(slot)
-	var rows := _form_rows(edge.get_marking_form(slot), offset, width, auto_form, color, pattern, auto_pattern)
+	var rows := MeshMarkingRules.form_rows(edge.get_marking_form(slot), offset, width, auto_form, color, pattern, auto_pattern)
 	for i in rows.size():
 		var row := rows[i]
 		var frame := row.offset if arm.at_a else -row.offset
@@ -212,7 +212,7 @@ func _arm_anchor_specs(arm: ArmInfo, band_sign: float) -> Array[SeamSpec]:
 			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half - EDGE_LINE_INSET:
 				var auto := _auto_boundary(edge, lane_index)
 				var centre := _boundary_is_centre(edge, lane_index)
-				_append_anchor_spec(specs, arm, band_sign, lane_index, boundary + _median_line_shift(lane_group.lanes, lane_index), LINE_WIDTH, centre, auto.y == RoadEdge.MarkingColor.YELLOW)
+				_append_anchor_spec(specs, arm, band_sign, lane_index, boundary + MeshMarkingRules.median_line_shift(lane_group.lanes, lane_index), LINE_WIDTH, centre, auto.y == RoadEdge.MarkingColor.YELLOW)
 		cursor += lane.width
 	var layout_left := lane_total * 0.5 + lane_offset
 	var layout_right := -lane_total * 0.5 + lane_offset
@@ -276,7 +276,7 @@ func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_poin
 		phase_sign = -1.0 if from_at_a else 1.0
 	# @AI:WHY cache before drawing: hovering and clicking need the polyline and both slots
 	sink.transition_paints.append({
-		"points": _transition_band_points(left_points, right_points, f0, f1, 0.0),
+		"points": MeshRibbon.transition_band_points(left_points, right_points, f0, f1, 0.0),
 		"width": width,
 		"dashed": dash_len > 0.0,
 		"node": nid,
@@ -287,22 +287,22 @@ func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_poin
 	})
 	if override != RoadEdge.MarkingForm.AUTO:
 		# @AI:WHY rows from the overlay form x pattern: one seam may be solid, dashed or hidden
-		var rows := _form_rows(override, 0.0, width, RoadEdge.MarkingForm.SOLID, auto_color, override_pattern)
+		var rows := MeshMarkingRules.form_rows(override, 0.0, width, RoadEdge.MarkingForm.SOLID, auto_color, override_pattern)
 		for row in rows:
 			var painter := _paint_builder(painters, row.color)
-			var points := _transition_band_points(left_points, right_points, f0, f1, row.offset)
+			var points := MeshRibbon.transition_band_points(left_points, right_points, f0, f1, row.offset)
 			if row.dash_len > 0.0:
 				_draw_transition_dashes(painter, points, row.width, row.dash_len, row.dash_period, phase_advance, phase_sign)
 			else:
-				_draw_solid_polyline(painter, points, row.width)
+				MeshRibbon.draw_solid_polyline(painter, points, row.width)
 		return
 	# @AI:WHY AUTO draws per paired row: patterns already expanded into separate strands
 	var painter := _paint_builder(painters, auto_color)
-	var points := _transition_band_points(left_points, right_points, f0, f1, 0.0)
+	var points := MeshRibbon.transition_band_points(left_points, right_points, f0, f1, 0.0)
 	if dash_len > 0.0:
 		_draw_transition_dashes(painter, points, width, dash_len, dash_period, phase_advance, phase_sign)
 		return
-	_draw_solid_polyline(painter, points, width)
+	MeshRibbon.draw_solid_polyline(painter, points, width)
 
 
 # @AI:FN <=_draw_transition_mark ; dashed seam in the start road's own phase, direction included
@@ -311,11 +311,11 @@ func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_poin
 # @AI:WHY reverse the run when it opposes the road: forward-only dashes keep the pattern in step
 func _draw_transition_dashes(painter: SurfaceBuilder, points: PackedVector3Array, width: float, dash_len: float, dash_period: float, advance: float, sign: float) -> void:
 	if sign >= 0.0:
-		_draw_dashed_polyline(painter, points, width, dash_len, dash_period, MARK_Y, advance)
+		MeshRibbon.draw_dashed_polyline(painter, points, width, dash_len, dash_period, MARK_Y, advance)
 		return
 	var draw_points := points.duplicate()
 	draw_points.reverse()
-	_draw_dashed_polyline(painter, draw_points, width, dash_len, dash_period, MARK_Y, advance - _polyline_length(points))
+	MeshRibbon.draw_dashed_polyline(painter, draw_points, width, dash_len, dash_period, MARK_Y, advance - MeshRibbon.polyline_length(points))
 
 
 
@@ -345,5 +345,3 @@ func _anchor_from_spec(spec: SeamSpec, left: Vector3, right: Vector3, dir: Vecto
 		"pair": spec.pair,
 		"yellow": spec.yellow,
 	}
-
-

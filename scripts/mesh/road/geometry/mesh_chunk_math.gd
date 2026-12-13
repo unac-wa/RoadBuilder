@@ -11,7 +11,7 @@ const LAYER_ORDER: PackedStringArray = ["asphalt", "sidewalk", "white", "yellow"
 const PART_KIND_SHIFT := 24
 
 
-# @AI:FN <=road_mesh_builder.gd:_mark_chunks_dirty, _chunk_keys_of_cell ; chunk keys covering a world XZ rect
+# @AI:FN <=upload/mesh_sector_publisher.gd:_mark_chunks_dirty, upload/mesh_lod_planner.gd:_rebuild_visible_plan ; chunk keys covering a world XZ rect
 static func chunk_keys_in_rect(min_x: float, min_z: float, max_x: float, max_z: float, chunk_size: float) -> Array[Vector2i]:
 	var keys: Array[Vector2i] = []
 	var x0 := floori(min_x / chunk_size)
@@ -32,12 +32,12 @@ static func chunk_keys_of_cell(base_key: Vector2i, chunk_size: float) -> Array[V
 	return chunk_keys_in_rect(x0, z0, x0 + last, z0 + last, chunk_size)
 
 
-# @AI:FN <=road_mesh_builder.gd:_index_part, _unindex_part, _prepare_scope, _prune_dead_parts ; owner id packed with its kind, one int key
+# @AI:FN <=upload/mesh_sector_publisher.gd:index_part, unindex_part, road_mesh_rebuild_pipeline.gd ; owner id packed with its kind, one int key
 static func part_handle(kind: int, owner: int) -> int:
 	return (kind << PART_KIND_SHIFT) | owner
 
 
-# @AI:FN <=road_mesh_builder.gd:_apply_visibility, _chunk_visible, _tier_mask ; bit of one layer in the chunk mask
+# @AI:FN <=upload/mesh_lod_planner.gd:_apply_visibility, upload/mesh_sector_publisher.gd:_chunk_visible ; bit of one layer in the chunk mask
 static func layer_bit(layer: String) -> int:
 	var index := LAYER_ORDER.find(layer)
 	if index < 0:

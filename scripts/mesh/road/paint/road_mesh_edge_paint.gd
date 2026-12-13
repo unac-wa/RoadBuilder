@@ -2,7 +2,7 @@ class_name RoadMeshEdgePaint
 extends RoadMeshBase
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_paint_edge|extends=road_mesh_base.gd|deps=road_mesh_base.gd,marking_row.gd,edge_paint_context.gd,curve_sample.gd,node_info.gd,surface_builder.gd|next=road_mesh_median.gd|risk=5
+#@ai:role=mesh_paint_edge|extends=road_mesh_base.gd|deps=road_mesh_base.gd,marking_row.gd,edge_paint_context.gd,curve_sample.gd,node_info.gd,surface_builder.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|next=road_mesh_median.gd|risk=5
 #@ai:tags=mesh,edge.sweep,sweep.span,sidewalk,selection,marking,stop.line,direction.arrow,arrow.sticker,lane.tint
 # @AI:INVARIANT layer heights and mesh layer vars live in road_mesh_base.gd
 # @AI:INVARIANT paint order: MARK_Y > TINT_Y > ROAD_Y, defined in road_mesh_base.gd
@@ -265,7 +265,7 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half_width - EDGE_LINE_INSET:
 				# @AI:WHY setback pockets: a receded lane drags its two boundaries back with it
 				var auto := _auto_boundary(edge, lane_index)
-				_paint_marking(ctx, lane_index, boundary + _median_line_shift(lane_group.lanes, lane_index), LINE_WIDTH, auto.x, auto.y, auto.z,
+				_paint_marking(ctx, lane_index, boundary + MeshMarkingRules.median_line_shift(lane_group.lanes, lane_index), LINE_WIDTH, auto.x, auto.y, auto.z,
 					_boundary_approach(edge, lane_index, false),
 					_boundary_approach(edge, lane_index, true), true,
 					_boundary_trim(edge, lane_index, true), _boundary_trim(edge, lane_index, false))
@@ -331,7 +331,7 @@ func _paint_marking(ctx: EdgePaintContext, slot: int, offset: float, width: floa
 	var seam_a := ctx.seam_a
 	var seam_b := ctx.seam_b
 	var color := _slot_color(edge, slot, auto_color)
-	var rows := _form_rows(edge.get_marking_form(slot), offset, width, auto_form, color, edge.get_marking_pattern(slot), auto_pattern)
+	var rows := MeshMarkingRules.form_rows(edge.get_marking_form(slot), offset, width, auto_form, color, edge.get_marking_pattern(slot), auto_pattern)
 	# @AI:WHY rows differ only by offset: clip + shifts are row-invariant, compute once per slot
 	var span_clipped := RoadGeometry.clip_curve(curve, s0, s1)
 	var span_offsets := RoadCurveFrames.point_offsets(span_clipped, s0, curve)
@@ -426,7 +426,7 @@ func _paint_bike_stop(curve: CurveSample, painter: SurfaceBuilder, neg: float, p
 # @AI:WHY period = segment + gap: the stop band must not squeeze its gaps
 func _paint_stop_form(curve: CurveSample, painter: SurfaceBuilder, neg: float, pos: float, at_a: bool, form: int, band: float, setback := 0.0) -> void:
 	var resolved := RoadEdge.MarkingForm.SOLID if form == RoadEdge.MarkingForm.AUTO else form
-	var shape := _dash_shape(resolved)
+	var shape := MeshMarkingRules.dash_shape(resolved)
 	_paint_stop_line(curve, painter, neg, pos, at_a, band, shape.x, shape.x + shape.y, setback)
 
 
@@ -482,8 +482,8 @@ func _draw_stop_dashes(painter: SurfaceBuilder, curve: CurveSample, clipped: Pac
 func _add_stop_band(painter: SurfaceBuilder, curve: CurveSample, clipped: PackedVector3Array, s_lo: float, from_offset: float, to_offset: float) -> void:
 	# @AI:WHY both laterals shift the same points: the shift table is computed once
 	var point_offsets := RoadCurveFrames.point_offsets(clipped, s_lo, curve)
-	var from_points := _offset_points(clipped, from_offset, Vector3.ZERO, Vector3.ZERO, curve, s_lo, point_offsets)
-	var to_points := _offset_points(clipped, to_offset, Vector3.ZERO, Vector3.ZERO, curve, s_lo, point_offsets)
+	var from_points := MeshRibbon.offset_points(clipped, from_offset, Vector3.ZERO, Vector3.ZERO, curve, s_lo, point_offsets)
+	var to_points := MeshRibbon.offset_points(clipped, to_offset, Vector3.ZERO, Vector3.ZERO, curve, s_lo, point_offsets)
 	var count := mini(from_points.size(), to_points.size())
 	var run := 0.0
 	for i in range(count - 1):
@@ -919,8 +919,8 @@ func _boundary_trim(edge: RoadEdge, slot: int, at_a: bool) -> float:
 		return 0.0
 	var trim_left := _lane_end_trim(edge, slot - 1, at_a)
 	var trim_right := _lane_end_trim(edge, slot, at_a)
-	var left := _flow_forward(lanes, slot - 1, -1)
-	var right := _flow_forward(lanes, slot, 1)
+	var left := MeshMarkingRules.flow_forward(lanes, slot - 1, -1)
+	var right := MeshMarkingRules.flow_forward(lanes, slot, 1)
 	# @AI:WHY no road lane on one side (outer median): keep the conservative deeper retreat
 	if left < 0 or right < 0:
 		return maxf(trim_left, trim_right)

@@ -2,7 +2,7 @@ class_name RoadMeshNodeInfo
 extends RoadMeshState
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_node_info|extends=road_mesh_state.gd|deps=road_mesh_state.gd,node_info.gd,arm_info.gd,curve_sample.gd,road_edge.gd,road_geometry.gd,road_sampler.gd|next=road_mesh_sector_upload.gd|risk=5
+#@ai:role=mesh_node_info|extends=road_mesh_state.gd|deps=road_mesh_state.gd,node_info.gd,arm_info.gd,curve_sample.gd,road_edge.gd,road_geometry.gd,road_sampler.gd,geometry/road_mesh_geometry.gd|next=road_mesh_task_merge.gd|risk=5
 #@ai:tags=node.info,tangent,arm,arm.face,trim,grade,curve.cache,sample,anchor.ring
 # @AI:INVARIANT node info is the only producer of tangents, trims and face frames for the mesh
 # @AI:FN <=_add_face_node, _trim_owner, _info_rebuild_arms ; the info entry that renders this node end
@@ -166,7 +166,7 @@ func _handle_length(nid: int, eid: int, chord_len: float) -> float:
 # @AI:INVARIANT manual handles are endpoint-relative offsets
 # @AI:WHY trim/insets copied from node info: arc hidden under junction asphalt
 # @AI:WHY cache: a drag resamples only the edges it moved, the rest reuse polyline and arclength
-# @AI:HAZARD use_cache = false on worker threads: _edge_geo is a main-thread table
+# @AI:HAZARD use_cache = false on worker threads: info_cache.edge_geo is a main-thread table
 func _sample_edge(eid: int, info: Dictionary[int, NodeInfo], use_cache := true) -> CurveSample:
 	var edge := _snap_edge(eid)
 	if edge == null:
@@ -203,15 +203,15 @@ func _sample_edge(eid: int, info: Dictionary[int, NodeInfo], use_cache := true) 
 	else:
 		end_dir = end_dir.normalized()
 	# @AI:WHY cache hit: the cubic inputs are identical, so the polyline cannot differ
-	var geo: CurveGeo = null
+	var geo: MeshNodeInfoCache.CurveGeo = null
 	if use_cache:
-		geo = _edge_geo.get(eid)
+		geo = info_cache.edge_geo.get(eid)
 	if geo == null or not geo.matches_planar(a_pos, c1, c2, b_pos):
 		# @AI:WHY sagitta driven: a 1m connector no longer pays 8 steps, a long bend keeps its arc
 		# @AI:WHY endpoint band comes from sample_cubic: junction trim walks samples from the face
 		var sampled := RoadSampler.sample_cubic(a_pos, c1, c2, b_pos, CURVE_SAGITTA)
 		var samples := sampled.points
-		geo = CurveGeo.new()
+		geo = MeshNodeInfoCache.CurveGeo.new()
 		geo.p0 = a_pos
 		geo.ctrl_a = c1
 		geo.ctrl_b = c2
@@ -228,15 +228,15 @@ func _sample_edge(eid: int, info: Dictionary[int, NodeInfo], use_cache := true) 
 			geo.cum[i] = acc
 		geo.total = acc
 		if use_cache:
-			_edge_geo[eid] = geo
+			info_cache.edge_geo[eid] = geo
 	# @AI:WHY separate elevation signature: a ramp edit rewrites y only, the planar polyline stays valid
 	var span := maxf(geo.total, RoadGeometry.MIN_LENGTH)
 	var h_a := _snap_height(a_id)
 	var h_b := _snap_height(b_id)
-	var m_a := _limit_tangent(_end_grade(eid, edge, a_id, false, span) * span, h_a, h_b)
-	var m_b := _limit_tangent(_end_grade(eid, edge, b_id, true, span) * span, h_a, h_b)
+	var m_a := RoadMeshGeometry.limit_tangent(_end_grade(eid, edge, a_id, false, span) * span, h_a, h_b)
+	var m_b := RoadMeshGeometry.limit_tangent(_end_grade(eid, edge, b_id, true, span) * span, h_a, h_b)
 	if geo.points.is_empty() or geo.h_a != h_a or geo.h_b != h_b or geo.m_a != m_a or geo.m_b != m_b:
-		geo.points = _apply_elevation(geo.planar, geo.cum, span, h_a, h_b, m_a, m_b)
+		geo.points = RoadMeshGeometry.apply_elevation(geo.planar, geo.cum, span, h_a, h_b, m_a, m_b)
 		geo.h_a = h_a
 		geo.h_b = h_b
 		geo.m_a = m_a
@@ -270,32 +270,7 @@ func _sample_edge(eid: int, info: Dictionary[int, NodeInfo], use_cache := true) 
 	return curve
 
 
-# @AI:FN <=_sample_edge ; copy with y written on every sample so at_height lifts inherit the grade
-# @AI:INVARIANT cum keeps the planar arc length: trims, clips and markings never shift
-# @AI:WHY cubic Hermite: a ramp eases out of the node instead of kinking at the seam
-# @AI:WHY returns a copy: the planar polyline stays cached and unmodified
-func _apply_elevation(planar: PackedVector3Array, cum: PackedFloat32Array, span: float, h_a: float, h_b: float, m_a: float, m_b: float) -> PackedVector3Array:
-	var points := planar
-	for i in points.size():
-		var t := clampf(cum[i] / span, 0.0, 1.0)
-		var point := points[i]
-		point.y = MeshChunkMath.hermite_scalar(h_a, h_b, m_a, m_b, t)
-		points[i] = point
-	return points
-
-
-# @AI:FN <=_apply_elevation ; monotone limit: a tangent may not overshoot the end heights
-# @AI:WHY without it a level edge next to a ramp inherits the through grade and dives below ground
-func _limit_tangent(m: float, h_a: float, h_b: float) -> float:
-	var delta := h_b - h_a
-	if is_zero_approx(delta):
-		return 0.0
-	if delta > 0.0:
-		return clampf(m, 0.0, 3.0 * delta)
-	return clampf(m, 3.0 * delta, 0.0)
-
-
-# @AI:FN <=_apply_elevation ; outward slope at one end, blended toward 0 by the ease length
+# @AI:FN <=_sample_edge ; outward slope at one end, blended toward 0 by the ease length
 # @AI:WHY deg-2 shares the through grade: both incident edges compute the same value, no kink
 # @AI:INVARIANT vertical_curve / span = 1 makes the road leave the node perfectly level
 func _end_grade(eid: int, edge: RoadEdge, nid: int, at_b: bool, span: float) -> float:
@@ -435,19 +410,19 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 	# @AI:WHY reuse the frozen info: recomputing would clear the tangent tables a worker is reading
 	if snap != null:
 		return snap.info
-	if not _info_dirty:
+	if not info_cache.dirty:
 		# @AI:WHY count guard: a node added after the last rebuild must not crash the trim lookup
-		if _info_cache.size() == graph.nodes.size():
-			return _info_cache
-		_info_dirty = true
+		if info_cache.info.size() == graph.nodes.size():
+			return info_cache.info
+		info_cache.dirty = true
 	_resolve_node_tangents()
 	# @AI:VAR empty scope = full rebuild: first build, node add/remove, or a broken job view
 	var scope := _info_scope_reps()
 	if scope.is_empty():
-		_info_cache.clear()
+		info_cache.info.clear()
 		scope = _info_all_reps()
 	_info_rebuild_nodes(scope)
-	var info := _info_cache
+	var info := info_cache.info
 	_info_rebuild_arms(scope)
 	# @AI:VAR one curve per rebuilt panel arm; an untouched edge keeps its cached sample
 	var curves := _info_scope_curves(scope)
@@ -456,7 +431,7 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 	var raw_trim: Dictionary[int, Vector2] = {}
 	for nid in scope:
 		var node: NodeInfo = info[nid]
-		node.arms.sort_custom(_arm_angle_less)
+		node.arms.sort_custom(RoadMeshGeometry.arm_angle_less)
 		# @AI:VAR deg-2 mismatch splits the vertex: both faces + a transition band
 		if node.arms.size() == DEGREE_PASS_THROUGH:
 			node.transition_length = _transition_length(nid, node, curves)
@@ -580,7 +555,7 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 		if not node.is_junction():
 			continue
 		node.hull = _build_junction_loop(node, corners_by_node.get(nid, PackedVector3Array()))
-	_info_dirty = false
+	info_cache.dirty = false
 	return info
 
 
@@ -590,7 +565,7 @@ func _collect_node_info() -> Dictionary[int, NodeInfo]:
 func _info_scope_reps() -> PackedInt32Array:
 	# @AI:WHY phase guard: a getter outside COLLECT holds the previous job scope, only a full pass is safe
 	# @AI:WHY count guard: a node added or removed leaves a hole the patch cannot fill
-	if _phase != RebuildPhase.COLLECT or _job_all or _info_cache.size() != graph.nodes.size():
+	if _phase != RebuildPhase.COLLECT or _job_all or info_cache.info.size() != graph.nodes.size():
 		return PackedInt32Array()
 	var seeds := PackedInt32Array()
 	seeds.append_array(_job_nodes)
@@ -612,7 +587,7 @@ func _info_scope_reps() -> PackedInt32Array:
 		if reps.has(rep):
 			continue
 		# @AI:WHY miss: a panel without a cached entry cannot be patched, only rebuilt whole
-		if not _info_cache.has(rep):
+		if not info_cache.info.has(rep):
 			return PackedInt32Array()
 		reps.append(rep)
 	return reps
@@ -630,11 +605,11 @@ func _info_all_reps() -> PackedInt32Array:
 # @AI:WHY untouched entries carry hull, corner bands and face corners: rebuilding them is the cost
 func _info_rebuild_nodes(scope: PackedInt32Array) -> void:
 	for nid in scope:
-		_info_cache[nid] = NodeInfo.new(graph.nodes[nid], graph.get_node_height(nid))
+		info_cache.info[nid] = NodeInfo.new(graph.nodes[nid], graph.get_node_height(nid))
 	for nid in scope:
 		# @AI:WHY panel rep only: a hull-less group keeps every member entry as its own surface
 		if graph.is_junction_member(nid) and graph.junction_rep(nid) == nid and _renders_panel(nid):
-			_info_cache[nid] = _info_group_node(nid)
+			info_cache.info[nid] = _info_group_node(nid)
 
 
 # @AI:FN <=_info_rebuild_nodes ; synthetic panel: one node per hull group, keyed by rep
@@ -643,7 +618,7 @@ func _info_rebuild_nodes(scope: PackedInt32Array) -> void:
 func _info_group_node(rep: int) -> NodeInfo:
 	var group: JunctionGroup = graph.junction_group(graph.junction_of(rep))
 	if group == null or not group.has_panel() or not group.panel_members.has(rep):
-		return _info_cache[rep]
+		return info_cache.info[rep]
 	var total := 0.0
 	var count := 0
 	for member in group.panel_members:
@@ -652,7 +627,7 @@ func _info_group_node(rep: int) -> NodeInfo:
 		total += graph.get_node_height(member)
 		count += 1
 	if count == 0:
-		return _info_cache[rep]
+		return info_cache.info[rep]
 	var node := NodeInfo.new(graph.junction_center(rep), total / float(count))
 	node.group = rep
 	node.junction = true
@@ -679,7 +654,7 @@ func _info_ring(nid: int) -> PackedInt32Array:
 
 # @AI:FN <=_info_rebuild_arms ; one arm per incident edge end owned by this ring
 func _info_append_arms(key: int, ring: PackedInt32Array) -> void:
-	var owner: NodeInfo = _info_cache[key]
+	var owner: NodeInfo = info_cache.info[key]
 	for eid in _ring_edges(ring):
 		var edge: RoadEdge = graph.edges.get(eid)
 		if edge == null:
@@ -728,10 +703,10 @@ func _ring_edges(ring: PackedInt32Array) -> PackedInt32Array:
 func _info_scope_curves(scope: PackedInt32Array) -> Dictionary[int, CurveSample]:
 	var curves: Dictionary[int, CurveSample] = {}
 	for nid in scope:
-		for arm in _info_cache[nid].arms:
+		for arm in info_cache.info[nid].arms:
 			if curves.has(arm.edge_id):
 				continue
-			curves[arm.edge_id] = _sample_edge(arm.edge_id, _info_cache)
+			curves[arm.edge_id] = _sample_edge(arm.edge_id, info_cache.info)
 	return curves
 
 
@@ -768,8 +743,3 @@ func _group_clip(node: NodeInfo, corners: PackedVector3Array) -> float:
 				continue
 			reach = maxf(reach, (Vector2(corner.x, corner.z) - origin).dot(dir) + CORNER_RADIUS)
 	return reach + 0.5 * max_width
-
-
-# @AI:FN <=sort_custom ; arms ordered CCW by outward angle
-func _arm_angle_less(a: ArmInfo, b: ArmInfo) -> bool:
-	return a.angle < b.angle

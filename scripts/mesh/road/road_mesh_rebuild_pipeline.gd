@@ -2,8 +2,8 @@ class_name RoadMeshRebuildPipeline
 extends RoadMeshTaskMerge
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_rebuild_pipeline|extends=road_mesh_task_merge.gd|deps=road_mesh_task_merge.gd,mesh_snapshot.gd,mesh_task.gd,rebuild_phase.gd|next=road_mesh_builder.gd|risk=5
-#@ai:tags=rebuild,staged,dirty.scope,scope,prune,freeze,selection,decal,paint.fallback
+#@ai:role=mesh_rebuild_pipeline|extends=road_mesh_task_merge.gd|deps=road_mesh_task_merge.gd,mesh_snapshot.gd,mesh_task.gd,rebuild_phase.gd,upload/mesh_sector_publisher.gd,upload/mesh_lod_planner.gd|next=road_mesh_builder.gd|risk=5
+#@ai:tags=rebuild,staged,dirty.scope,scope,prune,freeze,selection,decal,paint.fallback,upload,compose
 # @AI:INVARIANT every upload composes cached clean parts + this job parts; no part is dropped
 # @AI:INVARIANT part cache and anchor tables are cleared only on an all=true job
 # @AI:FN <=set_selected_edge, _finish_rebuild ; rebuild the selection layer alone
@@ -23,7 +23,7 @@ func _flush_selection() -> void:
 func rebuild() -> void:
 	if graph == null or _asphalt == null:
 		return
-	_info_dirty = true
+	info_cache.dirty = true
 	_schedule_rebuild(false)
 
 
@@ -52,18 +52,18 @@ func _process_frame(delta: float) -> void:
 	if _phase != RebuildPhase.IDLE:
 		_step_rebuild()
 		# @AI:WHY same slice: the CUSTOM phase swapped a decal surface, the upload must land before the render
-		_drain_overlay()
+		planner.drain_overlay()
 		return
 	var probe_start := Time.get_ticks_usec() if PERF_SPIKE else 0
-	_tick_lod()
+	planner.tick_lod()
 	var probe_lod := Time.get_ticks_usec() if PERF_SPIKE else 0
-	_drain_compose()
+	planner.drain_compose()
 	var probe_compose := Time.get_ticks_usec() if PERF_SPIKE else 0
-	_drain_overlay()
+	planner.drain_overlay()
 	if PERF_SPIKE:
 		var done := Time.get_ticks_usec()
 		if done - probe_start >= 2000:
-			print("PERF IDLE lod=%.2fms compose=%.2fms overlay=%.2fms queue=%d" % [(probe_lod - probe_start) / 1000.0, (probe_compose - probe_lod) / 1000.0, (done - probe_compose) / 1000.0, _compose_queue.size()])
+			print("PERF IDLE lod=%.2fms compose=%.2fms overlay=%.2fms queue=%d" % [(probe_lod - probe_start) / 1000.0, (probe_compose - probe_lod) / 1000.0, (done - probe_compose) / 1000.0, planner.compose_pending()])
 	if _pending_delay < 0.0:
 		return
 	_pending_delay -= delta
@@ -75,6 +75,15 @@ func _process_frame(delta: float) -> void:
 	_step_rebuild()
 
 
+# @AI:FN <=road_mesh_builder.setup, _begin_rebuild all branch ; full job drops the index, the build repopulates it
+# @AI:WHY split: the publisher owns the sector layers and chunk tables, the planner owns the plan and its queues
+func _clear_sector_index() -> void:
+	for id: int in _overlay_layers:
+		_overlay_layers[id].clear_cache()
+	publisher.clear()
+	planner.clear()
+
+
 # @AI:FN <=_process ; snapshot the dirty scope, stale curves stay usable until replaced
 # @AI:INVARIANT all=true is the only path that clears the part and anchor caches
 func _begin_rebuild() -> void:
@@ -83,15 +92,12 @@ func _begin_rebuild() -> void:
 	_tasks.clear()
 	_mesh_dispatched = false
 	_upload_layers.clear()
-	_upload_usec = 0
-	_upload_layer_name = ""
-	_upload_chunk_keys.clear()
-	_upload_cursor = 0
-	_upload_base_cursor = 0
-	_dirty_all_cells = false
+	publisher.upload_usec = 0
+	publisher.reset_cursors()
+	planner.dirty_all_cells = false
 	_job_start_ms = Time.get_ticks_msec()
 	var dirty := graph.take_dirty()
-	_job_all = bool(dirty["all"]) or not _cache_ready
+	_job_all = bool(dirty["all"]) or not parts.ready
 	_job_edges = PackedInt32Array()
 	_job_nodes = PackedInt32Array()
 	_job_paint = PackedInt32Array()
@@ -100,20 +106,20 @@ func _begin_rebuild() -> void:
 	_job_decal_edges = dirty["decal_edges"]
 	if _job_all:
 		# @AI:WHY escalation: an unscoped or incomplete cache would leave stale geometry
-		if not _cache_ready and not bool(dirty["all"]):
+		if not parts.ready and not bool(dirty["all"]):
 			Log.debug("mesh rebuild escalated: part cache not ready", "road_mesh_builder", "_begin_rebuild")
-		_edge_parts.clear()
-		_node_parts.clear()
-		_crosswalk_parts.clear()
+		parts.edge_parts.clear()
+		parts.node_parts.clear()
+		parts.crosswalk_parts.clear()
 		_paint_anchors.clear()
 		_transition_paints.clear()
 		_crosswalk_paints.clear()
 		# @AI:WHY clear: guide rows append per member task, a full pass must not stack the old rows
-		_guide_points.clear()
+		info_cache.guide_points.clear()
 		_clear_sector_index()
 		_collect_all_scope()
-		_mark_dirty(UPLOAD_BASE_LAYERS)
-		_mark_dirty(UPLOAD_MARKING_LAYERS)
+		publisher.mark_dirty(UPLOAD_BASE_LAYERS)
+		publisher.mark_dirty(UPLOAD_MARKING_LAYERS)
 	else:
 		# @AI:WHY before the scope merge: a deleted part dirties its chunks inside this job
 		_prune_dead_parts()
@@ -127,7 +133,7 @@ func _begin_rebuild() -> void:
 	var geometry_scope := _job_all or not _job_edges.is_empty() or not _job_nodes.is_empty() or not _job_face_nodes.is_empty()
 	if geometry_scope:
 		_node_prop_band_map.clear()
-		_info_dirty = true
+		info_cache.dirty = true
 	_job_custom = _job_all or _custom_links_touched()
 	Log.debug("mesh rebuild begin edges=%d nodes=%d all=%s" % [_job_edges.size(), _job_nodes.size(), str(_job_all)], "road_mesh_builder", "_begin_rebuild")
 	_phase = RebuildPhase.COLLECT
@@ -219,13 +225,13 @@ func _collect_paint_nodes() -> void:
 
 # @AI:FN <=_prepare_scope ; one node drop: parts, crosswalk parts and every pick cache
 func _drop_node_scope(nid: int) -> void:
-	_node_parts.erase(nid)
-	_unindex_part(MeshChunkMath.part_handle(PART_NODE, nid))
-	_crosswalk_parts.erase(nid)
-	_unindex_part(MeshChunkMath.part_handle(PART_CROSSWALK, nid))
+	parts.node_parts.erase(nid)
+	publisher.unindex_part(MeshChunkMath.part_handle(PART_NODE, nid))
+	parts.crosswalk_parts.erase(nid)
+	publisher.unindex_part(MeshChunkMath.part_handle(PART_CROSSWALK, nid))
 	_drop_node_paint(nid)
 	_drop_crosswalk_paint(nid)
-	_guide_points.erase(nid)
+	info_cache.guide_points.erase(nid)
 
 
 # @AI:FN <=_begin_rebuild ; custom links resolve node anchors: any touched node needs the pass
@@ -251,7 +257,7 @@ func _custom_links_touched() -> bool:
 # @AI:WHY one phase per frame added ~8 frames of drag latency: keep chaining until the budget is gone
 func _step_rebuild() -> void:
 	var deadline := Time.get_ticks_usec() + REBUILD_BUDGET_USEC
-	_budget_deadline = deadline
+	publisher.budget_deadline = deadline
 	while _phase != RebuildPhase.IDLE:
 		match _phase:
 			RebuildPhase.COLLECT:
@@ -273,7 +279,7 @@ func _step_rebuild() -> void:
 				_phase = RebuildPhase.UPLOAD_BASE
 			RebuildPhase.UPLOAD_BASE:
 				# @AI:WHY resumable: one layer composes many sector chunks, so a layer may span several slices
-				if not _upload_base_layers():
+				if not publisher.upload_base_layers(planner.visible_plan(), planner.dirty_all_cells):
 					return
 				_job_cursor = 0
 				_phase = RebuildPhase.CUSTOM
@@ -287,14 +293,14 @@ func _step_rebuild() -> void:
 					_apply_arrow_paint_fallback()
 				_upload_layers.clear()
 				for layer in UPLOAD_MARKING_LAYERS:
-					if _dirty_layers.has(layer):
+					if publisher.dirty_layers.has(layer):
 						_upload_layers.append(layer)
 				_job_cursor = 0
 				_phase = RebuildPhase.UPLOAD_MARKINGS
 			RebuildPhase.UPLOAD_MARKINGS:
 				# @AI:WHY resumable: seven layers times N dirty chunks must not eat one frame
 				while _job_cursor < _upload_layers.size():
-					if not _upload_layer(_upload_layers[_job_cursor]):
+					if not publisher.upload_layer(_upload_layers[_job_cursor], planner.visible_plan(), planner.dirty_all_cells):
 						return
 					_job_cursor += 1
 					if Time.get_ticks_usec() >= deadline:
@@ -303,8 +309,8 @@ func _step_rebuild() -> void:
 				_phase = RebuildPhase.DETAIL
 			RebuildPhase.DETAIL:
 				# @AI:WHY plan refresh before the uploads finish: new parts must become visible now
-				_lod_force = true
-				_tick_lod()
+				planner.force_refresh()
+				planner.tick_lod()
 				_build_traffic(_job_info)
 				_finish_rebuild()
 			_:
@@ -318,8 +324,8 @@ func _step_rebuild() -> void:
 func _finish_rebuild() -> void:
 	_prune_dead_parts()
 	# @AI:WHY grid ops run once per job: subdivision must not thrash between frames
-	if not _grid.plan(SectorGrid.MAX_OPS_PER_JOB).is_empty():
-		_lod_force = true
+	if not sector_index.grid.plan(SectorGrid.MAX_OPS_PER_JOB).is_empty():
+		planner.force_refresh()
 	# @AI:WHY release before the info: the snapshot borrows _job_info, the next job freezes a new one
 	snap = null
 	_tasks.clear()
@@ -343,17 +349,15 @@ func _finish_rebuild() -> void:
 		mark_spatial_stale(_job_edges)
 	_phase = RebuildPhase.IDLE
 	if _job_all:
-		_cache_ready = true
-		_lod_force = true
-	_dirty_chunks.clear()
-	_dirty_all_cells = false
-	_upload_layer_name = ""
-	_upload_chunk_keys.clear()
-	_upload_cursor = 0
+		parts.ready = true
+		planner.force_refresh()
+	publisher.dirty_chunks.clear()
+	planner.dirty_all_cells = false
+	publisher.reset_cursors()
 	_last_done_ms = Time.get_ticks_msec()
 	var elapsed := _last_done_ms - _job_start_ms
-	var upload_ms := roundi(_upload_usec / 1000.0)
-	var summary := "rebuilt edges=%d nodes=%d all=%s cost_ms=%d upload_ms=%d sectors=%d" % [_job_edges.size(), _job_nodes.size(), str(_job_all), elapsed, upload_ms, _visible_chunks.size()]
+	var upload_ms := roundi(publisher.upload_usec / 1000.0)
+	var summary := "rebuilt edges=%d nodes=%d all=%s cost_ms=%d upload_ms=%d sectors=%d" % [_job_edges.size(), _job_nodes.size(), str(_job_all), elapsed, upload_ms, planner.visible_count()]
 	if elapsed >= REBUILD_SLOW_MS:
 		Log.warn(summary, "road_mesh_builder", "_finish_rebuild")
 	else:
@@ -375,40 +379,40 @@ func _prune_dead_parts() -> void:
 	for eid in _edge_curves.keys():
 		if not graph.edges.has(eid):
 			_edge_curves.erase(eid)
-			_edge_geo.erase(eid)
+			info_cache.edge_geo.erase(eid)
 			# @AI:WHY immediate: a deleted edge must leave the spatial hash even mid job
 			_spatial_stale[eid] = true
-	for eid in _edge_parts.keys():
+	for eid in parts.edge_parts.keys():
 		if not graph.edges.has(eid):
-			_unindex_part(MeshChunkMath.part_handle(PART_EDGE, eid))
-			_edge_parts.erase(eid)
+			publisher.unindex_part(MeshChunkMath.part_handle(PART_EDGE, eid))
+			parts.edge_parts.erase(eid)
 			removed = true
-	for nid in _node_parts.keys():
+	for nid in parts.node_parts.keys():
 		if not graph.nodes.has(nid):
-			_unindex_part(MeshChunkMath.part_handle(PART_NODE, nid))
-			_node_parts.erase(nid)
+			publisher.unindex_part(MeshChunkMath.part_handle(PART_NODE, nid))
+			parts.node_parts.erase(nid)
 			removed = true
-	for nid in _crosswalk_parts.keys():
+	for nid in parts.crosswalk_parts.keys():
 		if not graph.nodes.has(nid):
-			_unindex_part(MeshChunkMath.part_handle(PART_CROSSWALK, nid))
-			_crosswalk_parts.erase(nid)
+			publisher.unindex_part(MeshChunkMath.part_handle(PART_CROSSWALK, nid))
+			parts.crosswalk_parts.erase(nid)
 			removed = true
 	for nid in _paint_anchors.keys():
 		if not graph.nodes.has(nid):
 			_paint_anchors.erase(nid)
 	if removed:
-		_mark_dirty(LAYER_ORDER)
+		publisher.mark_dirty(LAYER_ORDER)
 
 
 # @AI:BLOCK tags=part.cache,parallel,dispatch,harvest
 # @AI:FN <=COLLECT ; stale cache of every scope owner dropped before dispatch, main thread only
 # @AI:WHY here: unindexing rewrites the sector index and the chunk dirty set
 func _prepare_scope() -> void:
-	_mark_dirty(UPLOAD_BASE_LAYERS)
-	_mark_dirty(UPLOAD_MARKING_LAYERS)
+	publisher.mark_dirty(UPLOAD_BASE_LAYERS)
+	publisher.mark_dirty(UPLOAD_MARKING_LAYERS)
 	for eid in _job_edges:
-		_edge_parts.erase(eid)
-		_unindex_part(MeshChunkMath.part_handle(PART_EDGE, eid))
+		parts.edge_parts.erase(eid)
+		publisher.unindex_part(MeshChunkMath.part_handle(PART_EDGE, eid))
 		if not graph.edges.has(eid):
 			_edge_curves.erase(eid)
 	for nid in _job_nodes:

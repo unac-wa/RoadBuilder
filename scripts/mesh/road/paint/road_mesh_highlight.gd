@@ -2,7 +2,7 @@ class_name RoadMeshHighlight
 extends RoadMeshAnchorStore
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_highlight|extends=road_mesh_anchor_store.gd|deps=road_mesh_anchor_store.gd,road_edge.gd,curve_sample.gd,surface_builder.gd,paint_mark.gd,road_geometry.gd,curve_frames.gd|next=road_mesh_crosswalk.gd|risk=4
+#@ai:role=mesh_highlight|extends=road_mesh_anchor_store.gd|deps=road_mesh_anchor_store.gd,road_edge.gd,curve_sample.gd,surface_builder.gd,paint_mark.gd,road_geometry.gd,curve_frames.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|next=road_mesh_crosswalk.gd|risk=4
 #@ai:tags=hover,highlight,pick,marking,anchor,lane.tint,lane.hover
 # @AI:INVARIANT hover state lives in road_mesh_base.gd: this layer only reads and rewrites it
 # @AI:INVARIANT a hover change re-uploads the cyan layer only; no rebuild is triggered here
@@ -167,7 +167,7 @@ func _pick_edge_marking(eid: int, edge: RoadEdge, curve: CurveSample, point: Vec
 		var geometry := _slot_geometry(edge, slot, curve.half_width)
 		if not geometry.valid:
 			continue
-		var points := _offset_points(clipped, geometry.offset, Vector3.ZERO, Vector3.ZERO, curve, span.x, row_offsets)
+		var points := MeshRibbon.offset_points(clipped, geometry.offset, Vector3.ZERO, Vector3.ZERO, curve, span.x, row_offsets)
 		var distance := RoadCurveFrames.distance_to_polyline(point, points)
 		if distance < best_distance:
 			best_distance = distance
@@ -403,11 +403,11 @@ func _build_marking_highlight(edge: RoadEdge, curve: CurveSample, slot: int, bui
 	if clipped.size() < 2:
 		return
 	var color := _slot_color(edge, slot, geometry.color)
-	var rows := _form_rows(edge.get_marking_form(slot), geometry.offset, geometry.width, geometry.form, color, edge.get_marking_pattern(slot), geometry.pattern)
+	var rows := MeshMarkingRules.form_rows(edge.get_marking_form(slot), geometry.offset, geometry.width, geometry.form, color, edge.get_marking_pattern(slot), geometry.pattern)
 	# @AI:WHY rows share one clip: shifts depend on span.x only, cache them once
 	var row_offsets := RoadCurveFrames.point_offsets(clipped, span.x, curve)
 	for row in rows:
-		var points := _offset_points(clipped, row.offset, Vector3.ZERO, Vector3.ZERO, curve, span.x, row_offsets)
+		var points := MeshRibbon.offset_points(clipped, row.offset, Vector3.ZERO, Vector3.ZERO, curve, span.x, row_offsets)
 		for i in range(points.size() - 1):
 			_highlight_quad(builder, points[i], points[i + 1], row.width + HIGHLIGHT_WIDTH_PAD)
 

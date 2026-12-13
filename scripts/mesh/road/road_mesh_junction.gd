@@ -2,7 +2,7 @@ class_name RoadMeshJunction
 extends RoadMeshCustomPaint
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_junction|extends=road_mesh_custom_paint.gd|deps=road_mesh_custom_paint.gd,side_face.gd,arm_info.gd,node_info.gd,surface_builder.gd,junction_design.gd,junction_hull.gd,junction_config.gd,junction_group.gd,math_util.gd,point_util.gd|next=junction/road_mesh_junction_design.gd|risk=5
+#@ai:role=mesh_junction|extends=road_mesh_custom_paint.gd|deps=road_mesh_custom_paint.gd,side_face.gd,arm_info.gd,node_info.gd,surface_builder.gd,junction_design.gd,junction_hull.gd,junction_config.gd,junction_group.gd,math_util.gd,point_util.gd,geometry/mesh_ribbon.gd|next=junction/road_mesh_junction_design.gd|risk=5
 #@ai:tags=junction,transition.band,corners,fillet,curb,hermite,trim,arm.face,junction.prop,node.band,sidewalk.band,prop.band,junction.design,hull,nose,large.angle
 
 # @AI:VAR node prop bands: flat pairs [inner0, outer0, inner1, outer1, ...] of every node
@@ -43,7 +43,7 @@ func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asph
 		return
 	#@!begin critical (reason=hull_y_must_beat_arm_jitter)
 	# @AI:INVARIANT one triangulate call covers asphalt + fillets: no sub-patch seams
-	_fill_loop(node.hull, ROAD_Y + HULL_LIFT + node.elev, asphalt, _hull_lift(node))
+	MeshRibbon.fill_loop(node.hull, ROAD_Y + HULL_LIFT + node.elev, asphalt, _hull_lift(node))
 	#@!end critical
 	_build_corner_bands(node, sidewalk)
 	_cache_junction_anchors(nid, node, sink)
@@ -180,11 +180,11 @@ func _loft_curb_segment(pos: Vector3, sidewalk: SurfaceBuilder, p0: Vector3, p1:
 	if inner_span > MIN_CAP_LENGTH:
 		sidewalk.add_wall(
 			RoadGeometry.at_height(p0, 0.0), RoadGeometry.at_height(p1, 0.0),
-			CURB_HEIGHT, _wall_normal(p0, p1, pos, true))
+			CURB_HEIGHT, MeshRibbon.wall_normal(p0, p1, pos, true))
 	if outer_span > MIN_CAP_LENGTH:
 		sidewalk.add_wall(
 			RoadGeometry.at_height(q0, 0.0), RoadGeometry.at_height(q1, 0.0),
-			CURB_HEIGHT, _wall_normal(q0, q1, pos, false))
+			CURB_HEIGHT, MeshRibbon.wall_normal(q0, q1, pos, false))
 
 
 # @AI:FN <=_build_transition ; boundary samples from one face point to the other
@@ -481,13 +481,13 @@ func _build_junction_loop(node: NodeInfo, corners: PackedVector3Array) -> Packed
 		while step < count and node.arms[(i + step) % count].absorbed:
 			step += 1
 		var next := node.arms[(i + step) % count]
-		_loop_append(loop, elevations, arm.c_right)
-		_loop_append(loop, elevations, arm.c_left)
+		MeshRibbon.loop_append(loop, elevations, arm.c_right)
+		MeshRibbon.loop_append(loop, elevations, arm.c_left)
 		var corner := Vector3.INF
 		if step == 1 and i < corners.size():
 			corner = corners[i]
 		if step >= count:
-			_loop_append(loop, elevations, next.c_right)
+			MeshRibbon.loop_append(loop, elevations, next.c_right)
 			i += step
 			continue
 		if _fillet_fits(node, corner, arm, next):
@@ -499,9 +499,9 @@ func _build_junction_loop(node: NodeInfo, corners: PackedVector3Array) -> Packed
 		elif _straight_pair(arm, next):
 			# @AI:WHY collinear pair still needs a curb band: chord alone leaves the walk open
 			_append_straight_band(node, arm, next)
-		_loop_append(loop, elevations, next.c_right)
+		MeshRibbon.loop_append(loop, elevations, next.c_right)
 		i += step
-	_close_ring(loop, elevations)
+	MeshRibbon.close_ring(loop, elevations)
 	if not _loop_valid(loop):
 		Log.warn("group=%d rep=%d members=%d arm=-1 angle=0.0 gap=0.0 reason=hull_fallback" % [node.group, node.group, node.arms.size()], "junction", "_build_junction_loop")
 		node.corner_inner.clear()
@@ -526,7 +526,7 @@ func _corner_arc_length(q0: Vector3, apex: Vector3, q2: Vector3) -> float:
 	var total := 0.0
 	var previous := q0
 	for step in range(1, CORNER_ARC_STEPS + 1):
-		var point := _quadratic_point(q0, apex, q2, float(step) / float(CORNER_ARC_STEPS))
+		var point := MeshRibbon.quadratic_point(q0, apex, q2, float(step) / float(CORNER_ARC_STEPS))
 		total += previous.distance_to(point)
 		previous = point
 	return total
@@ -572,7 +572,7 @@ func _append_nose(loop: PackedVector2Array, elevations: PackedFloat32Array, node
 		return
 	var tip := Vector3(polygon[1].x, 0.0, polygon[1].y)
 	tip.y = JunctionHull.blend_height(tip, arm.c_left, arm.c_left.y, next.c_right, next.c_right.y)
-	_loop_append(loop, elevations, tip)
+	MeshRibbon.loop_append(loop, elevations, tip)
 	_append_nose_band(node, arm, next, tip)
 
 
@@ -630,11 +630,11 @@ func _append_corner_arc(loop: PackedVector2Array, elevations: PackedFloat32Array
 		outer.append(q0 + RoadGeometry.lateral(arm.dir) * sw_a)
 	for step in range(1, CORNER_ARC_STEPS + 1):
 		var t := float(step) / float(CORNER_ARC_STEPS)
-		var p := _quadratic_point(q0, corner, q2, t)
-		_loop_append(loop, elevations, p)
+		var p := MeshRibbon.quadratic_point(q0, corner, q2, t)
+		MeshRibbon.loop_append(loop, elevations, p)
 		if not has_band or step == CORNER_ARC_STEPS:
 			continue
-		var outward := _arc_outward(p, q0, corner, q2, t, node.pos)
+		var outward := MeshRibbon.arc_outward(p, q0, corner, q2, t, node.pos)
 		var width := lerpf(sw_a, sw_b, MathUtil.smoothstep01(t))
 		inner.append(p)
 		outer.append(p + outward * width)

@@ -2,7 +2,7 @@ class_name RoadMeshBase
 extends Node3D
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_core_state|deps=road_graph.gd,road_edge.gd,lane.gd,curve_sample.gd,node_info.gd,mesh_snapshot.gd,mesh_layer.gd,sector_layer.gd,surface_builder.gd,road_spatial_index.gd,marking_row.gd,slot_geometry.gd,paint_mark.gd,math_util.gd,mesh_util.gd,point_util.gd|callers=paint/road_mesh_edge_paint.gd|next=paint/road_mesh_edge_paint.gd|risk=5
+#@ai:role=mesh_core_state|deps=road_graph.gd,road_edge.gd,lane.gd,curve_sample.gd,node_info.gd,mesh_snapshot.gd,mesh_layer.gd,sector_layer.gd,surface_builder.gd,road_spatial_index.gd,marking_row.gd,slot_geometry.gd,paint_mark.gd,math_util.gd,mesh_util.gd,point_util.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|callers=paint/road_mesh_edge_paint.gd|next=paint/road_mesh_edge_paint.gd|risk=5
 #@ai:tags=mesh,paint,marking.style,slot.geometry,dash,solid,lane.tint,sidewalk.curve,spatial.hash,curve.trim,sector,snapshot,pick,layer.gate
 # @AI:INVARIANT arm asphalt overlaps the junction by 1.2m; hull lift 0.004 covers the seam
 # @AI:INVARIANT degree-2 marking pads=0; dashed lines get 1.2m stubs only without a seam band
@@ -17,10 +17,11 @@ extends Node3D
 # @AI:HAZARD per-edge y jitter must stay below HULL_LIFT, else junction seams reappear
 
 # @AI:VAR layer heights stack top->bottom; keep MARK_Y > TINT_Y > ROAD_Y > ground
+# @AI:SYNC geometry/mesh_ribbon.gd:MARK_Y ; the value is defined there only
 const CURB_HEIGHT := 0.16
 const ROAD_Y := 0.02
 const TINT_Y := 0.032
-const MARK_Y := 0.06
+const MARK_Y := MeshRibbon.MARK_Y
 const HULL_LIFT := 0.004
 const BAND_BOTTOM := 0.001
 const UP := Vector3.UP
@@ -58,7 +59,8 @@ const SELECTION_LIFT := 0.09
 
 # @AI:VAR markings: crosswalk pad, dead-end pad, paint widths
 const CROSSWALK_PAD := 3.9
-const DEAD_END_PAD := 0.6
+# @AI:SYNC paint/mesh_marking_rules.gd:DEAD_END_PAD ; the value is defined there only
+const DEAD_END_PAD := MeshMarkingRules.DEAD_END_PAD
 const DEGREE_PASS_THROUGH := 2
 const MIN_MARKING_SPAN := 1.0
 const MIN_MARKING_SEGMENT := 0.05
@@ -66,10 +68,9 @@ const BOUNDARY_HALF_WIDTH := 0.14
 const EDGE_LINE_INSET := 0.28
 const EDGE_LINE_MIN_CLEAR := 0.34
 const MIN_EDGE_OFFSET := 0.5
-# @AI:VAR GB 5768.3-2025 line width: 15cm for every solid and dashed form
-const LINE_WIDTH := 0.15
-# @AI:VAR double lines: clear gap between the two strands, centre spacing = width + this
-const DOUBLE_LINE_CLEAR := 0.15
+# @AI:SYNC paint/mesh_marking_rules.gd:LINE_WIDTH,DOUBLE_LINE_CLEAR ; the values are defined there only
+const LINE_WIDTH := MeshMarkingRules.LINE_WIDTH
+const DOUBLE_LINE_CLEAR := MeshMarkingRules.DOUBLE_LINE_CLEAR
 const SOLID_STUB := 1.2
 const LANE_TINT_CLAMP := 0.12
 const MIN_TINT_WIDTH := 0.1
@@ -110,8 +111,8 @@ const MEDIAN_RAIL_LOWER := 0.42
 const MEDIAN_RAIL_UPPER := 0.72
 const MEDIAN_RAIL_POST_STEP := 3
 const MIN_MEDIAN_WIDTH := 0.05
-# @AI:VAR clear gap between a median strip edge and its flanking lane line
-const MEDIAN_LINE_CLEARANCE := 0.03
+# @AI:SYNC paint/mesh_marking_rules.gd:MEDIAN_LINE_CLEARANCE ; the value is defined there only
+const MEDIAN_LINE_CLEARANCE := MeshMarkingRules.MEDIAN_LINE_CLEARANCE
 
 # @AI:VAR corner fillet: trim margin + loop arc sampling + curb band thresholds
 const CORNER_RADIUS := 3.0
@@ -120,7 +121,8 @@ const CORNER_MIN_GAP := 0.001
 # @AI:VAR dot threshold: below this the two arms count as one straight-through pair
 const STRAIGHT_PAIR_DOT := 0.9
 const MIN_CORNER_SIDEWALK := 0.2
-const MIN_CAP_LENGTH := 0.02
+# @AI:SYNC geometry/mesh_ribbon.gd:MIN_CAP_LENGTH ; the value is defined there only
+const MIN_CAP_LENGTH := MeshRibbon.MIN_CAP_LENGTH
 
 # @AI:VAR deg-2 seam transition: length scales with the largest attribute delta
 const TRANSITION_MIN := 4.0
@@ -151,7 +153,8 @@ const CUSTOM_LINE_CURVE_PERCENT_MAX := 100.0
 # @AI:VAR UI percent is eased (t*t): 50 percent keeps the old bulge, 100 percent reaches 0.90 chord
 const CUSTOM_LINE_CURVE_RATIO_MAX := 0.90
 # @AI:VAR crosswalk stripes: per-edge band depth, 0.45m wide, adaptive 0.6~0.8m gap
-const ZEBRA_START_PAD := 0.8
+# @AI:SYNC paint/mesh_marking_rules.gd:ZEBRA_START_PAD ; the value is defined there only
+const ZEBRA_START_PAD := MeshMarkingRules.ZEBRA_START_PAD
 const ZEBRA_WIDTH := 0.45
 const ZEBRA_GAP_MIN := 0.6
 const ZEBRA_GAP_MAX := 0.8
@@ -160,13 +163,15 @@ const ZEBRA_PITCH_MAX := ZEBRA_WIDTH + ZEBRA_GAP_MAX
 const ZEBRA_PITCH_TARGET := (ZEBRA_PITCH_MIN + ZEBRA_PITCH_MAX) * 0.5
 const ZEBRA_SIDE_PAD := 0.35
 const ZEBRA_EDGE_PAD := 0.3
-const CROSSWALK_PAD_MARGIN := 0.2
-const STOP_LINE_GAP := 0.7
+# @AI:SYNC paint/mesh_marking_rules.gd:CROSSWALK_PAD_MARGIN,STOP_LINE_GAP ; the values are defined there only
+const CROSSWALK_PAD_MARGIN := MeshMarkingRules.CROSSWALK_PAD_MARGIN
+const STOP_LINE_GAP := MeshMarkingRules.STOP_LINE_GAP
 const STOP_LINE_WIDTH := 0.35
 const CROSSWALK_LINE_WIDTH := 0.45
 
 # @AI:VAR hard stop for dash/zebra loops: degenerate geometry must never spin forever
-const DASH_LOOP_LIMIT := 4096
+# @AI:SYNC geometry/mesh_ribbon.gd:DASH_LOOP_LIMIT ; the value is defined there only
+const DASH_LOOP_LIMIT := MeshRibbon.DASH_LOOP_LIMIT
 const ZEBRA_STRIPE_LIMIT := 512
 
 # @AI:VAR spatial hash pad around each asphalt face, metres
@@ -246,7 +251,7 @@ var _arrow_sticker_layers: Dictionary[int, SectorLayer] = {}
 
 # @AI:VAR overlay chunk plan: custom lines + arrow stickers on the sector base cell grid
 # @AI:SCHEMA _overlay_layers: id:int -> SectorLayer ; _overlay_cells: id:int -> (cell:Vector2i -> SurfaceBuilder)
-# @AI:WHY declared here: the paint scripts publish overlays, only the builder drains the queue
+# @AI:WHY declared here: the paint scripts publish overlays, the planner drains the queue by reference
 var _overlay_layers: Dictionary[int, SectorLayer] = {}
 var _overlay_cells: Dictionary[int, Dictionary] = {}
 var _overlay_queue: Array[Vector2i] = []
@@ -510,29 +515,10 @@ func _end_tangent(curve: CurveSample, nid: int, s: float) -> Vector3:
 
 
 # @AI:BLOCK tags=marking.zone,stop.solid,dash.advance
-# @AI:FN <=_build_edge_markings ; paint pad per node end
-# @AI:WHY stop line is always drawn: paint pad must not follow the crosswalk toggle
-func _marking_pad(deg: int, band: float) -> float:
-	if deg >= 3:
-		return ZEBRA_START_PAD + band + STOP_LINE_GAP + CROSSWALK_PAD_MARGIN
-	if deg <= 1:
-		return DEAD_END_PAD
-	return 0.0
-
-
-# @AI:FN <=_draw_dashed_boundary ; approach solid length in metres, 0 disables the zone
-# @AI:WHY lane direction replaces the old half test: asymmetric roads broke it
-# @AI:INVARIANT needs deg>=3 and an approaching lane on this boundary
-func _stop_solid_zone(deg: int, approach: bool, length: float, span: float) -> float:
-	if deg < 3 or length <= 0.0 or not approach:
-		return 0.0
-	return minf(length, span)
-
-
 # @AI:FN <=_build_edge_markings, paint/road_mesh_highlight.gd:_build_marking_highlight ; painted arc-length window
 func _marking_span(curve: CurveSample, edge: RoadEdge) -> Vector2:
-	var s0 := curve.trim_a + _marking_pad(_snap_degree(curve.a), edge.get_crosswalk_length(edge.b == curve.a))
-	var s1 := curve.total - curve.trim_b - _marking_pad(_snap_degree(curve.b), edge.get_crosswalk_length(edge.b == curve.b))
+	var s0 := curve.trim_a + MeshMarkingRules.marking_pad(_snap_degree(curve.a), edge.get_crosswalk_length(edge.b == curve.a))
+	var s1 := curve.total - curve.trim_b - MeshMarkingRules.marking_pad(_snap_degree(curve.b), edge.get_crosswalk_length(edge.b == curve.b))
 	return Vector2(s0, s1)
 
 
@@ -547,7 +533,7 @@ func _road_dash_advance(edge: RoadEdge, edge_id: int, at_a: bool, slot: int) -> 
 	var deg_a := _snap_degree(curve.a)
 	var zone_a := 0.0
 	if slot > 0:
-		zone_a = _stop_solid_zone(deg_a, _boundary_approach(edge, slot, false), edge.stop_solid, span.y - span.x)
+		zone_a = MeshMarkingRules.stop_solid_zone(deg_a, _boundary_approach(edge, slot, false), edge.stop_solid, span.y - span.x)
 	var dash_from := span.x + zone_a
 	if at_a:
 		return curve.trim_a - dash_from
@@ -584,8 +570,8 @@ func _auto_boundary(edge: RoadEdge, lane_index: int) -> Vector3i:
 	var right := lanes[lane_index]
 	# @AI:WHY median flanks: opposing road directions turn the pair yellow, always single strand
 	if Lane.is_median(left.kind) or Lane.is_median(right.kind):
-		var left_flow := _flow_forward(lanes, lane_index - 1, -1)
-		var right_flow := _flow_forward(lanes, lane_index, 1)
+		var left_flow := MeshMarkingRules.flow_forward(lanes, lane_index - 1, -1)
+		var right_flow := MeshMarkingRules.flow_forward(lanes, lane_index, 1)
 		var median_color := RoadEdge.MarkingColor.WHITE
 		if left_flow >= 0 and right_flow >= 0 and left_flow != right_flow:
 			median_color = RoadEdge.MarkingColor.YELLOW
@@ -600,31 +586,6 @@ func _auto_boundary(edge: RoadEdge, lane_index: int) -> Vector3i:
 	if left.kind == Lane.Kind.BIKE or right.kind == Lane.Kind.BIKE:
 		return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
 	return Vector3i(RoadEdge.MarkingForm.DASH_2_4, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
-
-
-# @AI:FN <=_auto_boundary, _boundary_trim ; travel direction of the nearest non-median lane
-# @AI:WHY lives in road_mesh_base.gd: _auto_boundary runs here and must not call a subclass helper
-func _flow_forward(lanes: Array[Lane], index: int, step: int) -> int:
-	var i := index
-	while i >= 0 and i < lanes.size():
-		if not Lane.is_median(lanes[i].kind):
-			return 1 if lanes[i].forward else 0
-		i += step
-	return -1
-
-
-# @AI:FN <=_build_edge_markings, _arm_marking_specs, _arm_anchor_specs, _slot_geometry
-# @AI:WHY 0.03 m gap: half the paint plus the clearance keeps the paint edge off the strip wall
-# @AI:INVARIANT zero when both or neither side is a median: interior strip seams stay put
-func _median_line_shift(lanes: Array[Lane], slot: int) -> float:
-	if slot <= 0 or slot >= lanes.size():
-		return 0.0
-	var left_median := Lane.is_median(lanes[slot - 1].kind)
-	var right_median := Lane.is_median(lanes[slot].kind)
-	if left_median == right_median:
-		return 0.0
-	var shift := LINE_WIDTH * 0.5 + MEDIAN_LINE_CLEARANCE
-	return shift if left_median else -shift
 
 
 # @AI:FN <=_arm_marking_specs, _arm_anchor_specs ; centre pairing needs opposing road lanes
@@ -645,47 +606,6 @@ func _slot_color(edge: RoadEdge, slot: int, auto_color: int) -> int:
 	return auto_color
 
 
-# @AI:FN <=_paint_marking ; expand a slot form x pattern into paint rows
-# @AI:INVARIANT dash_period = segment + gap: the cycle length, never the bare gap
-func _form_rows(form: int, offset: float, width: float, auto_form: int, auto_color: int, pattern := RoadEdge.MarkingPattern.AUTO, auto_pattern := RoadEdge.MarkingPattern.SINGLE) -> Array[MarkingRow]:
-	var rows: Array[MarkingRow] = []
-	var resolved := auto_form if form == RoadEdge.MarkingForm.AUTO else form
-	if resolved == RoadEdge.MarkingForm.NONE:
-		return rows
-	var resolved_pattern := auto_pattern if pattern == RoadEdge.MarkingPattern.AUTO else pattern
-	if resolved_pattern == RoadEdge.MarkingPattern.AUTO:
-		resolved_pattern = RoadEdge.MarkingPattern.SINGLE
-	var shape := _dash_shape(resolved)
-	var period := shape.x + shape.y
-	if resolved_pattern == RoadEdge.MarkingPattern.SINGLE:
-		rows.append(_marking_row(offset, width, auto_color, shape.x, period, shape.x > 0.0))
-		return rows
-	# @AI:VAR mixed needs a dashed stride: solid base falls back to the standard 4-6 dash
-	var dash_shape := shape
-	if resolved_pattern == RoadEdge.MarkingPattern.MIXED and shape.x <= 0.0:
-		dash_shape = _dash_shape(RoadEdge.MarkingForm.DASH_4_6)
-	var dash_period := dash_shape.x + dash_shape.y
-	var half_gap := (width + DOUBLE_LINE_CLEAR) * 0.5
-	var first_solid := resolved_pattern == RoadEdge.MarkingPattern.MIXED
-	if first_solid:
-		rows.append(_marking_row(offset + half_gap, width, auto_color, 0.0, 0.0, false))
-	else:
-		rows.append(_marking_row(offset + half_gap, width, auto_color, dash_shape.x, dash_period, true))
-	rows.append(_marking_row(offset - half_gap, width, auto_color, dash_shape.x, dash_period, true))
-	return rows
-
-
-# @AI:FN <=_form_rows, _paint_stop_form ; segment length / gap in metres, ZERO for non-dashed forms
-# @AI:WHY catalog owned: the dash table and the HUD labels stay one edit per new form
-func _dash_shape(form: int) -> Vector2:
-	return MarkingCatalog.dash_shape(form)
-
-
-# @AI:FN <=_form_rows ; one paint row record
-func _marking_row(offset: float, width: float, color: int, dash_len: float, dash_period: float, zoned: bool) -> MarkingRow:
-	return MarkingRow.new(offset, width, color, dash_len, dash_period, zoned)
-
-
 # @AI:FN <=_build_edge_markings ; true when an adjacent lane drives toward this end
 # @AI:WHY a end approach = forward lanes, b end approach = reverse lanes: matches right-hand traffic
 func _boundary_approach(edge: RoadEdge, lane_index: int, at_b: bool) -> bool:
@@ -701,8 +621,8 @@ func _boundary_approach(edge: RoadEdge, lane_index: int, at_b: bool) -> bool:
 
 # @AI:FN <=_paint_marking ; dashed boundary with approach zones + node stubs
 func _draw_dashed_boundary(boundary: float, s0: float, s1: float, curve: CurveSample, painter: SurfaceBuilder, width: float, dash_len: float, dash_period: float, a_deg: int, b_deg: int, solid_len: float, approach_a: bool, approach_b: bool, seam_a := false, seam_b := false) -> void:
-	var zone_a := _stop_solid_zone(a_deg, approach_a, solid_len, s1 - s0)
-	var zone_b := _stop_solid_zone(b_deg, approach_b, solid_len, s1 - s0)
+	var zone_a := MeshMarkingRules.stop_solid_zone(a_deg, approach_a, solid_len, s1 - s0)
+	var zone_b := MeshMarkingRules.stop_solid_zone(b_deg, approach_b, solid_len, s1 - s0)
 	var dash_from := s0 + zone_a
 	var dash_to := s1 - zone_b
 	if dash_to - dash_from > MIN_MARKING_SEGMENT:
@@ -733,37 +653,18 @@ func _draw_offset_line(offset: float, s0: float, s1: float, curve: CurveSample, 
 		start_dir = curve.start_dir
 	if s1 >= curve.total - END_DIR_TOLERANCE:
 		end_dir = curve.end_dir
-	var line_points := _offset_points(pts, offset, start_dir, end_dir, curve, s0, offsets)
+	var line_points := MeshRibbon.offset_points(pts, offset, start_dir, end_dir, curve, s0, offsets)
 	if line_points.size() < 2:
 		return
 	if dashed and dash_len > 0.0:
-		_draw_dashed_polyline(builder, line_points, width, dash_len, dash_period)
+		MeshRibbon.draw_dashed_polyline(builder, line_points, width, dash_len, dash_period)
 	else:
-		_draw_solid_polyline(builder, line_points, width)
+		MeshRibbon.draw_solid_polyline(builder, line_points, width)
 
 
-# @AI:FN <=_draw_offset_line, _draw_dashed/_solid ; parallel copy at signed lateral offset
-# @AI:WHY endpoint dirs injected: clipped first/last segments would under-rotate at curve ends
-# @AI:VAR offsets: optional shifts precomputed for the same points + start_s; empty = compute here
+# @AI:FN <=tests/test_lane_marking.gd ; delegation kept for the out-of-chain test caller
 func _offset_points(points: PackedVector3Array, offset: float, start_dir: Vector3, end_dir: Vector3, curve: CurveSample, start_s: float, offsets := PackedFloat64Array()) -> PackedVector3Array:
-	var shift_table := offsets
-	if shift_table.is_empty():
-		shift_table = RoadCurveFrames.point_offsets(points, start_s, curve)
-	var result: PackedVector3Array = []
-	for i in points.size():
-		var p := points[i]
-		var dir: Vector3
-		if i == 0:
-			dir = start_dir if start_dir.length() > RoadGeometry.EPS else points[1] - points[0]
-		elif i == points.size() - 1:
-			dir = end_dir if end_dir.length() > RoadGeometry.EPS else points[i] - points[i - 1]
-		else:
-			dir = points[i + 1] - points[i - 1]
-		if dir.length() < RoadGeometry.MIN_LENGTH:
-			continue
-		var shift := offset + shift_table[i]
-		result.append(p + RoadGeometry.lateral(dir.normalized()) * shift)
-	return result
+	return MeshRibbon.offset_points(points, offset, start_dir, end_dir, curve, start_s, offsets)
 
 
 # @AI:FN <=_build_edge_markings, paint/road_mesh_highlight.gd:_build_lane_highlight, paint/road_mesh_highlight.gd:_highlight_stop_band ; fills one lane band at height y
@@ -772,8 +673,8 @@ func _build_lane_tint(lane_start: float, lane_end: float, s0: float, s1: float, 
 	if clipped.size() < 2:
 		return
 	var point_offsets := RoadCurveFrames.point_offsets(clipped, s0, curve)
-	var left := _offset_points(clipped, lane_start, Vector3.ZERO, Vector3.ZERO, curve, s0, point_offsets)
-	var right := _offset_points(clipped, lane_end, Vector3.ZERO, Vector3.ZERO, curve, s0, point_offsets)
+	var left := MeshRibbon.offset_points(clipped, lane_start, Vector3.ZERO, Vector3.ZERO, curve, s0, point_offsets)
+	var right := MeshRibbon.offset_points(clipped, lane_end, Vector3.ZERO, Vector3.ZERO, curve, s0, point_offsets)
 	var count := mini(left.size(), right.size())
 	for i in range(count - 1):
 		builder.add_quad(
@@ -781,92 +682,6 @@ func _build_lane_tint(lane_start: float, lane_end: float, s0: float, s1: float, 
 			RoadGeometry.at_height(left[i + 1], y),
 			RoadGeometry.at_height(right[i + 1], y),
 			RoadGeometry.at_height(right[i], y), UP)
-
-
-# @AI:FN <=_draw_offset_line non-dashed path
-func _draw_solid_polyline(builder: SurfaceBuilder, points: PackedVector3Array, width: float, y: float = MARK_Y) -> void:
-	for i in range(points.size() - 1):
-		_marking_quad(builder, points[i], points[i + 1], width, y)
-
-
-
-# @AI:BLOCK tags=paint,dash,solid,quad
-# @AI:FN <=_draw_offset_line dashed path ; dash length / period per MarkingForm
-# @AI:WHY distance accumulates across the polyline: dash phase continues over joins
-# @AI:WHY sagitta sampling gives unequal segment lengths, so the sum can land a hair off a dash boundary
-# @AI:HAZARD break on a collapsed run/skip freezes distance: every dash after that point vanishes
-# @AI:VAR phase_start = metres elapsed at points[0], so a seam can continue a road dash
-func _draw_dashed_polyline(builder: SurfaceBuilder, points: PackedVector3Array, width: float, dash_len: float, dash_period: float, y: float = MARK_Y, phase_start := 0.0) -> void:
-	# @AI:WHY degenerate dash spec (NaN / zero gap) would never advance: fall back to solid
-	if not is_finite(dash_len) or not is_finite(dash_period) or dash_len <= 0.0 or dash_period <= dash_len:
-		_draw_solid_polyline(builder, points, width, y)
-		return
-	var distance := 0.0
-	for i in range(points.size() - 1):
-		var a := points[i]
-		var b := points[i + 1]
-		var seg_len := a.distance_to(b)
-		if not is_finite(seg_len) or seg_len < RoadGeometry.MIN_LENGTH:
-			continue
-		var t := 0.0
-		var guard := 0
-		while t < seg_len - RoadGeometry.MIN_LENGTH and guard < DASH_LOOP_LIMIT:
-			guard += 1
-			var phase := fposmod(phase_start + distance, dash_period)
-			# @AI:WHY snap a residue onto the phase boundary: a phase a hair under dash_len
-			# made run collapse to ~0 and the break froze distance for the rest of the line
-			if phase > dash_period - RoadGeometry.MIN_LENGTH:
-				phase = 0.0
-			elif phase < dash_len and phase > dash_len - RoadGeometry.MIN_LENGTH:
-				phase = dash_len
-			if phase < dash_len:
-				var run := minf(dash_len - phase, seg_len - t)
-				if run <= RoadGeometry.MIN_LENGTH:
-					break
-				var p0 := a.lerp(b, t / seg_len)
-				var p1 := a.lerp(b, (t + run) / seg_len)
-				_marking_quad(builder, p0, p1, width, y)
-				t += run
-				distance += run
-			else:
-				var skip := minf(dash_period - phase, seg_len - t)
-				if skip <= RoadGeometry.MIN_LENGTH:
-					break
-				t += skip
-				distance += skip
-
-
-# @AI:FN <=_draw_solid/_draw_dashed ; quad centred on the segment at y
-func _marking_quad(builder: SurfaceBuilder, a: Vector3, b: Vector3, width: float, y: float = MARK_Y) -> void:
-	var delta := b - a
-	var run := delta.length()
-	if run < RoadGeometry.EPS:
-		return
-	var lat := RoadGeometry.lateral(delta.normalized()) * (width * 0.5)
-	var p0 := RoadGeometry.at_height(a, y)
-	var p1 := RoadGeometry.at_height(b, y)
-	# @AI:WHY band-local uv: the paint shader bevels the two long edges into a rounded film
-	builder.add_band_quad(p0 - lat, p1 - lat, p1 + lat, p0 + lat, UP,
-		Vector2(0.0, 0.0), Vector2(0.0, run), Vector2(1.0, run), Vector2(1.0, 0.0))
-
-
-# @AI:FN <=_build_custom_lines ; parallel copy at a signed lateral offset (double lines)
-func _offset_polyline(points: PackedVector3Array, offset: float) -> PackedVector3Array:
-	if is_zero_approx(offset):
-		return points
-	var result: PackedVector3Array = []
-	for i in range(points.size()):
-		var dir: Vector3
-		if i == 0:
-			dir = points[1] - points[0]
-		elif i == points.size() - 1:
-			dir = points[i] - points[i - 1]
-		else:
-			dir = points[i + 1] - points[i - 1]
-		if dir.length() < RoadGeometry.MIN_LENGTH:
-			continue
-		result.append(points[i] + RoadGeometry.lateral(dir.normalized()) * offset)
-	return result
 
 
 # @AI:BLOCK tags=overlay,bucket,cell,chunk
@@ -885,7 +700,7 @@ func _overlay_bucket(buckets: Dictionary, at: Vector3) -> SurfaceBuilder:
 # @AI:FN <=_draw_solid_polyline_cells, _draw_dashed_polyline_cells ; one quad into the cell of its midpoint
 # @AI:INVARIANT the quad is never clipped, a straddling quad belongs to the cell of its centre
 func _marking_quad_cells(buckets: Dictionary, a: Vector3, b: Vector3, width: float, y: float = MARK_Y) -> void:
-	_marking_quad(_overlay_bucket(buckets, (a + b) * 0.5), a, b, width, y)
+	MeshRibbon.marking_quad(_overlay_bucket(buckets, (a + b) * 0.5), a, b, width, y)
 
 
 # @AI:FN <=_build_custom_lines ; solid paint, same quads as _draw_solid_polyline over cell buckets
@@ -948,20 +763,12 @@ func _commit_overlay(id: int, buckets: Dictionary) -> void:
 		_enqueue_overlay(cell)
 
 
-# @AI:FN <=_commit_overlay, _queue_overlay_visibility ; one base cell joins the queue once
+# @AI:FN <=_commit_overlay ; one base cell joins the queue once
 func _enqueue_overlay(cell: Vector2i) -> void:
 	if _overlay_queued.has(cell):
 		return
 	_overlay_queued[cell] = true
 	_overlay_queue.append(cell)
-
-
-# @AI:FN <=road_mesh_builder._apply_visibility ; show or hide every overlay cell after a plan change
-func _queue_overlay_visibility() -> void:
-	for id: int in _overlay_cells:
-		var buckets: Dictionary = _overlay_cells[id]
-		for cell: Vector2i in buckets:
-			_enqueue_overlay(cell)
 
 
 # @AI:BLOCK tags=slot,highlight
@@ -985,7 +792,7 @@ func _slot_geometry(edge: RoadEdge, slot: int, half_width: float) -> SlotGeometr
 		offset = cursor + lane_group.offset
 		if absf(offset) + BOUNDARY_HALF_WIDTH > half_width - EDGE_LINE_INSET:
 			return result
-		offset += _median_line_shift(lane_group.lanes, slot)
+		offset += MeshMarkingRules.median_line_shift(lane_group.lanes, slot)
 		var auto := _auto_boundary(edge, slot)
 		form = auto.x
 		color = auto.y
@@ -1026,114 +833,3 @@ func _highlight_quad(builder: SurfaceBuilder, a: Vector3, b: Vector3, width: flo
 	var p0 := RoadGeometry.at_height(a, y)
 	var p1 := RoadGeometry.at_height(b, y)
 	builder.add_quad(p0 - lat, p1 - lat, p1 + lat, p0 + lat, UP)
-
-
-# @AI:FN <=_build_intersection_surface ; CCW ring -> triangle soup at y
-# @AI:HAZARD fallback: self-intersecting loop(large offsets) degrades to a convex hull
-# @AI:VAR elevations: per-vertex absolute y, same length as ring; empty = flat at y
-func _fill_loop(ring: PackedVector2Array, y: float, builder: SurfaceBuilder, elevations := PackedFloat32Array()) -> void:
-	if ring.size() < 3:
-		return
-	var poly := ring.duplicate()
-	var ys := elevations.duplicate() if elevations.size() == ring.size() else PackedFloat32Array()
-	if RoadGeometry.signed_area(poly) < 0.0:
-		poly.reverse()
-		if not ys.is_empty():
-			ys.reverse()
-	var tri := MeshUtil.triangulate(poly)
-	if bool(tri["hull"]):
-		# @AI:WHY dropped: the hull reorders vertices, so the elevation track no longer matches
-		ys = PackedFloat32Array()
-	poly = tri["polygon"]
-	var indices: PackedInt32Array = tri["indices"]
-	if indices.is_empty():
-		return
-	for i in range(0, indices.size(), 3):
-		var a := poly[indices[i]]
-		var b := poly[indices[i + 1]]
-		var c := poly[indices[i + 2]]
-		var ya := ys[indices[i]] if not ys.is_empty() else y
-		var yb := ys[indices[i + 1]] if not ys.is_empty() else y
-		var yc := ys[indices[i + 2]] if not ys.is_empty() else y
-		builder.add_tri(Vector3(a.x, ya, a.y), Vector3(b.x, yb, b.y), Vector3(c.x, yc, c.y), UP)
-
-
-# @AI:BLOCK tags=loop,fillet,cap
-# @AI:FN <=_build_corner_bands ; picks lateral sign so the normal faces away/toward the reference
-func _wall_normal(p0: Vector3, p1: Vector3, center: Vector3, inward: bool) -> Vector3:
-	var dir := p1 - p0
-	dir.y = 0.0
-	if dir.length() < RoadGeometry.MIN_LENGTH:
-		return Vector3.UP
-	var normal := RoadGeometry.lateral(dir.normalized())
-	var mid := (p0 + p1) * 0.5
-	var to_center := center - mid
-	if inward:
-		if normal.dot(to_center) < 0.0:
-			normal = -normal
-	elif normal.dot(to_center) > 0.0:
-		normal = -normal
-	return normal
-
-
-# @AI:FN <=_append_corner_arc ; quadratic bezier sample
-func _quadratic_point(p0: Vector3, p1: Vector3, p2: Vector3, t: float) -> Vector3:
-	var u := 1.0 - t
-	return p0 * (u * u) + p1 * (2.0 * u * t) + p2 * (t * t)
-
-
-# @AI:FN <=_append_corner_arc ; unit lateral pointing away from the node
-func _arc_outward(p: Vector3, p0: Vector3, p1: Vector3, p2: Vector3, t: float, center: Vector3) -> Vector3:
-	var u := 1.0 - t
-	var delta := (p1 - p0) * (2.0 * u) + (p2 - p1) * (2.0 * t)
-	if delta.length() < RoadGeometry.EPS:
-		return Vector3.UP
-	var normal := RoadGeometry.lateral(delta.normalized())
-	if normal.dot(p - center) < 0.0:
-		normal = -normal
-	return normal
-
-
-# @AI:FN <=_build_junction_loop, _append_corner_arc ; skip near-duplicate neighbours
-# @AI:FN <=_build_junction_loop ; append a loop vertex plus its track elevation
-func _loop_append(loop: PackedVector2Array, elevations: PackedFloat32Array, p: Vector3) -> void:
-	var q := PointUtil.point_to_xz(p)
-	if loop.size() > 0 and loop[loop.size() - 1].distance_to(q) < MIN_CAP_LENGTH:
-		return
-	loop.append(q)
-	elevations.append(p.y)
-
-
-# @AI:FN <=_build_junction_loop ; drop closing duplicate, force CCW, keep the track in step
-func _close_ring(ring: PackedVector2Array, elevations: PackedFloat32Array) -> void:
-	if ring.size() >= 2 and ring[0].distance_to(ring[ring.size() - 1]) < MIN_CAP_LENGTH:
-		ring.remove_at(ring.size() - 1)
-		if not elevations.is_empty():
-			elevations.remove_at(elevations.size() - 1)
-	if ring.size() >= 3 and RoadGeometry.signed_area(ring) < 0.0:
-		ring.reverse()
-		elevations.reverse()
-
-
-# @AI:FN <=_draw_transition_dashes ; flat polyline length in metres
-func _polyline_length(points: PackedVector3Array) -> float:
-	var total := 0.0
-	for i in range(points.size() - 1):
-		total += points[i].distance_to(points[i + 1])
-	return total
-
-
-# @AI:FN <=_draw_transition_mark ; seam polyline, lateral offset given in metres
-func _transition_band_points(left_points: PackedVector3Array, right_points: PackedVector3Array, f0: float, f1: float, offset: float) -> PackedVector3Array:
-	var points: PackedVector3Array = []
-	var count := mini(left_points.size(), right_points.size())
-	if count < 2:
-		return points
-	for i in count:
-		var f := lerpf(f0, f1, MathUtil.smoothstep01(float(i) / float(count - 1)))
-		if not is_zero_approx(offset):
-			# @AI:WHY f spans -1..1 across the band: metres -> fraction doubles the shift
-			var band := maxf((right_points[i] - left_points[i]).length(), 0.001)
-			f = clampf(f + offset * 2.0 / band, -1.0, 1.0)
-		points.append(left_points[i].lerp(right_points[i], (1.0 - f) * 0.5))
-	return points
