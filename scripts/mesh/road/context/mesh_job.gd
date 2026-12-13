@@ -37,6 +37,7 @@ var last_done_ms := 0
 # @AI:VAR worker batches of the current job; task_id < 0 marks an inline batch
 var tasks: Array[MeshTask] = []
 var mesh_dispatched := false
+var merge_task_cursor := 0
 
 # @AI:VAR rebuild timing: start of the staged job, drives the slow-rebuild warning
 var start_ms := 0
@@ -70,6 +71,7 @@ func clear_scope() -> void:
 	cursor = 0
 	tasks.clear()
 	mesh_dispatched = false
+	merge_task_cursor = 0
 	upload_layers.clear()
 	edges = PackedInt32Array()
 	nodes = PackedInt32Array()

@@ -94,6 +94,7 @@ func junction_pair_from_seam(seam_node: int, jid: int) -> PackedInt32Array:
 		result.append(fresh)
 	# @AI:WHY invalidate: remove_node reads the incident list, the rewritten edges must be gone from it
 	graph.invalidate_adjacency()
+	graph.touch_spatial_node(seam_node)
 	graph.remove_node(seam_node)
 	for fresh in result:
 		if not graph.add_junction_member(jid, fresh):

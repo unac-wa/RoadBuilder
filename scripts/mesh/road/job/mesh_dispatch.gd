@@ -6,7 +6,7 @@ extends RefCounted
 #@ai:tags=worker.thread,parallel,task,merge,paint.sink,guide.row,part.cache
 # @AI:INVARIANT geometry of the MESH phase runs on worker threads against a frozen MeshSnapshot
 # @AI:INVARIANT a worker writes its own MeshTask, its own MeshPaintJob and its own target builders only
-# @AI:INVARIANT the main thread merges finished tasks only, never waits inside the budget slice
+# @AI:INVARIANT worker tasks are observed only after completion; inline tasks execute under the same deadline
 
 # @AI:VAR injected context, job record, publisher and the three paint parts
 var ctx: MeshContext
@@ -15,49 +15,69 @@ var publisher: MeshSectorPublisher
 var edge_paint: MeshEdgePaint
 var node_paint: MeshNodePaint
 var marks: MeshMarks
-# @AI:FN <=_step_rebuild MESH ; split the scope into batches, tiny jobs stay inline
+# @AI:FN <=_step_rebuild MESH ; split into worker batches or deadline-resumable single-item inline tasks
 # @AI:WHY inline below the threshold: a one-edge drag loses more to thread handoff than it gains
 func dispatch_mesh() -> void:
 	job.tasks.clear()
-	var parallel := job.edges.size() + job.nodes.size() > PARALLEL_MIN_ITEMS
-	for batch in MeshChunkMath.split_ids(job.edges, PARALLEL_BATCH_EDGES):
+	job.merge_task_cursor = 0
+	var parallel := job.edges.size() + job.nodes.size() + job.paint.size() + job.face_nodes.size() > PARALLEL_MIN_ITEMS
+	var edge_batch_size := PARALLEL_BATCH_EDGES if parallel else 1
+	for batch in MeshChunkMath.split_ids(job.edges, edge_batch_size):
 		var task := MeshTask.new(MeshTask.Kind.EDGE, batch)
 		if parallel:
 			task.task_id = WorkerThreadPool.add_task(_run_mesh_task.bind(task), false, "road_mesh_edge")
-		else:
-			_run_mesh_task(task)
+			task.dispatched = true
 		job.tasks.append(task)
-	for batch in MeshChunkMath.split_ids(job.nodes, PARALLEL_BATCH_NODES):
+	var node_batch_size := PARALLEL_BATCH_NODES if parallel else 1
+	for batch in MeshChunkMath.split_ids(job.nodes, node_batch_size):
 		var task := MeshTask.new(MeshTask.Kind.NODE, batch)
 		if parallel:
 			task.task_id = WorkerThreadPool.add_task(_run_mesh_task.bind(task), false, "road_mesh_node")
-		else:
-			_run_mesh_task(task)
+			task.dispatched = true
 		job.tasks.append(task)
-	for eid in job.paint:
-		# @AI:WHY inline: one marking row edit touches a single edge, a thread handoff would cost more
-		var paint_task := MeshTask.new(MeshTask.Kind.EDGE, PackedInt32Array([eid]))
+	for batch in MeshChunkMath.split_ids(job.paint, edge_batch_size):
+		var paint_task := MeshTask.new(MeshTask.Kind.EDGE, batch)
 		paint_task.paint_only = true
-		_run_mesh_task(paint_task)
+		if parallel:
+			paint_task.task_id = WorkerThreadPool.add_task(_run_mesh_task.bind(paint_task), false, "road_mesh_paint")
+			paint_task.dispatched = true
 		job.tasks.append(paint_task)
-	for nid in job.face_nodes:
-		# @AI:WHY full node task: the seam paint and its anchor cache come out of the same pass
-		var seam_task := MeshTask.new(MeshTask.Kind.NODE, PackedInt32Array([nid]))
-		_run_mesh_task(seam_task)
+	for batch in MeshChunkMath.split_ids(job.face_nodes, node_batch_size):
+		var seam_task := MeshTask.new(MeshTask.Kind.NODE, batch)
+		if parallel:
+			seam_task.task_id = WorkerThreadPool.add_task(_run_mesh_task.bind(seam_task), false, "road_mesh_face")
+			seam_task.dispatched = true
 		job.tasks.append(seam_task)
 
 
-# @AI:FN <=_step_rebuild MESH ; merge finished tasks only, never wait inside the budget slice
-# @AI:INVARIANT a task merges once: the list is rebuilt by the next dispatch
-func harvest_mesh() -> bool:
-	for task in job.tasks:
-		if task.task_id >= 0 and not WorkerThreadPool.is_task_completed(task.task_id):
+# @AI:FN <=_step_rebuild MESH ; process one bounded task/result/sink operation per budget check
+# @AI:INVARIANT stable task/result cursors ensure every result is merged exactly once
+func harvest_mesh(deadline: int) -> bool:
+	while job.merge_task_cursor < job.tasks.size():
+		if Time.get_ticks_usec() >= deadline:
 			return false
-	for task in job.tasks:
-		if task.task_id >= 0:
-			WorkerThreadPool.wait_for_task_completion(task.task_id)
-		_merge_task(task)
+		var task: MeshTask = job.tasks[job.merge_task_cursor]
+		if not task.completed:
+			if not task.dispatched:
+				_run_mesh_task(task)
+				task.dispatched = true
+			if task.task_id >= 0 and not WorkerThreadPool.is_task_completed(task.task_id):
+				return false
+			if task.task_id >= 0:
+				WorkerThreadPool.wait_for_task_completion(task.task_id)
+			task.completed = true
+		var result_count := task.edge_results.size() if task.kind == MeshTask.Kind.EDGE else task.node_results.size()
+		while task.merge_cursor < result_count:
+			if Time.get_ticks_usec() >= deadline:
+				return false
+			_merge_task_result(task, task.merge_cursor)
+			task.merge_cursor += 1
+		if Time.get_ticks_usec() >= deadline:
+			return false
+		_merge_sink(task.sink)
+		job.merge_task_cursor += 1
 	job.tasks.clear()
+	job.merge_task_cursor = 0
 	return true
 
 
@@ -103,34 +123,35 @@ func _build_node(nid: int, task: MeshTask, paint: MeshPaintJob) -> void:
 	paint.layers.clear()
 
 
-# @AI:FN <=_harvest_mesh ; main thread only: curves, parts, sector index and pick caches land here
-func _merge_task(task: MeshTask) -> void:
-	for result in task.edge_results:
+# @AI:FN <=harvest_mesh ; main thread only: merge one edge or node result at a time
+func _merge_task_result(task: MeshTask, index: int) -> void:
+	if task.kind == MeshTask.Kind.EDGE:
+		var result: Dictionary = task.edge_results[index]
 		var eid := int(result["eid"])
 		var curve: CurveSample = result["curve"]
 		if curve == null:
 			ctx.edge_curves.erase(eid)
-			continue
+			return
 		if result.get("paint_only", false):
 			_merge_paint_parts(eid, result["parts"])
 			if not ctx.edge_curves.has(eid):
 				ctx.edge_curves[eid] = curve
-			continue
+			return
 		ctx.edge_curves[eid] = curve
 		var edge_row: Dictionary = result["parts"]
 		ctx.parts.edge_parts[eid] = edge_row
 		publisher.index_part(PART_EDGE, eid, edge_row)
-	for result in task.node_results:
-		var nid := int(result["nid"])
-		var node_row: Dictionary = result["parts"]
-		ctx.parts.node_parts[nid] = node_row
-		publisher.index_part(PART_NODE, nid, node_row)
-		var crosswalks: Dictionary = result["crosswalks"]
-		if crosswalks.is_empty():
-			continue
-		ctx.parts.crosswalk_parts[nid] = crosswalks
-		publisher.index_part(PART_CROSSWALK, nid, crosswalks)
-	_merge_sink(task.sink)
+		return
+	var result: Dictionary = task.node_results[index]
+	var nid := int(result["nid"])
+	var node_row: Dictionary = result["parts"]
+	ctx.parts.node_parts[nid] = node_row
+	publisher.index_part(PART_NODE, nid, node_row)
+	var crosswalks: Dictionary = result["crosswalks"]
+	if crosswalks.is_empty():
+		return
+	ctx.parts.crosswalk_parts[nid] = crosswalks
+	publisher.index_part(PART_CROSSWALK, nid, crosswalks)
 
 
 # @AI:FN <=_merge_task paint-only result ; swap the marking layers, keep asphalt, sidewalk, median

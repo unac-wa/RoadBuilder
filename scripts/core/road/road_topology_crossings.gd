@@ -71,7 +71,7 @@ func node_hits_on_curve(points: PackedVector3Array, skip_nodes: PackedInt32Array
 		var ab := b - a
 		var span := ab.length()
 		var span_squared := maxf(ab.length_squared(), MIN_SEGMENT_LENGTH)
-		for nid in graph.nodes:
+		for nid in graph.spatial_nodes(a, b, AUTO_WELD_RADIUS):
 			if skip_nodes.has(nid) or graph.degree(nid) < 3 or graph.is_junction_member(int(nid)):
 				continue
 			var point: Vector3 = graph.nodes[nid]
@@ -93,7 +93,7 @@ func node_hits_on_curve(points: PackedVector3Array, skip_nodes: PackedInt32Array
 # @AI:FN <=node_hits_on_curve ; group centres the sampled curve runs through
 # @AI:WHY one member per arm: a curve inside the hull owns no arm node, the group is the chain stop
 func _append_group_curve_hits(a: Vector3, ab: Vector3, span: float, span_squared: float, ahead: float, total: float, skip_nodes: PackedInt32Array, records: Array[Dictionary], height_a := 0.0, height_b := 0.0) -> void:
-	for jid in graph.junctions:
+	for jid in graph.spatial_groups(a, a + ab, AUTO_WELD_RADIUS):
 		var group: JunctionGroup = graph.junction_group(int(jid))
 		if group == null or skip_nodes.has(group.rep):
 			continue
@@ -121,7 +121,7 @@ func node_hits_on_leg(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array, heig
 	var records: Array[Dictionary] = []
 	var span := b - a
 	var length_squared := maxf(span.length_squared(), MIN_SEGMENT_LENGTH)
-	for nid in graph.nodes:
+	for nid in graph.spatial_nodes(a, b, AUTO_WELD_RADIUS):
 		if skip_nodes.has(nid) or graph.is_junction_member(int(nid)):
 			continue
 		var point: Vector3 = graph.nodes[nid]
@@ -137,7 +137,7 @@ func node_hits_on_leg(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array, heig
 			continue
 		records.append({"ta": ta, "node": nid})
 	# @AI:WHY group centres: a leg across an existing junction inherits the group, never a single arm node
-	for jid in graph.junctions:
+	for jid in graph.spatial_groups(a, b, AUTO_WELD_RADIUS):
 		var group: JunctionGroup = graph.junction_group(int(jid))
 		if group == null or skip_nodes.has(group.rep):
 			continue

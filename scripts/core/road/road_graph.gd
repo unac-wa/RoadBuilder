@@ -71,6 +71,7 @@ var _next_junction := 1
 var _custom := CustomMarkingStore.new()
 var _transitions := TransitionOverrideStore.new()
 var _adjacency := GraphAdjacency.new()
+var _spatial := GraphSpatialIndex.new()
 
 # @AI:VAR custom junction paint: vertex-pair links owned by a junction or transition node
 # @AI:SCHEMA custom_markings[]: id:int ; form:int ; pattern:int ; color:int ; curve:float(percent) ; a:anchor ; b:anchor ; anchor=pos,dir,pair,yellow
@@ -149,6 +150,7 @@ func clear() -> void:
 	junctions.clear()
 	node_junction.clear()
 	node_heights.clear()
+	_spatial.clear()
 	_adjacency.invalidate()
 	_custom.clear()
 	_transitions.clear_all()
@@ -330,6 +332,7 @@ func add_node(pos: Vector3, height := 0.0) -> int:
 	var id := _next_node
 	_next_node += 1
 	nodes[id] = Vector3(pos.x, 0.0, pos.z)
+	_spatial.touch_node(self, id)
 	if not is_zero_approx(height):
 		node_heights[id] = clampf(height, HEIGHT_MIN, HEIGHT_MAX)
 	Log.debug("node add id=%d pos=(%.1f, %.1f) height=%.2f" % [id, pos.x, pos.z, get_node_height(id)], "road_graph", "add_node")
@@ -369,6 +372,7 @@ func move_node(id: int, pos: Vector3) -> void:
 	if not nodes.has(id):
 		return
 	nodes[id] = Vector3(pos.x, 0.0, pos.z)
+	_spatial.touch_node(self, id)
 	for eid in incident_edges(id):
 		_mark_tangent_scope(eid)
 	mark_node_face(id)
@@ -391,6 +395,7 @@ func move_junction(jid: int, delta: Vector3) -> void:
 			continue
 		var pos: Vector3 = nodes[nid]
 		nodes[nid] = Vector3(pos.x + delta.x, 0.0, pos.z + delta.z)
+		_spatial.touch_node(self, nid)
 	refresh_junction(jid)
 	for nid in group.members:
 		for eid in incident_edges(nid):
@@ -408,6 +413,7 @@ func remove_node(id: int) -> void:
 		return
 	var doomed := incident_edges(id)
 	for eid in doomed:
+		_spatial.touch_edge(self, edges[eid])
 		edges.erase(eid)
 	_adjacency.invalidate()
 	_forget_node(id)
@@ -428,9 +434,11 @@ func remove_junction(jid: int) -> void:
 			if not doomed.has(eid):
 				doomed.append(eid)
 	for eid in doomed:
+		_spatial.touch_edge(self, edges[eid])
 		edges.erase(eid)
 		_transitions.prune_links(eid)
 	_adjacency.invalidate()
+	_spatial.touch_group(jid)
 	junctions.erase(jid)
 	for nid in group.members:
 		node_junction.erase(nid)
@@ -444,6 +452,7 @@ func remove_junction(jid: int) -> void:
 # @AI:WHY no emit: callers batch one mark_all + changed after the topology settles
 func _forget_node(id: int) -> void:
 	nodes.erase(id)
+	_spatial.touch_node(self, id)
 	node_heights.erase(id)
 	_transitions.forget_node(id)
 	node_prop_overrides.erase(id)
@@ -479,6 +488,7 @@ func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: LaneGr
 	edge.lane_group = lane_source.copy() if lane_source != null else LaneGroup.make_default()
 	edges[id] = edge
 	_adjacency.invalidate()
+	_spatial.touch_edge(self, edge)
 	# @AI:WHY endpoints: an old dead end joined by this edge becomes a new degree-2 transition
 	_queue_guide_node(a)
 	_queue_guide_node(b)
@@ -512,6 +522,7 @@ func add_edge_from_template(a: int, b: int, template: RoadEdge) -> int:
 	edge.b = b
 	edges[id] = edge
 	_adjacency.invalidate()
+	_spatial.touch_edge(self, edge)
 	_queue_guide_node(a)
 	_queue_guide_node(b)
 	Log.info("edge add from template id=%d %d-%d width=%.2f lanes=%d" % [id, a, b, edge.width, edge.lane_group.lane_count()], "road_graph", "add_edge_from_template")
@@ -524,6 +535,7 @@ func remove_edge(id: int) -> void:
 	if not edges.has(id):
 		Log.warn("edge remove ignored: id=%d missing" % id, "road_graph", "remove_edge")
 		return
+	_spatial.touch_edge(self, edges[id])
 	edges.erase(id)
 	_adjacency.invalidate()
 	_transitions.prune_links(id)
@@ -539,6 +551,7 @@ func remove_edge_cascade(id: int) -> void:
 		return
 	var edge: RoadEdge = edges[id]
 	var ends := PackedInt32Array([edge.a, edge.b])
+	_spatial.touch_edge(self, edges[id])
 	edges.erase(id)
 	_adjacency.invalidate()
 	_transitions.prune_links(id)
@@ -1114,6 +1127,8 @@ func weld_node(from_id: int, to_id: int, allow_junction := false) -> bool:
 			edge.a = to_id
 		else:
 			edge.b = to_id
+		_spatial.touch_node(self, from_id)
+		_spatial.touch_edge(self, edge)
 		# @AI:WHY per-mutation: the adjacency cache must not keep the old endpoint
 		_adjacency.invalidate()
 	# @AI:WHY transfer: welding a ramp end into a ground node must not flatten the deck
@@ -1381,6 +1396,7 @@ func refresh_junction(jid: int) -> void:
 		sum += Vector3(pos.x, 0.0, pos.z)
 		count += 1
 	group.center = sum / float(count) if count > 0 else Vector3.ZERO
+	_spatial.touch_group(jid)
 
 
 # @AI:FN <=remove_junction_member, _validate_junctions ; drops dead members, dissolves a small group
@@ -1404,6 +1420,7 @@ func prune_junction(jid: int) -> void:
 	if group.members.size() < group.survival_floor():
 		for nid in group.members:
 			node_junction.erase(nid)
+		_spatial.touch_group(jid)
 		junctions.erase(jid)
 		Log.info("group=%d rep=%d members=%d reason=dissolve" % [jid, group.rep, group.members.size()], "junction", "prune_junction")
 		return
@@ -1553,6 +1570,25 @@ func invalidate_adjacency() -> void:
 	_adjacency.invalidate()
 
 
+# @AI:FN <=O1 topology and build queries ; packed candidates in original insertion order.
+func spatial_nodes(a: Vector3, b: Vector3, margin: float) -> PackedInt32Array:
+	return _spatial.query_nodes(self, a, b, margin)
+
+
+func spatial_groups(a: Vector3, b: Vector3, margin: float) -> PackedInt32Array:
+	return _spatial.query_groups(self, a, b, margin)
+
+
+# @AI:FN <=RoadState.apply_to ; explicit bulk replacement, independent of mesh rebuild.
+func reset_spatial_index() -> void:
+	_spatial.rebuild(self)
+
+
+# @AI:FN <=external endpoint rewrites ; include both old and new endpoints.
+func touch_spatial_node(nid: int) -> void:
+	_spatial.touch_node(self, nid)
+
+
 # @AI:FN <=remove_junction_member, prune_junction ; -1 for an empty member list
 func _min_member(members: PackedInt32Array) -> int:
 	var result := -1
@@ -1611,6 +1647,8 @@ func _lane_at(edge_id: int, lane_index: int) -> Lane:
 # @AI:BLOCK tags=dirty.set,runtime,rebuild.scope
 # @AI:FN <=mesh builder, sim world ; dedup append to both sets, never emits changed
 func mark_edge(eid: int) -> void:
+	if edges.has(eid):
+		_spatial.touch_edge(self, edges[eid])
 	if eid < 0:
 		return
 	if not _dirty_edges.has(eid):

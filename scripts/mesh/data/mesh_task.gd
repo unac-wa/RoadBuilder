@@ -6,13 +6,17 @@ extends RefCounted
 #@ai:tags=mesh,worker.thread,batch,result
 # @AI:INVARIANT exactly one worker writes a task; the main thread reads it only after completion
 # @AI:INVARIANT a task touches no builder field, no Node and no SceneTree
-# @AI:VAR task_id < 0 means the batch ran inline on the main thread
+# @AI:VAR task_id < 0 means deferred main-thread execution, dispatched/completed are main-thread only
+# @AI:VAR merge_cursor advances after each result; the job cursor advances only after its sink
 
 enum Kind { EDGE, NODE }
 
 var kind := Kind.EDGE
 var batch: PackedInt32Array = PackedInt32Array()
 var task_id := -1
+var dispatched := false
+var completed := false
+var merge_cursor := 0
 # @AI:VAR true = rebuild the marking layers only, the asphalt, sidewalk and median parts stay
 var paint_only := false
 var sink := PaintSink.new()

@@ -144,7 +144,7 @@ func add_subdivided_edge(a: int, b: int) -> void:
 # @AI:WHY a rebuilt road must not stack a second subdivided copy on the same line
 # @AI:WHY members are skipped: a group keeps several nodes on one point, so the test would always fire
 func _has_node_on_leg(a: int, b: int, from_pos: Vector3, to_pos: Vector3) -> bool:
-	for nid in graph.nodes:
+	for nid in graph.spatial_nodes(from_pos, to_pos, AUTO_SEGMENT_NODE_CLEAR):
 		if nid == a or nid == b or graph.is_junction_member(int(nid)):
 			continue
 		if RoadGeometry.distance_to_segment(graph.nodes[nid], from_pos, to_pos) < AUTO_SEGMENT_NODE_CLEAR:

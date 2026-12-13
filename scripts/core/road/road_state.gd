@@ -89,6 +89,7 @@ func apply_to(graph: RoadGraph) -> void:
 	graph.last_curve_edge = last_curve_edge
 	graph.restore_ids(counters)
 	_install_junctions(graph)
+	graph.reset_spatial_index()
 	graph.rebuild()
 
 

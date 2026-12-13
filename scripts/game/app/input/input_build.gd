@@ -193,7 +193,7 @@ func _attach_fresh_node(node_id: int, target_height := 0.0) -> int:
 func _nearest_other_node(node_id: int, placed: Vector3, radius: float) -> int:
 	var best := -1
 	var best_distance := radius
-	for nid in graph.nodes:
+	for nid in graph.spatial_nodes(placed, placed, radius):
 		if nid == node_id:
 			continue
 		var distance := placed.distance_to(graph.nodes[nid])

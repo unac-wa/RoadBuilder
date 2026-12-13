@@ -61,7 +61,7 @@ func _arm_outward(node_id: int, edge_id: int) -> Vector3:
 func junction_at_point(point: Vector3) -> int:
 	var best := -1
 	var best_d := INF
-	for jid in graph.junctions:
+	for jid in graph.spatial_groups(point, point, JunctionConfig.capture_margin):
 		var group: JunctionGroup = graph.junction_group(int(jid))
 		if group == null:
 			continue
@@ -193,7 +193,7 @@ func _bezier_tangent(curve: CurveSample, t: float) -> Vector3:
 
 # @AI:FN <=_collect_crossings ; true when any graph node lies within radius of the point
 func _node_near(point: Vector3, radius: float) -> bool:
-	for nid in graph.nodes:
+	for nid in graph.spatial_nodes(point, point, radius):
 		if graph.nodes[nid].distance_to(point) <= radius:
 			return true
 	return false
@@ -228,7 +228,7 @@ func body_reach(node_id: int) -> float:
 func _inside_body(point: Vector3) -> bool:
 	if junction_at_point(point) >= 0:
 		return true
-	for nid in graph.nodes:
+	for nid in graph.spatial_nodes(point, point, AUTO_WELD_RADIUS):
 		if graph.is_junction_member(int(nid)):
 			continue
 		if graph.nodes[nid].distance_to(point) <= body_reach(int(nid)):

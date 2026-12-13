@@ -159,9 +159,7 @@ func cleanup_near_junction(node_id: int, keep: PackedInt32Array = []) -> int:
 	var height := graph.get_node_height(node_id)
 	# @AI:WHY body aware: a wide road hides its own asphalt, a fixed weld radius misses nodes inside the hull
 	var radius := maxf(JunctionConfig.weld_radius, body_reach(node_id))
-	var ids := PackedInt32Array()
-	for nid in graph.nodes:
-		ids.append(int(nid))
+	var ids := graph.spatial_nodes(centre, centre, radius)
 	ids.sort()
 	var removed := 0
 	for nid in ids:

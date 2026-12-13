@@ -297,7 +297,7 @@ func _step_rebuild() -> void:
 					dispatch.dispatch_mesh()
 					job.mesh_dispatched = true
 					return
-				if not dispatch.harvest_mesh():
+				if not dispatch.harvest_mesh(deadline):
 					return
 				job.mesh_dispatched = false
 				job.cursor = 0
