@@ -3,10 +3,12 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_sector_publisher|deps=cache/mesh_part_cache.gd,cache/mesh_sector_index.gd,sector_grid.gd,sector_layer.gd,surface_builder.gd,geometry/mesh_chunk_math.gd|callers=context/mesh_job.gd,job/mesh_pipeline.gd,job/mesh_dispatch.gd,upload/mesh_lod_planner.gd,road_mesh_builder.gd|risk=5
-#@ai:tags=sector,chunk,index,upload,compose,part.cache,dirty.set,dirty.layer,owner.slot,dirty.chunk
+#@ai:tags=sector,chunk,index,upload,compose,part.cache,dirty.set,dirty.layer,owner.slot,dirty.chunk,part.update,layer.mask
 # @AI:INVARIANT one part is drawn by one chunk: the chunk holding its owner slot, never its 2..4 cells
 # @AI:INVARIANT no chain type here: parts, sector index and sector layers are injected by the facade
 # @AI:INVARIANT the visible plan travels as a read only parameter: the planner owns that table
+# @AI:INVARIANT every chunk invalidation carries a layer mask: a layer uploads a chunk only when its bit is set
+# @AI:INVARIANT every part write keeps the cache store paired with index_part: the index owns the coverage
 
 # @AI:VAR chunk plane: every size is a power of two multiple of OWNER_SLOT
 # @AI:SYNC context/mesh_job.gd:SECTOR_SIZES ; value list defined there only
@@ -27,6 +29,8 @@ const LAYER_SIDEWALK := "sidewalk"
 const PART_EDGE := 0
 # @AI:SYNC geometry/mesh_chunk_math.gd:PART_KIND_SHIFT ; value defined there only
 const PART_KIND_SHIFT := MeshChunkMath.PART_KIND_SHIFT
+# @AI:SYNC geometry/mesh_chunk_math.gd:LAYER_ORDER ; bit index of a layer inside the mask
+const LAYER_ORDER: PackedStringArray = MeshChunkMath.LAYER_ORDER
 # @AI:SYNC context/mesh_job.gd:PERF_SPIKE ; enable both to keep the chunk probes
 const PERF_SPIKE := false
 
@@ -39,8 +43,10 @@ var sector_layers: Dictionary[String, SectorLayer] = {}
 
 # @AI:VAR upload gating: layers touched by this job, erased one by one as they upload
 var dirty_layers: Dictionary[String, bool] = {}
-# @AI:VAR chunks that lost their mesh: recomposed on the next upload pass of their layer
-var dirty_chunks: Dictionary[Vector3i, bool] = {}
+# @AI:VAR chunk invalidation: chunk key -> bit mask of the layers that must be recomposed
+# @AI:SCHEMA dirty_chunk_layers: Vector3i(size, key.x, key.y) -> mask over MeshChunkMath.LAYER_ORDER
+# @AI:WHY mask: a paint job keeps the asphalt mesh of every chunk it touches
+var dirty_chunk_layers: Dictionary[Vector3i, int] = {}
 var upload_usec := 0
 # @AI:VAR slice deadline of the running rebuild: written by the pipeline each step
 var budget_deadline := 0
@@ -58,7 +64,7 @@ func setup(part_cache: MeshPartCache, index: MeshSectorIndex) -> void:
 	sector_index = index
 
 
-# @AI:FN <=road_mesh_rebuild_pipeline._begin_rebuild, _finish_rebuild ; job scope drops the cursors
+# @AI:FN <=job/mesh_pipeline.gd:_begin_rebuild, _finish_rebuild ; job scope drops the cursors
 # @AI:WHY reset: a leftover chunk list would upload keys of the previous job
 func reset_cursors() -> void:
 	_upload_layer_name = ""
@@ -67,10 +73,24 @@ func reset_cursors() -> void:
 	_upload_base_cursor = 0
 
 
-# @AI:FN <=road_mesh_rebuild_pipeline._prepare_scope, _begin_rebuild, _finish_rebuild
-func mark_dirty(layers: PackedStringArray) -> void:
-	for layer in layers:
-		dirty_layers[layer] = true
+# @AI:FN <=job/mesh_pipeline.gd:_prepare_scope, _begin_rebuild ; gate every layer of one bit mask
+# @AI:INVARIANT the gate alone uploads nothing: a layer still needs its bit in dirty_chunk_layers
+func mark_dirty_mask(mask: int) -> void:
+	_mark_layers(mask)
+
+
+# @AI:FN <=mark_dirty_mask, _mark_chunks_dirty ; string gate rows of one bit mask
+func _mark_layers(mask: int) -> void:
+	for index in LAYER_ORDER.size():
+		if (mask & (1 << index)) != 0:
+			dirty_layers[LAYER_ORDER[index]] = true
+
+
+# @AI:FN <=job/mesh_pipeline.gd:_finish_rebuild ; a finished job drops its whole invalidation set
+# @AI:WHY kept by the caller: a part dropped at finish still needs one more upload pass
+func reset_dirty() -> void:
+	dirty_layers.clear()
+	dirty_chunk_layers.clear()
 
 
 # @AI:BLOCK tags=sector,chunk,index,lod,upload,prop.bridge
@@ -95,33 +115,47 @@ func visible_cells() -> Array[Vector2i]:
 	return cells
 
 
-# @AI:FN <=road_mesh_task_merge._merge_task, _merge_paint_parts, road_mesh_rebuild_pipeline._prepare_scope
+# @AI:BLOCK tags=part.index,part.update,coverage,layer.mask
+# @AI:SCHEMA PartUpdate: handle:int ; old_cells:Array[Vector2i] ; new_cells:Array[Vector2i] ; layers:int
+# @AI:WHY record: every part write returns the cells and the layers it invalidated, so the caller
+# never has to guess which chunk meshes went stale
+class PartUpdate:
+	var handle := -1
+	var old_cells: Array[Vector2i] = []
+	var new_cells: Array[Vector2i] = []
+	var layers := 0
+
+
+# @AI:FN <=job/mesh_dispatch.gd:_merge_edge_result, _merge_node_result, _merge_paint_parts
+# @AI:VAR changed_layers: bit mask of the layers this write touched, 0 = old row union new row
 # @AI:INVARIANT the parts dictionary is shared with parts.edge_parts/parts.node_parts/parts.crosswalk_parts: no copy lives here
 # @AI:CONSTRAINT every *_parts write point must call index_part right after the store: an unindexed
 # part never reaches _compose_cell, which is why the zebra layer drew nothing until it was indexed
 # @AI:WHY two records: sector_index.part_cells keeps every crossed cell for pick and for the split heuristic,
 # sector_index.part_slot alone decides which chunk composes the part
-func index_part(kind: int, owner: int, layer_parts: Dictionary) -> void:
+func index_part(kind: int, owner: int, layer_parts: Dictionary, changed_layers := 0) -> PartUpdate:
 	var handle := MeshChunkMath.part_handle(kind, owner)
-	unindex_part(handle)
-	if layer_parts.is_empty():
-		return
-	var box := AABB()
-	var has_box := false
-	for layer in layer_parts:
-		var part: SurfaceBuilder = layer_parts[layer]
-		if part == null or part.is_empty():
-			continue
-		if has_box:
-			box = box.merge(part.bounds())
-		else:
-			box = part.bounds()
-			has_box = true
+	var update := _drop_part(handle, changed_layers)
+	var layers := update.layers | _part_layer_mask(layer_parts)
+	if changed_layers != 0:
+		layers &= changed_layers
+	update.layers = layers
+	update.new_cells = _index_cells(kind, handle, layer_parts)
+	_mark_chunks_dirty(_parts_box(layer_parts, layers), layers)
+	return update
+
+
+# @AI:FN <=index_part ; cell buckets, owner slot and layer mask of one part, an empty row only clears
+func _index_cells(kind: int, handle: int, layer_parts: Dictionary) -> Array[Vector2i]:
 	var cells: Array[Vector2i] = []
-	if has_box:
-		cells = sector_index.grid.covers(box)
+	if layer_parts.is_empty():
+		return cells
+	var box := _parts_box(layer_parts, 0)
+	if box.size == Vector3.ZERO:
+		return cells
+	cells = sector_index.grid.covers(box)
 	if cells.is_empty():
-		return
+		return cells
 	for base_key in cells:
 		sector_index.grid.add_cell(base_key)
 		if kind == PART_EDGE:
@@ -132,7 +166,35 @@ func index_part(kind: int, owner: int, layer_parts: Dictionary) -> void:
 	sector_index.part_cells[handle] = cells
 	sector_index.part_aabb[handle] = box
 	sector_index.part_slot[handle] = _owner_slot(box)
-	_mark_chunks_dirty(box)
+	sector_index.part_layers[handle] = _part_layer_mask(layer_parts)
+	return cells
+
+
+# @AI:FN <=index_part, _drop_part ; flat world box of the row layers a bit mask selects
+# @AI:WHY mask: a paint-only write must not dirty the chunks of the untouched asphalt box
+func _parts_box(layer_parts: Dictionary, mask: int) -> AABB:
+	var box := AABB()
+	var has_box := false
+	for layer in layer_parts:
+		if mask != 0 and (mask & MeshChunkMath.layer_bit(layer)) == 0:
+			continue
+		var part: SurfaceBuilder = layer_parts[layer]
+		if part == null or part.is_empty():
+			continue
+		if has_box:
+			box = box.merge(part.bounds())
+		else:
+			box = part.bounds()
+			has_box = true
+	return box
+
+
+# @AI:FN <=index_part, _index_cells, _drop_part ; bit mask of the layers a row holds
+func _part_layer_mask(layer_parts: Dictionary) -> int:
+	var mask := 0
+	for layer in layer_parts:
+		mask |= MeshChunkMath.layer_bit(layer)
+	return mask
 
 
 # @AI:FN <=index_part ; the one slot a part owns, the chunk holding it is the only one drawing it
@@ -143,13 +205,25 @@ func _owner_slot(box: AABB) -> Vector2i:
 	return Vector2i(floori(centre.x / OWNER_SLOT), floori(centre.z / OWNER_SLOT))
 
 
-# @AI:FN <=index_part, road_mesh_rebuild_pipeline._prune_dead_parts ; delete must drop every cell entry of the owner
-func unindex_part(handle: int) -> void:
+# @AI:FN <=job/mesh_dispatch.gd:_merge_paint_parts, job/mesh_pipeline.gd:_drop_edge_cache, _drop_node_cache
+# @AI:VAR changed_layers: 0 = every layer the cached row owned, a mask limits the invalidation
+func unindex_part(handle: int, changed_layers := 0) -> PartUpdate:
+	return _drop_part(handle, changed_layers)
+
+
+# @AI:FN <=index_part, unindex_part ; delete must drop every cell entry of the owner
+# @AI:WHY mask: the old coverage is invalidated per layer, the untouched layers of that chunk survive
+func _drop_part(handle: int, changed_layers := 0) -> PartUpdate:
+	var update := PartUpdate.new()
+	update.handle = handle
 	if not sector_index.part_cells.has(handle):
-		return
-	var cells: Array = sector_index.part_cells[handle]
+		return update
+	var old_mask := int(sector_index.part_layers.get(handle, 0))
+	update.layers = old_mask if changed_layers == 0 else (changed_layers & old_mask)
+	for cell: Vector2i in sector_index.part_cells[handle]:
+		update.old_cells.append(cell)
 	var kind := handle >> PART_KIND_SHIFT
-	for base_key in cells:
+	for base_key in sector_index.part_cells[handle]:
 		var bucket: Dictionary = sector_index.cell_index.get(base_key, {})
 		bucket.erase(handle)
 		if kind == PART_EDGE:
@@ -158,23 +232,31 @@ func unindex_part(handle: int) -> void:
 			sector_index.cell_index.erase(base_key)
 			sector_index.grid.remove_cell(base_key)
 	if sector_index.part_aabb.has(handle):
-		_mark_chunks_dirty(sector_index.part_aabb[handle])
+		_mark_chunks_dirty(sector_index.part_aabb[handle], update.layers)
 	sector_index.part_cells.erase(handle)
 	sector_index.part_aabb.erase(handle)
 	sector_index.part_slot.erase(handle)
+	sector_index.part_layers.erase(handle)
+	return update
 
 
-# @AI:FN <=index_part, unindex_part ; the part box touches every size, the plan keeps one
-func _mark_chunks_dirty(box: AABB) -> void:
+# @AI:FN <=index_part, _drop_part ; the part box touches every size, the plan keeps one
+# @AI:WHY mask union: two writers of the same chunk accumulate the layers that went stale
+# @AI:WHY empty box: a mask that selects no geometry of this part must not dirty the origin chunk
+func _mark_chunks_dirty(box: AABB, mask: int) -> void:
+	if mask == 0 or box.size == Vector3.ZERO:
+		return
 	if not box.position.is_finite() or not box.end.is_finite():
 		return
+	_mark_layers(mask)
 	for size in SECTOR_SIZES:
 		var chunk_size := float(size)
 		for key in MeshChunkMath.chunk_keys_in_rect(box.position.x, box.position.z, box.end.x, box.end.z, chunk_size):
-			dirty_chunks[Vector3i(size, key.x, key.y)] = true
+			var chunk := Vector3i(size, key.x, key.y)
+			dirty_chunk_layers[chunk] = int(dirty_chunk_layers.get(chunk, 0)) | mask
 
 
-# @AI:FN <=road_mesh_builder.setup, road_mesh_rebuild_pipeline._begin_rebuild all branch
+# @AI:FN <=road_mesh_builder.setup, job/mesh_pipeline.gd:_begin_rebuild all branch
 # @AI:WHY full job drops the index, the build repopulates it
 func clear() -> void:
 	for layer in sector_layers:
@@ -185,9 +267,10 @@ func clear() -> void:
 	sector_index.part_cells.clear()
 	sector_index.part_aabb.clear()
 	sector_index.part_slot.clear()
+	sector_index.part_layers.clear()
 	sector_index.grid.clear()
 	sector_index.lod.clear()
-	dirty_chunks.clear()
+	dirty_chunk_layers.clear()
 
 
 # @AI:BLOCK tags=compose,chunk,upload
@@ -199,7 +282,7 @@ func base_cells_for(chunk_size: float, key: Vector2i) -> Array[Vector2i]:
 	return sector_index.grid.covers(AABB(Vector3(x0, 0.0, z0), Vector3(last, 0.0, last)))
 
 
-# @AI:FN <=road_mesh_rebuild_pipeline._step_rebuild UPLOAD_MARKINGS, upload_base_layers ; dirty chunks of one layer, resumable
+# @AI:FN <=job/mesh_pipeline.gd:_step_rebuild UPLOAD_MARKINGS, upload_base_layers ; dirty chunks of one layer, resumable
 # @AI:WHY chunk cursor: one layer owns hundreds of chunks after a full rebuild
 # @AI:INVARIANT the dirty flag clears only when the last chunk of the layer is uploaded
 func upload_layer(layer: String, plan: Dictionary[Vector3i, int], all_dirty: bool) -> bool:
@@ -226,7 +309,7 @@ func upload_layer(layer: String, plan: Dictionary[Vector3i, int], all_dirty: boo
 	return true
 
 
-# @AI:FN <=road_mesh_rebuild_pipeline._step_rebuild UPLOAD_BASE ; resumable two-layer pass
+# @AI:FN <=job/mesh_pipeline.gd:_step_rebuild UPLOAD_BASE ; resumable two-layer pass
 func upload_base_layers(plan: Dictionary[Vector3i, int], all_dirty: bool) -> bool:
 	while _upload_base_cursor < UPLOAD_BASE_LAYERS.size():
 		if not upload_layer(UPLOAD_BASE_LAYERS[_upload_base_cursor], plan, all_dirty):
@@ -237,6 +320,7 @@ func upload_base_layers(plan: Dictionary[Vector3i, int], all_dirty: bool) -> boo
 
 # @AI:FN <=upload_layer ; dirty chunks this layer must repaint, visible ones only
 # @AI:WHY hidden chunks are evicted: a retained mesh would keep stale geometry until it shows again
+# @AI:WHY layer bit: a chunk that only lost another layer keeps this layer's mesh untouched
 func _collect_dirty_chunks(layer: String, plan: Dictionary[Vector3i, int], all_dirty: bool) -> Array[Vector3i]:
 	var keys: Array[Vector3i] = []
 	var bit := MeshChunkMath.layer_bit(layer)
@@ -249,8 +333,10 @@ func _collect_dirty_chunks(layer: String, plan: Dictionary[Vector3i, int], all_d
 				keys.append(cell)
 		return keys
 	var sector: SectorLayer = sector_layers.get(layer)
-	for chunk in dirty_chunks:
+	for chunk in dirty_chunk_layers:
 		var cell: Vector3i = chunk
+		if (int(dirty_chunk_layers[cell]) & bit) == 0:
+			continue
 		if not plan.has(cell) or (plan[cell] & bit) == 0:
 			if sector != null:
 				sector.clear_cell(float(cell.x), Vector2i(cell.y, cell.z))

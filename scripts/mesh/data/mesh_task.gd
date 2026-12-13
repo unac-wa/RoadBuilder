@@ -23,6 +23,7 @@ var sink := PaintSink.new()
 
 # @AI:SCHEMA edge_results[]: eid:int ; curve:CurveSample ; parts:Dictionary[layer -> SurfaceBuilder]
 # @AI:SCHEMA edge_results[].paint_only: bool, present only on a paint-only task (merge keeps base parts)
+# @AI:VAR a null curve result still carries paint_only: the merge clears the old marking coverage
 var edge_results: Array[Dictionary] = []
 # @AI:SCHEMA node_results[]: nid:int ; parts:Dictionary ; crosswalks:Dictionary
 var node_results: Array[Dictionary] = []

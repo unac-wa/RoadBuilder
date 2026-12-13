@@ -3,10 +3,11 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_dispatch|deps=context/mesh_context.gd,context/mesh_job.gd,context/mesh_paint_job.gd,mesh_task.gd,mesh_snapshot.gd,paint_sink.gd,paint/mesh_edge_paint.gd,paint/mesh_node_paint.gd,paint/mesh_marks.gd,upload/mesh_sector_publisher.gd|callers=job/mesh_pipeline.gd|risk=5
-#@ai:tags=worker.thread,parallel,task,merge,paint.sink,guide.row,part.cache
+#@ai:tags=worker.thread,parallel,task,merge,paint.sink,guide.row,part.cache,delete.guard,layer.mask
 # @AI:INVARIANT geometry of the MESH phase runs on worker threads against a frozen MeshSnapshot
 # @AI:INVARIANT a worker writes its own MeshTask, its own MeshPaintJob and its own target builders only
 # @AI:INVARIANT worker tasks are observed only after completion; inline tasks execute under the same deadline
+# @AI:INVARIANT a result whose edge or node is gone by merge time is dropped: deletion never resurrects geometry
 
 # @AI:VAR injected context, job record, publisher and the three paint parts
 var ctx: MeshContext
@@ -94,8 +95,8 @@ func _run_mesh_task(task: MeshTask) -> void:
 			# @AI:WHY no cache: info_cache.edge_geo is main-thread only, a worker would race on it
 			var curve: CurveSample = node_paint.sample_edge(eid, ctx.snap.info, false)
 			if curve == null:
-				# @AI:WHY still report: a too-short edge must drop its stale curve on merge
-				task.edge_results.append({"eid": eid, "curve": null, "parts": {}})
+				# @AI:WHY still report: a too-short edge must drop its stale curve and paint on merge
+				task.edge_results.append({"eid": eid, "curve": null, "parts": {}, "paint_only": task.paint_only})
 				continue
 			edge_paint.build_edge(paint, eid, curve, task.paint_only)
 			var edge_row := paint.take_parts()
@@ -126,36 +127,55 @@ func _build_node(nid: int, task: MeshTask, paint: MeshPaintJob) -> void:
 # @AI:FN <=harvest_mesh ; main thread only: merge one edge or node result at a time
 func _merge_task_result(task: MeshTask, index: int) -> void:
 	if task.kind == MeshTask.Kind.EDGE:
-		var result: Dictionary = task.edge_results[index]
-		var eid := int(result["eid"])
-		var curve: CurveSample = result["curve"]
-		if curve == null:
-			ctx.edge_curves.erase(eid)
-			return
-		if result.get("paint_only", false):
-			_merge_paint_parts(eid, result["parts"])
-			if not ctx.edge_curves.has(eid):
-				ctx.edge_curves[eid] = curve
-			return
-		ctx.edge_curves[eid] = curve
-		var edge_row: Dictionary = result["parts"]
-		ctx.parts.edge_parts[eid] = edge_row
-		publisher.index_part(PART_EDGE, eid, edge_row)
+		_merge_edge_result(task.edge_results[index])
 		return
-	var result: Dictionary = task.node_results[index]
+	_merge_node_result(task.node_results[index])
+
+
+# @AI:FN <=_merge_task_result ; curve cache, part cache and the layer mask of one edge result
+# @AI:INVARIANT existence guard: an edge deleted while its task ran is dropped, never re-indexed
+# @AI:WHY full mask: a geometry task rebuilds every layer of that edge, medians included
+func _merge_edge_result(result: Dictionary) -> void:
+	var eid := int(result["eid"])
+	if not ctx.graph.edges.has(eid):
+		return
+	var curve: CurveSample = result["curve"]
+	if curve == null:
+		ctx.edge_curves.erase(eid)
+		# @AI:WHY empty paint: a vanished marking row must clear the old coverage of its cells
+		if result.get("paint_only", false):
+			_merge_paint_parts(eid, {})
+		return
+	if result.get("paint_only", false):
+		_merge_paint_parts(eid, result["parts"])
+		if not ctx.edge_curves.has(eid):
+			ctx.edge_curves[eid] = curve
+		return
+	ctx.edge_curves[eid] = curve
+	var edge_row: Dictionary = result["parts"]
+	ctx.parts.edge_parts[eid] = edge_row
+	publisher.index_part(PART_EDGE, eid, edge_row, LAYER_MASK_ALL)
+
+
+# @AI:FN <=_merge_task_result ; hull, zebra and their index records of one node result
+# @AI:INVARIANT existence guard: a node deleted while its task ran is dropped, never re-indexed
+func _merge_node_result(result: Dictionary) -> void:
 	var nid := int(result["nid"])
+	if not ctx.graph.nodes.has(nid):
+		return
 	var node_row: Dictionary = result["parts"]
 	ctx.parts.node_parts[nid] = node_row
-	publisher.index_part(PART_NODE, nid, node_row)
+	publisher.index_part(PART_NODE, nid, node_row, LAYER_MASK_ALL)
 	var crosswalks: Dictionary = result["crosswalks"]
 	if crosswalks.is_empty():
 		return
 	ctx.parts.crosswalk_parts[nid] = crosswalks
-	publisher.index_part(PART_CROSSWALK, nid, crosswalks)
+	publisher.index_part(PART_CROSSWALK, nid, crosswalks, LAYER_MASK_ALL)
 
 
 # @AI:FN <=_merge_task paint-only result ; swap the marking layers, keep asphalt, sidewalk, median
 # @AI:INVARIANT the parts dictionary is shared with the cell index: mutate in place, then reindex
+# @AI:WHY paint mask: the base builders of this row are untouched, so their chunk meshes stay valid
 func _merge_paint_parts(eid: int, paint: Dictionary) -> void:
 	var row: Dictionary = ctx.parts.edge_parts.get(eid, {})
 	for layer in EDGE_PAINT_LAYERS:
@@ -167,20 +187,24 @@ func _merge_paint_parts(eid: int, paint: Dictionary) -> void:
 		publisher.unindex_part(MeshChunkMath.part_handle(PART_EDGE, eid))
 		return
 	ctx.parts.edge_parts[eid] = row
-	publisher.index_part(PART_EDGE, eid, row)
+	publisher.index_part(PART_EDGE, eid, row, LAYER_MASK_PAINT)
 
 
 # @AI:FN <=_merge_task ; worker paint caches folded back, one node owns one anchor entry
+# @AI:INVARIANT rows of a node deleted while the task ran are dropped: a pick cache never outlives its node
 func _merge_sink(sink: PaintSink) -> void:
 	for nid in sink.anchors:
-		ctx.paint_anchors[int(nid)] = sink.anchors[nid]
-	if not sink.transition_paints.is_empty():
-		ctx.transition_paints.append_array(sink.transition_paints)
-	if not sink.crosswalk_paints.is_empty():
-		ctx.crosswalk_paints.append_array(sink.crosswalk_paints)
+		var key := int(nid)
+		if not ctx.graph.nodes.has(key):
+			continue
+		ctx.paint_anchors[key] = sink.anchors[nid]
+	_merge_sink_rows(sink.transition_paints, ctx.transition_paints)
+	_merge_sink_rows(sink.crosswalk_paints, ctx.crosswalk_paints)
 	if not sink.guide_points.is_empty():
 		for node_id in sink.guide_points:
 			var key := int(node_id)
+			if not ctx.graph.nodes.has(key):
+				continue
 			# @AI:WHY merge by edge+lane: a hull-less merged group fills one rep key from several tasks
 			var rows: Array = ctx.info_cache.guide_points.get(key, []).duplicate()
 			for row in sink.guide_points[node_id]:
@@ -194,6 +218,12 @@ func _merge_sink(sink: PaintSink) -> void:
 					rows.append(row)
 			ctx.info_cache.guide_points[key] = rows
 
+
+# @AI:FN <=_merge_sink ; append the rows whose owner node still exists
+func _merge_sink_rows(source: Array[Dictionary], target: Array[Dictionary]) -> void:
+	for row in source:
+		if ctx.graph.nodes.has(int(row.get("node", -1))):
+			target.append(row)
 
 
 # @AI:BLOCK tags=junction.design,guide.line,node.merge
@@ -256,6 +286,8 @@ const PARALLEL_BATCH_NODES := MeshJob.PARALLEL_BATCH_NODES
 
 # @AI:VAR constant aliases: values are defined in the mesh context only
 const EDGE_PAINT_LAYERS := MeshContext.EDGE_PAINT_LAYERS
+const LAYER_MASK_ALL := MeshContext.LAYER_MASK_ALL
+const LAYER_MASK_PAINT := MeshContext.LAYER_MASK_PAINT
 const PART_EDGE := MeshContext.PART_EDGE
 const PART_NODE := MeshContext.PART_NODE
 const PART_CROSSWALK := MeshContext.PART_CROSSWALK

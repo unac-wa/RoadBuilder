@@ -2,8 +2,8 @@ class_name MeshEdgePaint
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_edge_paint|deps=context/mesh_context.gd,marking_row.gd,edge_paint_context.gd,curve_sample.gd,node_info.gd,surface_builder.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|callers=job/mesh_dispatch.gd,road_mesh_builder.gd|risk=5
-#@ai:tags=mesh,edge.sweep,sweep.span,sidewalk,selection,marking,stop.line,direction.arrow,arrow.sticker,lane.tint,median,strip,rail
+#@ai:role=mesh_edge_paint|deps=context/mesh_context.gd,marking_row.gd,edge_paint_context.gd,curve_sample.gd,node_info.gd,surface_builder.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|callers=job/mesh_dispatch.gd,job/mesh_pipeline.gd,road_mesh_builder.gd|risk=5
+#@ai:tags=mesh,edge.sweep,sweep.span,sidewalk,selection,marking,stop.line,direction.arrow,arrow.sticker,lane.tint,median,strip,rail,delete.set
 # @AI:INVARIANT paint order: MARK_Y > TINT_Y > ROAD_Y, all defined in context/mesh_context.gd
 # @AI:INVARIANT a worker writes this part only through MeshPaintJob, never a context field
 
@@ -727,14 +727,15 @@ func reset_arrow_decals() -> void:
 		ctx.overlay_cells.erase(ctx.overlay_id_arrow(key))
 
 
-# @AI:FN <=road_mesh_builder._arrow_decal_scope CUSTOM phase ; repaint the sticker decals of this job scope only
+# @AI:FN <=job/mesh_pipeline.gd:_step_rebuild CUSTOM phase ; repaint the sticker decals of this job scope only
 # @AI:INVARIANT decals read live edge lane data, so arrow type / width edits need no worker pass
 # @AI:WHY per-edge cache: a curve drag used to reproject every arrow of the whole network
-# @AI:VAR scope: edge ids of this job, resolved by the builder which owns the job scope fields
-func rebuild_arrow_stickers(scope: PackedInt32Array) -> void:
+# @AI:VAR full: a full job owns no delete scope and re-checks every cached edge
+# @AI:VAR deleted: edge ids the graph delete queue recorded, empty on an edit without removals
+func rebuild_arrow_stickers(scope: PackedInt32Array, full := false, deleted: Dictionary = {}) -> void:
 	if ctx.arrow_sticker_layers.is_empty():
 		return
-	_prune_arrow_parts()
+	_prune_arrow_parts(full, deleted)
 	if scope.is_empty():
 		return
 	var touched: Dictionary[int, Dictionary] = {}
@@ -833,14 +834,21 @@ func _commit_arrow_cell(key: int, cell: Vector2i) -> void:
 	ctx.enqueue_overlay(cell)
 
 
-# @AI:FN <=rebuild_arrow_stickers ; drop quads of edges that vanished, never a full pass
-func _prune_arrow_parts() -> void:
+# @AI:FN <=rebuild_arrow_stickers ; drop quads of edges that vanished
+# @AI:WHY delete set: an incremental job prunes the recorded ids, the sticker cache is never scanned
+func _prune_arrow_parts(full: bool, deleted: Dictionary) -> void:
 	if _arrow_edge_parts.is_empty():
 		return
 	var touched: Dictionary[int, Dictionary] = {}
-	for eid in _arrow_edge_parts.keys():
-		if not ctx.graph.edges.has(eid):
-			_arrow_drop_edge(int(eid), touched)
+	if full:
+		for eid in _arrow_edge_parts.keys():
+			if not ctx.graph.edges.has(eid):
+				_arrow_drop_edge(int(eid), touched)
+	else:
+		for key in deleted:
+			var eid := int(key)
+			if _arrow_edge_parts.has(eid):
+				_arrow_drop_edge(eid, touched)
 	_commit_arrow_cells(touched)
 
 

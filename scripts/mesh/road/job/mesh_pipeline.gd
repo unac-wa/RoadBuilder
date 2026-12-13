@@ -3,10 +3,12 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_pipeline|deps=context/mesh_context.gd,context/mesh_job.gd,context/mesh_paint_job.gd,job/mesh_dispatch.gd,mesh_snapshot.gd,mesh_task.gd,upload/mesh_sector_publisher.gd,upload/mesh_lod_planner.gd,paint/mesh_edge_paint.gd,paint/mesh_node_paint.gd,paint/mesh_marks.gd|callers=road_mesh_builder.gd|risk=5
-#@ai:tags=rebuild,staged,dirty.scope,scope,prune,freeze,selection,decal,paint.fallback,upload,compose,signal
+#@ai:tags=rebuild,staged,dirty.scope,scope,prune,freeze,selection,decal,paint.fallback,upload,compose,signal,delete.queue,layer.mask
 # @AI:INVARIANT every upload composes cached clean parts + this job parts; no part is dropped
 # @AI:INVARIANT part cache and anchor tables are cleared only on an all=true job
 # @AI:INVARIANT the facade owns the Node children: this part only uploads through injected layers
+# @AI:INVARIANT deleted ids leave the cache through the graph delete queue, never through a full table scan
+# @AI:INVARIANT a chunk upload carries a layer mask: only the invalidated layers of that chunk recompose
 # @AI:SIGNAL rebuild_finished ; emitted at the end of _finish_rebuild, the facade re-emits mesh_rebuilt
 # @AI:CONNECT road_mesh_builder.gd:setup connects rebuild_finished -> _on_rebuild_finished
 
@@ -129,6 +131,9 @@ func _begin_rebuild() -> void:
 	job.face_nodes = PackedInt32Array()
 	job.decal = bool(dirty.get("decal", false))
 	job.decal_edges = dirty["decal_edges"]
+	# @AI:WHY before any scope work: the delete queue owns the old coverage of the dropped parts
+	ctx.deleted_edges.clear()
+	job.dropped_parts = _consume_deleted()
 	if job.all:
 		# @AI:WHY escalation: an unscoped or incomplete cache would leave stale geometry
 		if not ctx.parts.ready and not bool(dirty["all"]):
@@ -143,11 +148,8 @@ func _begin_rebuild() -> void:
 		ctx.info_cache.guide_points.clear()
 		clear_sector_index()
 		_collect_all_scope()
-		publisher.mark_dirty(UPLOAD_BASE_LAYERS)
-		publisher.mark_dirty(UPLOAD_MARKING_LAYERS)
+		publisher.mark_dirty_mask(LAYER_MASK_ALL)
 	else:
-		# @AI:WHY before the scope merge: a deleted part dirties its chunks inside this job
-		_prune_dead_parts()
 		_merge_dirty_scope(dirty)
 		# @AI:WHY skip the overlap: a geometry task already rebuilds every layer of that edge
 		for eid in dirty["paint_edges"]:
@@ -248,8 +250,47 @@ func _collect_paint_nodes() -> void:
 			_add_face_node(nid)
 
 
-# @AI:FN <=_prepare_scope ; one node drop: parts, crosswalk parts and every pick cache
-func _drop_node_scope(nid: int) -> void:
+# @AI:BLOCK tags=delete.queue,cache.evict
+# @AI:FN <=_begin_rebuild, _finish_rebuild ; evict the caches of every id the graph recorded as deleted
+# @AI:INVARIANT a recorded id that exists again is skipped: undo restore must keep its geometry
+# @AI:WHY returns the dropped part count: the caller decides whether a follow-up upload is needed
+func _consume_deleted() -> int:
+	var deleted := ctx.graph.take_deleted()
+	var dropped := 0
+	for eid in deleted["edges"]:
+		var id := int(eid)
+		if ctx.graph.edges.has(id):
+			continue
+		ctx.deleted_edges[id] = true
+		if _drop_edge_cache(id):
+			dropped += 1
+	for nid in deleted["nodes"]:
+		var id := int(nid)
+		if ctx.graph.nodes.has(id):
+			continue
+		if _drop_node_cache(id):
+			dropped += 1
+	return dropped
+
+
+# @AI:FN <=_consume_deleted ; curve, sample cache, part index and spatial record of one dead edge
+func _drop_edge_cache(eid: int) -> bool:
+	ctx.edge_curves.erase(eid)
+	ctx.info_cache.edge_geo.erase(eid)
+	# @AI:WHY immediate: a deleted edge must leave the spatial hash even mid job
+	ctx.spatial_stale[eid] = true
+	if not ctx.parts.edge_parts.has(eid):
+		return false
+	ctx.parts.edge_parts.erase(eid)
+	publisher.unindex_part(MeshChunkMath.part_handle(PART_EDGE, eid))
+	return true
+
+
+# @AI:FN <=_consume_deleted, _drop_node_scope ; hull, zebra part index and every pick record of one node
+func _drop_node_cache(nid: int) -> bool:
+	var dropped := 0
+	if ctx.parts.node_parts.has(nid) or ctx.parts.crosswalk_parts.has(nid):
+		dropped = 1
 	ctx.parts.node_parts.erase(nid)
 	publisher.unindex_part(MeshChunkMath.part_handle(PART_NODE, nid))
 	ctx.parts.crosswalk_parts.erase(nid)
@@ -257,6 +298,12 @@ func _drop_node_scope(nid: int) -> void:
 	dispatch.drop_node_paint(nid)
 	dispatch.drop_crosswalk_paint(nid)
 	ctx.info_cache.guide_points.erase(nid)
+	return dropped > 0
+
+
+# @AI:FN <=_prepare_scope ; one node drop: parts, crosswalk parts and every pick cache
+func _drop_node_scope(nid: int) -> void:
+	_drop_node_cache(nid)
 
 
 # @AI:FN <=_begin_rebuild ; custom links resolve node anchors: any touched node needs the pass
@@ -314,7 +361,7 @@ func _step_rebuild() -> void:
 					marks.rebuild_custom_layer()
 				# @AI:WHY gated: a paint-only job cannot move an arrow, the sticker pass is pure waste
 				if job.all or job.decal or not job.edges.is_empty() or not job.nodes.is_empty():
-					edge_paint.rebuild_arrow_stickers(_arrow_decal_scope())
+					edge_paint.rebuild_arrow_stickers(_arrow_decal_scope(), job.all, ctx.deleted_edges)
 					_apply_arrow_paint_fallback()
 				job.upload_layers.clear()
 				for layer in UPLOAD_MARKING_LAYERS:
@@ -344,10 +391,12 @@ func _step_rebuild() -> void:
 			return
 
 
-# @AI:FN <=_step_rebuild ; drop dead ids, then queue the pass that arrived mid-job
+# @AI:FN <=_step_rebuild ; consume the mid-job deletions, then queue the pass that arrived mid-job
 # @AI:INVARIANT deleted nodes and edges leave no cached geometry or pick record behind
 func _finish_rebuild() -> void:
-	_prune_dead_parts()
+	# @AI:WHY mid job deletions: the parts dropped here cleared their chunks, only a next job uploads that
+	var late_drops := _consume_deleted()
+	job.dropped_parts += late_drops
 	# @AI:WHY grid ops run once per job: subdivision must not thrash between frames
 	if not ctx.sector_index.grid.plan(SectorGrid.MAX_OPS_PER_JOB).is_empty():
 		planner.force_refresh()
@@ -376,13 +425,18 @@ func _finish_rebuild() -> void:
 	if job.all:
 		ctx.parts.ready = true
 		planner.force_refresh()
-	publisher.dirty_chunks.clear()
+	# @AI:WHY keep the set: a part dropped here left its chunks dirty, the follow-up job uploads them
+	# @AI:INVARIANT the follow-up is an all job: every deletion marks all, an all job recomposes every chunk
+	if late_drops > 0:
+		job.restart_pending = true
+	if not job.restart_pending:
+		publisher.reset_dirty()
 	planner.dirty_all_cells = false
 	publisher.reset_cursors()
 	job.last_done_ms = Time.get_ticks_msec()
 	var elapsed := job.last_done_ms - job.start_ms
 	var upload_ms := roundi(publisher.upload_usec / 1000.0)
-	var summary := "rebuilt edges=%d nodes=%d all=%s cost_ms=%d upload_ms=%d sectors=%d" % [job.edges.size(), job.nodes.size(), str(job.all), elapsed, upload_ms, planner.visible_count()]
+	var summary := "rebuilt edges=%d nodes=%d all=%s drops=%d cost_ms=%d upload_ms=%d sectors=%d" % [job.edges.size(), job.nodes.size(), str(job.all), job.dropped_parts, elapsed, upload_ms, planner.visible_count()]
 	if elapsed >= REBUILD_SLOW_MS:
 		Log.warn(summary, "road_mesh_builder", "_finish_rebuild")
 	else:
@@ -397,44 +451,12 @@ func _finish_rebuild() -> void:
 		_schedule_rebuild(false)
 
 
-# @AI:FN <=_finish_rebuild, _begin_rebuild incremental branch ; cache follows the ctx.graph
-# @AI:WHY layer flags on removal: a dropped part leaves stale vertices in the chunk mesh
-func _prune_dead_parts() -> void:
-	var removed := false
-	for eid in ctx.edge_curves.keys():
-		if not ctx.graph.edges.has(eid):
-			ctx.edge_curves.erase(eid)
-			ctx.info_cache.edge_geo.erase(eid)
-			# @AI:WHY immediate: a deleted edge must leave the spatial hash even mid job
-			ctx.spatial_stale[eid] = true
-	for eid in ctx.parts.edge_parts.keys():
-		if not ctx.graph.edges.has(eid):
-			publisher.unindex_part(MeshChunkMath.part_handle(PART_EDGE, eid))
-			ctx.parts.edge_parts.erase(eid)
-			removed = true
-	for nid in ctx.parts.node_parts.keys():
-		if not ctx.graph.nodes.has(nid):
-			publisher.unindex_part(MeshChunkMath.part_handle(PART_NODE, nid))
-			ctx.parts.node_parts.erase(nid)
-			removed = true
-	for nid in ctx.parts.crosswalk_parts.keys():
-		if not ctx.graph.nodes.has(nid):
-			publisher.unindex_part(MeshChunkMath.part_handle(PART_CROSSWALK, nid))
-			ctx.parts.crosswalk_parts.erase(nid)
-			removed = true
-	for nid in ctx.paint_anchors.keys():
-		if not ctx.graph.nodes.has(nid):
-			ctx.paint_anchors.erase(nid)
-	if removed:
-		publisher.mark_dirty(LAYER_ORDER)
-
-
 # @AI:BLOCK tags=part.cache,parallel,dispatch,harvest
 # @AI:FN <=COLLECT ; stale cache of every scope owner dropped before dispatch, main thread only
 # @AI:WHY here: unindexing rewrites the sector index and the chunk dirty set
+# @AI:WHY layer mask: only the layers this scope rebuilds may upload, a paint job keeps the base meshes
 func _prepare_scope() -> void:
-	publisher.mark_dirty(UPLOAD_BASE_LAYERS)
-	publisher.mark_dirty(UPLOAD_MARKING_LAYERS)
+	publisher.mark_dirty_mask(_scope_layers())
 	for eid in job.edges:
 		ctx.parts.edge_parts.erase(eid)
 		publisher.unindex_part(MeshChunkMath.part_handle(PART_EDGE, eid))
@@ -445,6 +467,16 @@ func _prepare_scope() -> void:
 	# @AI:WHY face nodes: the seam paint reads marking overrides, the hull is rebuilt from unchanged arms
 	for nid in job.face_nodes:
 		_drop_node_scope(nid)
+
+
+# @AI:FN <=_prepare_scope ; layer bit mask this job rebuilds
+# @AI:WHY geometry replaces every layer of its owner, a paint-only pass owns the marking rows only
+func _scope_layers() -> int:
+	if job.all or not job.edges.is_empty() or not job.nodes.is_empty() or not job.face_nodes.is_empty():
+		return LAYER_MASK_ALL
+	if not job.paint.is_empty():
+		return LAYER_MASK_PAINT
+	return 0
 
 
 # @AI:FN <=COLLECT ; immutable job view: workers read it while the user keeps editing the live ctx.graph
@@ -484,9 +516,9 @@ func _freeze_snapshot() -> void:
 
 
 # @AI:VAR constant aliases: values are defined in the mesh context only
-const UPLOAD_BASE_LAYERS := MeshContext.UPLOAD_BASE_LAYERS
 const UPLOAD_MARKING_LAYERS := MeshContext.UPLOAD_MARKING_LAYERS
-const LAYER_ORDER := MeshContext.LAYER_ORDER
+const LAYER_MASK_ALL := MeshContext.LAYER_MASK_ALL
+const LAYER_MASK_PAINT := MeshContext.LAYER_MASK_PAINT
 const PART_EDGE := MeshContext.PART_EDGE
 const PART_NODE := MeshContext.PART_NODE
 const PART_CROSSWALK := MeshContext.PART_CROSSWALK

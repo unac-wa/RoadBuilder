@@ -26,5 +26,11 @@ var part_aabb: Dictionary[int, AABB] = {}
 var part_slot: Dictionary[int, Vector2i] = {}
 
 
+# @AI:VAR layer bit mask of every indexed part: handle:int -> mask over MeshChunkMath.LAYER_ORDER
+# @AI:WHY mask: a drop or an update invalidates exactly the layers it owned, not the whole chunk
+# @AI:SYNC upload/mesh_sector_publisher.gd:_drop_part, _index_cells ; written there only
+var part_layers: Dictionary[int, int] = {}
+
+
 # @AI:VAR tier of every base cell: the plan writes it, visibility and the overlay pass read it
 var cell_tier: Dictionary[Vector2i, int] = {}

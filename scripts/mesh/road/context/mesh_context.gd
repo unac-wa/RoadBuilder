@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_context|deps=road_graph.gd,mesh_snapshot.gd,cache/mesh_part_cache.gd,cache/mesh_node_info_cache.gd,cache/mesh_sector_index.gd,roadspatial_index.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|callers=road_mesh_builder.gd,job/mesh_pipeline.gd,job/mesh_dispatch.gd,paint/mesh_edge_paint.gd,paint/mesh_node_paint.gd,paint/mesh_marks.gd|risk=5
-#@ai:tags=mesh,context,constant,snap,paint.primitive,spatial,overlay,anchor,curve.cache,job.scope
+#@ai:tags=mesh,context,constant,snap,paint.primitive,spatial,overlay,anchor,curve.cache,job.scope,layer.mask,delete.set
 # @AI:INVARIANT no part holds a RoadMeshBuilder reference: this file is the only shared cell
 # @AI:INVARIANT constants are defined here only, every part aliases them with const
 # @AI:CONSTRAINT packed arrays are never forwarded through a getter: direct member access only
@@ -216,6 +216,12 @@ const UPLOAD_MARKING_LAYERS: PackedStringArray = [LAYER_WHITE, LAYER_YELLOW, LAY
 # @AI:VAR layers a paint-only job rebuilds: marking rows only, base and median parts stay cached
 const EDGE_PAINT_LAYERS: Array[String] = [LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_BUS, LAYER_BIKE]
 
+# @AI:VAR invalidation masks: bit index = position inside MeshChunkMath.LAYER_ORDER
+# @AI:SYNC geometry/mesh_chunk_math.gd:LAYER_ORDER ; a new layer extends LAYER_MASK_ALL, a paint layer also extends LAYER_MASK_PAINT
+# @AI:WHY masks: one part write invalidates its own layers only, the other layers of that chunk survive
+const LAYER_MASK_PAINT := (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6)
+const LAYER_MASK_ALL := (1 << 9) - 1
+
 # @AI:VAR sector plane: chunk sizes divide the world plane, mask index follows LAYER_ORDER
 # @AI:SYNC geometry/mesh_chunk_math.gd:LAYER_ORDER ; value defined there only
 const LAYER_ORDER: PackedStringArray = MeshChunkMath.LAYER_ORDER
@@ -281,6 +287,11 @@ var arrow_paint_edges: Dictionary[int, bool] = {}
 # @AI:VAR edges the last decal pass found sticker-less, consumed by the builder's job scope
 # @AI:WHY scope only: a bare curve drag never reprojects the arrows of the whole network
 var arrow_paint_needed: Dictionary[int, bool] = {}
+
+# @AI:VAR edge ids this job evicted from the caches: the arrow decal pass prunes these entries only
+# @AI:SCHEMA deleted_edges: eid:int -> true ; filled by job/mesh_pipeline.gd:_consume_deleted
+# @AI:INVARIANT cleared at every _begin_rebuild, so a later job never reuses an old deletion
+var deleted_edges: Dictionary[int, bool] = {}
 
 # @AI:VAR HUD hover state: lane index of the selected edge, marking slot (0 = none)
 var hover_lane := -1

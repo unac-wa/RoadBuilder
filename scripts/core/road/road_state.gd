@@ -90,6 +90,8 @@ func apply_to(graph: RoadGraph) -> void:
 	graph.restore_ids(counters)
 	_install_junctions(graph)
 	graph.reset_spatial_index()
+	# @AI:WHY reset: a load replaces every object, an old delete record must not evict a restored id
+	graph.clear_deleted_queue()
 	graph.rebuild()
 
 

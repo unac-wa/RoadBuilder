@@ -56,6 +56,9 @@ var face_nodes: PackedInt32Array = []
 var decal := false
 # @AI:VAR decal scope: empty = every edge, otherwise only these roads rebuild their stickers
 var decal_edges: PackedInt32Array = []
+# @AI:VAR cached parts the delete queue evicted in this job, 0 on a job without deletions
+# @AI:WHY counted: a dropped part cleared its chunks, only a follow-up job uploads that cleanup
+var dropped_parts := 0
 var cursor := 0
 var info: Dictionary[int, NodeInfo] = {}
 
@@ -77,6 +80,7 @@ func clear_scope() -> void:
 	nodes = PackedInt32Array()
 	paint = PackedInt32Array()
 	face_nodes = PackedInt32Array()
+	dropped_parts = 0
 	info = {}
 
 

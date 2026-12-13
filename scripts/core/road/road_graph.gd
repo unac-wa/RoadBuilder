@@ -3,12 +3,13 @@ extends Node
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd,custom_marking_store.gd,transition_override_store.gd,junction_design.gd,graph_adjacency.gd|callers=main.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,junction.height.gate,adjacency,incident,seam.key,dirty.set,id.alloc,weld.guard,scope,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration,node.merge
+#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,junction.height.gate,adjacency,incident,seam.key,dirty.set,delete.queue,id.alloc,weld.guard,scope,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration,node.merge
 # @AI:INVARIANT road width independent of lane widths; lane widths only drive markings
 # @AI:INVARIANT node positions stay planar(y=0); elevation lives in node_heights only
 # @AI:INVARIANT every mutation emits changed; mesh builder rebuilds via deferred flush
 # @AI:INVARIANT every changed.emit is preceded by mark_all/mark_edge/mark_node
 # @AI:INVARIANT structural edits(clear/add/remove/weld/restore/bulk) always mark_all
+# @AI:INVARIANT every removed edge or node id is recorded once in the delete queue until a consumer takes it
 # @AI:INVARIANT a junction group keeps >= survival_floor live members; prune_junction dissolves the rest
 # @AI:INVARIANT no graph edge joins two members of one group: the lane graph links them by rep
 # @AI:HAZARD never edit edge/lane fields from outside: use setters so changed fires
@@ -134,6 +135,12 @@ var _dirty_decal_edges: PackedInt32Array = PackedInt32Array()
 # @AI:VAR paint-only marker: rebuild the marking layers of these edges, keep every other part
 var _dirty_paint_edges: PackedInt32Array = PackedInt32Array()
 
+# @AI:VAR delete queue: ids the mesh pipeline must evict from its caches, take-and-clear
+# @AI:SCHEMA deleted: edges:PackedInt32Array ; nodes:PackedInt32Array, dedup, order irrelevant
+# @AI:INVARIANT idempotent: a repeated removal appends nothing, a consumer validates every id
+var _deleted_edges: PackedInt32Array = PackedInt32Array()
+var _deleted_nodes: PackedInt32Array = PackedInt32Array()
+
 # @AI:VAR sim dirty set: a parallel copy, so the sim never steals a mesh rebuild scope
 # @AI:INVARIANT the sim set starts dirty: the first consumer builds the whole lane table
 var _sim_dirty_edges: PackedInt32Array = PackedInt32Array()
@@ -160,6 +167,7 @@ func clear() -> void:
 	_next_node = 1
 	_next_edge = 1
 	_next_junction = 1
+	clear_deleted_queue()
 	_commit_all()
 
 
@@ -415,6 +423,7 @@ func remove_node(id: int) -> void:
 	for eid in doomed:
 		_spatial.touch_edge(self, edges[eid])
 		edges.erase(eid)
+		_record_deleted_edge(eid)
 	_adjacency.invalidate()
 	_forget_node(id)
 	Log.info("node remove id=%d cascade_edges=%d" % [id, doomed.size()], "road_graph", "remove_node")
@@ -436,6 +445,7 @@ func remove_junction(jid: int) -> void:
 	for eid in doomed:
 		_spatial.touch_edge(self, edges[eid])
 		edges.erase(eid)
+		_record_deleted_edge(eid)
 		_transitions.prune_links(eid)
 	_adjacency.invalidate()
 	_spatial.touch_group(jid)
@@ -448,10 +458,11 @@ func remove_junction(jid: int) -> void:
 	_commit_all()
 
 
-# @AI:FN <=remove_node, remove_edge_cascade ; drops one node and its junction side data
+# @AI:FN <=remove_node, remove_edge_cascade, remove_junction, weld_node ; drops one node and its junction side data
 # @AI:WHY no emit: callers batch one mark_all + changed after the topology settles
 func _forget_node(id: int) -> void:
 	nodes.erase(id)
+	_record_deleted_node(id)
 	_spatial.touch_node(self, id)
 	node_heights.erase(id)
 	_transitions.forget_node(id)
@@ -537,6 +548,7 @@ func remove_edge(id: int) -> void:
 		return
 	_spatial.touch_edge(self, edges[id])
 	edges.erase(id)
+	_record_deleted_edge(id)
 	_adjacency.invalidate()
 	_transitions.prune_links(id)
 	Log.info("edge remove id=%d" % id, "road_graph", "remove_edge")
@@ -553,6 +565,7 @@ func remove_edge_cascade(id: int) -> void:
 	var ends := PackedInt32Array([edge.a, edge.b])
 	_spatial.touch_edge(self, edges[id])
 	edges.erase(id)
+	_record_deleted_edge(id)
 	_adjacency.invalidate()
 	_transitions.prune_links(id)
 	var pruned := 0
@@ -1766,6 +1779,40 @@ func take_dirty() -> Dictionary:
 	_dirty_decal = false
 	_dirty_decal_edges = PackedInt32Array()
 	return result
+
+
+# @AI:BLOCK tags=delete.queue,cache.evict
+# @AI:FN <=remove_node, remove_junction, remove_edge, remove_edge_cascade ; idempotent record of one dead edge
+# @AI:WHY queue instead of a scan: the pipeline evicts exactly these ids, a plain edit scans nothing
+func _record_deleted_edge(eid: int) -> void:
+	if eid < 0 or _deleted_edges.has(eid):
+		return
+	_deleted_edges.append(eid)
+
+
+# @AI:FN <=_forget_node ; idempotent record of one dead node id
+func _record_deleted_node(nid: int) -> void:
+	if nid < 0 or _deleted_nodes.has(nid):
+		return
+	_deleted_nodes.append(nid)
+
+
+# @AI:FN =>job/mesh_pipeline.gd:_consume_deleted ; take-and-clear, the consumer evicts the caches
+# @AI:INVARIANT the consumer validates every id against the live maps, so a restored id is skipped
+func take_deleted() -> Dictionary:
+	var result := {
+		"edges": _deleted_edges,
+		"nodes": _deleted_nodes,
+	}
+	_deleted_edges = PackedInt32Array()
+	_deleted_nodes = PackedInt32Array()
+	return result
+
+
+# @AI:FN <=clear, road_state.gd:apply_to ; a replaced graph owns no pending deletion
+func clear_deleted_queue() -> void:
+	_deleted_edges = PackedInt32Array()
+	_deleted_nodes = PackedInt32Array()
 
 
 # @AI:FN =>sim_world:_consume_dirty ; take-and-clear, the mesh keeps its own scope
