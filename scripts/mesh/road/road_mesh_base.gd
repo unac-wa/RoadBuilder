@@ -529,7 +529,7 @@ func _stop_solid_zone(deg: int, approach: bool, length: float, span: float) -> f
 	return minf(length, span)
 
 
-# @AI:FN <=_build_edge_markings, _build_marking_highlight ; painted arc-length window
+# @AI:FN <=_build_edge_markings, paint/road_mesh_highlight.gd:_build_marking_highlight ; painted arc-length window
 func _marking_span(curve: CurveSample, edge: RoadEdge) -> Vector2:
 	var s0 := curve.trim_a + _marking_pad(_snap_degree(curve.a), edge.get_crosswalk_length(edge.b == curve.a))
 	var s1 := curve.total - curve.trim_b - _marking_pad(_snap_degree(curve.b), edge.get_crosswalk_length(edge.b == curve.b))
@@ -766,7 +766,7 @@ func _offset_points(points: PackedVector3Array, offset: float, start_dir: Vector
 	return result
 
 
-# @AI:FN <=_build_edge_markings, _build_lane_highlight, _highlight_stop_band ; fills one lane band at height y
+# @AI:FN <=_build_edge_markings, paint/road_mesh_highlight.gd:_build_lane_highlight, paint/road_mesh_highlight.gd:_highlight_stop_band ; fills one lane band at height y
 func _build_lane_tint(lane_start: float, lane_end: float, s0: float, s1: float, curve: CurveSample, builder: SurfaceBuilder, y: float = TINT_Y) -> void:
 	var clipped := RoadGeometry.clip_curve(curve, s0, s1)
 	if clipped.size() < 2:
@@ -965,7 +965,7 @@ func _queue_overlay_visibility() -> void:
 
 
 # @AI:BLOCK tags=slot,highlight
-# @AI:FN <=_build_marking_highlight ; slot -> lateral offset/width/AUTO form and colour of the edge paint
+# @AI:FN <=paint/road_mesh_highlight.gd:_build_marking_highlight ; slot -> lateral offset/width/AUTO form and colour of the edge paint
 # @AI:INVARIANT mirrors _build_edge_markings: same skip tests, so holes stay unpainted
 func _slot_geometry(edge: RoadEdge, slot: int, half_width: float) -> SlotGeometry:
 	var result := SlotGeometry.new()
@@ -1016,7 +1016,7 @@ func _slot_geometry(edge: RoadEdge, slot: int, half_width: float) -> SlotGeometr
 	return result
 
 
-# @AI:FN <=_build_marking_highlight ; padded quad at the hover height
+# @AI:FN <=paint/road_mesh_highlight.gd:_build_marking_highlight ; padded quad at the hover height
 func _highlight_quad(builder: SurfaceBuilder, a: Vector3, b: Vector3, width: float) -> void:
 	var delta := b - a
 	if delta.length() < RoadGeometry.EPS:

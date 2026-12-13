@@ -7,7 +7,7 @@ class_name RoadCurveFrames
 const END_DIR_TOLERANCE := 0.05
 
 
-# @AI:FN <=road_mesh_base.gd:pick_edge_at, road_mesh_builder.gd:pick_marking, road_mesh_builder.gd:_pick_edge_marking ; XZ footprint distance
+# @AI:FN <=road_mesh_base.gd:pick_edge_at, paint/road_mesh_highlight.gd:pick_marking, paint/road_mesh_highlight.gd:_pick_edge_marking ; XZ footprint distance
 # @AI:WHY flatten both sides: an elevated deck must stay pickable, and the cursor point now sits on the deck it aims at
 static func distance_to_polyline(point: Vector3, points: PackedVector3Array) -> float:
 	var flat_point := RoadGeometry.at_height(point, -point.y)

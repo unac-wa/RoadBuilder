@@ -2,7 +2,7 @@ class_name RoadMeshJunctionDesign
 extends RoadMeshJunction
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_junction_design|extends=road_mesh_junction.gd|deps=road_mesh_junction.gd,junction_design.gd,arm_info.gd,node_info.gd,surface_builder.gd,paint_sink.gd,road_geometry.gd|next=road_mesh_builder.gd|risk=5
+#@ai:role=mesh_junction_design|extends=road_mesh_junction.gd|deps=road_mesh_junction.gd,junction_design.gd,arm_info.gd,node_info.gd,surface_builder.gd,paint_sink.gd,road_geometry.gd|next=road_mesh_state.gd|risk=5
 #@ai:tags=junction.design,guide.line,lane.link,channelization,wait.area,trim,worker.thread
 # @AI:INVARIANT worker path: design rows come from snap, pick rows leave through sink.guide_points
 # @AI:INVARIANT every quad hangs off the arm face frame: trim, arm.dir, half_width; no hull re-derivation

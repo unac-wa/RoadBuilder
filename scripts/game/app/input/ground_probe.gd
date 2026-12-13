@@ -2,7 +2,7 @@ class_name GroundProbe
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=input_probe|deps=point_hit.gd,road_graph.gd,road_mesh_builder.gd,road_geometry.gd,curve_util.gd,curve_sample.gd|callers=main_base.gd:_ground_point_at,main_base.gd:_snap_point,main_base.gd:_angle_snap,main_base.gd:_snap_target|risk=3
+#@ai:role=input_probe|deps=point_hit.gd,road_graph.gd,road_mesh_builder.gd,road_geometry.gd,curve_util.gd,curve_sample.gd|callers=main_base.gd:_ground_point_at,main_base.gd:_snap_point,main_base.gd:_snap_target,build_snap.gd:settle|risk=3
 #@ai:tags=input,ray,ground,projection,snap,cursor,pick,height,gate,deck,layer,elevation
 # @AI:INVARIANT every helper is stateless: camera, graph and thresholds are passed in
 # @AI:WHY static: main_base.gd owns the scene state, the probe only converts coordinates
@@ -32,7 +32,7 @@ static func snap_point(point: Vector3) -> Vector3:
 	return Vector3(point.x, 0.0, point.z)
 
 
-# @AI:FN <=main_base.gd:_angle_snap ; keeps distance, snaps the bearing to the step
+# @AI:FN <=build_snap.gd:settle ; keeps distance, snaps the bearing to the step
 static func angle_snap(origin: Vector3, point: Vector3, step_deg: float, min_length: float) -> Vector3:
 	var delta := point - origin
 	delta.y = 0.0

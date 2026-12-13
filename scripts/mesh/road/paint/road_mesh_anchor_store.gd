@@ -2,7 +2,7 @@ class_name RoadMeshAnchorStore
 extends RoadMeshTransitionPaint
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_anchor_store|extends=road_mesh_transition_paint.gd|deps=seam_spec.gd,arm_info.gd,node_info.gd,paint_sink.gd,road_graph.gd|next=road_mesh_crosswalk.gd|risk=4
+#@ai:role=mesh_anchor_store|extends=road_mesh_transition_paint.gd|deps=seam_spec.gd,arm_info.gd,node_info.gd,paint_sink.gd,road_graph.gd|next=road_mesh_highlight.gd|risk=4
 #@ai:tags=anchor,cache,face.fraction,junction.anchor,custom.link,pick
 
 
@@ -19,7 +19,7 @@ func _cache_junction_anchors(nid: int, node: NodeInfo, sink: PaintSink) -> void:
 	sink.anchors[nid] = groups
 
 
-# @AI:FN <=_build_custom_lines, _rebuild_highlight ; anchor reference -> entry, empty when stale
+# @AI:FN <=_build_custom_lines, paint/road_mesh_highlight.gd:_rebuild_highlight ; anchor reference -> entry, empty when stale
 # @AI:WHY empty dictionary: Vector3.ZERO is a legal road position near the origin
 func _resolve_anchor(ref: Dictionary) -> Dictionary:
 	var nid := int(ref.get("node", -1))

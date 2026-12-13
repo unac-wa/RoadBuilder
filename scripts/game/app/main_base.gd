@@ -2,7 +2,7 @@ class_name RoadBuilderBase
 extends MarkerFactory
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=scene_part2_foundation|extends=marker_factory.gd|deps=marker_factory.gd,ground_probe.gd,arm_pick.gd,chain_builder.gd,road_graph.gd,road_defaults.gd,road_edge.gd,lane.gd,road_mesh_builder.gd,road_topology.gd,hud.gd,camera_rig.gd,point_hit.gd,arm_handle_data.gd,junction_arm.gd,paint_mark.gd,undo_history.gd,sidewalk_prop_builder.gd|callers=view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd,main_input.gd,main.gd|risk=4
+#@ai:role=scene_part2_foundation|extends=marker_factory.gd|deps=marker_factory.gd,ground_probe.gd,build_snap.gd,build_preview.gd,arm_pick.gd,chain_builder.gd,road_graph.gd,road_defaults.gd,road_edge.gd,lane.gd,road_mesh_builder.gd,road_topology.gd,hud.gd,camera_rig.gd,point_hit.gd,arm_handle_data.gd,junction_arm.gd,paint_mark.gd,undo_history.gd,sidewalk_prop_builder.gd|callers=view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd,main_input.gd,main.gd|risk=4
 #@ai:split=part2/7|next=view/selection_presenter.gd
 #@ai:tags=scene,scene.node,camera.node,state,build,build.height,elevation.gate,chain,input.snap,undo,history,autosave,junction.drag,member.drag
 # @AI:INVARIANT actions come from ProjectSettings input map
@@ -717,11 +717,6 @@ func _ground_point_at(screen_pos: Vector2, height := NAN) -> PointHit:
 	return GroundProbe.ground_point_at(camera, screen_pos, height)
 
 
-# @AI:FN <=_settle_build_point ; =>ground_probe.gd:angle_snap
-func _angle_snap(origin: Vector3, point: Vector3) -> Vector3:
-	return GroundProbe.angle_snap(origin, point, angle_snap_step_deg, angle_snap_min_length)
-
-
 # @AI:FN free placement; y forced 0 so all nodes stay planar
 func _snap_point(point: Vector3) -> Vector3:
 	return GroundProbe.snap_point(point)
@@ -754,11 +749,7 @@ func _constraint_origin() -> Vector3:
 
 # @AI:FN <=_preview_origin, _settle_build_point ; chain anchor node, else the pending split point
 func _chain_origin() -> Vector3:
-	if _chain_anchor != -1 and graph.nodes.has(_chain_anchor):
-		return graph.nodes[_chain_anchor]
-	if _chain_pending_edge != -1:
-		return _chain_pending_point
-	return Vector3.INF
+	return BuildSnap.chain_origin(graph, _chain_anchor, _chain_pending_edge, _chain_pending_point)
 
 
 # @AI:BLOCK tags=build.mode,constraint,transition,preview,replace
@@ -771,17 +762,10 @@ func _resolve_build_point(point: Vector3) -> Vector3:
 # @AI:WHY target is pre-resolved: the preview already snapped, a second O(nodes) scan buys nothing
 # @AI:WHY node snap wins: an existing node is an explicit target, a constraint must not move it
 func _settle_build_point(point: Vector3, target: int) -> Vector3:
-	var snapped := _snap_point(point)
-	if target != -1 or _build_constraints.hint().is_empty():
-		return snapped
-	var origin := _constraint_origin()
-	if not origin.is_finite():
-		return snapped
 	# @AI:WHY chain origin only: a curve stage must not change what the shift lock measures against
-	var lock_origin := _chain_origin()
-	if Input.is_key_pressed(KEY_SHIFT) and lock_origin.is_finite():
-		snapped = _snap_point(_angle_snap(lock_origin, snapped))
-	return _build_constraints.settle(origin, snapped)
+	return BuildSnap.settle(
+		point, target, _build_constraints, _constraint_origin(), _chain_origin(),
+		angle_snap_step_deg, angle_snap_min_length, Input.is_key_pressed(KEY_SHIFT))
 
 
 # @AI:FN <=main_input.gd:_curve_click, _connect_transition ; =>chain_builder.gd:cleanup_junction_ends
@@ -815,15 +799,7 @@ func _set_build_preset(preset: RoadPreset) -> void:
 # @AI:WHY the same solvers as the commit: the ghost tail must match the landed curve
 func _build_preview_points(from: Vector3, to: Vector3) -> PackedVector3Array:
 	if _is_curve_mode():
-		if _curve_points.size() < 2:
-			return PackedVector3Array()
-		var p0 := _curve_points[0]
-		if _build_mode == BuildMode.Kind.ARC:
-			var quadratic := BuildMode.quadratic_to_cubic(p0, _curve_points[1], to)
-			return BuildMode.sample_curve(p0, p0 + quadratic[0], to + quadratic[1], to)
-		var ctrl_a := _curve_points[1]
-		var ctrl_b := _curve_points[2] if _curve_points.size() >= 3 else to
-		return BuildMode.sample_curve(p0, ctrl_a, ctrl_b, to)
+		return BuildPreview.curve_points(_build_mode, _curve_points, to)
 	if _build_mode == BuildMode.Kind.TRANSITION and not _transition_first.is_empty():
 		var head_dir: Vector3 = _transition_first.get("dir", Vector3.ZERO)
 		var chord := to - from
@@ -841,9 +817,7 @@ func _build_preview_points(from: Vector3, to: Vector3) -> PackedVector3Array:
 				# @AI:WHY into the connector: a free tail arm may run either way along its road
 				if tail.get("free", false) and tail_dir.dot(chord) > 0.0:
 					tail_dir = -tail_dir
-		var plan := BuildMode.transition_g2(from, to, head_dir, tail_dir, float(_transition_first.get("kappa", 0.0)), tail_kappa)
-		var offsets: PackedVector3Array = plan["offsets"]
-		return BuildMode.sample_curve(from, from + offsets[0], to + offsets[1], to)
+		return BuildPreview.transition_points(from, to, head_dir, float(_transition_first.get("kappa", 0.0)), tail_dir, tail_kappa)
 	return PackedVector3Array()
 
 

@@ -1,8 +1,8 @@
 class_name RoadMeshCrosswalk
-extends RoadMeshAnchorStore
+extends RoadMeshHighlight
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_paint_crosswalk|extends=road_mesh_anchor_store.gd|deps=node_info.gd,road_edge.gd,signal_spec.gd,traffic_light_system.gd,surface_builder.gd|next=road_mesh_custom_paint.gd|risk=4
+#@ai:role=mesh_paint_crosswalk|extends=road_mesh_highlight.gd|deps=node_info.gd,road_edge.gd,signal_spec.gd,traffic_light_system.gd,surface_builder.gd|next=road_mesh_custom_paint.gd|risk=4
 #@ai:tags=crosswalk,zebra,stop.line,target.pad,traffic.light
 
 
@@ -141,6 +141,3 @@ func _build_traffic(info: Dictionary[int, NodeInfo]) -> void:
 				spec.trim = node.get_trim(arm.edge_id)
 				specs.append(spec)
 	_traffic.rebuild(specs)
-
-
-
