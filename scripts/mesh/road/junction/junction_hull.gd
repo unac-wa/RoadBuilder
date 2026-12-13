@@ -2,7 +2,7 @@ class_name JunctionHull
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=junction_hull|deps=arm_info.gd,point_util.gd,geometry2d_util.gd|callers=road_mesh_junction.gd|risk=3
+#@ai:role=junction_hull|deps=arm_info.gd,point_util.gd,geometry2d_util.gd|callers=paint/mesh_node_paint.gd|risk=3
 #@ai:tags=junction.hull,convex.hull,nose,large.angle,simple.polygon,height.blend,arm.face
 # @AI:INVARIANT pure functions only: no node, no graph, no mesh, no log access
 # @AI:INVARIANT loop results are planar XZ; convex_hull is CCW and keeps no collinear point

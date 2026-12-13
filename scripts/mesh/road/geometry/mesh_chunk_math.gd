@@ -32,7 +32,7 @@ static func chunk_keys_of_cell(base_key: Vector2i, chunk_size: float) -> Array[V
 	return chunk_keys_in_rect(x0, z0, x0 + last, z0 + last, chunk_size)
 
 
-# @AI:FN <=upload/mesh_sector_publisher.gd:index_part, unindex_part, road_mesh_rebuild_pipeline.gd ; owner id packed with its kind, one int key
+# @AI:FN <=upload/mesh_sector_publisher.gd:index_part, unindex_part, job/mesh_pipeline.gd ; owner id packed with its kind, one int key
 static func part_handle(kind: int, owner: int) -> int:
 	return (kind << PART_KIND_SHIFT) | owner
 

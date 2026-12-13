@@ -2,7 +2,7 @@ class_name MeshSectorIndex
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_sector_index|deps=sector_grid.gd,sector_lod.gd|callers=road_mesh_state.gd,upload/mesh_sector_publisher.gd,upload/mesh_lod_planner.gd,road_mesh_rebuild_pipeline.gd,road_mesh_task_merge.gd|risk=4
+#@ai:role=mesh_sector_index|deps=sector_grid.gd,sector_lod.gd|callers=context/mesh_job.gd,upload/mesh_sector_publisher.gd,upload/mesh_lod_planner.gd,job/mesh_pipeline.gd,job/mesh_dispatch.gd|risk=4
 #@ai:tags=sector,chunk,index,lod,part.owner,owner.slot,chunk.tier
 # @AI:INVARIANT pure data: no chain file, no RoadMeshBuilder reference, no SectorLayer ownership
 # @AI:CONSTRAINT sector_layers stay in upload/mesh_sector_publisher.gd: uploading is not part data

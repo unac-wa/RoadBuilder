@@ -2,7 +2,7 @@ class_name MeshUtil
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_util|deps=curve_util.gd,point_util.gd|callers=mesh/road/road_mesh_base.gd|risk=2
+#@ai:role=mesh_util|deps=curve_util.gd,point_util.gd|callers=mesh/road/context/mesh_context.gd|risk=2
 #@ai:tags=mesh,surface,quad,ribbon,polygon,triangulate,uv,merge
 # @AI:INVARIANT every entry point is static: the class is never instantiated
 # @AI:INVARIANT quad primitives live in SurfaceBuilder; this file only owns ribbon/polygon/merge
@@ -145,7 +145,7 @@ static func fill_between_edges(
 
 # @AI:BLOCK tags=mesh,polygon,triangulate,merge
 # @AI:SCHEMA triangulated: polygon:PackedVector2Array ; indices:PackedInt32Array ; hull:bool
-# @AI:FN =>mesh/road/road_mesh_base.gd:_fill_loop
+# @AI:FN =>mesh/road/context/mesh_context.gd:_fill_loop
 ## triangulate a simple ring; self-intersecting input falls back to its convex hull
 # @AI:WHY hull flag: the hull reorders vertices, so any per-vertex payload (elevation) is stale
 static func triangulate(polygon: PackedVector2Array) -> Dictionary:

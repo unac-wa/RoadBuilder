@@ -1,9 +1,12 @@
-class_name RoadMeshBase
-extends Node3D
+﻿class_name MeshContext
+extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_core_state|deps=road_graph.gd,road_edge.gd,lane.gd,curve_sample.gd,node_info.gd,mesh_snapshot.gd,mesh_layer.gd,sector_layer.gd,surface_builder.gd,road_spatial_index.gd,marking_row.gd,slot_geometry.gd,paint_mark.gd,math_util.gd,mesh_util.gd,point_util.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|callers=paint/road_mesh_edge_paint.gd|next=paint/road_mesh_edge_paint.gd|risk=5
-#@ai:tags=mesh,paint,marking.style,slot.geometry,dash,solid,lane.tint,sidewalk.curve,spatial.hash,curve.trim,sector,snapshot,pick,layer.gate
+#@ai:role=mesh_context|deps=road_graph.gd,mesh_snapshot.gd,cache/mesh_part_cache.gd,cache/mesh_node_info_cache.gd,cache/mesh_sector_index.gd,roadspatial_index.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|callers=road_mesh_builder.gd,job/mesh_pipeline.gd,job/mesh_dispatch.gd,paint/mesh_edge_paint.gd,paint/mesh_node_paint.gd,paint/mesh_marks.gd|risk=5
+#@ai:tags=mesh,context,constant,snap,paint.primitive,spatial,overlay,anchor,curve.cache,job.scope
+# @AI:INVARIANT no part holds a RoadMeshBuilder reference: this file is the only shared cell
+# @AI:INVARIANT constants are defined here only, every part aliases them with const
+# @AI:CONSTRAINT packed arrays are never forwarded through a getter: direct member access only
 # @AI:INVARIANT arm asphalt overlaps the junction by 1.2m; hull lift 0.004 covers the seam
 # @AI:INVARIANT degree-2 marking pads=0; dashed lines get 1.2m stubs only without a seam band
 # @AI:INVARIANT left/right sidewalk widths are independent per edge
@@ -39,7 +42,7 @@ const TRIM_MAX_RATIO := 0.45
 const MIN_MID_SEGMENT := 0.5
 # @AI:VAR chord error of one edge segment, metres
 const CURVE_SAGITTA := 0.05
-# @AI:WHY kept for paint/road_mesh_custom_paint.gd: the edge sweep is sagitta driven now
+# @AI:WHY kept for paint/mesh_marks.gd: the edge sweep is sagitta driven now
 const CURVE_STEP_LENGTH := 1.0
 const HANDLE_LENGTH_DIVISOR := 3.0
 const HANDLE_CHORD_DIVISOR := 6.0
@@ -196,6 +199,51 @@ static func curve_percent_from_ratio(ratio: float) -> float:
 	return sqrt(t) * CUSTOM_LINE_CURVE_PERCENT_MAX
 
 
+# @AI:VAR part cache keys: one SurfaceBuilder per edge/node and layer
+const LAYER_ASPHALT := "asphalt"
+const LAYER_SIDEWALK := "sidewalk"
+const LAYER_WHITE := "white"
+const LAYER_YELLOW := "yellow"
+const LAYER_ORANGE := "orange"
+const LAYER_BUS := "bus"
+const LAYER_BIKE := "bike"
+const LAYER_MEDIAN_GREEN := "median_green"
+const LAYER_MEDIAN_RAIL := "median_rail"
+
+# @AI:VAR upload gating: only layers whose cached parts changed are recomposed and uploaded
+const UPLOAD_BASE_LAYERS: PackedStringArray = [LAYER_ASPHALT, LAYER_SIDEWALK]
+const UPLOAD_MARKING_LAYERS: PackedStringArray = [LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_BUS, LAYER_BIKE, LAYER_MEDIAN_GREEN, LAYER_MEDIAN_RAIL]
+# @AI:VAR layers a paint-only job rebuilds: marking rows only, base and median parts stay cached
+const EDGE_PAINT_LAYERS: Array[String] = [LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_BUS, LAYER_BIKE]
+
+# @AI:VAR sector plane: chunk sizes divide the world plane, mask index follows LAYER_ORDER
+# @AI:SYNC geometry/mesh_chunk_math.gd:LAYER_ORDER ; value defined there only
+const LAYER_ORDER: PackedStringArray = MeshChunkMath.LAYER_ORDER
+const SECTOR_SIZES: Array[int] = [32, 64, 128, 256, 512]
+
+# @AI:VAR drawing ownership: finest slot a part can own, = BASE_CELL >> MAX_LEVEL, metres
+# @AI:SYNC sector/sector_grid.gd:MAX_LEVEL ; a deeper subdivision must lower this value and SECTOR_SIZES
+const OWNER_SLOT := 32
+
+# @AI:VAR part handle: kind in the high bits so one index table serves edges, nodes and zebras
+const PART_EDGE := 0
+const PART_NODE := 1
+const PART_CROSSWALK := 2
+# @AI:SYNC geometry/mesh_chunk_math.gd:PART_KIND_SHIFT ; value defined there only
+const PART_KIND_SHIFT := MeshChunkMath.PART_KIND_SHIFT
+
+# @AI:VAR LOD refresh gate: camera step and timeout, visible radius caps drawn chunks
+const LOD_VIEW_RADIUS := 1500.0
+const LOD_MOVE_STEP := 8.0
+const LOD_REFRESH_MS := 100
+# @AI:VAR view direction gate: frustum culling must follow a rotation that keeps the camera in place
+const LOD_TURN_DOT := 0.999
+
+# @AI:VAR frustum cull: pad the cell box, drop a cell only after it stays hidden for N plans
+# @AI:WHY hysteresis: dropping a chunk frees its mesh, a fast camera turn would recompose every frame
+const FRUSTUM_PAD := 64.0
+const FRUSTUM_CULL_PLANS := 2
+
 # @AI:VAR graph injected by setup; layer refs created once in setup
 var graph: RoadGraph
 # @AI:VAR job snapshot: non-null only while a rebuild job runs, every worker reads it instead of graph
@@ -203,88 +251,81 @@ var snap: MeshSnapshot = null
 var show_crosswalks := true
 var show_traffic_lights := true
 var selected_edge := -1
+# @AI:VAR drag mirror: set by the facade, a drag skips the stagger delay of the rebuild scheduler
+var dragging := false
 
-# @AI:VAR mesh layers: nine base layers and the overlays are sector pooled, pick ribbons stay one mesh
-var _asphalt: SectorLayer
-var _sidewalk: SectorLayer
-var _markings_white: SectorLayer
-var _markings_yellow: SectorLayer
-var _markings_orange: SectorLayer
-var _tint_bus: SectorLayer
-var _tint_bike: SectorLayer
-var _median_green: SectorLayer
-var _median_rail: SectorLayer
-var _selection: MeshLayer
-var _highlight: MeshLayer
-var _custom_white: SectorLayer
-var _custom_yellow: SectorLayer
-var _custom_orange: SectorLayer
-var _traffic: TrafficLightSystem
+# @AI:VAR data parts: part cache, node info cache and sector index
+var parts := MeshPartCache.new()
+var info_cache := MeshNodeInfoCache.new()
+var sector_index := MeshSectorIndex.new()
+
+# @AI:VAR mesh layers moved out: SectorLayer and MeshLayer instances are Node children, owned by road_mesh_builder.gd
+# @AI:VAR data parts: the three caches every part reads, injected once by the facade
 
 # @AI:VAR per-node reload table: manual edge wins, auto neighbour mirrors it (nid -> edge -> outward)
-var _node_tangent_override: Dictionary[int, Dictionary] = {}
+var node_tangent_override: Dictionary[int, Dictionary] = {}
 
 # @AI:VAR deg-2 nodes bridged by a seam band: own dir and local handle, no neighbour coupling
-var _seam_band_nodes: Dictionary[int, bool] = {}
+var seam_band_nodes: Dictionary[int, bool] = {}
 
 # @AI:VAR last rebuild curve samples + lazy spatial hash; topology queries never resample
-var _edge_curves: Dictionary[int, CurveSample] = {}
-var _spatial := RoadSpatialIndex.new()
+var edge_curves: Dictionary[int, CurveSample] = {}
+var spatial := RoadSpatialIndex.new()
 # @AI:VAR full rebuild flag, only a structural job needs to drop every bucket
-var _spatial_dirty := true
+var spatial_dirty := true
 # @AI:VAR edges whose cached curve changed since the last index refresh, incremental only
-var _spatial_stale: Dictionary[int, bool] = {}
+var spatial_stale: Dictionary[int, bool] = {}
 
 # @AI:VAR edges whose arrow has no sticker file and needs the vector marking geometry pass
-var _arrow_paint_edges: Dictionary[int, bool] = {}
+var arrow_paint_edges: Dictionary[int, bool] = {}
 # @AI:VAR edges the last decal pass found sticker-less, consumed by the builder's job scope
 # @AI:WHY scope only: a bare curve drag never reprojects the arrows of the whole network
-var _arrow_paint_needed: Dictionary[int, bool] = {}
+var arrow_paint_needed: Dictionary[int, bool] = {}
 
 # @AI:VAR HUD hover state: lane index of the selected edge, marking slot (0 = none)
-var _hover_lane := -1
+var hover_lane := -1
 # @AI:VAR persistent band for the lane selected in the HUD, -1 clears it
-var _selected_lane_highlight := -1
+var selected_lane_highlight := -1
 # @AI:VAR arrow sticker table: key = arrow * ARROW_STICKER_STRIDE + suffix, one layer per file
-var _arrow_stickers: Dictionary[int, Texture2D] = {}
-var _arrow_sticker_layers: Dictionary[int, SectorLayer] = {}
+var arrow_stickers: Dictionary[int, Texture2D] = {}
+var arrow_sticker_layers: Dictionary[int, SectorLayer] = {}
 
 # @AI:VAR overlay chunk plan: custom lines + arrow stickers on the sector base cell grid
-# @AI:SCHEMA _overlay_layers: id:int -> SectorLayer ; _overlay_cells: id:int -> (cell:Vector2i -> SurfaceBuilder)
+# @AI:SCHEMA overlay_layers: id:int -> SectorLayer ; overlay_cells: id:int -> (cell:Vector2i -> SurfaceBuilder)
 # @AI:WHY declared here: the paint scripts publish overlays, the planner drains the queue by reference
-var _overlay_layers: Dictionary[int, SectorLayer] = {}
-var _overlay_cells: Dictionary[int, Dictionary] = {}
-var _overlay_queue: Array[Vector2i] = []
-var _overlay_queued: Dictionary[Vector2i, bool] = {}
+var overlay_layers: Dictionary[int, SectorLayer] = {}
+var overlay_cells: Dictionary[int, Dictionary] = {}
+var overlay_queue: Array[Vector2i] = []
+var overlay_queued: Dictionary[Vector2i, bool] = {}
 # @AI:VAR cells whose own surface changed: the drain swaps the mesh in place instead of hiding it
 # @AI:WHY dirty: clear then rebuild leaves a one frame hole, the arrow sticker blinks on every drag job
-var _overlay_dirty: Dictionary[Vector2i, bool] = {}
-var _hover_marking := 0
+var overlay_dirty: Dictionary[Vector2i, bool] = {}
+var hover_marking := 0
 
 # @AI:VAR line tool state: exposed face vertices, hovered/pending vertex, painted links
 # @AI:SCHEMA anchor: pos:Vector3 ; dir:Vector3 ; pair:String ; yellow:bool
-# @AI:SCHEMA _paint_anchors: node:int -> Array[anchor]
-var _show_anchors := false
-var _hover_anchor_ref: Dictionary = {}
-var _pending_anchor_ref: Dictionary = {}
-var _paint_anchors: Dictionary[int, Array] = {}
+# @AI:SCHEMA paint_anchors: node:int -> Array[anchor]
+var show_anchors := false
+var hover_anchor_ref: Dictionary = {}
+var pending_anchor_ref: Dictionary = {}
+var paint_anchors: Dictionary[int, Array] = {}
 # @AI:VAR custom paint pick cache: link id + drawn centreline, rebuilt with the custom layer
-# @AI:SCHEMA _custom_paints[]: id:int ; points:PackedVector3Array
-var _custom_paints: Array[Dictionary] = []
+# @AI:SCHEMA custom_paints[]: id:int ; points:PackedVector3Array
+var custom_paints: Array[Dictionary] = []
 
 # @AI:VAR custom line bulge: handle length as a fraction of the chord, HUD adjustable
 var custom_line_curve_ratio := CUSTOM_LINE_CURVE_RATIO
 
 # @AI:VAR 3D paint hover: edge+slot or transition pair identity, null = nothing hovered
-var _hover_paint: PaintMark = null
+var hover_paint: PaintMark = null
 
 # @AI:VAR transition paint cache: drawn polyline + both source slots, rebuilt every rebuild
-# @AI:SCHEMA _transition_paints[]: node:int ; edge_a:int ; slot_a:int ; edge_b:int ; slot_b:int ; points:PackedVector3Array ; width:float ; dashed:bool
-var _transition_paints: Array[Dictionary] = []
+# @AI:SCHEMA transition_paints[]: node:int ; edge_a:int ; slot_a:int ; edge_b:int ; slot_b:int ; points:PackedVector3Array ; width:float ; dashed:bool
+var transition_paints: Array[Dictionary] = []
 
 # @AI:VAR crosswalk paint cache: arm box + owning edge slot, rebuilt every rebuild
-# @AI:SCHEMA _crosswalk_paints[]: node:int ; edge:int ; slot:int ; center:Vector3 ; dir:Vector3 ; lat:Vector3 ; half:float
-var _crosswalk_paints: Array[Dictionary] = []
+# @AI:SCHEMA crosswalk_paints[]: node:int ; edge:int ; slot:int ; center:Vector3 ; dir:Vector3 ; lat:Vector3 ; half:float
+var crosswalk_paints: Array[Dictionary] = []
 
 
 # @AI:BLOCK tags=snapshot,read.only,worker
@@ -293,14 +334,14 @@ var _crosswalk_paints: Array[Dictionary] = []
 # @AI:WHY single choke point: worker tasks must never touch a mutable graph while the main thread edits it
 
 # @AI:FN <=_sample_edge, _build_edge_surface, paint paths
-func _snap_edge(eid: int) -> RoadEdge:
+func snap_edge(eid: int) -> RoadEdge:
 	if snap != null:
 		return snap.edge(eid)
 	return graph.edges.get(eid)
 
 
-# @AI:FN <=_build_direction_arrows, _build_edge_arrow_stickers ; arrow length -> sticker suffix
-func _arrow_sticker_suffix(length: float) -> int:
+# @AI:FN <=_build_direction_arrows, _build_edgearrow_stickers ; arrow length -> sticker suffix
+func arrow_sticker_suffix(length: float) -> int:
 	if length >= ARROW_STICKER_SPLIT_S9:
 		return ARROW_STICKER_S9
 	if length >= ARROW_STICKER_SPLIT_S6:
@@ -310,93 +351,93 @@ func _arrow_sticker_suffix(length: float) -> int:
 	return ARROW_STICKER_S3
 
 
-# @AI:FN <=_build_direction_arrows, _build_edge_arrow_stickers ; resolved key, xx2 default
+# @AI:FN <=_build_direction_arrows, _build_edgearrow_stickers ; resolved key, xx2 default
 # @AI:INVARIANT -1 means no file for this shape: the vector arrow keeps drawing it
-func _arrow_sticker_key(arrow: int, length: float) -> int:
-	var key := arrow * ARROW_STICKER_STRIDE + _arrow_sticker_suffix(length)
-	if _arrow_sticker_layers.has(key):
+func arrow_sticker_key(arrow: int, length: float) -> int:
+	var key := arrow * ARROW_STICKER_STRIDE + arrow_sticker_suffix(length)
+	if arrow_sticker_layers.has(key):
 		return key
 	key = arrow * ARROW_STICKER_STRIDE + ARROW_STICKER_DEFAULT
-	return key if _arrow_sticker_layers.has(key) else -1
+	return key if arrow_sticker_layers.has(key) else -1
 
 
-# @AI:FN <=_rebuild_arrow_stickers, road_mesh_builder._setup_arrow_stickers ; sticker key -> overlay id
-func _overlay_id_arrow(key: int) -> int:
+# @AI:FN <=_rebuildarrow_stickers, road_mesh_builder._setuparrow_stickers ; sticker key -> overlay id
+func overlay_id_arrow(key: int) -> int:
 	return OVERLAY_ARROW_BASE + key
 
 
 # @AI:FN <=_sample_edge, _raw_outward, _handle_length
-func _snap_node(nid: int) -> Vector3:
+func snap_node(nid: int) -> Vector3:
 	if snap != null:
 		return snap.node(nid)
 	return graph.nodes.get(nid, Vector3.ZERO)
 
 
 # @AI:FN <=_build_edge_markings, _build_stop_lines, _handle_length
-func _snap_degree(nid: int) -> int:
+func snap_degree(nid: int) -> int:
 	if snap != null:
 		return snap.degree(nid)
 	return graph.degree(nid)
 
 
 # @AI:FN <=_sample_edge elevation profile, junction panels ; 0 = ground level
-func _snap_height(nid: int) -> float:
+func snap_height(nid: int) -> float:
 	if snap != null:
 		return snap.height(nid)
 	return graph.get_node_height(nid)
 
 
 # @AI:FN <=_handle_length, topology walks
-func _snap_incident(nid: int) -> PackedInt32Array:
+func snap_incident(nid: int) -> PackedInt32Array:
 	if snap != null:
 		return snap.incident_edges(nid)
 	return graph.incident_edges(nid)
 
 
 # @AI:FN <=_sample_edge, _raw_outward, _handle_length
-func _snap_other(eid: int, nid: int) -> int:
+func snap_other(eid: int, nid: int) -> int:
 	if snap != null:
 		return snap.other_node(eid, nid)
 	return graph.other_node(eid, nid)
 
 
 # @AI:FN <=edge existence guards in geometry phases
-func _snap_has_edge(eid: int) -> bool:
+func snap_has_edge(eid: int) -> bool:
 	if snap != null:
 		return snap.has_edge(eid)
 	return graph.edges.has(eid)
 
 
 # @AI:FN <=_build_transition_markings ; seam style stored on the node, never on the roads
-func _snap_transition_form(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> int:
+func snap_transition_form(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> int:
 	if snap != null:
 		return snap.transition_form(nid, edge_a, slot_a, edge_b, slot_b)
 	return graph.get_transition_form(nid, edge_a, slot_a, edge_b, slot_b)
 
 
 # @AI:FN <=_build_transition_markings
-func _snap_transition_color(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> int:
+func snap_transition_color(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> int:
 	if snap != null:
 		return snap.transition_color(nid, edge_a, slot_a, edge_b, slot_b)
 	return graph.get_transition_color(nid, edge_a, slot_a, edge_b, slot_b)
 
 
 # @AI:FN <=_build_transition_markings
-func _snap_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> int:
+func snap_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int) -> int:
 	if snap != null:
 		return snap.transition_pattern(nid, edge_a, slot_a, edge_b, slot_b)
 	return graph.get_transition_pattern(nid, edge_a, slot_a, edge_b, slot_b)
 
 
 # @AI:FN <=_build_transition_median ; inspector toggle of the joined medians
-func _snap_transition_median(nid: int) -> bool:
+func snap_transition_median(nid: int) -> bool:
 	if snap != null:
 		return snap.transition_median(nid)
 	return graph.get_transition_median(nid)
 
 
 # @AI:FN <=_build_transition_median ; manual median pairing rows of one node
-func _snap_transition_median_pairs(nid: int) -> Array:
+func snap_transition_median_pairs(nid: int) -> Array:
 	if snap != null:
 		return snap.transition_median_pair_rows(nid)
 	return graph.get_transition_median_pairs(nid)
@@ -406,8 +447,8 @@ func _snap_transition_median_pairs(nid: int) -> Array:
 func query_edges_near_segment(a: Vector3, b: Vector3, margin: float) -> PackedInt32Array:
 	if graph == null:
 		return []
-	_ensure_spatial()
-	return _spatial.query_segment(a, b, margin)
+	ensure_spatial()
+	return spatial.query_segment(a, b, margin)
 
 
 # @AI:FN <=main_input.gd select/delete/split/cross/replace, ground_probe.gd deck probe, road_pick_target.gd, arm_pick.gd ; centreline pick with asphalt allowance
@@ -417,13 +458,13 @@ func query_edges_near_segment(a: Vector3, b: Vector3, margin: float) -> PackedIn
 func pick_edge_at(point: Vector3, max_dist: float, height := NAN) -> int:
 	if graph == null:
 		return -1
-	_ensure_spatial()
+	ensure_spatial()
 	var best := -1
 	var best_d := INF
-	for eid in _spatial.query_segment(point, point, max_dist):
+	for eid in spatial.query_segment(point, point, max_dist):
 		if not graph.edges.has(eid):
 			continue
-		var curve: CurveSample = _edge_curves.get(eid)
+		var curve: CurveSample = edge_curves.get(eid)
 		if curve == null:
 			continue
 		var metrics := RoadCurveFrames.pick_metrics(point, curve.points)
@@ -440,100 +481,54 @@ func pick_edge_at(point: Vector3, max_dist: float, height := NAN) -> int:
 # @AI:FN <=road_mesh_builder._finish_rebuild ; the next query reinserts only these edges
 func mark_spatial_stale(eids: PackedInt32Array) -> void:
 	for eid in eids:
-		_spatial_stale[eid] = true
+		spatial_stale[eid] = true
 
 
 # @AI:FN <=query_edges_near_segment, pick_edge_at ; refresh lazily, full or per stale edge
 # @AI:WHY incremental: a clicked connector used to re-rasterise every polyline in the network
-func _ensure_spatial() -> void:
-	if _spatial_dirty:
-		_spatial_dirty = false
-		_spatial_stale.clear()
-		_spatial.clear()
-		for eid in _edge_curves:
+func ensure_spatial() -> void:
+	if spatial_dirty:
+		spatial_dirty = false
+		spatial_stale.clear()
+		spatial.clear()
+		for eid in edge_curves:
 			if not graph.edges.has(eid):
 				continue
-			var curve: CurveSample = _edge_curves[eid]
-			_spatial.insert(eid, curve.points, graph.edges[eid].width * 0.5 + SPATIAL_PAD)
+			var curve: CurveSample = edge_curves[eid]
+			spatial.insert(eid, curve.points, graph.edges[eid].width * 0.5 + SPATIAL_PAD)
 		return
-	if _spatial_stale.is_empty():
+	if spatial_stale.is_empty():
 		return
-	var stale := _spatial_stale
-	_spatial_stale = {}
+	var stale := spatial_stale
+	spatial_stale = {}
 	for eid in stale:
-		if not graph.edges.has(eid) or not _edge_curves.has(eid):
-			_spatial.remove(eid)
+		if not graph.edges.has(eid) or not edge_curves.has(eid):
+			spatial.remove(eid)
 			continue
-		var curve: CurveSample = _edge_curves[eid]
-		_spatial.insert(eid, curve.points, graph.edges[eid].width * 0.5 + SPATIAL_PAD)
-
-
-# @AI:BLOCK tags=curve,offset,corner,sidewalk
-# @AI:FN <=_collect_node_info ; end-face corners, identical to the sweep laterals
-# @AI:INVARIANT c_left/c_right follow arm outward dir (a end = start, b end = reversed)
-# @AI:WHY endpoint-only: the old code clipped and built laterals for the whole remaining curve
-func _end_corners(curve: CurveSample, nid: int, s: float, half_width: float) -> PackedVector3Array:
-	var at_a := nid == curve.a
-	var station := s if at_a else curve.total - s
-	var center := RoadGeometry.point_at_station(curve, station)
-	var travel_lat := RoadGeometry.lateral(RoadCurveFrames.dir_at(curve, station))
-	# @AI:WHY shift by travel lateral: offset is +left of travel for both ends
-	if at_a:
-		var move_a := travel_lat * curve.offset_a
-		return [center + move_a + travel_lat * half_width, center + move_a - travel_lat * half_width]
-	var move_b := travel_lat * curve.offset_b
-	return [center + move_b - travel_lat * half_width, center + move_b + travel_lat * half_width]
-
-
-# @AI:FN <=_collect_node_info ; sidewalk ribbon start cross-section at trim + inset
-# @AI:INVARIANT same clip/lateral path as the sweep ribbons, else patch edges gap
-# @AI:WHY trim is an argument: cached curves still hold trim 0 from the first pass
-func _sidewalk_start(curve: CurveSample, nid: int, trim: float, half_width: float, sw: float, inset: float, sgn: float) -> PackedVector3Array:
-	var at_a := nid == curve.a
-	var station := trim + inset if at_a else curve.total - trim - inset
-	var center := RoadGeometry.point_at_station(curve, station)
-	var travel_lat := RoadGeometry.lateral(RoadCurveFrames.dir_at(curve, station))
-	# @AI:WHY shift by travel lateral: patch ring corners must equal the shifted ribbon faces
-	if at_a:
-		var move_a := travel_lat * curve.offset_a
-		var side_a := travel_lat * sgn
-		return [center + move_a + side_a * half_width, center + move_a + side_a * (half_width + sw)]
-	var move_b := travel_lat * curve.offset_b
-	var side_b := -travel_lat * sgn
-	return [center + move_b + side_b * half_width, center + move_b + side_b * (half_width + sw)]
-
-
-# @AI:FN <=_collect_node_info ; unit path tangent at the face, pointing away from the node
-# @AI:WHY seam Hermite needs the curve direction: arm.dir ignores bending at the trim
-func _end_tangent(curve: CurveSample, nid: int, s: float) -> Vector3:
-	var at_a := nid == curve.a
-	var station := s if at_a else curve.total - s
-	var dir := RoadCurveFrames.segment_dir_at(curve, station)
-	if at_a:
-		return RoadGeometry.flat_normalized(dir)
-	return RoadGeometry.flat_normalized(-dir)
+		var curve: CurveSample = edge_curves[eid]
+		spatial.insert(eid, curve.points, graph.edges[eid].width * 0.5 + SPATIAL_PAD)
 
 
 # @AI:BLOCK tags=marking.zone,stop.solid,dash.advance
-# @AI:FN <=_build_edge_markings, paint/road_mesh_highlight.gd:_build_marking_highlight ; painted arc-length window
-func _marking_span(curve: CurveSample, edge: RoadEdge) -> Vector2:
-	var s0 := curve.trim_a + MeshMarkingRules.marking_pad(_snap_degree(curve.a), edge.get_crosswalk_length(edge.b == curve.a))
-	var s1 := curve.total - curve.trim_b - MeshMarkingRules.marking_pad(_snap_degree(curve.b), edge.get_crosswalk_length(edge.b == curve.b))
+# @AI:FN <=_build_edge_markings, paint/mesh_marks.gd:_build_marking_highlight ; painted arc-length window
+func marking_span(curve: CurveSample, edge: RoadEdge) -> Vector2:
+	var s0 := curve.trim_a + MeshMarkingRules.marking_pad(snap_degree(curve.a), edge.get_crosswalk_length(edge.b == curve.a))
+	var s1 := curve.total - curve.trim_b - MeshMarkingRules.marking_pad(snap_degree(curve.b), edge.get_crosswalk_length(edge.b == curve.b))
 	return Vector2(s0, s1)
 
 
 # @AI:FN <=_draw_transition_mark ; dash metres already elapsed when the road reaches the node face
-# @AI:INVARIANT matches _draw_dashed_boundary: dashes begin at s0 + zone_a, face sits one pad past s1
+# @AI:INVARIANT matches draw_dashed_boundary: dashes begin at s0 + zone_a, face sits one pad past s1
 # @AI:WHY continuation: a seam must start in the same dash/gap phase as the road it extends
-func _road_dash_advance(edge: RoadEdge, edge_id: int, at_a: bool, slot: int) -> float:
-	var curve: CurveSample = _edge_curves.get(edge_id)
+func road_dash_advance(edge: RoadEdge, edge_id: int, at_a: bool, slot: int) -> float:
+	var curve: CurveSample = edge_curves.get(edge_id)
 	if curve == null:
 		return 0.0
-	var span := _marking_span(curve, edge)
-	var deg_a := _snap_degree(curve.a)
+	var span := marking_span(curve, edge)
+	var deg_a := snap_degree(curve.a)
 	var zone_a := 0.0
 	if slot > 0:
-		zone_a = MeshMarkingRules.stop_solid_zone(deg_a, _boundary_approach(edge, slot, false), edge.stop_solid, span.y - span.x)
+		zone_a = MeshMarkingRules.stop_solid_zone(deg_a, boundary_approach(edge, slot, false), edge.stop_solid, span.y - span.x)
 	var dash_from := span.x + zone_a
 	if at_a:
 		return curve.trim_a - dash_from
@@ -542,7 +537,7 @@ func _road_dash_advance(edge: RoadEdge, edge_id: int, at_a: bool, slot: int) -> 
 
 # @AI:FN <=_build_edge_markings ; true when this node paints a seam band over the joint
 # @AI:WHY the band repaints the joint in phase: a solid stub there would break the gap
-func _seam_has_transition(info: Dictionary[int, NodeInfo], nid: int) -> bool:
+func seam_has_transition(info: Dictionary[int, NodeInfo], nid: int) -> bool:
 	var node: NodeInfo = info.get(nid)
 	return node != null and node.transition_length > 0.0
 
@@ -552,7 +547,7 @@ func _seam_has_transition(info: Dictionary[int, NodeInfo], nid: int) -> bool:
 # @AI:FN <=_paint_marking, stop lines, transitions ; colour index -> paint builder
 # @AI:FN <=markings/crosswalk/custom paint ; colour -> shared layer builder
 # @AI:SCHEMA painters: white:SurfaceBuilder ; yellow:SurfaceBuilder ; orange:SurfaceBuilder
-func _paint_builder(painters: Dictionary, color: int) -> SurfaceBuilder:
+func paint_builder(painters: Dictionary, color: int) -> SurfaceBuilder:
 	match color:
 		RoadEdge.MarkingColor.YELLOW:
 			return painters["yellow"]
@@ -564,7 +559,7 @@ func _paint_builder(painters: Dictionary, color: int) -> SurfaceBuilder:
 # @AI:FN <=_build_edge_markings, _arm_marking_specs, _arm_anchor_specs ; AUTO form/colour/pattern of one boundary
 # @AI:VAR x=MarkingForm y=MarkingColor z=MarkingPattern ; lane_index = right lane of the boundary
 # @AI:WHY one table for road paint and junction seams: a seam must never disagree with its road
-func _auto_boundary(edge: RoadEdge, lane_index: int) -> Vector3i:
+func auto_boundary(edge: RoadEdge, lane_index: int) -> Vector3i:
 	var lanes := edge.lane_group.lanes
 	var left := lanes[lane_index - 1]
 	var right := lanes[lane_index]
@@ -590,7 +585,7 @@ func _auto_boundary(edge: RoadEdge, lane_index: int) -> Vector3i:
 
 # @AI:FN <=_arm_marking_specs, _arm_anchor_specs ; centre pairing needs opposing road lanes
 # @AI:WHY median edges are white edge lines: pairing them as centre would join the yellow line
-func _boundary_is_centre(edge: RoadEdge, lane_index: int) -> bool:
+func boundary_is_centre(edge: RoadEdge, lane_index: int) -> bool:
 	var left := edge.lane_group.lanes[lane_index - 1]
 	var right := edge.lane_group.lanes[lane_index]
 	if Lane.is_median(left.kind) or Lane.is_median(right.kind):
@@ -599,7 +594,7 @@ func _boundary_is_centre(edge: RoadEdge, lane_index: int) -> bool:
 
 
 # @AI:FN <=_paint_marking ; AUTO colour follows the slot role, explicit colour always wins
-func _slot_color(edge: RoadEdge, slot: int, auto_color: int) -> int:
+func slot_color(edge: RoadEdge, slot: int, auto_color: int) -> int:
 	var color := edge.get_marking_color(slot)
 	if color != RoadEdge.MarkingColor.AUTO:
 		return color
@@ -608,7 +603,7 @@ func _slot_color(edge: RoadEdge, slot: int, auto_color: int) -> int:
 
 # @AI:FN <=_build_edge_markings ; true when an adjacent lane drives toward this end
 # @AI:WHY a end approach = forward lanes, b end approach = reverse lanes: matches right-hand traffic
-func _boundary_approach(edge: RoadEdge, lane_index: int, at_b: bool) -> bool:
+func boundary_approach(edge: RoadEdge, lane_index: int, at_b: bool) -> bool:
 	var lanes := edge.lane_group.lanes
 	var neighbors: PackedInt32Array = [lane_index - 1, lane_index]
 	for i in neighbors:
@@ -620,28 +615,28 @@ func _boundary_approach(edge: RoadEdge, lane_index: int, at_b: bool) -> bool:
 
 
 # @AI:FN <=_paint_marking ; dashed boundary with approach zones + node stubs
-func _draw_dashed_boundary(boundary: float, s0: float, s1: float, curve: CurveSample, painter: SurfaceBuilder, width: float, dash_len: float, dash_period: float, a_deg: int, b_deg: int, solid_len: float, approach_a: bool, approach_b: bool, seam_a := false, seam_b := false) -> void:
+func draw_dashed_boundary(boundary: float, s0: float, s1: float, curve: CurveSample, painter: SurfaceBuilder, width: float, dash_len: float, dash_period: float, a_deg: int, b_deg: int, solid_len: float, approach_a: bool, approach_b: bool, seam_a := false, seam_b := false) -> void:
 	var zone_a := MeshMarkingRules.stop_solid_zone(a_deg, approach_a, solid_len, s1 - s0)
 	var zone_b := MeshMarkingRules.stop_solid_zone(b_deg, approach_b, solid_len, s1 - s0)
 	var dash_from := s0 + zone_a
 	var dash_to := s1 - zone_b
 	if dash_to - dash_from > MIN_MARKING_SEGMENT:
-		_draw_offset_line(boundary, dash_from, dash_to, curve, painter, width, true, dash_len, dash_period)
+		draw_offset_line(boundary, dash_from, dash_to, curve, painter, width, true, dash_len, dash_period)
 	if zone_a > MIN_MARKING_SEGMENT:
-		_draw_offset_line(boundary, s0, s0 + zone_a, curve, painter, width, false, 0.0, 0.0)
+		draw_offset_line(boundary, s0, s0 + zone_a, curve, painter, width, false, 0.0, 0.0)
 	if zone_b > MIN_MARKING_SEGMENT:
-		_draw_offset_line(boundary, s1 - zone_b, s1, curve, painter, width, false, 0.0, 0.0)
+		draw_offset_line(boundary, s1 - zone_b, s1, curve, painter, width, false, 0.0, 0.0)
 	# @AI:WHY solid stubs hide the dash-phase reset at node joints, but a seam band repaints it
 	if a_deg == DEGREE_PASS_THROUGH and not seam_a:
-		_draw_offset_line(boundary, s0, minf(s1, s0 + SOLID_STUB), curve, painter, width, false, 0.0, 0.0)
+		draw_offset_line(boundary, s0, minf(s1, s0 + SOLID_STUB), curve, painter, width, false, 0.0, 0.0)
 	if b_deg == DEGREE_PASS_THROUGH and not seam_b:
-		_draw_offset_line(boundary, maxf(s0, s1 - SOLID_STUB), s1, curve, painter, width, false, 0.0, 0.0)
+		draw_offset_line(boundary, maxf(s0, s1 - SOLID_STUB), s1, curve, painter, width, false, 0.0, 0.0)
 
 
 # @AI:FN <=_build_edge_markings ; offset polyline + solid/dashed dispatch
 # @AI:WHY end dirs only when the clip reaches the real curve end: avoids kinks at trims
 # @AI:VAR clipped/offsets: optional row-shared cache; empty = clip and shift here
-func _draw_offset_line(offset: float, s0: float, s1: float, curve: CurveSample, builder: SurfaceBuilder, width: float, dashed: bool, dash_len: float, dash_period: float, clipped := PackedVector3Array(), offsets := PackedFloat64Array()) -> void:
+func draw_offset_line(offset: float, s0: float, s1: float, curve: CurveSample, builder: SurfaceBuilder, width: float, dashed: bool, dash_len: float, dash_period: float, clipped := PackedVector3Array(), offsets := PackedFloat64Array()) -> void:
 	var pts := clipped
 	if pts.is_empty():
 		pts = RoadGeometry.clip_curve(curve, s0, s1)
@@ -663,12 +658,12 @@ func _draw_offset_line(offset: float, s0: float, s1: float, curve: CurveSample, 
 
 
 # @AI:FN <=tests/test_lane_marking.gd ; delegation kept for the out-of-chain test caller
-func _offset_points(points: PackedVector3Array, offset: float, start_dir: Vector3, end_dir: Vector3, curve: CurveSample, start_s: float, offsets := PackedFloat64Array()) -> PackedVector3Array:
+func offset_points(points: PackedVector3Array, offset: float, start_dir: Vector3, end_dir: Vector3, curve: CurveSample, start_s: float, offsets := PackedFloat64Array()) -> PackedVector3Array:
 	return MeshRibbon.offset_points(points, offset, start_dir, end_dir, curve, start_s, offsets)
 
 
-# @AI:FN <=_build_edge_markings, paint/road_mesh_highlight.gd:_build_lane_highlight, paint/road_mesh_highlight.gd:_highlight_stop_band ; fills one lane band at height y
-func _build_lane_tint(lane_start: float, lane_end: float, s0: float, s1: float, curve: CurveSample, builder: SurfaceBuilder, y: float = TINT_Y) -> void:
+# @AI:FN <=_build_edge_markings, paint/mesh_marks.gd:_build_lane_highlight, paint/mesh_marks.gd:_highlight_stop_band ; fills one lane band at height y
+func build_lane_tint(lane_start: float, lane_end: float, s0: float, s1: float, curve: CurveSample, builder: SurfaceBuilder, y: float = TINT_Y) -> void:
 	var clipped := RoadGeometry.clip_curve(curve, s0, s1)
 	if clipped.size() < 2:
 		return
@@ -685,10 +680,10 @@ func _build_lane_tint(lane_start: float, lane_end: float, s0: float, s1: float, 
 
 
 # @AI:BLOCK tags=overlay,bucket,cell,chunk
-# @AI:FN <=_marking_quad_cells, _paint_arrow_sticker ; bucket holding one world point
+# @AI:FN <=marking_quad_cells, _paint_arrow_sticker ; bucket holding one world point
 # @AI:SYNC SectorGrid.BASE_CELL ; the overlay chunk grid is the sector base cell
 # @AI:INVARIANT overlay paint carries band-local uv, so the bucket uv_scale is inert
-func _overlay_bucket(buckets: Dictionary, at: Vector3) -> SurfaceBuilder:
+func overlay_bucket(buckets: Dictionary, at: Vector3) -> SurfaceBuilder:
 	var key := Vector2i(floori(at.x / SectorGrid.BASE_CELL), floori(at.z / SectorGrid.BASE_CELL))
 	var builder: SurfaceBuilder = buckets.get(key)
 	if builder == null:
@@ -697,23 +692,23 @@ func _overlay_bucket(buckets: Dictionary, at: Vector3) -> SurfaceBuilder:
 	return builder
 
 
-# @AI:FN <=_draw_solid_polyline_cells, _draw_dashed_polyline_cells ; one quad into the cell of its midpoint
+# @AI:FN <=draw_solid_polyline_cells, draw_dashed_polyline_cells ; one quad into the cell of its midpoint
 # @AI:INVARIANT the quad is never clipped, a straddling quad belongs to the cell of its centre
-func _marking_quad_cells(buckets: Dictionary, a: Vector3, b: Vector3, width: float, y: float = MARK_Y) -> void:
-	MeshRibbon.marking_quad(_overlay_bucket(buckets, (a + b) * 0.5), a, b, width, y)
+func marking_quad_cells(buckets: Dictionary, a: Vector3, b: Vector3, width: float, y: float = MARK_Y) -> void:
+	MeshRibbon.marking_quad(overlay_bucket(buckets, (a + b) * 0.5), a, b, width, y)
 
 
 # @AI:FN <=_build_custom_lines ; solid paint, same quads as _draw_solid_polyline over cell buckets
-func _draw_solid_polyline_cells(buckets: Dictionary, points: PackedVector3Array, width: float, y: float = MARK_Y) -> void:
+func draw_solid_polyline_cells(buckets: Dictionary, points: PackedVector3Array, width: float, y: float = MARK_Y) -> void:
 	for i in range(points.size() - 1):
-		_marking_quad_cells(buckets, points[i], points[i + 1], width, y)
+		marking_quad_cells(buckets, points[i], points[i + 1], width, y)
 
 
 # @AI:FN <=_build_custom_lines ; dashed paint, identical dash walk, only the target bucket changes
 # @AI:WHY same phase walk: splitting the polyline per cell would restart the dash at every border
-func _draw_dashed_polyline_cells(buckets: Dictionary, points: PackedVector3Array, width: float, dash_len: float, dash_period: float, y: float = MARK_Y, phase_start := 0.0) -> void:
+func draw_dashed_polyline_cells(buckets: Dictionary, points: PackedVector3Array, width: float, dash_len: float, dash_period: float, y: float = MARK_Y, phase_start := 0.0) -> void:
 	if not is_finite(dash_len) or not is_finite(dash_period) or dash_len <= 0.0 or dash_period <= dash_len:
-		_draw_solid_polyline_cells(buckets, points, width, y)
+		draw_solid_polyline_cells(buckets, points, width, y)
 		return
 	var distance := 0.0
 	for i in range(points.size() - 1):
@@ -738,7 +733,7 @@ func _draw_dashed_polyline_cells(buckets: Dictionary, points: PackedVector3Array
 					break
 				var p0 := a.lerp(b, t / seg_len)
 				var p1 := a.lerp(b, (t + run) / seg_len)
-				_marking_quad_cells(buckets, p0, p1, width, y)
+				marking_quad_cells(buckets, p0, p1, width, y)
 				t += run
 				distance += run
 			else:
@@ -749,32 +744,32 @@ func _draw_dashed_polyline_cells(buckets: Dictionary, points: PackedVector3Array
 				distance += skip
 
 
-# @AI:FN <=_rebuild_custom_layer, _rebuild_arrow_stickers ; publish the per-cell buckets of one overlay
+# @AI:FN <=_rebuild_custom_layer, _rebuildarrow_stickers ; publish the per-cell buckets of one overlay
 # @AI:WHY dirty instead of clear: a repainted cell keeps its old mesh until the drain swaps it
 # @AI:INVARIANT only the cells of the new or the previous bucket set change, every other cell is untouched
-func _commit_overlay(id: int, buckets: Dictionary) -> void:
-	var previous: Dictionary = _overlay_cells.get(id, {})
-	_overlay_cells[id] = buckets
+func commit_overlay(id: int, buckets: Dictionary) -> void:
+	var previous: Dictionary = overlay_cells.get(id, {})
+	overlay_cells[id] = buckets
 	for cell: Vector2i in previous:
-		_overlay_dirty[cell] = true
-		_enqueue_overlay(cell)
+		overlay_dirty[cell] = true
+		enqueue_overlay(cell)
 	for cell: Vector2i in buckets:
-		_overlay_dirty[cell] = true
-		_enqueue_overlay(cell)
+		overlay_dirty[cell] = true
+		enqueue_overlay(cell)
 
 
-# @AI:FN <=_commit_overlay ; one base cell joins the queue once
-func _enqueue_overlay(cell: Vector2i) -> void:
-	if _overlay_queued.has(cell):
+# @AI:FN <=commit_overlay ; one base cell joins the queue once
+func enqueue_overlay(cell: Vector2i) -> void:
+	if overlay_queued.has(cell):
 		return
-	_overlay_queued[cell] = true
-	_overlay_queue.append(cell)
+	overlay_queued[cell] = true
+	overlay_queue.append(cell)
 
 
 # @AI:BLOCK tags=slot,highlight
-# @AI:FN <=paint/road_mesh_highlight.gd:_build_marking_highlight ; slot -> lateral offset/width/AUTO form and colour of the edge paint
+# @AI:FN <=paint/mesh_marks.gd:_build_marking_highlight ; slot -> lateral offset/width/AUTO form and colour of the edge paint
 # @AI:INVARIANT mirrors _build_edge_markings: same skip tests, so holes stay unpainted
-func _slot_geometry(edge: RoadEdge, slot: int, half_width: float) -> SlotGeometry:
+func slot_geometry(edge: RoadEdge, slot: int, half_width: float) -> SlotGeometry:
 	var result := SlotGeometry.new()
 	var lane_group := edge.lane_group
 	var lane_total := lane_group.total_width()
@@ -793,7 +788,7 @@ func _slot_geometry(edge: RoadEdge, slot: int, half_width: float) -> SlotGeometr
 		if absf(offset) + BOUNDARY_HALF_WIDTH > half_width - EDGE_LINE_INSET:
 			return result
 		offset += MeshMarkingRules.median_line_shift(lane_group.lanes, slot)
-		var auto := _auto_boundary(edge, slot)
+		var auto := auto_boundary(edge, slot)
 		form = auto.x
 		color = auto.y
 		pattern = auto.z
@@ -823,8 +818,8 @@ func _slot_geometry(edge: RoadEdge, slot: int, half_width: float) -> SlotGeometr
 	return result
 
 
-# @AI:FN <=paint/road_mesh_highlight.gd:_build_marking_highlight ; padded quad at the hover height
-func _highlight_quad(builder: SurfaceBuilder, a: Vector3, b: Vector3, width: float) -> void:
+# @AI:FN <=paint/mesh_marks.gd:_build_marking_highlight ; padded quad at the hover height
+func highlight_quad(builder: SurfaceBuilder, a: Vector3, b: Vector3, width: float) -> void:
 	var delta := b - a
 	if delta.length() < RoadGeometry.EPS:
 		return

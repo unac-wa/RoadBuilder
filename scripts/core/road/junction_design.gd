@@ -2,7 +2,7 @@ class_name JunctionDesign
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=junction_design_model|deps=road_edge.gd|callers=road_graph.gd,road_mesh_junction_design.gd,mesh_snapshot.gd|risk=3
+#@ai:role=junction_design_model|deps=road_edge.gd|callers=road_graph.gd,paint/mesh_node_paint.gd,mesh_snapshot.gd|risk=3
 #@ai:tags=junction.design,guide.line,channelization,wait.area,clamp,copy
 # @AI:INVARIANT every stored value is clamped on write: the mesh never re-validates a range
 # @AI:INVARIANT no pedestrian refuge island: this model owns guide lines, channelization and wait areas only

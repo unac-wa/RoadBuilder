@@ -74,7 +74,7 @@ func layers_for_tier(tier: int) -> PackedStringArray:
 	return LAYER_FAR.duplicate()
 
 
-# @AI:FN <=road_mesh_builder._clear_sector_index ; forget every sticky tier
+# @AI:FN <=upload/mesh_sector_publisher.gd:clear ; forget every sticky tier
 func clear() -> void:
 	_tier.clear()
 

@@ -1,20 +1,20 @@
 class_name MeshRibbon
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_ribbon|deps=curve_frames.gd,road_geometry.gd,surface_builder.gd,mesh_util.gd,point_util.gd,math_util.gd,curve_sample.gd|callers=road_mesh_base.gd,paint/road_mesh_crosswalk.gd,paint/road_mesh_transition_paint.gd,paint/road_mesh_custom_paint.gd,junction/road_mesh_junction.gd,junction/road_mesh_junction_design.gd|risk=4
+#@ai:role=mesh_ribbon|deps=curve_frames.gd,road_geometry.gd,surface_builder.gd,mesh_util.gd,point_util.gd,math_util.gd,curve_sample.gd|callers=context/mesh_context.gd,paint/mesh_marks.gd,paint/mesh_marks.gd,paint/mesh_marks.gd,junction/paint/mesh_node_paint.gd,paint/mesh_node_paint.gd|risk=4
 #@ai:tags=mesh,ribbon,polyline,dash,solid,quad,loop,fillet
 # @AI:INVARIANT stateless: every input arrives as a parameter, no instance state and no static var
 # @AI:INVARIANT dash phase accumulates along one polyline: a segment join never restarts the cycle
 
-# @AI:VAR paint height + ring tolerance + dash walk guard: road_mesh_base.gd aliases these
-# @AI:SYNC road_mesh_base.gd:MARK_Y,MIN_CAP_LENGTH,DASH_LOOP_LIMIT
+# @AI:VAR paint height + ring tolerance + dash walk guard: context/mesh_context.gd aliases these
+# @AI:SYNC context/mesh_context.gd:MARK_Y,MIN_CAP_LENGTH,DASH_LOOP_LIMIT
 const MARK_Y := 0.06
 const MIN_CAP_LENGTH := 0.02
 const DASH_LOOP_LIMIT := 4096
 
 
 # @AI:BLOCK tags=ribbon,line,offset
-# @AI:FN <=road_mesh_base.gd:_draw_offset_line, _build_lane_tint, tests/test_lane_marking.gd:test_offset ; parallel copy at signed lateral offset
+# @AI:FN <=context/mesh_context.gd:_draw_offset_line, _build_lane_tint, tests/test_lane_marking.gd:test_offset ; parallel copy at signed lateral offset
 # @AI:WHY endpoint dirs injected: clipped first/last segments would under-rotate at curve ends
 # @AI:VAR offsets: optional shifts precomputed for the same points + start_s; empty = compute here
 static func offset_points(points: PackedVector3Array, offset: float, start_dir: Vector3, end_dir: Vector3, curve: CurveSample, start_s: float, offsets := PackedFloat64Array()) -> PackedVector3Array:
@@ -38,13 +38,13 @@ static func offset_points(points: PackedVector3Array, offset: float, start_dir: 
 	return result
 
 
-# @AI:FN <=road_mesh_base.gd:_draw_offset_line, paint/road_mesh_crosswalk.gd:_draw_crosswalk_form, paint/road_mesh_transition_paint.gd:_draw_transition_mark ; solid path
+# @AI:FN <=context/mesh_context.gd:_draw_offset_line, paint/mesh_marks.gd:_draw_crosswalk_form, paint/mesh_marks.gd:_draw_transition_mark ; solid path
 static func draw_solid_polyline(builder: SurfaceBuilder, points: PackedVector3Array, width: float, y: float = MARK_Y) -> void:
 	for i in range(points.size() - 1):
 		marking_quad(builder, points[i], points[i + 1], width, y)
 
 
-# @AI:FN <=paint/road_mesh_crosswalk.gd:_draw_crosswalk_form, paint/road_mesh_transition_paint.gd:_draw_transition_dashes, junction/road_mesh_junction_design.gd:_build_wait_areas ; dash length / period per MarkingForm
+# @AI:FN <=paint/mesh_marks.gd:_draw_crosswalk_form, paint/mesh_marks.gd:_draw_transition_dashes, paint/mesh_node_paint.gd:_build_wait_areas ; dash length / period per MarkingForm
 # @AI:WHY distance accumulates across the polyline: dash phase continues over joins
 # @AI:WHY sagitta sampling gives unequal segment lengths, so the sum can land a hair off a dash boundary
 # @AI:HAZARD break on a collapsed run/skip freezes distance: every dash after that point vanishes
@@ -103,7 +103,7 @@ static func marking_quad(builder: SurfaceBuilder, a: Vector3, b: Vector3, width:
 		Vector2(0.0, 0.0), Vector2(0.0, run), Vector2(1.0, run), Vector2(1.0, 0.0))
 
 
-# @AI:FN <=paint/road_mesh_custom_paint.gd:_build_custom_lines ; parallel copy at a signed lateral offset (double lines)
+# @AI:FN <=paint/mesh_marks.gd:_build_custom_lines ; parallel copy at a signed lateral offset (double lines)
 static func offset_polyline(points: PackedVector3Array, offset: float) -> PackedVector3Array:
 	if is_zero_approx(offset):
 		return points
@@ -123,7 +123,7 @@ static func offset_polyline(points: PackedVector3Array, offset: float) -> Packed
 
 
 # @AI:BLOCK tags=loop,ring,fillet,cap,seam
-# @AI:FN <=junction/road_mesh_junction.gd:_build_intersection_surface ; CCW ring -> triangle soup at y
+# @AI:FN <=junction/paint/mesh_node_paint.gd:_build_intersection_surface ; CCW ring -> triangle soup at y
 # @AI:HAZARD fallback: self-intersecting loop(large offsets) degrades to a convex hull
 # @AI:VAR elevations: per-vertex absolute y, same length as ring; empty = flat at y
 static func fill_loop(ring: PackedVector2Array, y: float, builder: SurfaceBuilder, elevations := PackedFloat32Array()) -> void:
@@ -153,7 +153,7 @@ static func fill_loop(ring: PackedVector2Array, y: float, builder: SurfaceBuilde
 		builder.add_tri(Vector3(a.x, ya, a.y), Vector3(b.x, yb, b.y), Vector3(c.x, yc, c.y), Vector3.UP)
 
 
-# @AI:FN <=junction/road_mesh_junction.gd:_loft_curb_segment ; picks lateral sign so the normal faces away/toward the reference
+# @AI:FN <=junction/paint/mesh_node_paint.gd:_loft_curb_segment ; picks lateral sign so the normal faces away/toward the reference
 static func wall_normal(p0: Vector3, p1: Vector3, center: Vector3, inward: bool) -> Vector3:
 	var dir := p1 - p0
 	dir.y = 0.0
@@ -170,13 +170,13 @@ static func wall_normal(p0: Vector3, p1: Vector3, center: Vector3, inward: bool)
 	return normal
 
 
-# @AI:FN <=junction/road_mesh_junction.gd:_append_corner_arc, _corner_arc_length ; quadratic bezier sample
+# @AI:FN <=junction/paint/mesh_node_paint.gd:_append_corner_arc, _corner_arc_length ; quadratic bezier sample
 static func quadratic_point(p0: Vector3, p1: Vector3, p2: Vector3, t: float) -> Vector3:
 	var u := 1.0 - t
 	return p0 * (u * u) + p1 * (2.0 * u * t) + p2 * (t * t)
 
 
-# @AI:FN <=junction/road_mesh_junction.gd:_append_corner_arc ; unit lateral pointing away from the node
+# @AI:FN <=junction/paint/mesh_node_paint.gd:_append_corner_arc ; unit lateral pointing away from the node
 static func arc_outward(p: Vector3, p0: Vector3, p1: Vector3, p2: Vector3, t: float, center: Vector3) -> Vector3:
 	var u := 1.0 - t
 	var delta := (p1 - p0) * (2.0 * u) + (p2 - p1) * (2.0 * t)
@@ -188,7 +188,7 @@ static func arc_outward(p: Vector3, p0: Vector3, p1: Vector3, p2: Vector3, t: fl
 	return normal
 
 
-# @AI:FN <=junction/road_mesh_junction.gd:_build_junction_loop, _append_corner_arc ; append a loop vertex plus its track elevation
+# @AI:FN <=junction/paint/mesh_node_paint.gd:_build_junction_loop, _append_corner_arc ; append a loop vertex plus its track elevation
 # @AI:INVARIANT near-duplicate neighbours are skipped, loop and elevations stay the same length
 static func loop_append(loop: PackedVector2Array, elevations: PackedFloat32Array, p: Vector3) -> void:
 	var q := PointUtil.point_to_xz(p)
@@ -198,7 +198,7 @@ static func loop_append(loop: PackedVector2Array, elevations: PackedFloat32Array
 	elevations.append(p.y)
 
 
-# @AI:FN <=junction/road_mesh_junction.gd:_build_junction_loop ; drop closing duplicate, force CCW, keep the track in step
+# @AI:FN <=junction/paint/mesh_node_paint.gd:_build_junction_loop ; drop closing duplicate, force CCW, keep the track in step
 static func close_ring(ring: PackedVector2Array, elevations: PackedFloat32Array) -> void:
 	if ring.size() >= 2 and ring[0].distance_to(ring[ring.size() - 1]) < MIN_CAP_LENGTH:
 		ring.remove_at(ring.size() - 1)
@@ -209,7 +209,7 @@ static func close_ring(ring: PackedVector2Array, elevations: PackedFloat32Array)
 		elevations.reverse()
 
 
-# @AI:FN <=paint/road_mesh_transition_paint.gd:_draw_transition_dashes ; flat polyline length in metres
+# @AI:FN <=paint/mesh_marks.gd:_draw_transition_dashes ; flat polyline length in metres
 static func polyline_length(points: PackedVector3Array) -> float:
 	var total := 0.0
 	for i in range(points.size() - 1):
@@ -217,7 +217,7 @@ static func polyline_length(points: PackedVector3Array) -> float:
 	return total
 
 
-# @AI:FN <=paint/road_mesh_transition_paint.gd:_draw_transition_mark ; seam polyline, lateral offset given in metres
+# @AI:FN <=paint/mesh_marks.gd:_draw_transition_mark ; seam polyline, lateral offset given in metres
 static func transition_band_points(left_points: PackedVector3Array, right_points: PackedVector3Array, f0: float, f1: float, offset: float) -> PackedVector3Array:
 	var points: PackedVector3Array = []
 	var count := mini(left_points.size(), right_points.size())

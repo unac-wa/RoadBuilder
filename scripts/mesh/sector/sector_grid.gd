@@ -21,20 +21,20 @@ var _level: Dictionary[Vector2i, int] = {}
 var _edges: Dictionary[Vector2i, int] = {}
 
 
-# @AI:FN <=road_mesh_builder._clear_sector_index ; forget every cell and level
+# @AI:FN <=upload/mesh_sector_publisher.gd:clear ; forget every cell and level
 func clear() -> void:
 	_level.clear()
 	_edges.clear()
 
 
-# @AI:FN <=road_mesh_builder._index_part ; idempotent: an existing cell keeps its level
+# @AI:FN <=upload/mesh_sector_publisher.gd:index_part ; idempotent: an existing cell keeps its level
 func add_cell(base_key: Vector2i) -> void:
 	if not _level.has(base_key):
 		_level[base_key] = 0
 		_edges[base_key] = 0
 
 
-# @AI:FN <=road_mesh_builder._unindex_part ; drop an empty cell, its level dies with it
+# @AI:FN <=upload/mesh_sector_publisher.gd:unindex_part ; drop an empty cell, its level dies with it
 func remove_cell(base_key: Vector2i) -> void:
 	_level.erase(base_key)
 	_edges.erase(base_key)
@@ -59,7 +59,7 @@ func cell_count() -> int:
 	return _level.size()
 
 
-# @AI:FN <=road_mesh_builder._index_part, _unindex_part ; edge parts overlapping one cell
+# @AI:FN <=upload/mesh_sector_publisher.gd:index_part, unindex_part ; edge parts overlapping one cell
 # @AI:INVARIANT never negative: a stale decrement must not fake an empty cell
 func count_edge(base_key: Vector2i, amount := 1) -> void:
 	var current := int(_edges.get(base_key, 0))
@@ -93,7 +93,7 @@ func cell_aabb(base_key: Vector2i) -> AABB:
 	return AABB(Vector3(rect.position.x, 0.0, rect.position.y), Vector3(BASE_CELL, 0.0, BASE_CELL))
 
 
-# @AI:FN <=road_mesh_builder._index_part, _base_cells_for ; cells under a box
+# @AI:FN <=upload/mesh_sector_publisher.gd:index_part, base_cells_for ; cells under a box
 # @AI:INVARIANT a 100m part straddling a boundary returns 2..4 keys, one per base cell
 func covers(box: AABB) -> Array[Vector2i]:
 	var keys: Array[Vector2i] = []

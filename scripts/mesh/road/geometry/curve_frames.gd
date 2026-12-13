@@ -1,13 +1,13 @@
 class_name RoadCurveFrames
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=road_curve_frames|deps=road_geometry.gd,curve_sample.gd,curve_util.gd|callers=road_mesh_base.gd,paint/road_mesh_edge_paint.gd,paint/road_mesh_median.gd,paint/road_mesh_crosswalk.gd,road_mesh_builder.gd|risk=3
+#@ai:role=road_curve_frames|deps=road_geometry.gd,curve_sample.gd,curve_util.gd|callers=context/mesh_context.gd,paint/mesh_edge_paint.gd,paint/mesh_marks.gd,paint/mesh_marks.gd,road_mesh_builder.gd|risk=3
 #@ai:tags=curve,offset,lateral,dir,end.tangent,pick,distance,height,layer
 # @AI:VAR endpoint tangent snap: matches the ribbon endpoint laterals exactly
 const END_DIR_TOLERANCE := 0.05
 
 
-# @AI:FN <=road_mesh_base.gd:pick_edge_at, paint/road_mesh_highlight.gd:pick_marking, paint/road_mesh_highlight.gd:_pick_edge_marking ; XZ footprint distance
+# @AI:FN <=context/mesh_context.gd:pick_edge_at, paint/mesh_marks.gd:pick_marking, paint/mesh_marks.gd:_pick_edge_marking ; XZ footprint distance
 # @AI:WHY flatten both sides: an elevated deck must stay pickable, and the cursor point now sits on the deck it aims at
 static func distance_to_polyline(point: Vector3, points: PackedVector3Array) -> float:
 	var flat_point := RoadGeometry.at_height(point, -point.y)
@@ -19,7 +19,7 @@ static func distance_to_polyline(point: Vector3, points: PackedVector3Array) -> 
 	return best
 
 
-# @AI:FN <=road_mesh_base.gd:pick_edge_at ; XZ distance to one polyline plus the deck height there
+# @AI:FN <=context/mesh_context.gd:pick_edge_at ; XZ distance to one polyline plus the deck height there
 # @AI:INVARIANT result.x = flat distance ; result.y = span height at that same flat projection
 # @AI:WHY one pass: the layer gate needs exactly the span the distance already walks
 static func pick_metrics(point: Vector3, points: PackedVector3Array) -> Vector2:
@@ -41,7 +41,7 @@ static func pick_metrics(point: Vector3, points: PackedVector3Array) -> Vector2:
 	return Vector2(best, best_height)
 
 
-# @AI:FN <=road_mesh_base.gd:_offset_points, _build_lane_tint ; <=paint/road_mesh_edge_paint.gd, paint/road_mesh_median.gd paint passes
+# @AI:FN <=context/mesh_context.gd:_offset_points, _build_lane_tint ; <=paint/mesh_edge_paint.gd, paint/mesh_marks.gd paint passes
 # @AI:WHY lazy table: a clipped span reuses the curve sample offsets, only the two cut ends are evaluated
 static func point_offsets(points: PackedVector3Array, start_s: float, curve: CurveSample) -> PackedFloat64Array:
 	var count := points.size()
@@ -76,7 +76,7 @@ static func _calc_point_offsets(points: PackedVector3Array, start_s: float, curv
 	return result
 
 
-# @AI:FN <=road_mesh_base.gd:_end_corners, _sidewalk_start ; travel dir at station s, snapped to stored end dirs
+# @AI:FN <=context/mesh_context.gd:_end_corners, _sidewalk_start ; travel dir at station s, snapped to stored end dirs
 # @AI:WHY snap within END_DIR_TOLERANCE: matches the ribbon endpoint laterals exactly
 static func dir_at(curve: CurveSample, s: float) -> Vector3:
 	if s <= END_DIR_TOLERANCE:
@@ -86,7 +86,7 @@ static func dir_at(curve: CurveSample, s: float) -> Vector3:
 	return segment_dir_at(curve, s)
 
 
-# @AI:FN <=dir_at, road_mesh_base.gd:_end_tangent ; raw sampled segment dir at station s
+# @AI:FN <=dir_at, context/mesh_context.gd:_end_tangent ; raw sampled segment dir at station s
 static func segment_dir_at(curve: CurveSample, s: float) -> Vector3:
 	var points := curve.points
 	if points.size() < 2:
@@ -137,7 +137,7 @@ static func sample_run(curve: CurveSample, points: PackedVector3Array, from_s: f
 	return Vector3i(-1, -1, 0)
 
 
-# @AI:FN <=paint/road_mesh_edge_paint.gd:_build_edge_surface, _build_sidewalk_side, _build_selection_ribbon ; <=paint/road_mesh_median.gd:_build_median_strip ; per-point lateral
+# @AI:FN <=paint/mesh_edge_paint.gd:_build_edge_surface, _build_sidewalk_side, _build_selection_ribbon ; <=paint/mesh_marks.gd:_build_median_strip ; per-point lateral
 # @AI:WHY interior points use central difference: calc_tangents already does, endpoints snap to the stored face dirs
 # @AI:WHY lazy table: a clipped span only rebuilds its two cut ends, the samples come from the curve
 static func build_laterals(points: PackedVector3Array, curve: CurveSample, from_s: float, to_s: float) -> PackedVector3Array:

@@ -2,7 +2,7 @@ class_name RoadPickTarget
 extends PickTarget
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=road_pick_target|deps=pick_target.gd,pick_context.gd,road_pick_snapshot.gd,road_mesh_base.gd|callers=pick_registry.gd,eyedropper_tool.gd|risk=3
+#@ai:role=road_pick_target|deps=pick_target.gd,pick_context.gd,road_pick_snapshot.gd,context/mesh_context.gd|callers=pick_registry.gd,eyedropper_tool.gd|risk=3
 #@ai:tags=pick,road,probe,curve
 # @AI:INVARIANT _hit_edge is rewritten by every probe: capture reads the latest hit only
 # @AI:CONSTRAINT never writes graph or builder: this target is a read-only probe

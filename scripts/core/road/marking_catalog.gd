@@ -2,7 +2,7 @@ class_name MarkingCatalog
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=marking_catalog|deps=road_edge.gd:MarkingForm|callers=road_mesh_base.gd,hud_base.gd|risk=2
+#@ai:role=marking_catalog|deps=road_edge.gd:MarkingForm|callers=context/mesh_context.gd,hud_base.gd|risk=2
 #@ai:tags=marking,form,catalog,dash.geometry,label,extension.point
 # @AI:INVARIANT label index == RoadEdge.MarkingForm value: the enum order is the table order
 # @AI:INVARIANT a form without a dash row paints solid: Vector2.ZERO is the solid shape
@@ -29,7 +29,7 @@ const DASH_ROWS: Dictionary[int, Vector2] = {
 }
 
 
-# @AI:FN <=road_mesh_base.gd:_dash_shape ; segment length / gap in metres, ZERO for a solid form
+# @AI:FN <=context/mesh_context.gd:_dash_shape ; segment length / gap in metres, ZERO for a solid form
 static func dash_shape(form: int) -> Vector2:
 	return DASH_ROWS.get(form, Vector2.ZERO)
 

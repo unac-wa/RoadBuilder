@@ -81,8 +81,8 @@ func _ensure_materials() -> void:
 	_housing_mat.roughness = 0.45
 
 
-# @AI:SYNC road_mesh_crosswalk.gd:_build_traffic
-# @AI:FN <=road_mesh_crosswalk.gd:_build_traffic only caller; full graph mut => specs each rebuild
+# @AI:SYNC paint/mesh_marks.gd:_build_traffic
+# @AI:FN <=paint/mesh_marks.gd:_build_traffic only caller; full graph mut => specs each rebuild
 # @AI:WHY reuse path: pose-only updates when keys+phases match, avoids alloc churn per edit
 func rebuild(specs: Array[SignalSpec]) -> void:
 	_ensure_materials()

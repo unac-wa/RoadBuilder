@@ -1,0 +1,70 @@
+class_name LaneGraphSource
+
+# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+#@ai:role=sim_lane_graph_source|deps=lane_group.gd,lane.gd|callers=lane_graph_build.gd,lane_graph_fill.gd|risk=3
+#@ai:tags=sim,lane,graph,source,duck.type,junction.rep,port.key,node.count,slot
+# @AI:IMPL all static: the source graph is duck typed, this is the only file that knows its method names
+# @AI:IMPL key index: a node maps to its junction rep, so one group owns one port bucket
+# @AI:WHY duck typed: RoadGraph is a Node that logs through the Log autoload, which is missing under --script
+# @AI:INVARIANT a test fixture may omit the junction table: then every node is its own key and its own bucket
+# @AI:CONSTRAINT never import RoadGraph or RoadEdge here: the sim layer only sees edges and plain methods
+
+
+# @AI:BLOCK tags=port.key,junction.rep,port.bucket ; physical node end to port key, one bucket per group
+# @AI:FN <=lane_graph_build.step, lane_graph_fill._ports ; port key of a physical end: the junction rep, else the node
+# @AI:WHY guarded: a test fixture graph carries no junction table, then every node is its own key
+static func _key_of(graph, node: int) -> int:
+	if graph != null and graph.has_method("junction_rep"):
+		return int(graph.junction_rep(node))
+	return node
+
+
+# @AI:FN <=lane_graph_fill._ports, _fill_edge, lane_graph_build.step ; the two port keys of a curve, in curve a/b order
+static func _keys_of(graph, curve: CurveSample) -> Vector2i:
+	return Vector2i(_key_of(graph, int(curve.a)), _key_of(graph, int(curve.b)))
+
+
+# @AI:FN <=lane_graph_fill._ports, lane_graph_build.step ; group centre for a junction key, the given fallback otherwise
+static func _key_pos(graph, key: int, fallback: Vector3) -> Vector3:
+	if graph != null and graph.has_method("is_junction_member") and graph.has_method("junction_center"):
+		if graph.is_junction_member(key):
+			return graph.junction_center(key)
+	return fallback
+
+
+# @AI:FN <=lane_graph_build.step ; incident edge ids of a physical node, empty when the source cannot answer
+static func _incident_of(graph, node: int) -> PackedInt32Array:
+	if graph != null and graph.has_method("incident_edges"):
+		return graph.incident_edges(node)
+	return PackedInt32Array()
+
+
+# @AI:FN <=lane_graph_build._arms_covered ; arm candidates of a key: the whole group for a member, the node itself otherwise
+static func _arms_of(graph, key: int) -> PackedInt32Array:
+	if graph == null:
+		return PackedInt32Array()
+	if graph.has_method("junction_incident_edges"):
+		return graph.junction_incident_edges(key)
+	if graph.has_method("incident_edges"):
+		return graph.incident_edges(key)
+	return PackedInt32Array()
+
+
+# @AI:FN <=lane_graph_build.guard, _snapshot ; graph node count, -1 when the source cannot answer
+static func _node_count_of(graph) -> int:
+	var nodes: Variant = graph.get("nodes")
+	if nodes is Dictionary:
+		return (nodes as Dictionary).size()
+	return -1
+
+
+# @AI:FN <=lane_graph_build.guard, lane_graph_fill._fill_edge ; drivable slot list of one edge, medians skipped
+static func _drivable_slots(edge) -> PackedInt32Array:
+	var slots := PackedInt32Array()
+	var group: LaneGroup = edge.lane_group
+	if group == null:
+		return slots
+	for slot in group.lanes.size():
+		if not Lane.is_median(group.lanes[slot].kind):
+			slots.append(slot)
+	return slots

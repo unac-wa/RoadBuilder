@@ -2,7 +2,7 @@ class_name PaintSink
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_paint_sink|deps=none|callers=mesh_task.gd,road_mesh_builder.gd,road_mesh_junction.gd,junction/road_mesh_junction_design.gd,paint/road_mesh_anchor_store.gd,paint/road_mesh_crosswalk.gd,paint/road_mesh_transition_paint.gd|risk=3
+#@ai:role=mesh_paint_sink|deps=none|callers=mesh_task.gd,road_mesh_builder.gd,paint/mesh_node_paint.gd,paint/mesh_node_paint.gd,paint/mesh_marks.gd,paint/mesh_marks.gd,paint/mesh_marks.gd|risk=3
 #@ai:tags=mesh,paint.cache,thread,worker.local,junction.design,guide.line
 # @AI:INVARIANT one sink per worker task: it must never be shared across threads
 # @AI:WHY collect here: the pick caches are builder fields, a worker may not write them directly

@@ -43,7 +43,7 @@ func _init(p_parent: Node3D, layer_name: String, p_material: Material, p_cast_sh
 	_cast_shadow = p_cast_shadow
 
 
-# @AI:FN <=road_mesh_builder._upload_chunk_cell ; swap one chunk mesh, instance reused
+# @AI:FN <=upload/mesh_sector_publisher.gd:upload_chunk_cell ; swap one chunk mesh, instance reused
 # @AI:WHY empty surface clears: a chunk that lost its paint must not keep the old mesh
 func upload_cell(cell_size: float, key: Vector2i, surface: SurfaceBuilder) -> void:
 	if surface == null or surface.is_empty():
@@ -95,7 +95,7 @@ func hide_others(visible_cells: Dictionary[Vector3i, bool]) -> void:
 	_trim_deferred()
 
 
-# @AI:FN <=road_mesh_builder._apply_visibility, _drain_compose ; hide every deferred chunk at once
+# @AI:FN <=upload/mesh_lod_planner.gd:_apply_visibility, drain_compose ; hide every deferred chunk at once
 # @AI:WHY afterwards: the replacement meshes are drawn, so the old geometry can drop without a gap
 func flush_deferred() -> void:
 	if _deferred.is_empty():
@@ -106,7 +106,7 @@ func flush_deferred() -> void:
 	_trim_hidden()
 
 
-# @AI:FN <=road_mesh_builder._collect_dirty_chunks ; invalidate one chunk, its next show composes
+# @AI:FN <=upload/mesh_sector_publisher.gd:_collect_dirty_chunks ; invalidate one chunk, its next show composes
 # @AI:WHY forget: a dirty chunk must not keep a retained mesh, the old geometry is stale
 func clear_cell(cell_size: float, key: Vector2i) -> void:
 	var id := _cell_id(cell_size, key)
@@ -122,7 +122,7 @@ func clear_cell(cell_size: float, key: Vector2i) -> void:
 	_pool.append(instance)
 
 
-# @AI:FN <=road_mesh_builder._upload_chunk_cell ; composed and empty, keep the id to skip re-compose
+# @AI:FN <=upload/mesh_sector_publisher.gd:upload_chunk_cell ; composed and empty, keep the id to skip re-compose
 func mark_empty(cell_size: float, key: Vector2i) -> void:
 	var id := _cell_id(cell_size, key)
 	_deferred.erase(id)
@@ -142,7 +142,7 @@ func has_cell(cell_size: float, key: Vector2i) -> bool:
 	return _active.has(id) or _empty.has(id)
 
 
-# @AI:FN <=road_mesh_builder._clear_sector_index ; full job: every cached mesh is stale, keep nodes
+# @AI:FN <=upload/mesh_sector_publisher.gd:clear ; full job: every cached mesh is stale, keep nodes
 func clear_cache() -> void:
 	_deferred.clear()
 	_hidden.clear()

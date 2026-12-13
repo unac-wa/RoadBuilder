@@ -2,7 +2,7 @@ class_name MathUtil
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=math_util|deps=none|callers=point_util.gd,curve_util.gd,curve_sample.gd,road_mesh_base.gd,road_mesh_median.gd,road_mesh_junction.gd|risk=1
+#@ai:role=math_util|deps=none|callers=point_util.gd,curve_util.gd,curve_sample.gd,context/mesh_context.gd,paint/mesh_marks.gd,paint/mesh_node_paint.gd|risk=1
 #@ai:tags=math,neighbor,smoothstep,negate,constant
 # @AI:INVARIANT every entry point is static: the class is never instantiated
 # @AI:INVARIANT negate_values mutates the argument; negated_values returns a copy

@@ -2,31 +2,31 @@ class_name MeshLodPlanner
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_lod_planner|deps=cache/mesh_sector_index.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,upload/mesh_sector_publisher.gd,geometry/mesh_chunk_math.gd|callers=road_mesh_state.gd,road_mesh_rebuild_pipeline.gd,road_mesh_builder.gd|risk=5
+#@ai:role=mesh_lod_planner|deps=cache/mesh_sector_index.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,upload/mesh_sector_publisher.gd,geometry/mesh_chunk_math.gd|callers=context/mesh_job.gd,job/mesh_pipeline.gd,road_mesh_builder.gd|risk=5
 #@ai:tags=lod,visibility,plan,frustum.cull,compose.queue,overlay,chunk.tier,camera
 # @AI:INVARIANT a cell outside the padded camera frustum is dropped only after FRUSTUM_CULL_PLANS plans
 # @AI:INVARIANT no chain type here: the viewport, the publisher, the index and the overlay tables are injected
 # @AI:INVARIANT the plan is the only writer of sector_index.cell_tier: visibility readers never write it
 
 # @AI:VAR LOD refresh gate: camera step and timeout, visible radius caps drawn chunks
-# @AI:SYNC road_mesh_state.gd:LOD_VIEW_RADIUS ; value defined there only
+# @AI:SYNC context/mesh_job.gd:LOD_VIEW_RADIUS ; value defined there only
 const LOD_VIEW_RADIUS := 1500.0
-# @AI:SYNC road_mesh_state.gd:LOD_MOVE_STEP ; value defined there only
+# @AI:SYNC context/mesh_job.gd:LOD_MOVE_STEP ; value defined there only
 const LOD_MOVE_STEP := 8.0
-# @AI:SYNC road_mesh_state.gd:LOD_REFRESH_MS ; value defined there only
+# @AI:SYNC context/mesh_job.gd:LOD_REFRESH_MS ; value defined there only
 const LOD_REFRESH_MS := 100
-# @AI:SYNC road_mesh_state.gd:LOD_TURN_DOT ; view direction gate, a pure rotation still moves the frustum
+# @AI:SYNC context/mesh_job.gd:LOD_TURN_DOT ; view direction gate, a pure rotation still moves the frustum
 const LOD_TURN_DOT := 0.999
 
 # @AI:VAR frustum cull: pad the cell box, drop a cell only after it stays hidden for N plans
 # @AI:WHY hysteresis: dropping a chunk frees its mesh, a fast camera turn would recompose every frame
-# @AI:SYNC road_mesh_state.gd:FRUSTUM_PAD ; value defined there only
+# @AI:SYNC context/mesh_job.gd:FRUSTUM_PAD ; value defined there only
 const FRUSTUM_PAD := 64.0
-# @AI:SYNC road_mesh_state.gd:FRUSTUM_CULL_PLANS ; value defined there only
+# @AI:SYNC context/mesh_job.gd:FRUSTUM_CULL_PLANS ; value defined there only
 const FRUSTUM_CULL_PLANS := 2
 
 # @AI:VAR compose slice budget: the compositor runs every camera step, 5ms of rebuild would starve it
-# @AI:SYNC road_mesh_state.gd:COMPOSE_BUDGET_USEC ; value defined there only
+# @AI:SYNC context/mesh_job.gd:COMPOSE_BUDGET_USEC ; value defined there only
 const COMPOSE_BUDGET_USEC := 900
 # @AI:SYNC geometry/mesh_chunk_math.gd:LAYER_ORDER ; value defined there only
 const LAYER_ORDER: PackedStringArray = MeshChunkMath.LAYER_ORDER
@@ -37,7 +37,7 @@ var viewport: Viewport = null
 var publisher: MeshSectorPublisher = null
 var sector_index: MeshSectorIndex = null
 
-# @AI:VAR injected by reference: overlay tables owned by road_mesh_base.gd, the planner only drains them
+# @AI:VAR injected by reference: overlay tables owned by context/mesh_context.gd, the planner only drains them
 # @AI:WHY reference: the paint scripts publish overlays into the very same dictionaries and arrays
 # @AI:SCHEMA overlay_layers: id:int -> SectorLayer ; overlay_cells: id:int -> (cell:Vector2i -> SurfaceBuilder)
 var overlay_layers: Dictionary[int, SectorLayer] = {}

@@ -13,7 +13,7 @@ extends PropGenerator
 # @AI:INVARIANT every random value comes from a per-side seeded RNG: a rebuild reproduces the forest
 # @AI:INVARIANT transition bands are left-pair-then-right-pair: each side keeps its own species
 # @AI:INVARIANT junction corner bands carry no side: left species wins, right is the fallback
-# @AI:SYNC road_mesh_base.gd:CURB_HEIGHT
+# @AI:SYNC context/mesh_context.gd:CURB_HEIGHT
 # @AI:CONSTRAINT never read global randomness: a drag would shuffle the trees on every frame
 
 # @AI:VAR trunk footprint radius used for the curb/outer clearance test, metres

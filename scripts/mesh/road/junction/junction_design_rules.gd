@@ -1,7 +1,7 @@
 class_name JunctionDesignRules
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=junction_design_rules|deps=node_info.gd,arm_info.gd,road_edge.gd,lane.gd,junction_design.gd,road_geometry.gd|callers=junction/road_mesh_junction_design.gd|risk=4
+#@ai:role=junction_design_rules|deps=node_info.gd,arm_info.gd,road_edge.gd,lane.gd,junction_design.gd,road_geometry.gd|callers=paint/mesh_node_paint.gd|risk=4
 #@ai:tags=junction.design,wait.area,channelization,lane.center,arm.frame
 # @AI:INVARIANT stateless: NodeInfo + ArmInfo + constants only, no paint target and no job state
 # @AI:WHY right positive: the arm frame measures r to the right of the entering travel, lanes included
@@ -12,12 +12,12 @@ const WAIT_MAX_LANES := 2
 
 
 # @AI:BLOCK tags=junction.design,lane.center,arm.frame
-# @AI:FN <=junction/road_mesh_junction_design.gd:_build_channelization ; narrowest width of one rail pair at sample i
+# @AI:FN <=paint/mesh_node_paint.gd:_build_channelization ; narrowest width of one rail pair at sample i
 static func rail_gap(outer: PackedVector3Array, inner: PackedVector3Array, i: int) -> float:
 	return minf(outer[i].distance_to(inner[i]), outer[i + 1].distance_to(inner[i + 1]))
 
 
-# @AI:FN <=junction/road_mesh_junction_design.gd:_build_wait_areas ; STRAIGHT spans every approach lane, LEFT the two leftmost ones
+# @AI:FN <=paint/mesh_node_paint.gd:_build_wait_areas ; STRAIGHT spans every approach lane, LEFT the two leftmost ones
 # @AI:INVARIANT left = negative r: the arm frame measures r to the right of the entering travel
 static func wait_span(arm: ArmInfo, edge: RoadEdge, kind: int) -> Vector2:
 	var lanes := edge.lane_group.lanes
@@ -58,7 +58,7 @@ static func wait_order(arm: ArmInfo, count: int) -> PackedInt32Array:
 	return order
 
 
-# @AI:FN <=junction/road_mesh_junction_design.gd:_collect_guide_points, wait_span ; centre of every lane in the edge frame, index 0 leftmost from a to b
+# @AI:FN <=paint/mesh_node_paint.gd:_collect_guide_points, wait_span ; centre of every lane in the edge frame, index 0 leftmost from a to b
 static func lane_centers(edge: RoadEdge) -> PackedFloat32Array:
 	var group := edge.lane_group
 	var centers := PackedFloat32Array()
@@ -72,12 +72,12 @@ static func lane_centers(edge: RoadEdge) -> PackedFloat32Array:
 	return centers
 
 
-# @AI:FN <=junction/road_mesh_junction_design.gd:_collect_guide_points, wait_span ; entry lanes arrive at the a face when forward
+# @AI:FN <=paint/mesh_node_paint.gd:_collect_guide_points, wait_span ; entry lanes arrive at the a face when forward
 static func lane_enters(arm: ArmInfo, lane: Lane) -> bool:
 	return lane.forward == arm.at_a
 
 
-# @AI:FN <=junction/road_mesh_junction_design.gd:_collect_guide_points, wait_span ; edge frame offset -> metres right of the entering travel
+# @AI:FN <=paint/mesh_node_paint.gd:_collect_guide_points, wait_span ; edge frame offset -> metres right of the entering travel
 # @AI:INVARIANT at_a mirrors the axis: the lane frame is always viewed from a to b
 static func right_offset(arm: ArmInfo, offset: float) -> float:
 	return -offset if arm.at_a else offset
@@ -88,7 +88,7 @@ static func arm_face_y(arm: ArmInfo) -> float:
 	return (arm.c_left.y + arm.c_right.y) * 0.5
 
 
-# @AI:FN <=junction/road_mesh_junction_design.gd:_collect_guide_points, _build_channelization, _build_wait_areas ; station along the arm, r metres right of the entering travel
+# @AI:FN <=paint/mesh_node_paint.gd:_collect_guide_points, _build_channelization, _build_wait_areas ; station along the arm, r metres right of the entering travel
 static func arm_point(node: NodeInfo, arm: ArmInfo, station: float, r: float) -> Vector3:
 	var point := node.pos + arm.dir * station - RoadGeometry.lateral(arm.dir) * r
 	point.y = arm_face_y(arm)

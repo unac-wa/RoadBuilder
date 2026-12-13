@@ -2,7 +2,7 @@ class_name MeshNodeInfoCache
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_node_info_cache|deps=node_info.gd|callers=road_mesh_state.gd,road_mesh_node_info.gd,road_mesh_task_merge.gd,road_mesh_rebuild_pipeline.gd,road_mesh_builder.gd|risk=4
+#@ai:role=mesh_node_info_cache|deps=node_info.gd|callers=context/mesh_job.gd,paint/mesh_node_paint.gd,job/mesh_dispatch.gd,job/mesh_pipeline.gd,road_mesh_builder.gd|risk=4
 #@ai:tags=mesh,node.info,curve.cache,curve.planar,guide.row,sample
 # @AI:INVARIANT pure data: no chain file, no RoadMeshBuilder reference
 # @AI:INVARIANT main thread only: the worker path passes use_cache = false and never touches edge_geo
@@ -28,7 +28,7 @@ class CurveGeo:
 	var total := 0.0
 
 
-	# @AI:FN <=road_mesh_node_info.gd:_sample_edge ; identical cubic inputs mean an identical polyline
+	# @AI:FN <=paint/mesh_node_paint.gd:_sample_edge ; identical cubic inputs mean an identical polyline
 	func matches_planar(point_a: Vector3, control_a: Vector3, control_b: Vector3, point_b: Vector3) -> bool:
 		return p0 == point_a and ctrl_a == control_a and ctrl_b == control_b and p3 == point_b
 
@@ -45,5 +45,5 @@ var edge_geo: Dictionary[int, CurveGeo] = {}
 
 
 # @AI:VAR junction lane link endpoints: nid -> Array[Dictionary{edge, lane, pos, dir, in}]
-# @AI:INVARIANT filled by road_mesh_task_merge.gd:_merge_sink on the main thread, read only by pick/presenter code
+# @AI:INVARIANT filled by job/mesh_dispatch.gd:_merge_sink on the main thread, read only by pick/presenter code
 var guide_points: Dictionary[int, Array] = {}

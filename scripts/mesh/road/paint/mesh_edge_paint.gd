@@ -1,11 +1,46 @@
-class_name RoadMeshEdgePaint
-extends RoadMeshBase
+class_name MeshEdgePaint
+extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_paint_edge|extends=road_mesh_base.gd|deps=road_mesh_base.gd,marking_row.gd,edge_paint_context.gd,curve_sample.gd,node_info.gd,surface_builder.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|next=road_mesh_median.gd|risk=5
-#@ai:tags=mesh,edge.sweep,sweep.span,sidewalk,selection,marking,stop.line,direction.arrow,arrow.sticker,lane.tint
-# @AI:INVARIANT layer heights and mesh layer vars live in road_mesh_base.gd
-# @AI:INVARIANT paint order: MARK_Y > TINT_Y > ROAD_Y, defined in road_mesh_base.gd
+#@ai:role=mesh_edge_paint|deps=context/mesh_context.gd,marking_row.gd,edge_paint_context.gd,curve_sample.gd,node_info.gd,surface_builder.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|callers=job/mesh_dispatch.gd,road_mesh_builder.gd|risk=5
+#@ai:tags=mesh,edge.sweep,sweep.span,sidewalk,selection,marking,stop.line,direction.arrow,arrow.sticker,lane.tint,median,strip,rail
+# @AI:INVARIANT paint order: MARK_Y > TINT_Y > ROAD_Y, all defined in context/mesh_context.gd
+# @AI:INVARIANT a worker writes this part only through MeshPaintJob, never a context field
+
+# @AI:VAR injected context: graph, snapshot, caches, constants and the shared paint primitives
+var ctx: MeshContext
+# @AI:VAR constant aliases: every value is defined in context/mesh_context.gd only
+const CURB_HEIGHT := MeshContext.CURB_HEIGHT
+const TINT_Y := MeshContext.TINT_Y
+const MARK_Y := MeshContext.MARK_Y
+const UP := MeshContext.UP
+const EDGE_JITTER_STRIDE := MeshContext.EDGE_JITTER_STRIDE
+const EDGE_JITTER_MOD := MeshContext.EDGE_JITTER_MOD
+const EDGE_JITTER_STEP := MeshContext.EDGE_JITTER_STEP
+const ASPHALT_END_OVERLAY := MeshContext.ASPHALT_END_OVERLAY
+const MIN_SIDEWALK := MeshContext.MIN_SIDEWALK
+const MIN_SIDEWALK_SPAN := MeshContext.MIN_SIDEWALK_SPAN
+const SELECTION_INSET := MeshContext.SELECTION_INSET
+const SELECTION_WIDTH_RATIO := MeshContext.SELECTION_WIDTH_RATIO
+const SELECTION_LIFT := MeshContext.SELECTION_LIFT
+const MIN_MARKING_SPAN := MeshContext.MIN_MARKING_SPAN
+const BOUNDARY_HALF_WIDTH := MeshContext.BOUNDARY_HALF_WIDTH
+const EDGE_LINE_INSET := MeshContext.EDGE_LINE_INSET
+const EDGE_LINE_MIN_CLEAR := MeshContext.EDGE_LINE_MIN_CLEAR
+const MIN_EDGE_OFFSET := MeshContext.MIN_EDGE_OFFSET
+const LINE_WIDTH := MeshContext.LINE_WIDTH
+const LANE_TINT_CLAMP := MeshContext.LANE_TINT_CLAMP
+const MIN_TINT_WIDTH := MeshContext.MIN_TINT_WIDTH
+const ARROW_STICKER_LIFT := MeshContext.ARROW_STICKER_LIFT
+const ARROW_STICKER_SEGMENT := MeshContext.ARROW_STICKER_SEGMENT
+const ZEBRA_START_PAD := MeshContext.ZEBRA_START_PAD
+const STOP_LINE_GAP := MeshContext.STOP_LINE_GAP
+const STOP_LINE_WIDTH := MeshContext.STOP_LINE_WIDTH
+const DASH_LOOP_LIMIT := MeshContext.DASH_LOOP_LIMIT
+
+
+# @AI:INVARIANT layer heights and mesh layer vars live in context/mesh_context.gd
+# @AI:INVARIANT paint order: MARK_Y > TINT_Y > ROAD_Y, defined in context/mesh_context.gd
 
 
 # @AI:VAR direction arrow base units in centimetres: docs/arrows.md figure 42, scaled by length / 3 m
@@ -48,7 +83,7 @@ class SweepSpan:
 # @AI:INVARIANT asphalt sweeps [trim-1.2, total-trim+1.2]; sidewalks sweep exact trims
 # @AI:WHY sidewalk walls only at outer edges + dead ends: junction corners get patches
 func _build_edge_surface(eid: int, curve: CurveSample, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder) -> void:
-	var edge := _snap_edge(eid)
+	var edge := ctx.snap_edge(eid)
 	if edge == null:
 		return
 	var half_width := curve.half_width
@@ -89,7 +124,7 @@ func _build_sweep_span(curve: CurveSample, from_s: float, to_s: float) -> SweepS
 
 
 # @AI:FN <=_build_sidewalk_side ; ends interpolated, middle shared with the asphalt span
-# @AI:WHY never snap to the nearest sample: the inset runs 0.3~3m, snapping would open a corner gap
+# @AI:WHY never ctx.snap to the nearest sample: the inset runs 0.3~3m, snapping would open a corner gap
 func _slice_sweep(curve: CurveSample, span: SweepSpan, from_s: float, to_s: float) -> SweepSpan:
 	var slice := SweepSpan.new()
 	if span.points.size() < 2:
@@ -190,17 +225,17 @@ func _build_sidewalk_side(curve: CurveSample, span: SweepSpan, sidewalk: Surface
 		sidewalk.add_wall(outer_foot[i], outer_foot[i + 1], CURB_HEIGHT, slice.laterals[i] * sign)
 	# @AI:WHY dead-end caps: degree<=1 has no junction patch, the ribbon would float open
 	var last := count - 1
-	if _snap_degree(curve.a) <= 1:
+	if ctx.snap_degree(curve.a) <= 1:
 		sidewalk.add_wall(inner_foot[0], outer_foot[0], CURB_HEIGHT,
 			-RoadGeometry.travel_from_lateral(slice.laterals[0]))
-	if _snap_degree(curve.b) <= 1:
+	if ctx.snap_degree(curve.b) <= 1:
 		sidewalk.add_wall(inner_foot[last], outer_foot[last], CURB_HEIGHT,
 			RoadGeometry.travel_from_lateral(slice.laterals[last]))
 
 
-# @AI:FN <=road_mesh_builder._flush_selection when selected_edge valid ; translucent ribbon inset from trims
+# @AI:FN <=road_mesh_builder._flush_selection when ctx.selected_edge valid ; translucent ribbon inset from trims
 # @AI:WHY lift above MARK_Y: selection must read over paint and crosswalks
-func _build_selection_ribbon(curve: CurveSample, selection: SurfaceBuilder) -> void:
+func build_selection_ribbon(curve: CurveSample, selection: SurfaceBuilder) -> void:
 	var from_s := curve.trim_a + SELECTION_INSET
 	var to_s := curve.total - curve.trim_b - SELECTION_INSET
 	var clipped := RoadGeometry.clip_curve(curve, from_s, to_s)
@@ -229,12 +264,12 @@ func _build_selection_ribbon(curve: CurveSample, selection: SurfaceBuilder) -> v
 # @AI:INVARIANT degree-2 pads=0; curb lines ignore lane_offset
 # @AI:WHY one EdgePaintContext keeps the long paint signatures short and typed
 func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, NodeInfo], white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, bus: SurfaceBuilder, bike: SurfaceBuilder) -> void:
-	var edge := _snap_edge(eid)
+	var edge := ctx.snap_edge(eid)
 	if edge == null:
 		return
-	var a_deg := _snap_degree(curve.a)
-	var b_deg := _snap_degree(curve.b)
-	var span := _marking_span(curve, edge)
+	var a_deg := ctx.snap_degree(curve.a)
+	var b_deg := ctx.snap_degree(curve.b)
+	var span := ctx.marking_span(curve, edge)
 	var s0 := span.x
 	var s1 := span.y
 	if s1 - s0 < MIN_MARKING_SPAN:
@@ -243,19 +278,19 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 	var lane_group := edge.lane_group
 	var lane_total := lane_group.total_width()
 	var lane_offset := lane_group.offset
-	var ctx := EdgePaintContext.new()
-	ctx.edge = edge
-	ctx.curve = curve
-	ctx.white = white
-	ctx.yellow = yellow
-	ctx.orange = orange
-	ctx.s0 = s0
-	ctx.s1 = s1
-	ctx.a_deg = a_deg
-	ctx.b_deg = b_deg
-	ctx.solid_len = edge.stop_solid
-	ctx.seam_a = _seam_has_transition(info, curve.a)
-	ctx.seam_b = _seam_has_transition(info, curve.b)
+	var paint := EdgePaintContext.new()
+	paint.edge = edge
+	paint.curve = curve
+	paint.white = white
+	paint.yellow = yellow
+	paint.orange = orange
+	paint.s0 = s0
+	paint.s1 = s1
+	paint.a_deg = a_deg
+	paint.b_deg = b_deg
+	paint.solid_len = edge.stop_solid
+	paint.seam_a = ctx.seam_has_transition(info, curve.a)
+	paint.seam_b = ctx.seam_has_transition(info, curve.b)
 	# @AI:VAR interior boundaries: AUTO follows _auto_boundary (direction + lane kinds)
 	var cursor := -lane_total * 0.5
 	for lane_index in lane_group.lanes.size():
@@ -264,10 +299,10 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 			var boundary := cursor + lane_offset
 			if absf(boundary) + BOUNDARY_HALF_WIDTH <= half_width - EDGE_LINE_INSET:
 				# @AI:WHY setback pockets: a receded lane drags its two boundaries back with it
-				var auto := _auto_boundary(edge, lane_index)
-				_paint_marking(ctx, lane_index, boundary + MeshMarkingRules.median_line_shift(lane_group.lanes, lane_index), LINE_WIDTH, auto.x, auto.y, auto.z,
-					_boundary_approach(edge, lane_index, false),
-					_boundary_approach(edge, lane_index, true), true,
+				var auto := ctx.auto_boundary(edge, lane_index)
+				_paint_marking(paint, lane_index, boundary + MeshMarkingRules.median_line_shift(lane_group.lanes, lane_index), LINE_WIDTH, auto.x, auto.y, auto.z,
+					ctx.boundary_approach(edge, lane_index, false),
+					ctx.boundary_approach(edge, lane_index, true), true,
 					_boundary_trim(edge, lane_index, true), _boundary_trim(edge, lane_index, false))
 		cursor += lane.width
 	# @AI:WHY layout edge lines: skip when coincident with the road edge to avoid double paint
@@ -288,13 +323,13 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 		trim_ra = minf(trim_ra, _bike_end_trim(edge, false, true))
 		trim_rb = minf(trim_rb, _bike_end_trim(edge, false, false))
 	if absf(layout_left) < half_width - EDGE_LINE_MIN_CLEAR:
-		_paint_marking(ctx, RoadEdge.SLOT_LANE_LEFT, layout_left, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false, trim_la, trim_lb)
+		_paint_marking(paint, RoadEdge.SLOT_LANE_LEFT, layout_left, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false, trim_la, trim_lb)
 	if absf(layout_right) < half_width - EDGE_LINE_MIN_CLEAR:
-		_paint_marking(ctx, RoadEdge.SLOT_LANE_RIGHT, layout_right, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false, trim_ra, trim_rb)
+		_paint_marking(paint, RoadEdge.SLOT_LANE_RIGHT, layout_right, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false, trim_ra, trim_rb)
 	var edge_offset := half_width - EDGE_LINE_INSET
 	if edge_offset > MIN_EDGE_OFFSET:
-		_paint_marking(ctx, RoadEdge.SLOT_CURB_LEFT, edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
-		_paint_marking(ctx, RoadEdge.SLOT_CURB_RIGHT, -edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
+		_paint_marking(paint, RoadEdge.SLOT_CURB_LEFT, edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
+		_paint_marking(paint, RoadEdge.SLOT_CURB_RIGHT, -edge_offset, LINE_WIDTH, RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE, false, false, false)
 	# @AI:VAR special lane tints: bus red, bike green; motor and median skipped
 	cursor = -lane_total * 0.5 + lane_offset
 	for lane_index in lane_group.lanes.size():
@@ -309,58 +344,58 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 			if lane_end - lane_start >= MIN_TINT_WIDTH:
 				var tint_s0 := s0 + _lane_end_trim(edge, lane_index, true)
 				var tint_s1 := maxf(tint_s0, s1 - _lane_end_trim(edge, lane_index, false))
-				_build_lane_tint(lane_start, lane_end, tint_s0, tint_s1, curve, target)
+				ctx.build_lane_tint(lane_start, lane_end, tint_s0, tint_s1, curve, target)
 		cursor += lane.width
-	_build_stop_lines(curve, ctx)
-	_build_direction_arrows(curve, ctx, lane_group, s0, s1)
+	_build_stop_lines(curve, paint)
+	_build_direction_arrows(curve, paint, lane_group, s0, s1)
 
 
 
 
 # @AI:FN <=_build_edge_markings ; paint one slot by its MarkingForm rows
 # @AI:INVARIANT offset already includes lane_offset
-func _paint_marking(ctx: EdgePaintContext, slot: int, offset: float, width: float, auto_form: int, auto_color: int, auto_pattern: int, approach_a: bool, approach_b: bool, zoned: bool, trim_a := 0.0, trim_b := 0.0) -> void:
-	var edge := ctx.edge
-	var curve := ctx.curve
+func _paint_marking(paint: EdgePaintContext, slot: int, offset: float, width: float, auto_form: int, auto_color: int, auto_pattern: int, approach_a: bool, approach_b: bool, zoned: bool, trim_a := 0.0, trim_b := 0.0) -> void:
+	var edge := paint.edge
+	var curve := paint.curve
 	# @AI:WHY per end: forward lanes stop at the a face, reverse lanes at the b face
-	var s0 := minf(ctx.s1, ctx.s0 + trim_a)
-	var s1 := maxf(s0, ctx.s1 - trim_b)
-	var a_deg := ctx.a_deg
-	var b_deg := ctx.b_deg
-	var solid_len := ctx.solid_len
-	var seam_a := ctx.seam_a
-	var seam_b := ctx.seam_b
-	var color := _slot_color(edge, slot, auto_color)
+	var s0 := minf(paint.s1, paint.s0 + trim_a)
+	var s1 := maxf(s0, paint.s1 - trim_b)
+	var a_deg := paint.a_deg
+	var b_deg := paint.b_deg
+	var solid_len := paint.solid_len
+	var seam_a := paint.seam_a
+	var seam_b := paint.seam_b
+	var color := ctx.slot_color(edge, slot, auto_color)
 	var rows := MeshMarkingRules.form_rows(edge.get_marking_form(slot), offset, width, auto_form, color, edge.get_marking_pattern(slot), auto_pattern)
 	# @AI:WHY rows differ only by offset: clip + shifts are row-invariant, compute once per slot
 	var span_clipped := RoadGeometry.clip_curve(curve, s0, s1)
 	var span_offsets := RoadCurveFrames.point_offsets(span_clipped, s0, curve)
 	for row in rows:
-		var builder := ctx.builder_for(row.color)
+		var builder := paint.builder_for(row.color)
 		var row_offset := row.offset
 		var row_width := row.width
 		var dash_len := row.dash_len
 		if dash_len > 0.0:
 			if zoned and row.zoned:
-				_draw_dashed_boundary(row_offset, s0, s1, curve, builder, row_width, dash_len, row.dash_period, a_deg, b_deg, solid_len, approach_a, approach_b, seam_a, seam_b)
+				ctx.draw_dashed_boundary(row_offset, s0, s1, curve, builder, row_width, dash_len, row.dash_period, a_deg, b_deg, solid_len, approach_a, approach_b, seam_a, seam_b)
 			else:
-				_draw_offset_line(row_offset, s0, s1, curve, builder, row_width, true, dash_len, row.dash_period, span_clipped, span_offsets)
+				ctx.draw_offset_line(row_offset, s0, s1, curve, builder, row_width, true, dash_len, row.dash_period, span_clipped, span_offsets)
 		else:
-			_draw_offset_line(row_offset, s0, s1, curve, builder, row_width, false, 0.0, 0.0, span_clipped, span_offsets)
+			ctx.draw_offset_line(row_offset, s0, s1, curve, builder, row_width, false, 0.0, 0.0, span_clipped, span_offsets)
 
 
 # @AI:FN <=_build_edge_markings ; one stop line per approaching lane, always drawn
 # @AI:INVARIANT inside end = lane partition, outside end = curb line: meets the centre paint
 # @AI:WHY per lane: one skewed quad failed on asymmetric lanes and curved arms
-func _build_stop_lines(curve: CurveSample, ctx: EdgePaintContext) -> void:
-	var edge := ctx.edge
+func _build_stop_lines(curve: CurveSample, paint: EdgePaintContext) -> void:
+	var edge := paint.edge
 	var form := edge.get_marking_form(RoadEdge.SLOT_STOP_LINE)
 	if form == RoadEdge.MarkingForm.NONE:
 		return
-	var color := _slot_color(edge, RoadEdge.SLOT_STOP_LINE, RoadEdge.MarkingColor.WHITE)
-	var painter := ctx.builder_for(color)
-	var a_deg := _snap_degree(curve.a)
-	var b_deg := _snap_degree(curve.b)
+	var color := ctx.slot_color(edge, RoadEdge.SLOT_STOP_LINE, RoadEdge.MarkingColor.WHITE)
+	var painter := paint.builder_for(color)
+	var a_deg := ctx.snap_degree(curve.a)
+	var b_deg := ctx.snap_degree(curve.b)
 	if a_deg < 3 and b_deg < 3:
 		return
 	var lane_group := edge.lane_group
@@ -502,11 +537,11 @@ func _add_stop_band(painter: SurfaceBuilder, curve: CurveSample, clipped: Packed
 # @AI:FN <=_build_edge_markings ; one guidance arrow group per travel lane, before its stop line
 # @AI:INVARIANT arrow faces the arrival end: forward lanes arrive at a, reverse lanes at b
 # @AI:WHY white only: GB 5768.3-2025 line 30 paints every direction arrow white
-func _build_direction_arrows(curve: CurveSample, ctx: EdgePaintContext, lane_group: LaneGroup, s0: float, s1: float) -> void:
+func _build_direction_arrows(curve: CurveSample, paint: EdgePaintContext, lane_group: LaneGroup, s0: float, s1: float) -> void:
 	var lane_total := lane_group.total_width()
 	if lane_total <= RoadGeometry.EPS:
 		return
-	var painter := ctx.white
+	var painter := paint.white
 	var half_width := curve.half_width
 	var cursor := -lane_total * 0.5 + lane_group.offset
 	for lane_index in lane_group.lanes.size():
@@ -521,14 +556,14 @@ func _build_direction_arrows(curve: CurveSample, ctx: EdgePaintContext, lane_gro
 		var limit := lane_group.speed_limits[lane_index] if lane_index < lane_group.speed_limits.size() else 0
 		var length := Lane.arrow_length(lane.arrow_size, limit)
 		# @AI:WHY skip: a matching sticker file paints this size on the main thread
-		if _arrow_sticker_key(arrow, length) >= 0:
+		if ctx.arrow_sticker_key(arrow, length) >= 0:
 			continue
 		var scale := length / Lane.ARROW_BASE_LENGTH
 		# @AI:WHY bbox span: a turn arrow is wider than its head base, so the curb test needs the real reach
 		if absf(center) + _arrow_cm(_arrow_half_span_cm(arrow), scale) > half_width - EDGE_LINE_INSET:
 			continue
 		var at_a := lane.forward
-		var tip := _arrow_tip_station(curve, ctx.edge, ctx.a_deg, ctx.b_deg, lane, at_a)
+		var tip := _arrow_tip_station(curve, paint.edge, paint.a_deg, paint.b_deg, lane, at_a)
 		# @AI:WHY extent not length: the U-turn shape stops at its loop, it must not leave a gap
 		var extent := _arrow_cm(_arrow_extent_cm(arrow), scale)
 		var tail := tip + extent if at_a else tip - extent
@@ -685,19 +720,19 @@ var _arrow_cell_owners: Dictionary[int, Dictionary] = {}
 
 # @AI:FN <=road_mesh_builder._setup_arrow_stickers ; drop every cached decal of the previous layer set
 # @AI:WHY a kept overlay plan would upload the quads of the previous sticker table
-func _reset_arrow_decals() -> void:
+func reset_arrow_decals() -> void:
 	_arrow_edge_parts.clear()
 	_arrow_cell_owners.clear()
-	for key: int in _arrow_sticker_layers:
-		_overlay_cells.erase(_overlay_id_arrow(key))
+	for key: int in ctx.arrow_sticker_layers:
+		ctx.overlay_cells.erase(ctx.overlay_id_arrow(key))
 
 
 # @AI:FN <=road_mesh_builder._arrow_decal_scope CUSTOM phase ; repaint the sticker decals of this job scope only
 # @AI:INVARIANT decals read live edge lane data, so arrow type / width edits need no worker pass
 # @AI:WHY per-edge cache: a curve drag used to reproject every arrow of the whole network
 # @AI:VAR scope: edge ids of this job, resolved by the builder which owns the job scope fields
-func _rebuild_arrow_stickers(scope: PackedInt32Array) -> void:
-	if _arrow_sticker_layers.is_empty():
+func rebuild_arrow_stickers(scope: PackedInt32Array) -> void:
+	if ctx.arrow_sticker_layers.is_empty():
 		return
 	_prune_arrow_parts()
 	if scope.is_empty():
@@ -707,23 +742,23 @@ func _rebuild_arrow_stickers(scope: PackedInt32Array) -> void:
 		_arrow_drop_edge(eid, touched)
 	var paint_needed: Dictionary[int, bool] = {}
 	for eid in scope:
-		var curve: CurveSample = _edge_curves.get(eid)
+		var curve: CurveSample = ctx.edge_curves.get(eid)
 		if curve == null:
 			continue
-		var edge := _snap_edge(eid)
+		var edge := ctx.snap_edge(eid)
 		if edge == null:
 			continue
 		var builders: Dictionary[int, Dictionary] = {}
-		for key: int in _arrow_sticker_layers:
+		for key: int in ctx.arrow_sticker_layers:
 			builders[key] = {}
 		_build_edge_arrow_stickers(eid, curve, edge, builders, paint_needed)
 		_arrow_store_edge(eid, builders, touched)
 	_commit_arrow_cells(touched)
 	# @AI:WHY handed to the builder: this class sits below it and cannot reach the job scope
-	_arrow_paint_needed = paint_needed
+	ctx.arrow_paint_needed = paint_needed
 
 
-# @AI:FN <=_rebuild_arrow_stickers ; forget one edge's quads, its cells join the repaint set
+# @AI:FN <=rebuild_arrow_stickers ; forget one edge's quads, its cells join the repaint set
 func _arrow_drop_edge(eid: int, touched: Dictionary[int, Dictionary]) -> void:
 	var parts: Dictionary = _arrow_edge_parts.get(eid, {})
 	for key in parts:
@@ -739,7 +774,7 @@ func _arrow_drop_edge(eid: int, touched: Dictionary[int, Dictionary]) -> void:
 	_arrow_edge_parts.erase(eid)
 
 
-# @AI:FN <=_rebuild_arrow_stickers ; keep one edge's quads and register its cell ownership
+# @AI:FN <=rebuild_arrow_stickers ; keep one edge's quads and register its cell ownership
 func _arrow_store_edge(eid: int, builders: Dictionary[int, Dictionary], touched: Dictionary[int, Dictionary]) -> void:
 	var stored := {}
 	for key in builders:
@@ -765,7 +800,7 @@ func _touch_arrow_cell(touched: Dictionary[int, Dictionary], key: int, cell: Vec
 	touched[key] = cells
 
 
-# @AI:FN <=_rebuild_arrow_stickers ; recompose the touched cells only
+# @AI:FN <=rebuild_arrow_stickers ; recompose the touched cells only
 func _commit_arrow_cells(touched: Dictionary[int, Dictionary]) -> void:
 	for key in touched:
 		var cells: Dictionary = touched[key]
@@ -776,8 +811,8 @@ func _commit_arrow_cells(touched: Dictionary[int, Dictionary]) -> void:
 # @AI:FN <=_commit_arrow_cells ; one overlay cell from its owner quads, empty clears the chunk
 # @AI:INVARIANT mirrors _commit_overlay: the cell is marked dirty, the drain swaps its mesh
 func _commit_arrow_cell(key: int, cell: Vector2i) -> void:
-	var id := _overlay_id_arrow(key)
-	var cells: Dictionary = _overlay_cells.get(id, {})
+	var id := ctx.overlay_id_arrow(key)
+	var cells: Dictionary = ctx.overlay_cells.get(id, {})
 	var owner_cells: Dictionary = _arrow_cell_owners.get(key, {})
 	var owners: Dictionary = owner_cells.get(cell, {})
 	var surface: SurfaceBuilder = null
@@ -793,27 +828,27 @@ func _commit_arrow_cell(key: int, cell: Vector2i) -> void:
 		cells.erase(cell)
 	else:
 		cells[cell] = surface
-	_overlay_cells[id] = cells
-	_overlay_dirty[cell] = true
-	_enqueue_overlay(cell)
+	ctx.overlay_cells[id] = cells
+	ctx.overlay_dirty[cell] = true
+	ctx.enqueue_overlay(cell)
 
 
-# @AI:FN <=_rebuild_arrow_stickers ; drop quads of edges that vanished, never a full pass
+# @AI:FN <=rebuild_arrow_stickers ; drop quads of edges that vanished, never a full pass
 func _prune_arrow_parts() -> void:
 	if _arrow_edge_parts.is_empty():
 		return
 	var touched: Dictionary[int, Dictionary] = {}
 	for eid in _arrow_edge_parts.keys():
-		if not graph.edges.has(eid):
+		if not ctx.graph.edges.has(eid):
 			_arrow_drop_edge(int(eid), touched)
 	_commit_arrow_cells(touched)
 
 
-# @AI:FN <=_rebuild_arrow_stickers ; one decal group per sticker-backed lane
+# @AI:FN <=rebuild_arrow_stickers ; one decal group per sticker-backed lane
 func _build_edge_arrow_stickers(eid: int, curve: CurveSample, edge: RoadEdge, builders: Dictionary, paint_needed: Dictionary) -> void:
-	var a_deg := _snap_degree(curve.a)
-	var b_deg := _snap_degree(curve.b)
-	var span := _marking_span(curve, edge)
+	var a_deg := ctx.snap_degree(curve.a)
+	var b_deg := ctx.snap_degree(curve.b)
+	var span := ctx.marking_span(curve, edge)
 	var s0 := span.x
 	var s1 := span.y
 	if s1 - s0 < MIN_MARKING_SPAN:
@@ -835,12 +870,12 @@ func _build_edge_arrow_stickers(eid: int, curve: CurveSample, edge: RoadEdge, bu
 			continue
 		var limit := lane_group.speed_limits[lane_index] if lane_index < lane_group.speed_limits.size() else 0
 		var length := Lane.arrow_length(lane.arrow_size, limit)
-		var key := _arrow_sticker_key(arrow, length)
+		var key := ctx.arrow_sticker_key(arrow, length)
 		if key < 0:
 			# @AI:WHY report: this shape falls back to the vector marking, only a geometry job repaints it
 			paint_needed[eid] = true
 			continue
-		var texture: Texture2D = _arrow_stickers[key]
+		var texture: Texture2D = ctx.arrow_stickers[key]
 		var texture_height := float(texture.get_height())
 		if texture_height <= 0.0:
 			continue
@@ -877,7 +912,7 @@ func _paint_arrow_sticker(buckets: Dictionary, curve: CurveSample, center: float
 		var p1 := RoadGeometry.at_height(b0, lift)
 		var p2 := RoadGeometry.at_height(b1, lift)
 		var p3 := RoadGeometry.at_height(a1, lift)
-		_overlay_bucket(buckets, (p0 + p1 + p2 + p3) * 0.25).add_band_quad(
+		ctx.overlay_bucket(buckets, (p0 + p1 + p2 + p3) * 0.25).add_band_quad(
 			p0, p1, p2, p3, UP,
 			Vector2(0.0, v0), Vector2(0.0, v1), Vector2(1.0, v1), Vector2(1.0, v0))
 
@@ -936,3 +971,160 @@ func _bike_end_trim(edge: RoadEdge, left: bool, at_a: bool) -> float:
 	if forward != at_a:
 		return 0.0
 	return edge.bike_setback_left if left else edge.bike_setback_right
+
+
+# @AI:VAR layer names of the MeshPaintJob tables: values defined in context/mesh_context.gd only
+const LAYER_ASPHALT := MeshContext.LAYER_ASPHALT
+const LAYER_SIDEWALK := MeshContext.LAYER_SIDEWALK
+const LAYER_WHITE := MeshContext.LAYER_WHITE
+const LAYER_YELLOW := MeshContext.LAYER_YELLOW
+const LAYER_ORANGE := MeshContext.LAYER_ORANGE
+const LAYER_BUS := MeshContext.LAYER_BUS
+const LAYER_BIKE := MeshContext.LAYER_BIKE
+const LAYER_MEDIAN_GREEN := MeshContext.LAYER_MEDIAN_GREEN
+const LAYER_MEDIAN_RAIL := MeshContext.LAYER_MEDIAN_RAIL
+
+# @AI:FN <=job/mesh_dispatch.gd:_run_mesh_task ; one edge of a task: surface, median and paint rows
+# @AI:INVARIANT writes job.layers and job.sink only: the worker never sees a SectorLayer
+# @AI:WHY paint_only skips surface and median: a marking row edit cannot change the swept geometry
+func build_edge(job: MeshPaintJob, eid: int, curve: CurveSample, paint_only: bool) -> void:
+	if paint_only:
+		_build_edge_markings(eid, curve, job.info, job.layer(LAYER_WHITE, SurfaceBuilder.MARKING_UV_SCALE), job.layer(LAYER_YELLOW, SurfaceBuilder.MARKING_UV_SCALE), job.layer(LAYER_ORANGE, SurfaceBuilder.MARKING_UV_SCALE), job.layer(LAYER_BUS, SurfaceBuilder.ASPHALT_UV_SCALE), job.layer(LAYER_BIKE, SurfaceBuilder.ASPHALT_UV_SCALE))
+		return
+	_build_edge_surface(eid, curve, job.layer(LAYER_ASPHALT, SurfaceBuilder.ASPHALT_UV_SCALE), job.layer(LAYER_SIDEWALK, SurfaceBuilder.SIDEWALK_UV_SCALE))
+	# @AI:WHY sidewalk uv scale: joined medians must match the edge strip builders
+	var edge: RoadEdge = ctx.snap_edge(eid)
+	if edge != null:
+		_build_edge_median(edge, curve, job.layer(LAYER_MEDIAN_GREEN, SurfaceBuilder.SIDEWALK_UV_SCALE), job.layer(LAYER_MEDIAN_RAIL, SurfaceBuilder.SIDEWALK_UV_SCALE))
+	_build_edge_markings(eid, curve, job.info, job.layer(LAYER_WHITE, SurfaceBuilder.MARKING_UV_SCALE), job.layer(LAYER_YELLOW, SurfaceBuilder.MARKING_UV_SCALE), job.layer(LAYER_ORANGE, SurfaceBuilder.MARKING_UV_SCALE), job.layer(LAYER_BUS, SurfaceBuilder.ASPHALT_UV_SCALE), job.layer(LAYER_BIKE, SurfaceBuilder.ASPHALT_UV_SCALE))
+
+
+# @AI:VAR constant aliases: values are defined in the mesh context only
+const ROAD_Y := MeshContext.ROAD_Y
+
+
+# @AI:BLOCK tags=median,strip,rail
+# @AI:FN <=_task_edge ; raised strips for every median lane, one builder per kind
+# @AI:INVARIANT strip bands follow the lane layout, clamped inside the asphalt like paint
+func _build_edge_median(edge: RoadEdge, curve: CurveSample, green: SurfaceBuilder, rail: SurfaceBuilder) -> void:
+	var span := ctx.marking_span(curve, edge)
+	if span.y - span.x < MIN_MARKING_SPAN:
+		return
+	var lane_group := edge.lane_group
+	var cursor := -lane_group.total_width() * 0.5 + lane_group.offset
+	for lane_index in lane_group.lanes.size():
+		var lane := lane_group.lanes[lane_index]
+		if Lane.is_median(lane.kind):
+			var target := green
+			if lane.kind == Lane.Kind.MEDIAN_RAIL:
+				target = rail
+			# @AI:WHY median follows its own two edge lines: each side resolves separately
+			var retreat_a := maxf(_boundary_trim(edge, lane_index, true), _boundary_trim(edge, lane_index + 1, true))
+			var retreat_b := maxf(_boundary_trim(edge, lane_index, false), _boundary_trim(edge, lane_index + 1, false))
+			# @AI:WHY own retreat on top: the min rule of _boundary_trim may swallow it
+			retreat_a = maxf(retreat_a, _lane_end_trim(edge, lane_index, true))
+			retreat_b = maxf(retreat_b, _lane_end_trim(edge, lane_index, false))
+			var strip_a := span.x + retreat_a
+			var strip_b := maxf(strip_a, span.y - retreat_b)
+			_build_median_strip(curve, Vector2(strip_a, strip_b), cursor, cursor + lane.width, lane.kind, target)
+		cursor += lane.width
+
+
+# @AI:FN <=_build_edge_median ; one strip between two lane-frame offsets
+func _build_median_strip(curve: CurveSample, span: Vector2, from_offset: float, to_offset: float, kind: int, builder: SurfaceBuilder) -> void:
+	var limit := curve.half_width - EDGE_LINE_INSET
+	var lo := clampf(from_offset, -limit, limit)
+	var hi := clampf(to_offset, -limit, limit)
+	if hi - lo < MIN_MEDIAN_WIDTH:
+		return
+	var points := RoadGeometry.clip_curve(curve, span.x, span.y)
+	if points.size() < 2:
+		return
+	var point_offsets := RoadCurveFrames.point_offsets(points, span.x, curve)
+	var laterals := RoadCurveFrames.build_laterals(points, curve, span.x, span.y)
+	var lo_points: PackedVector3Array = []
+	var hi_points: PackedVector3Array = []
+	for i in points.size():
+		lo_points.append(points[i] + laterals[i] * (point_offsets[i] + lo))
+		hi_points.append(points[i] + laterals[i] * (point_offsets[i] + hi))
+	build_median_strip_points(lo_points, hi_points, kind, builder, true)
+
+
+# @AI:FN <=_build_median_strip, _build_median_band ; strip between two boundary polylines
+# @AI:INVARIANT lo_points is the right boundary, hi_points the left one of the strip
+# @AI:WHY shared body: edge strips and transition bands must loft identically
+func build_median_strip_points(lo_points: PackedVector3Array, hi_points: PackedVector3Array, kind: int, builder: SurfaceBuilder, caps: bool) -> void:
+	var count := mini(lo_points.size(), hi_points.size())
+	if count < 2:
+		return
+	var height := _median_height(kind)
+	var rail := kind == Lane.Kind.MEDIAN_RAIL
+	var lateral := Vector3.RIGHT
+	for i in range(count - 1):
+		var a_lo := lo_points[i]
+		var a_hi := hi_points[i]
+		var b_lo := lo_points[i + 1]
+		var b_hi := hi_points[i + 1]
+		var across := a_hi - a_lo
+		if across.length() >= RoadGeometry.EPS:
+			lateral = across.normalized()
+		if rail:
+			# @AI:WHY skip: a tapered tail has no rail line left to draw
+			if a_hi.distance_to(a_lo) < MIN_MEDIAN_WIDTH:
+				continue
+			_add_median_rail(builder, a_lo, a_hi, b_lo, b_hi, lateral, i % MEDIAN_RAIL_POST_STEP == 0)
+			continue
+		builder.add_quad(
+			RoadGeometry.at_height(a_lo, height), RoadGeometry.at_height(b_lo, height),
+			RoadGeometry.at_height(b_hi, height), RoadGeometry.at_height(a_hi, height), UP)
+		builder.add_wall(RoadGeometry.at_height(a_lo, 0.0), RoadGeometry.at_height(b_lo, 0.0), height, -lateral)
+		builder.add_wall(RoadGeometry.at_height(a_hi, 0.0), RoadGeometry.at_height(b_hi, 0.0), height, lateral)
+	# @AI:WHY end caps: an open tube would show the asphalt through the strip ends
+	if rail or not caps:
+		return
+	var last := count - 1
+	var travel := lo_points[1] - lo_points[0]
+	if travel.length() >= RoadGeometry.EPS:
+		_add_median_cap(builder, lo_points[0], hi_points[0], height, -travel.normalized())
+	travel = lo_points[last] - lo_points[last - 1]
+	if travel.length() >= RoadGeometry.EPS:
+		_add_median_cap(builder, lo_points[last], hi_points[last], height, travel.normalized())
+
+
+# @AI:FN <=_build_median_strip ; two horizontal rail bands plus an optional post
+func _add_median_rail(builder: SurfaceBuilder, a_lo: Vector3, a_hi: Vector3, b_lo: Vector3, b_hi: Vector3, lateral: Vector3, post: bool) -> void:
+	_add_vertical_band(builder, a_lo, b_lo, MEDIAN_RAIL_LOWER, MEDIAN_RAIL_UPPER, -lateral)
+	_add_vertical_band(builder, a_hi, b_hi, MEDIAN_RAIL_LOWER, MEDIAN_RAIL_UPPER, lateral)
+	if not post:
+		return
+	var dir := RoadGeometry.travel_from_lateral(lateral)
+	builder.add_quad(
+		RoadGeometry.at_height(a_lo, 0.0), RoadGeometry.at_height(a_hi, 0.0),
+		RoadGeometry.at_height(a_hi, MEDIAN_RAIL_HEIGHT), RoadGeometry.at_height(a_lo, MEDIAN_RAIL_HEIGHT), dir)
+
+
+# @AI:FN <=_add_median_rail, _add_median_cap ; vertical band between two heights
+func _add_vertical_band(builder: SurfaceBuilder, p0: Vector3, p1: Vector3, bottom: float, top: float, normal: Vector3) -> void:
+	builder.add_quad(
+		RoadGeometry.at_height(p0, bottom), RoadGeometry.at_height(p1, bottom),
+		RoadGeometry.at_height(p1, top), RoadGeometry.at_height(p0, top), normal)
+
+
+# @AI:FN <=_build_median_strip_points ends ; one end cap so green strips read solid
+func _add_median_cap(builder: SurfaceBuilder, lo_point: Vector3, hi_point: Vector3, height: float, normal: Vector3) -> void:
+	builder.add_quad(
+		RoadGeometry.at_height(lo_point, 0.0), RoadGeometry.at_height(hi_point, 0.0),
+		RoadGeometry.at_height(hi_point, height), RoadGeometry.at_height(lo_point, height), normal)
+
+
+# @AI:FN <=_build_median_strip ; strip height per median kind
+func _median_height(kind: int) -> float:
+	if kind == Lane.Kind.MEDIAN_RAIL:
+		return MEDIAN_RAIL_HEIGHT
+	return MEDIAN_GREEN_HEIGHT
+const MEDIAN_GREEN_HEIGHT := MeshContext.MEDIAN_GREEN_HEIGHT
+const MEDIAN_RAIL_HEIGHT := MeshContext.MEDIAN_RAIL_HEIGHT
+const MEDIAN_RAIL_LOWER := MeshContext.MEDIAN_RAIL_LOWER
+const MEDIAN_RAIL_UPPER := MeshContext.MEDIAN_RAIL_UPPER
+const MEDIAN_RAIL_POST_STEP := MeshContext.MEDIAN_RAIL_POST_STEP
+const MIN_MEDIAN_WIDTH := MeshContext.MIN_MEDIAN_WIDTH

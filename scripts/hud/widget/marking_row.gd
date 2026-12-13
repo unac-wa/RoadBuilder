@@ -2,7 +2,7 @@ class_name MarkingRow
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=marking_row|callers=road_mesh_base.gd|risk=2
+#@ai:role=marking_row|callers=context/mesh_context.gd|risk=2
 #@ai:tags=marking,row,dash,solid
 # @AI:INVARIANT dash_len > 0 means dashed; dash_period = segment + gap
 
@@ -14,7 +14,7 @@ var dash_period := 0.0
 var zoned := false
 
 
-# @AI:FN <=road_mesh_base.gd:_marking_row ; positional field copy
+# @AI:FN <=context/mesh_context.gd:_marking_row ; positional field copy
 func _init(p_offset: float = 0.0, p_width: float = 0.0, p_color: int = 0, p_dash_len: float = 0.0, p_dash_period: float = 0.0, p_zoned: bool = false) -> void:
 	offset = p_offset
 	width = p_width

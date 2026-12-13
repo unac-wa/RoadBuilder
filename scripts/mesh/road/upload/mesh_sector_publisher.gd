@@ -2,32 +2,32 @@ class_name MeshSectorPublisher
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=mesh_sector_publisher|deps=cache/mesh_part_cache.gd,cache/mesh_sector_index.gd,sector_grid.gd,sector_layer.gd,surface_builder.gd,geometry/mesh_chunk_math.gd|callers=road_mesh_state.gd,road_mesh_rebuild_pipeline.gd,road_mesh_task_merge.gd,upload/mesh_lod_planner.gd,road_mesh_builder.gd|risk=5
+#@ai:role=mesh_sector_publisher|deps=cache/mesh_part_cache.gd,cache/mesh_sector_index.gd,sector_grid.gd,sector_layer.gd,surface_builder.gd,geometry/mesh_chunk_math.gd|callers=context/mesh_job.gd,job/mesh_pipeline.gd,job/mesh_dispatch.gd,upload/mesh_lod_planner.gd,road_mesh_builder.gd|risk=5
 #@ai:tags=sector,chunk,index,upload,compose,part.cache,dirty.set,dirty.layer,owner.slot,dirty.chunk
 # @AI:INVARIANT one part is drawn by one chunk: the chunk holding its owner slot, never its 2..4 cells
 # @AI:INVARIANT no chain type here: parts, sector index and sector layers are injected by the facade
 # @AI:INVARIANT the visible plan travels as a read only parameter: the planner owns that table
 
 # @AI:VAR chunk plane: every size is a power of two multiple of OWNER_SLOT
-# @AI:SYNC road_mesh_state.gd:SECTOR_SIZES ; value list defined there only
+# @AI:SYNC context/mesh_job.gd:SECTOR_SIZES ; value list defined there only
 const SECTOR_SIZES: Array[int] = [32, 64, 128, 256, 512]
-# @AI:SYNC road_mesh_state.gd:OWNER_SLOT ; value defined there only
+# @AI:SYNC context/mesh_job.gd:OWNER_SLOT ; value defined there only
 const OWNER_SLOT := 32
 
 # @AI:VAR resumable base pass: asphalt and sidewalk upload before the marking rows
-# @AI:SYNC road_mesh_state.gd:UPLOAD_BASE_LAYERS ; value defined there only
+# @AI:SYNC context/mesh_job.gd:UPLOAD_BASE_LAYERS ; value defined there only
 const UPLOAD_BASE_LAYERS: PackedStringArray = ["asphalt", "sidewalk"]
-# @AI:SYNC road_mesh_state.gd:LAYER_ASPHALT ; value defined there only
+# @AI:SYNC context/mesh_job.gd:LAYER_ASPHALT ; value defined there only
 const LAYER_ASPHALT := "asphalt"
-# @AI:SYNC road_mesh_state.gd:LAYER_SIDEWALK ; value defined there only
+# @AI:SYNC context/mesh_job.gd:LAYER_SIDEWALK ; value defined there only
 const LAYER_SIDEWALK := "sidewalk"
 
 # @AI:VAR part handle kind: an edge part is the only kind that counts against the grid cell
-# @AI:SYNC road_mesh_state.gd:PART_EDGE ; value defined there only
+# @AI:SYNC context/mesh_job.gd:PART_EDGE ; value defined there only
 const PART_EDGE := 0
 # @AI:SYNC geometry/mesh_chunk_math.gd:PART_KIND_SHIFT ; value defined there only
 const PART_KIND_SHIFT := MeshChunkMath.PART_KIND_SHIFT
-# @AI:SYNC road_mesh_state.gd:PERF_SPIKE ; enable both to keep the chunk probes
+# @AI:SYNC context/mesh_job.gd:PERF_SPIKE ; enable both to keep the chunk probes
 const PERF_SPIKE := false
 
 

@@ -1,4 +1,4 @@
-class_name RoadSpatialIndex
+﻿class_name RoadSpatialIndex
 extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
@@ -19,13 +19,13 @@ var _cells: Dictionary[Vector2i, Dictionary] = {}
 var _edge_cells: Dictionary[int, Dictionary] = {}
 
 
-# @AI:FN <=RoadMeshBuilder._ensure_spatial ; drop every bucket
+# @AI:FN <=context/mesh_context.gd:ensure_spatial ; drop every bucket
 func clear() -> void:
 	_cells.clear()
 	_edge_cells.clear()
 
 
-# @AI:FN <=RoadMeshBuilder._ensure_spatial ; rasterise one edge polyline, radius = face margin
+# @AI:FN <=context/mesh_context.gd:ensure_spatial ; rasterise one edge polyline, radius = face margin
 # @AI:WHY per-edge dedup: 1m samples inside a 24m cell rewrite the same bucket dozens of times
 # @AI:WHY reinsert first: an edited edge must not keep the cells of its previous polyline
 func insert(edge_id: int, points: PackedVector3Array, radius: float) -> void:
@@ -48,7 +48,7 @@ func insert(edge_id: int, points: PackedVector3Array, radius: float) -> void:
 	_edge_cells[edge_id] = seen
 
 
-# @AI:FN <=insert, RoadMeshBuilder._ensure_spatial ; drop one edge from every bucket it touched
+# @AI:FN <=insert, context/mesh_context.gd:ensure_spatial ; drop one edge from every bucket it touched
 func remove(edge_id: int) -> void:
 	var cells: Dictionary = _edge_cells.get(edge_id, {})
 	if cells.is_empty():
