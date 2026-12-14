@@ -2,9 +2,9 @@ class_name RoadTopology
 extends JunctionCapture
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=road_topology_surgery|extends=junction_capture.gd|deps=road_graph.gd,road_edge.gd,curve_sample.gd,point_hit.gd|callers=main.gd,chain_builder.gd|risk=4
+#@ai:role=road_topology_surgery|extends=junction_capture.gd|deps=road_graph.gd,road_edge.gd,curve_sample.gd,point_hit.gd|callers=main.gd,chain_builder.gd,input_build.gd|risk=4
 #@ai:chain=road_topology_state.gd,road_topology_geom.gd,road_topology_split.gd,road_topology_cleanup.gd,road_topology_crossings.gd,junction_capture.gd,road_topology.gd
-#@ai:tags=topology,join,edge.cross,junction.finish
+#@ai:tags=topology,join,edge.cross,junction.finish,curve.split
 # @AI:INVARIANT a split keeps every painted attribute: the road reads identical through the new node
 # @AI:INVARIANT the new node gets explicit face tangents: deg-2 seams stay smooth, junctions stay square
 # @AI:INVARIANT crossings closer than MIN_SPLIT_OFFSET to a face are rejected: junction trim needs room
@@ -72,6 +72,43 @@ func _join_at(edge_id: int, point: Vector3, node_id: int) -> int:
 	if split_edge(edge_id, point, node_id).is_empty():
 		return -1
 	return node_id
+
+
+# @AI:FN <=input_build.gd:_curve_click ; cut the new curve edge at its ascending targets
+# @AI:SYNC input_build.gd:_curve_click
+# @AI:SCHEMA curve_split: seams:PackedInt32Array ; tail:int
+# @AI:WHY targets ascend by ta and pieces stay ordered along the curve: a settled lower half never holds a later target
+# @AI:INVARIANT a group target is never reused as a split node: its rep already owns one arm
+func split_curve_at_targets(edge_id: int, targets: Array[Dictionary]) -> Dictionary:
+	var pieces: Array[int] = [edge_id]
+	var seams := PackedInt32Array()
+	var cursor := 0
+	for target in targets:
+		var node_id := int(target["node"])
+		if not graph.nodes.has(node_id):
+			continue
+		var in_group := target.has("group")
+		var pos: Vector3 = graph.junction_center(node_id) if in_group else graph.nodes[node_id]
+		var i := cursor
+		while i < pieces.size():
+			# @AI:WHY a group is never reused as a split node: its rep already owns one arm
+			var split := split_for_junction(pieces[i], pos, -1 if in_group else node_id)
+			if split.is_empty():
+				i += 1
+				continue
+			var seam := int(split["node"])
+			pieces[i] = int(split["lower"])
+			pieces.insert(i + 1, int(split["upper"]))
+			# @AI:WHY the seam becomes a member pair: the curve keeps one arm per member
+			if in_group:
+				seams.append(seam)
+				junction_pair_from_seam(seam, int(target["group"]))
+			cursor = i + 1
+			break
+	var tail := edge_id
+	if not pieces.is_empty():
+		tail = pieces[pieces.size() - 1]
+	return {"seams": seams, "tail": tail}
 
 
 # @AI:FN <=join_edges ; nearest centreline crossing between two edges

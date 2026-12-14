@@ -3,7 +3,24 @@ extends RoadTopologyCleanup
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_topology_crossings|extends=road_topology_cleanup.gd|deps=road_topology_cleanup.gd,road_topology_split.gd,road_graph.gd,road_edge.gd,curve_sample.gd,road_geometry.gd,junction_config.gd|next=junction_capture.gd|risk=5
-#@ai:tags=crossing.scan,curve.cross,node.hit,apply,crossing.collect,segment.hit,leg.hit,sort
+#@ai:tags=crossing.scan,curve.cross,node.hit,apply,crossing.collect,segment.hit,leg.hit,probe.cache
+
+
+# @AI:SCHEMA curve_probe: edge:int ; curve:CurveSample ; guard:float ; stations:PackedFloat32Array ; seg_min:PackedVector2Array ; seg_max:PackedVector2Array
+# @AI:WHY one build crosses the same old road many times: its arclength and box tables must be built once
+# @AI:INVARIANT stations[i] = arclength up to points[i], same accumulation order as the exact collector
+class CurveProbe:
+	# @AI:VAR edge: owner id, kept here because the collector no longer receives eid
+	var edge := 0
+
+	# @AI:VAR curve: sampled old edge ; guard: minimum distance to both old curve ends
+	var curve: CurveSample
+	var guard := 0.0
+
+	# @AI:VAR stations: arclength of every point ; seg_min/seg_max: XZ box of every segment, x = X, y = Z
+	var stations := PackedFloat32Array()
+	var seg_min := PackedVector2Array()
+	var seg_max := PackedVector2Array()
 
 
 # @AI:BLOCK tags=crossing.scan,curve.cross,node.hit,apply
@@ -20,10 +37,11 @@ func segment_crossings(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array, hei
 	return records
 
 
-# @AI:FN <=main_input.gd:_curve_click ; centreline crossings of the sampled curve of an arc/complex build
-# @AI:SYNC main_input.gd:_curve_click
+# @AI:FN <=input_build.gd:_curve_click ; centreline crossings of the sampled curve of an arc/complex build
+# @AI:SYNC input_build.gd:_curve_click
 # @AI:SCHEMA curve_crossing_record: edge:int ; ta:float ; te:float ; point:Vector3 ; node:int (set by apply_crossings)
 # @AI:INVARIANT ta is the arc position along the whole new curve, so apply_crossings must not reorder it
+# @AI:WHY probes are reused per edge inside one build: one old road is hit by many new sample segments
 func curve_crossings(points: PackedVector3Array, skip_nodes: PackedInt32Array, height_a := 0.0, height_b := 0.0) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	if not _candidate_source.is_valid() or points.size() < 2:
@@ -35,6 +53,9 @@ func curve_crossings(points: PackedVector3Array, skip_nodes: PackedInt32Array, h
 		return records
 	var guard := minf(MIN_SPLIT_OFFSET, leg_total * 0.25)
 	var ahead := 0.0
+	# @AI:VAR probes: prepared old edge data per edge ; dead: edges without usable curve, checked once
+	var probes: Dictionary[int, CurveProbe] = {}
+	var dead: Dictionary[int, bool] = {}
 	for i in range(points.size() - 1):
 		var a := points[i]
 		var b := points[i + 1]
@@ -42,16 +63,54 @@ func curve_crossings(points: PackedVector3Array, skip_nodes: PackedInt32Array, h
 		var candidates: Array = _candidate_source.call(a, b, CANDIDATE_MARGIN)
 		for eid in candidates:
 			var edge_id := int(eid)
-			if seen.has(edge_id):
+			if seen.has(edge_id) or dead.has(edge_id):
 				continue
 			seen[edge_id] = true
-			_collect_curve_crossings(edge_id, a, b, ahead, leg_total, guard, skip_nodes, records, height_a, height_b)
+			var probe: CurveProbe = probes.get(edge_id)
+			if probe == null:
+				probe = _prepare_probe(edge_id, skip_nodes)
+				if probe == null:
+					dead[edge_id] = true
+					continue
+				probes[edge_id] = probe
+			_collect_curve_crossings(probe, a, b, ahead, leg_total, guard, records, height_a, height_b)
 		ahead += a.distance_to(b)
 	records.sort_custom(_crossing_along_leg_less)
 	return records
 
 
-# @AI:FN <=main_input.gd:_curve_click ; existing junction nodes the sampled curve runs through
+# @AI:FN <=curve_crossings ; arclength and XZ box tables of one old edge, shared by every new sample segment
+# @AI:WHY the existence and skip test happens once here: the collector runs many times per edge otherwise
+func _prepare_probe(eid: int, skip_nodes: PackedInt32Array) -> CurveProbe:
+	if not graph.edges.has(eid):
+		return null
+	var edge: RoadEdge = graph.edges[eid]
+	for nid in skip_nodes:
+		if edge.has_node(nid):
+			return null
+	var curve: CurveSample = _curve_source.call(eid)
+	if curve == null or curve.points.size() < 2:
+		return null
+	var probe := CurveProbe.new()
+	probe.edge = eid
+	probe.curve = curve
+	probe.guard = minf(MIN_SPLIT_OFFSET, curve.total * 0.25)
+	var point_count := curve.points.size()
+	probe.stations.resize(point_count)
+	probe.seg_min.resize(point_count - 1)
+	probe.seg_max.resize(point_count - 1)
+	var s := 0.0
+	for i in range(point_count - 1):
+		var p0 := curve.points[i]
+		var p1 := curve.points[i + 1]
+		s += p0.distance_to(p1)
+		probe.stations[i + 1] = s
+		probe.seg_min[i] = Vector2(minf(p0.x, p1.x), minf(p0.z, p1.z))
+		probe.seg_max[i] = Vector2(maxf(p0.x, p1.x), maxf(p0.z, p1.z))
+	return probe
+
+
+# @AI:FN <=input_build.gd:_curve_click ; existing junction nodes the sampled curve runs through
 # @AI:WHY deg-2 nodes are skipped: their seams are real edges, a split there already connects
 # @AI:INVARIANT a member is skipped: the leg reuses the whole group, never a single arm of it
 # @AI:SCHEMA curve_node_hit: ta:float ; node:int ; group:int (group hits only)
@@ -108,7 +167,7 @@ func _append_group_curve_hits(a: Vector3, ab: Vector3, span: float, span_squared
 		records.append({"ta": (ahead + span * ta) / total, "node": group.rep, "group": int(jid)})
 
 
-# @AI:FN <=main_input.gd:_curve_click ; ascending ta order for the merged split targets
+# @AI:FN <=input_build.gd:_curve_click ; ascending ta order for the merged split targets
 func sort_targets_by_ta(records: Array[Dictionary]) -> void:
 	records.sort_custom(_crossing_along_leg_less)
 
@@ -184,7 +243,7 @@ func apply_crossings(records: Array[Dictionary], keep: PackedInt32Array = []) ->
 	return nodes
 
 
-# @AI:BLOCK tags=crossing.collect,segment.hit,curve.cross,sort
+# @AI:BLOCK tags=crossing.collect,segment.hit,curve.cross,sort,bbox
 # @AI:FN <=segment_crossings ; exact polyline test against one candidate edge
 # @AI:WHY the point is the Bezier sample: the new node must sit on the drawn centreline
 func _collect_crossings(eid: int, a: Vector3, b: Vector3, skip_nodes: PackedInt32Array, records: Array[Dictionary], height_a := 0.0, height_b := 0.0) -> void:
@@ -229,29 +288,29 @@ func _collect_crossings(eid: int, a: Vector3, b: Vector3, skip_nodes: PackedInt3
 		s += seg_len
 
 
-# @AI:FN <=curve_crossings ; crossings of one new curve segment against one candidate edge
+# @AI:FN <=curve_crossings ; crossings of one new curve segment against one prepared old edge
 # @AI:VAR ahead: arc length of the new curve before a ; guard: minimum distance to both new curve ends
 # @AI:WHY te/ta both count whole polylines: apply_crossings splits per edge and orders per new curve
-func _collect_curve_crossings(eid: int, a: Vector3, b: Vector3, ahead: float, leg_total: float, guard: float, skip_nodes: PackedInt32Array, records: Array[Dictionary], height_a := 0.0, height_b := 0.0) -> void:
-	if not graph.edges.has(eid):
-		return
-	var edge: RoadEdge = graph.edges[eid]
-	for nid in skip_nodes:
-		if edge.has_node(nid):
-			return
-	var curve: CurveSample = _curve_source.call(eid)
-	if curve == null or curve.points.size() < 2:
-		return
+# @AI:WHY XZ box reject first: the exact segment test runs only for old segments near this new one
+func _collect_curve_crossings(probe: CurveProbe, a: Vector3, b: Vector3, ahead: float, leg_total: float, guard: float, records: Array[Dictionary], height_a := 0.0, height_b := 0.0) -> void:
 	var leg_length := a.distance_to(b)
 	if leg_length <= MIN_SEGMENT_LENGTH:
 		return
-	var edge_guard := minf(MIN_SPLIT_OFFSET, curve.total * 0.25)
+	var curve := probe.curve
+	var edge_guard := probe.guard
+	# @AI:VAR new segment XZ box: x stores X, y stores Z
+	var box_min := Vector2(minf(a.x, b.x), minf(a.z, b.z))
+	var box_max := Vector2(maxf(a.x, b.x), maxf(a.z, b.z))
 	var point_count := curve.points.size()
-	var s := 0.0
 	for i in range(point_count - 1):
+		if probe.seg_max[i].x < box_min.x or probe.seg_min[i].x > box_max.x:
+			continue
+		if probe.seg_max[i].y < box_min.y or probe.seg_min[i].y > box_max.y:
+			continue
 		var p0 := curve.points[i]
 		var p1 := curve.points[i + 1]
-		var seg_len := p0.distance_to(p1)
+		var s := probe.stations[i]
+		var seg_len := probe.stations[i + 1] - s
 		var hit := _segment_hit(a, b, p0, p1)
 		if not hit.is_empty():
 			var u := float(hit["u"])
@@ -265,9 +324,8 @@ func _collect_curve_crossings(eid: int, a: Vector3, b: Vector3, ahead: float, le
 					if not _inside_body(hit_point) and absf(hit_point.y - lerpf(height_a, height_b, along / leg_total)) <= RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
 						var te := RoadGeometry.param_between(curve, i, u)
 						records.append({
-							"edge": eid,
+							"edge": probe.edge,
 							"ta": along / leg_total,
 							"te": te,
 							"point": RoadGeometry.bezier_point(curve.p0, curve.ctrl_a, curve.ctrl_b, curve.p3, te),
 						})
-		s += seg_len
