@@ -3,10 +3,12 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=sim.change_system|deps=vehicle_store.gd,lane_graph.gd,follow_system.gd,route_planner.gd|callers=sim_world.gd|risk=3
-#@ai:tags=sim,change,lane,mobil,keep.right,strategic,route,gap,cooldown,bias,politeness,lookahead,stay.bias,solid.zone,manoeuvre,turn.lane,transition,onward
+#@ai:tags=sim,change,lane,mobil,keep.right,strategic,route,gap,cooldown,bias,politeness,lookahead,stay.bias,solid.zone,manoeuvre,turn.lane,transition,lane.drop,merge,chain
 # @AI:IMPL simplified MOBIL: one lane change per car per tick, right lane tried first
 # @AI:IMPL a change is a pure relabel: the car keeps s, speed and route, only lane and cooldown are written
 # @AI:IMPL route gate: a free change keeps the lane's locked turn, only a route target may cross turns
+# @AI:IMPL transition lane drop: a lane whose continuation shifts slot is left early, not on the face
+# @AI:IMPL chain guard: behind a car that just merged, a second change needs a real gap, so no copy wave
 # @AI:INVARIANT only the lane, change_cool and stay_bias columns are written; s, speed, route, route_pos are inputs
 # @AI:INVARIANT a car changes at most once per tick and only while its cooldown is zero
 # @AI:INVARIANT no change starts inside the approach solid zone or when the manoeuvre would overrun the lane
@@ -52,6 +54,13 @@ const FAR_GAP := 1000.0
 
 # @AI:VAR strategic sentinel: the lane has no downstream at all, any onward lane is an improvement
 const ANY_DOWNSTREAM := -2
+
+# @AI:VAR transition sentinel: the lane tapers into another slot, so any adjacent lane that carries on wins
+const MERGE_AHEAD := -3
+
+# @AI:VAR chain guard: behind a car that merged this recently, a second car needs this bumper gap, metres
+# @AI:WHY the manoeuvre column: a car that just changed keeps it above zero, so a copy wave is visible there
+const CHAIN_GAP := 12.0
 
 # @AI:VAR route gate: a free change keeps the turn its lane will take
 # @AI:WHY transition: a deg-2 node only realigns slots, the turn is decided at the next junction
@@ -110,6 +119,13 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 			if lanes.lane_length(lane) - s < reach:
 				goal = strategic
 				threshold = STRATEGIC_THRESHOLD + store.stay_bias[id]
+		# @AI:BLOCK tags=transition,lane.drop,merge ; a lane that tapers off is left before the face
+		# @AI:WHY early: crossing a lane drop on the face is a forced cut in, an early change is a smooth move
+		if goal == -1 and _lane_drop(lanes, lane):
+			var drop_reach := maxf(MIN_LOOKAHEAD, store.speed[id] * LOOKAHEAD_TIME)
+			if lanes.lane_length(lane) - s < drop_reach:
+				goal = MERGE_AHEAD
+				threshold = STRATEGIC_THRESHOLD + store.stay_bias[id]
 		# @AI:WHY a free change needs a leader: with a free road there is no gain to collect
 		if goal == -1 and pair.x < 0:
 			continue
@@ -139,6 +155,9 @@ static func _try_candidates(store: VehicleStore, lanes: LaneGraph, id: int, lane
 		if tpair.x >= 0:
 			gap_front = store.s[tpair.x] - s - FollowSystem.VEHICLE_LENGTH
 			if gap_front < MIN_GAP:
+				continue
+			# @AI:WHY chain guard: the car ahead just merged in, packing right behind him is a copy wave
+			if gap_front < CHAIN_GAP and store.manoeuvre[tpair.x] > 0.0:
 				continue
 			front_speed = store.speed[tpair.x]
 		var gap_rear := FAR_GAP
@@ -180,7 +199,7 @@ static func _can_continue(lanes: LaneGraph, lane: int, target: int, goal: int) -
 # @AI:FN <=_try_candidates ; keep the change on the same turn unless it moves toward the route
 # @AI:INVARIANT two lanes of the same turn may always exchange, a turn lane needs the route target
 static func _route_ok(lanes: LaneGraph, target: int, goal: int, onward: int, route_edge: int) -> bool:
-	if goal == ANY_DOWNSTREAM:
+	if goal == ANY_DOWNSTREAM or goal == MERGE_AHEAD:
 		return true
 	if goal >= 0:
 		return _passes_edge(lanes, target, goal)
@@ -236,6 +255,21 @@ static func _passes_edge(lanes: LaneGraph, lane: int, goal: int) -> bool:
 			return false
 		cur = nxt
 	return false
+
+
+# @AI:BLOCK tags=transition,lane.drop ; lane count change, the taper that has to merge
+# @AI:FN <=tick ; true when this lane continues into another slot, so the lane itself tapers off
+# @AI:INVARIANT manual guide pair wins: a user drawn turn is never read as a taper
+# @AI:INVARIANT only a transition node: at a real junction a slot remap is a turn, not a lane drop
+static func _lane_drop(lanes: LaneGraph, lane: int) -> bool:
+	if lanes.manual_next_of(lane):
+		return false
+	if lanes.arm_count(lanes.exit_node[lane]) >= JUNCTION_ARMS:
+		return false
+	var nxt: int = lanes.next_of(lane)
+	if nxt < 0:
+		return false
+	return lanes.slot_of[nxt] != lanes.slot_of[lane]
 
 
 # @AI:FN <=tick ; edge the current lane cannot reach but the route wants next

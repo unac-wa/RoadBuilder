@@ -464,11 +464,14 @@ func _prefer_clear(id: int, entry: int, from_lane: int) -> int:
 		return entry
 	var want := _entry_next_edge(entry)
 	var slot: int = lanes.slot_of[entry]
+	# @AI:WHY a transition spans the whole road: the lane count changes there, so every lane that keeps
+	# @AI:WHY the turn is a valid entry, not only the neighbour of the geometric continuation
+	var span := LaneGraph.MAX_SLOTS if _is_transition(lanes.exit_node[from_lane]) else ENTRY_STEP
 	var pool := PackedInt32Array()
 	var weights := PackedFloat32Array()
 	var total := 0.0
 	for cand: int in candidates:
-		if _entry_next_edge(cand) != want or absi(lanes.slot_of[cand] - slot) > ENTRY_STEP:
+		if _entry_next_edge(cand) != want or absi(lanes.slot_of[cand] - slot) > span:
 			continue
 		var weight := 1.0 / (1.0 + float(_entry_load(cand)))
 		pool.append(cand)
@@ -485,6 +488,12 @@ func _prefer_clear(id: int, entry: int, from_lane: int) -> int:
 		if roll <= 0.0:
 			return pool[i]
 	return pool[last]
+
+
+# @AI:FN <=_prefer_clear ; true at a lane count transition, that node carries no real junction arms
+# @AI:WHY a transition: the lanes continue straight, so a full width entry pick reads as one merge
+func _is_transition(key: int) -> bool:
+	return lanes.arm_count(key) < ChangeSystem.JUNCTION_ARMS
 
 
 # @AI:FN <=_prefer_clear ; downstream edge of an entry lane, -1 at a dead end

@@ -40,7 +40,10 @@ const HOP_HANDLE_RATIO := 0.35
 
 # @AI:VAR entry blend: a lane change across the junction face is eased when the offset is this small
 # @AI:WHY a ceiling: a lane on the other side of the median must still snap, blending it would slide the car
+# @AI:WHY a wider ceiling on a transition: the road keeps its heading there, so a two lane entry still reads
 const ENTRY_BLEND_MAX := 3.8
+const TRANSITION_BLEND_MAX := 7.5
+const TRANSITION_ARMS := 3
 
 # @AI:VAR a gap shorter than this is a shared face, no arc is drawn
 const GAP_EPS := 0.05
@@ -350,7 +353,10 @@ func _pose(view: CarView, id: int, lane: int, s: float, dt: float) -> Transform3
 		if geom == null or fresh.edge != geom.edge:
 			# @AI:WHY anchored on the hop end: the sim may land the car one lane beside the drawn hop
 			var anchor := geom.hop_to if geom != null and geom.hop else fresh.centre
-			if geom == null or absf(fresh.centre - anchor) > ENTRY_BLEND_MAX:
+			var limit := ENTRY_BLEND_MAX
+			if geom != null and sim.lanes.arm_count(sim.lanes.exit_node[view.lane]) < TRANSITION_ARMS:
+				limit = TRANSITION_BLEND_MAX
+			if geom == null or absf(fresh.centre - anchor) > limit:
 				# @AI:WHY snap the lateral offset: the new lane may sit on the other side of the centre line
 				view.lat = fresh.centre
 				view.lat_from = fresh.centre
