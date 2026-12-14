@@ -38,6 +38,7 @@ signal crosswalks_state_changed(on: bool)  # @AI:SIG emit=hud.gd:set_crosswalks 
 signal lights_state_changed(on: bool)  # @AI:SIG emit=hud.gd:set_lights ; connect=junction_page.gd
 signal transition_median_state_changed(on: bool)  # @AI:SIG emit=hud.gd:set_transition_median ; connect=junction_page.gd
 signal transition_median_pairs_changed(entries: Array)  # @AI:SIG emit=hud.gd:set_transition_median_pairs ; connect=junction_page.gd
+signal junction_guide_edit_state_changed(on: bool)  # @AI:SIG emit=hud.gd:set_junction_guide_edit ; connect=junction_page.gd
 signal auto_junction_state_changed(on: bool)  # @AI:SIG emit=hud.gd:set_auto_junction ; connect=main_card_block.gd
 
 # @AI:VAR data layer state: junction marking and crosswalk rows mirrored into the page

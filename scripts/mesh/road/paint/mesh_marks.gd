@@ -1129,13 +1129,13 @@ func _add_anchor_quad(pos: Vector3, builder: SurfaceBuilder, half: float) -> voi
 # @AI:FN <=road_mesh_builder._task_node ; single node scope, worker thread
 # @AI:INVARIANT pickup rows go to sink: the builder cache is written by the main thread only
 func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, sink: PaintSink) -> void:
-	if not ctx.show_crosswalks:
-		return
 	var painters: Dictionary[String, SurfaceBuilder] = {"white": white, "yellow": yellow, "orange": orange}
 	var yv := Vector3(0.0, MARK_Y, 0.0)
 	for nid in info:
 		var node: NodeInfo = info[nid]
 		if not node.is_junction():
+			continue
+		if not ctx.snap_crosswalk(nid):
 			continue
 		for arm in node.arms:
 			# @AI:WHY absorbed arms own no face: the hull bridges their mouth, a zebra there floats
@@ -1236,26 +1236,27 @@ func build_traffic(info: Dictionary[int, NodeInfo]) -> void:
 	if traffic == null:
 		return
 	var specs: Array[SignalSpec] = []
-	if ctx.show_traffic_lights:
-		for nid in info:
-			var node: NodeInfo = info[nid]
-			if not node.is_junction():
+	for nid in info:
+		var node: NodeInfo = info[nid]
+		if not node.is_junction():
+			continue
+		if not ctx.snap_lights(nid):
+			continue
+		for i in node.arms.size():
+			var arm := node.arms[i]
+			# @AI:WHY absorbed arms: a signal pole would stand inside the bridged hull mouth
+			if arm.absorbed:
 				continue
-			for i in node.arms.size():
-				var arm := node.arms[i]
-				# @AI:WHY absorbed arms: a signal pole would stand inside the bridged hull mouth
-				if arm.absorbed:
-					continue
-				var spec := SignalSpec.new()
-				spec.node_id = nid
-				spec.edge_id = arm.edge_id
-				spec.phase = i % 2
-				spec.pos = node.pos
-				spec.dir = arm.dir
-				spec.half_width = arm.half_width
-				spec.sidewalk = (arm.sidewalk_left + arm.sidewalk_right) * 0.5
-				spec.trim = node.get_trim(arm.edge_id)
-				specs.append(spec)
+			var spec := SignalSpec.new()
+			spec.node_id = nid
+			spec.edge_id = arm.edge_id
+			spec.phase = i % 2
+			spec.pos = node.pos
+			spec.dir = arm.dir
+			spec.half_width = arm.half_width
+			spec.sidewalk = (arm.sidewalk_left + arm.sidewalk_right) * 0.5
+			spec.trim = node.get_trim(arm.edge_id)
+			specs.append(spec)
 	traffic.rebuild(specs)
 
 

@@ -468,6 +468,8 @@ func set_selection_mode(mode: int) -> void:
 			_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.JUNCTION, Tab.SIGNAL, Tab.MARKINGS, Tab.PROPS]), Tab.JUNCTION)
 	# @AI:VAR blocks toggle their own sections: road markings vs junction markings
 	HudSessionBus.selection_mode_changed.emit(mode)
+	if radial_menu != null:
+		radial_menu.set_junction_ready(mode == SelectionMode.JUNCTION)
 
 
 # @AI:FN <=main_base.gd:history ; undo/redo availability
@@ -611,12 +613,12 @@ func clear_junction_arms() -> void:
 	HudJunctionBus.junction_arms_cleared.emit()
 
 
-# @AI:FN <=main_ui.gd load ; mirror junction flags
+# @AI:FN <=selection_presenter.gd:_update_info ; mirror the crosswalk switch of the selected junction
 func set_crosswalks(on: bool) -> void:
 	HudJunctionBus.crosswalks_state_changed.emit(on)
 
 
-# @AI:FN <=main_ui.gd load ; mirror traffic light flag
+# @AI:FN <=selection_presenter.gd:_update_info ; mirror the traffic light switch of the selected junction
 func set_lights(on: bool) -> void:
 	HudJunctionBus.lights_state_changed.emit(on)
 
@@ -624,6 +626,11 @@ func set_lights(on: bool) -> void:
 # @AI:FN <=main_ui.gd load ; mirror transition median flag
 func set_transition_median(on: bool) -> void:
 	HudJunctionBus.transition_median_state_changed.emit(on)
+
+
+# @AI:FN <=main_input.gd radial GUIDE ; mirror the 3D guide edit armed state into the page button
+func set_junction_guide_edit(on: bool) -> void:
+	HudJunctionBus.junction_guide_edit_state_changed.emit(on)
 
 
 # @AI:FN <=selection_presenter.gd ; median pairing rows of a transition node

@@ -504,6 +504,7 @@ func _freeze_snapshot() -> void:
 		frozen.freeze_transition(ctx.graph, nid)
 		frozen.freeze_design(ctx.graph, nid)
 		frozen.freeze_junction(ctx.graph, nid)
+		frozen.freeze_crosswalk_switch(ctx.graph, nid)
 	# @AI:WHY face nodes need the same frozen view: the seam pairing reads every arm
 	for nid in job.face_nodes:
 		if frozen.incident.has(nid) or not ctx.graph.nodes.has(nid):
@@ -512,6 +513,7 @@ func _freeze_snapshot() -> void:
 		frozen.freeze_transition(ctx.graph, nid)
 		frozen.freeze_design(ctx.graph, nid)
 		frozen.freeze_junction(ctx.graph, nid)
+		frozen.freeze_crosswalk_switch(ctx.graph, nid)
 	ctx.snap = frozen
 
 

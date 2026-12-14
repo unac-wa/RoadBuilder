@@ -7,7 +7,7 @@ extends RefCounted
 # @AI:SCHEMA markings: nid:int -> (seam_key:String -> MarkingForm:int); seam key = "ea:sa|eb:sb" sorted
 # @AI:SCHEMA colors: nid:int -> (seam_key:String -> MarkingColor:int)
 # @AI:SCHEMA patterns: nid:int -> (seam_key:String -> MarkingPattern:int)
-# @AI:SCHEMA medians: nid:int -> bool; a missing key means true (old save files)
+# @AI:SCHEMA medians: nid:int -> bool; a missing key means false, the medians stay unjoined
 # @AI:SCHEMA pairs: nid:int -> Array[PackedInt32Array [edge_a, lane_a, edge_b, lane_b]]; lane_b < 0 = keep unjoined
 # @AI:INVARIANT an inner seam map is never stored empty: AUTO clears the key and then the node row
 # @AI:INVARIANT the store never emits: road_graph owns the changed signal and the dirty set
@@ -71,9 +71,9 @@ func set_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int, p
 
 
 # @AI:BLOCK tags=median,pairing
-# @AI:FN <=road_graph.gd:get_transition_median ; default on
+# @AI:FN <=road_graph.gd:get_transition_median ; default off
 func median_of(nid: int) -> bool:
-	return bool(medians.get(nid, true))
+	return bool(medians.get(nid, false))
 
 
 # @AI:FN <=road_graph.gd:set_transition_median ; false when the switch already holds that value

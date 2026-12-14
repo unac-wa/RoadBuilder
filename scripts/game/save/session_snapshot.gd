@@ -23,26 +23,25 @@ var flags := ViewFlags.new()
 
 
 # @AI:FN <=main_ui.gd:_on_save_requested ; freezes the live session into detached records
-static func capture(graph: RoadGraph, defaults_source: RoadDefaults, rig: CameraRig, builder: RoadMeshBuilder, auto_junction_on: bool) -> SessionSnapshot:
+static func capture(graph: RoadGraph, defaults_source: RoadDefaults, rig: CameraRig, auto_junction_on: bool) -> SessionSnapshot:
 	var record := SessionSnapshot.new()
 	record.road = RoadState.capture(graph)
 	record.defaults = defaults_source.copy() if defaults_source != null else RoadDefaults.new()
 	record.camera = CameraPose.capture(rig)
-	record.flags = ViewFlags.capture(auto_junction_on, builder)
+	record.flags = ViewFlags.capture(auto_junction_on)
 	Log.debug("snapshot captured nodes=%d edges=%d custom=%d" % [
 		record.road.nodes.size(), record.road.edges.size(), record.road.custom_markings.size()], "session_snapshot", "capture")
 	return record
 
 
 # @AI:FN <=main_ui.gd:_on_load_requested ; restores every record, graph rebuild fires once
-func apply_to(graph: RoadGraph, defaults_target: RoadDefaults, rig: CameraRig, builder: RoadMeshBuilder) -> void:
+func apply_to(graph: RoadGraph, defaults_target: RoadDefaults, rig: CameraRig) -> void:
 	Log.debug("snapshot apply begin nodes=%d edges=%d" % [road.nodes.size(), road.edges.size()], "session_snapshot", "apply_to")
 	road.apply_to(graph)
 	if defaults_target != null:
 		# @AI:WHY in place: the scene keeps its own RoadDefaults reference alive
 		defaults_target.copy_from(defaults)
 	camera.apply_to(rig)
-	flags.apply_to(builder)
 	Log.info("snapshot apply ok nodes=%d edges=%d" % [graph.nodes.size(), graph.edges.size()], "session_snapshot", "apply_to")
 
 

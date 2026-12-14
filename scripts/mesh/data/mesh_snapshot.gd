@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=mesh_job_snapshot|deps=road_graph.gd,road_edge.gd,node_info.gd,junction_design.gd,junction_group.gd|callers=context/mesh_context.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=mesh,snapshot,thread,read.only,job.scope,junction.design,junction.group,member.degree,merged.degree
+#@ai:tags=mesh,snapshot,thread,read.only,job.scope,junction.design,junction.group,member.degree,merged.degree,junction.switch,crosswalk
 # @AI:INVARIANT frozen by the main thread in _begin_rebuild, read by every worker, never written after
 # @AI:INVARIANT nodes table is complete; edges, incident and transition overrides cover the job scope only
 # @AI:HAZARD an out-of-scope edge falls back to the live RoadEdge: the main thread must not edit it mid-job
@@ -23,6 +23,9 @@ var transition_colors: Dictionary[int, Dictionary] = {}
 var transition_patterns: Dictionary[int, Dictionary] = {}
 var transition_medians: Dictionary[int, bool] = {}
 var transition_median_pairs: Dictionary[int, Array] = {}
+
+# @AI:VAR nid or group rep -> crosswalk switch; a missing key means true, so an old scope keeps its zebras
+var crosswalk_flags: Dictionary[int, bool] = {}
 
 # @AI:VAR nid -> junction design copy; a missing key means the node draws a plain junction
 var designs: Dictionary[int, JunctionDesign] = {}
@@ -155,6 +158,11 @@ func transition_median_pair_rows(nid: int) -> Array:
 	return transition_median_pairs.get(nid, [])
 
 
+# @AI:FN <=road_mesh_base._snap_crosswalk ; frozen under the arm node id and under its rep
+func crosswalk(nid: int) -> bool:
+	return bool(crosswalk_flags.get(nid, true))
+
+
 # @AI:FN <=road_mesh_junction_design._junction_design ; null when this node owns no design
 func design(nid: int) -> JunctionDesign:
 	return designs.get(nid, null)
@@ -190,6 +198,14 @@ func freeze_design(src: RoadGraph, nid: int) -> void:
 	var live: JunctionDesign = src.get_junction_design(nid)
 	if live != null:
 		designs[nid] = live.copy()
+
+
+# @AI:FN <=mesh_pipeline._freeze_snapshot ; one junction crosswalk switch, written under both keys
+# @AI:WHY both keys: a self rendered member reads its own id, a hull panel reads the group rep
+func freeze_crosswalk_switch(src: RoadGraph, nid: int) -> void:
+	var on := src.get_junction_crosswalk(nid)
+	crosswalk_flags[nid] = on
+	crosswalk_flags[src.junction_rep(nid)] = on
 
 
 # @AI:FN <=road_mesh_builder._freeze_snapshot ; copy the group of one member, keyed by rep

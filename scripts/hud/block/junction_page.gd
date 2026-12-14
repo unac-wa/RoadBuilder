@@ -97,6 +97,7 @@ func _listen() -> void:
 	HudJunctionBus.lights_state_changed.connect(set_lights)
 	HudJunctionBus.transition_median_state_changed.connect(set_transition_median)
 	HudJunctionBus.transition_median_pairs_changed.connect(set_transition_median_pairs)
+	HudJunctionBus.junction_guide_edit_state_changed.connect(set_junction_guide_edit)
 	# @AI:SIG connect=_arm_all_button.pressed ; emit=HudJunctionBus.junction_arm_selection_changed
 	_arm_all_button.pressed.connect(_on_arm_select_all.bind(true))
 	_arm_none_button.pressed.connect(_on_arm_select_all.bind(false))
@@ -188,6 +189,13 @@ func set_lights(on: bool) -> void:
 func set_transition_median(on: bool) -> void:
 	_is_syncing = true
 	_transition_median_check.button_pressed = on
+	_is_syncing = false
+
+
+# @AI:FN <=HudJunctionBus.junction_guide_edit_state_changed ; echo guarded button mirror
+func set_junction_guide_edit(on: bool) -> void:
+	_is_syncing = true
+	_junction_guide_edit_button.set_pressed_no_signal(on)
 	_is_syncing = false
 
 

@@ -5,7 +5,7 @@ extends RoadBuilderInputTopology
 #@ai:role=scene_part6_input|extends=input/input_topology.gd|deps=input/input_guide.gd,input/input_paint.gd,input/input_select.gd,input/input_delete.gd,input/input_build.gd,input/input_topology.gd,main_ui.gd,ground_probe.gd,arm_pick.gd,chain_builder.gd,road_topology.gd,build_mode.gd,build_constraint.gd,road_replace.gd,road_preset.gd,point_util.gd,curve_util.gd,paint_mark.gd|callers=main.gd|risk=4
 #@ai:split=part6/7|prev=main_ui.gd|next=main.gd
 #@ai:chain=input/input_guide.gd,input/input_paint.gd,input/input_select.gd,input/input_delete.gd,input/input_build.gd,input/input_topology.gd,main_input.gd
-#@ai:tags=input,tool.fsm,input.radial,junction.drag,member.drag,guide.edit,guide.line,lane.arrow,split,merge,cross,line.tool,delete,eyedropper,curve.build,transition,replace,measure,focus,build.height,height.gate,tool.hud.sync
+#@ai:tags=input,tool.fsm,input.radial,junction.drag,member.drag,guide.edit,guide.edit.radial,guide.line,lane.arrow,split,merge,cross,line.tool,delete,eyedropper,curve.build,transition,replace,measure,focus,build.height,height.gate,tool.hud.sync
 # @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 2)
 # @AI:INVARIANT one click = one history transaction: _unhandled_input opens it before the tool dispatch
 # @AI:INVARIANT arm gizmo drag outranks member drag, member drag outranks node drag
@@ -386,9 +386,30 @@ func _apply_radial_action(action: int) -> void:
 			_set_tool(RoadHUD.Tool.SPLIT)
 		RoadRadialMenu.Action.MERGE:
 			_set_tool(RoadHUD.Tool.MERGE)
+		RoadRadialMenu.Action.GUIDE:
+			_toggle_guide_edit()
+			return
 		_:
 			return
 	Log.info("radial action %d -> %s" % [action, _tool_name(_tool)], "main", "_apply_radial_action")
+
+
+# @AI:FN <=_apply_radial_action radial GUIDE ; arm or drop the lane link edit of the selected junction
+# @AI:SIG emit=hud.gd:set_junction_guide_edit -> HudJunctionBus.junction_guide_edit_state_changed
+func _toggle_guide_edit() -> void:
+	if _selected_node == -1 or not graph.nodes.has(_selected_node) or graph.junction_degree(_selected_node) < 2:
+		hud.set_info("设置导向连线: 请先选中一个交口")
+		return
+	if _tool != RoadHUD.Tool.SELECT:
+		_set_tool(RoadHUD.Tool.SELECT)
+	var on := not _guide_edit
+	_cancel_guide_click()
+	set_guide_edit(on)
+	hud.set_junction_guide_edit(on)
+	if on:
+		hud.set_info("编辑导向连线: 点击进口车道端点小球选中源,再点绿色目标建立对接、点橙色目标删除对接\n仅供车流模拟使用,不绘制路面标线;右键或 Esc 取消")
+	else:
+		_update_info()
 
 
 # @AI:BLOCK tags=pick,eyedropper,template

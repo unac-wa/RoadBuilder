@@ -590,6 +590,8 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.set_junction_markings(_build_junction_markings(_selected_node))
 		hud.set_crosswalk_rows(_build_crosswalk_rows(_selected_node))
 		hud.set_transition_median(graph.get_transition_median(_selected_node))
+		hud.set_crosswalks(graph.get_junction_crosswalk(_selected_node))
+		hud.set_lights(graph.get_junction_lights(_selected_node))
 		hud.set_transition_median_pairs(_build_median_pair_entries(_selected_node))
 		hud.set_info("已选中路口 #%d\n连接 %d 条道路,拖动节点可变形" % [_selected_node, graph.junction_degree(_selected_node)])
 	else:

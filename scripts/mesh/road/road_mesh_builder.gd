@@ -333,18 +333,6 @@ func _on_rebuild_finished() -> void:
 	mesh_rebuilt.emit()
 
 
-# @AI:FN <=main_ui.gd:_on_crosswalks_toggled ; rebuild is cheap enough to run eagerly
-func set_show_crosswalks(value: bool) -> void:
-	_ctx.show_crosswalks = value
-	rebuild()
-
-
-# @AI:FN <=main_ui.gd:_on_lights_toggled ; empty specs clear existing signals
-func set_show_traffic_lights(value: bool) -> void:
-	_ctx.show_traffic_lights = value
-	rebuild()
-
-
 # @AI:FN <=selection_presenter.gd:_update_markers ; selection ribbon only: no full mesh pass
 func set_selected_edge(eid: int) -> void:
 	if _ctx.selected_edge == eid:

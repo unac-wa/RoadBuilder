@@ -81,7 +81,7 @@ static func flag_rows(source: Dictionary[int, bool]) -> Array[Array]:
 	return rows
 
 
-# @AI:FN <=road_state.gd:from_dict ; bad rows skipped, missing field yields an empty map (= all on)
+# @AI:FN <=road_state.gd:from_dict ; bad rows skipped, a missing field yields an empty map (= auto default)
 static func flag_from(raw: Variant) -> Dictionary[int, bool]:
 	var result: Dictionary[int, bool] = {}
 	if not raw is Array:

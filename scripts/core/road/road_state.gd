@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=road_snapshot|deps=road_graph.gd,road_edge.gd,graph_serializer.gd|callers=session_snapshot.gd|risk=2
-#@ai:tags=save,road.snapshot,serialize,deep.copy,node.props,prop.override,junction.prop,node.height,roundtrip,transitions,junction.design,guide.line,channelization,wait.area,junction.group,migration
+#@ai:tags=save,road.snapshot,serialize,deep.copy,node.props,prop.override,junction.prop,node.height,roundtrip,transitions,junction.design,guide.line,channelization,wait.area,junction.group,migration,junction.switch,crosswalk,traffic.light
 # @AI:INVARIANT capture and apply both deep-copy: the snapshot never shares objects with RoadGraph
 # @AI:INVARIANT ids are preserved so paint seam keys and custom anchors keep resolving
 # @AI:INVARIANT junction ids survive apply_to: the groups are written back, never re-created
@@ -19,10 +19,16 @@ var custom_markings: Array[Dictionary] = []
 var transition_markings: Dictionary[int, Dictionary] = {}
 var transition_colors: Dictionary[int, Dictionary] = {}
 var transition_patterns: Dictionary[int, Dictionary] = {}
-# @AI:VAR per node transition median switch; a missing key means true (old save files)
+# @AI:VAR per node transition median switch; a missing key means false, the medians stay unjoined
 var transition_medians: Dictionary[int, bool] = {}
 # @AI:VAR per node manual median pairing; a missing key means fully auto
 var transition_median_pairs: Dictionary[int, Array] = {}
+# @AI:VAR per junction crosswalk switch: frozen copy of RoadGraph.junction_crosswalks
+# @AI:SCHEMA junction_crosswalks: key:int -> bool; key = -(jid+1) when grouped, node id otherwise
+var junction_crosswalks: Dictionary[int, bool] = {}
+# @AI:VAR per junction traffic light switch: same key convention as junction_crosswalks
+# @AI:SCHEMA junction_lights: key:int -> bool; a missing key means auto (degree > 2)
+var junction_lights: Dictionary[int, bool] = {}
 # @AI:VAR per node sidewalk prop overrides: frozen copies, never shared with RoadGraph
 var node_props: Dictionary[int, SidewalkPropSettings] = {}
 
@@ -55,6 +61,8 @@ static func capture(graph: RoadGraph) -> RoadState:
 	state.transition_patterns = GraphSerializer.seam_copy(graph.transition_patterns)
 	state.transition_medians = GraphSerializer.flag_copy(graph.transition_medians)
 	state.transition_median_pairs = GraphSerializer.link_copy(graph.transition_median_pairs)
+	state.junction_crosswalks = GraphSerializer.flag_copy(graph.junction_crosswalks)
+	state.junction_lights = GraphSerializer.flag_copy(graph.junction_lights)
 	state.node_props = _copy_prop_map(graph.node_prop_overrides, graph.nodes)
 	state.node_designs = _copy_design_map(graph.node_designs, graph.nodes)
 	state.junctions = _copy_junctions(graph.junctions)
@@ -84,6 +92,8 @@ func apply_to(graph: RoadGraph) -> void:
 	graph.transition_patterns = GraphSerializer.seam_copy(transition_patterns)
 	graph.transition_medians = GraphSerializer.flag_copy(transition_medians)
 	graph.transition_median_pairs = GraphSerializer.link_copy(transition_median_pairs)
+	graph.junction_crosswalks = GraphSerializer.flag_copy(junction_crosswalks)
+	graph.junction_lights = GraphSerializer.flag_copy(junction_lights)
 	graph.node_prop_overrides = _copy_prop_map(node_props, graph.nodes)
 	graph.node_designs = _copy_design_map(node_designs, graph.nodes)
 	graph.last_curve_edge = last_curve_edge
@@ -137,6 +147,8 @@ func to_dict() -> Dictionary:
 		"transition_patterns": GraphSerializer.seam_rows(transition_patterns),
 		"transition_medians": GraphSerializer.flag_rows(transition_medians),
 		"transition_median_pairs": GraphSerializer.link_rows(transition_median_pairs),
+		"junction_crosswalks": GraphSerializer.flag_rows(junction_crosswalks),
+		"junction_lights": GraphSerializer.flag_rows(junction_lights),
 		"node_props": _prop_rows(node_props),
 		"node_designs": _design_rows(node_designs),
 		"junctions": _junction_rows(junctions),
@@ -173,9 +185,12 @@ static func from_dict(data: Dictionary) -> RoadState:
 	state.transition_markings = GraphSerializer.seam_from(data.get("transitions", []))
 	state.transition_colors = GraphSerializer.seam_from(data.get("transition_colors", []))
 	state.transition_patterns = GraphSerializer.seam_from(data.get("transition_patterns", []))
-	# @AI:WHY absent field: an old save file keeps every transition median on
+	# @AI:WHY absent field: an old save file keeps every transition median off
 	state.transition_medians = GraphSerializer.flag_from(data.get("transition_medians", []))
 	state.transition_median_pairs = GraphSerializer.link_from(data.get("transition_median_pairs", []))
+	# @AI:WHY no node check: a stale junction key is harmless, the getter falls back to auto
+	state.junction_crosswalks = GraphSerializer.flag_from(data.get("junction_crosswalks", []))
+	state.junction_lights = GraphSerializer.flag_from(data.get("junction_lights", []))
 	# @AI:WHY absent field: an old save file simply has no node override
 	state.node_props = _prop_from(data.get("node_props", []))
 	# @AI:WHY absent field: an old save file simply has no junction design

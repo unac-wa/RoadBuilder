@@ -2,8 +2,8 @@ class_name RoadGraph
 extends Node
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
-#@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd,custom_marking_store.gd,transition_override_store.gd,junction_design.gd,graph_adjacency.gd|callers=main.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,junction.height.gate,adjacency,incident,seam.key,dirty.set,delete.queue,id.alloc,weld.guard,scope,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration,node.merge
+#@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd,custom_marking_store.gd,transition_override_store.gd,junction_switch_store.gd,junction_design.gd,graph_adjacency.gd|callers=main.gd,road_mesh_builder.gd|risk=4
+#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,junction.height.gate,adjacency,incident,seam.key,dirty.set,delete.queue,id.alloc,weld.guard,scope,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration,node.merge,junction.switch,crosswalk,traffic.light
 # @AI:INVARIANT road width independent of lane widths; lane widths only drive markings
 # @AI:INVARIANT node positions stay planar(y=0); elevation lives in node_heights only
 # @AI:INVARIANT every mutation emits changed; mesh builder rebuilds via deferred flush
@@ -14,9 +14,9 @@ extends Node
 # @AI:INVARIANT no graph edge joins two members of one group: the lane graph links them by rep
 # @AI:HAZARD never edit edge/lane fields from outside: use setters so changed fires
 # @AI:WHY the paint maps live in stores: this class owns topology, signals and the dirty set only
-# @AI:SYNC custom_marking_store.gd:links ; transition_override_store.gd:markings,colors,patterns,medians,pairs
+# @AI:SYNC custom_marking_store.gd:links ; transition_override_store.gd:markings,colors,patterns,medians,pairs ; junction_switch_store.gd:crosswalks,lights
 
-signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,clear_junction_markings,move_node,set_node_height,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,apply_road_presets,reverse_lane_group,set_node_prop_override,set_junction_design,toggle_junction_guide_override,rebuild,merge_nodes ; connect=main.gd:_ready,road_mesh_builder.gd:setup
+signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,set_junction_crosswalk,set_junction_lights,clear_junction_markings,move_node,set_node_height,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,apply_road_presets,reverse_lane_group,set_node_prop_override,set_junction_design,toggle_junction_guide_override,rebuild,merge_nodes ; connect=main.gd:_ready,road_mesh_builder.gd:setup
 
 # @AI:VAR custom link bulge default, percent of chord; stored per link so links never share a curve
 const DEFAULT_CUSTOM_CURVE := 50.0
@@ -71,6 +71,7 @@ var _next_junction := 1
 # @AI:VAR single responsibility helpers: paint stores and the adjacency cache
 var _custom := CustomMarkingStore.new()
 var _transitions := TransitionOverrideStore.new()
+var _switches := JunctionSwitchStore.new()
 var _adjacency := GraphAdjacency.new()
 var _spatial := GraphSpatialIndex.new()
 
@@ -107,7 +108,7 @@ var transition_patterns: Dictionary[int, Dictionary]:
 		_transitions.patterns = value
 
 # @AI:VAR per node switch: true = medians of both roads are joined across a deg-2 transition
-# @AI:SCHEMA transition_medians: nid:int -> bool; a missing key means true (old save files)
+# @AI:SCHEMA transition_medians: nid:int -> bool; a missing key means false, medians stay unjoined
 var transition_medians: Dictionary[int, bool]:
 	get:
 		return _transitions.medians
@@ -121,6 +122,23 @@ var transition_median_pairs: Dictionary[int, Array]:
 		return _transitions.pairs
 	set(value):
 		_transitions.pairs = value
+
+# @AI:VAR per junction crosswalk switch: owned by the instance, no global builder gate exists
+# @AI:SCHEMA junction_crosswalks: key:int -> bool; key = -(jid+1) when grouped, nid otherwise
+# @AI:SCHEMA a missing key means auto: degree > 2 draws crosswalks, otherwise it does not
+var junction_crosswalks: Dictionary[int, bool]:
+	get:
+		return _switches.crosswalks
+	set(value):
+		_switches.crosswalks = value
+
+# @AI:VAR per junction traffic light switch: same key and auto rule as junction_crosswalks
+# @AI:SCHEMA junction_lights: key:int -> bool; a missing key means auto (degree > 2)
+var junction_lights: Dictionary[int, bool]:
+	get:
+		return _switches.lights
+	set(value):
+		_switches.lights = value
 
 # @AI:VAR dirty set: incremental rebuild scope; _dirty_all wins over the id lists
 var _dirty_edges: PackedInt32Array = PackedInt32Array()
@@ -161,6 +179,7 @@ func clear() -> void:
 	_adjacency.invalidate()
 	_custom.clear()
 	_transitions.clear_all()
+	_switches.clear_all()
 	node_prop_overrides.clear()
 	node_designs.clear()
 	last_curve_edge = -1
@@ -289,7 +308,7 @@ func set_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slo
 	changed.emit()
 
 
-# @AI:FN <=context/mesh_context.gd:_snap_transition_median, selection_presenter.gd:_update_info ; default on
+# @AI:FN <=context/mesh_context.gd:_snap_transition_median, selection_presenter.gd:_update_info ; default off
 func get_transition_median(nid: int) -> bool:
 	return _transitions.median_of(nid)
 
@@ -318,6 +337,68 @@ func set_transition_median_link(nid: int, edge: int, lane: int, mode: int, peer_
 	_transitions.set_median_link(nid, edge, lane, mode, peer_edge, peer_lane)
 	mark_node_face(nid)
 	changed.emit()
+
+
+# @AI:BLOCK tags=junction.switch,crosswalk,traffic.light
+# @AI:FN <=selection_presenter.gd:_update_info, mesh_context.gd:snap_crosswalk ; stable key of one instance switch
+# @AI:WHY group id: members may be merged away, the group id keeps the flag on the same intersection
+# @AI:WHY negative: node ids start at 1, a bare group id would collide with a plain node id
+func junction_switch_key(nid: int) -> int:
+	var jid := junction_of(nid)
+	return -(jid + 1) if jid >= 0 else nid
+
+
+# @AI:FN <=mesh_context.gd:snap_crosswalk, selection_presenter.gd:_update_info ; auto default when no row
+func get_junction_crosswalk(nid: int) -> bool:
+	return _switches.crosswalk_of(junction_switch_key(nid), _switch_auto(nid))
+
+
+# @AI:FN <=main_ui.gd:_on_crosswalks_toggled ; one instance only, writing the auto value erases the row
+# @AI:SIG emit=changed ; connect=main.gd:_ready,road_mesh_builder.gd:setup
+func set_junction_crosswalk(nid: int, on: bool) -> void:
+	if not nodes.has(nid):
+		return
+	if not _switches.set_crosswalk(junction_switch_key(nid), on, _switch_auto(nid)):
+		return
+	_mark_junction_switch(nid)
+	changed.emit()
+
+
+# @AI:FN <=mesh_context.gd:snap_lights, selection_presenter.gd:_update_info ; auto default when no row
+func get_junction_lights(nid: int) -> bool:
+	return _switches.light_of(junction_switch_key(nid), _switch_auto(nid))
+
+
+# @AI:FN <=main_ui.gd:_on_lights_toggled ; one instance only, writing the auto value erases the row
+# @AI:SIG emit=changed ; connect=main.gd:_ready,road_mesh_builder.gd:setup
+func set_junction_lights(nid: int, on: bool) -> void:
+	if not nodes.has(nid):
+		return
+	if not _switches.set_light(junction_switch_key(nid), on, _switch_auto(nid)):
+		return
+	_mark_junction_switch(nid)
+	changed.emit()
+
+
+# @AI:FN <=get_junction_crosswalk, get_junction_lights ; a real intersection is on, a pass-through is off
+func _switch_auto(nid: int) -> bool:
+	return junction_degree(nid) > 2
+
+
+# @AI:FN <=set_junction_crosswalk, set_junction_lights ; dirty the parts this switch repaints
+# @AI:WHY panel key: the hull zebra parts are rebuilt under the group rep
+# @AI:WHY self members: a member outside panel_members draws its own faces and zebras
+func _mark_junction_switch(nid: int) -> void:
+	var group := junction_group(junction_of(nid))
+	if group == null:
+		mark_node(nid)
+		return
+	if group.has_panel():
+		mark_node(group.rep)
+	for member in group.members:
+		if group.panel_members.has(member):
+			continue
+		mark_node(member)
 
 
 # @AI:BLOCK tags=junction.marking.clear,transition.override,custom.line

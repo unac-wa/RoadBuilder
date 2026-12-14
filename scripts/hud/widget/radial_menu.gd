@@ -3,14 +3,15 @@ extends Control
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=hud_radial_wheel|deps=none|callers=hud.gd,hud_base.gd,main.gd|risk=3
-#@ai:tags=radial,wheel,right.click,hud,tool,tool.split,tool.merge,tool.line,tween,animation,fade,expand,sub.menu
-# @AI:INVARIANT level 0 slot id: 0 = line, +1 = node group, -99 = centre
+#@ai:tags=radial,wheel,right.click,hud,tool,tool.split,tool.merge,tool.line,tween,animation,fade,expand,sub.menu,guide.line,guide.edit
+# @AI:INVARIANT level 0 slot id: 0 = line, +1 = node group, +2 = junction group, -99 = centre
 # @AI:INVARIANT level 1 ignores the level 0 hit test: only the parent slot brings level 0 back
 # @AI:INVARIANT hit test is angle only: past the outer rim the sector under the cursor still wins
 # @AI:INVARIANT mouse_filter stays IGNORE: the 3D tools must keep receiving every click
 # @AI:HAZARD every new tween kills the old one: stacked tweens make the ring jitter
 
 # @AI:VAR level 0 ring geometry in HUD design units: compact ring, narrow label band
+# @AI:VAR slot ids: 0 = top, +1 = upper right, +2 = lower right, -3 = bottom, -2 = lower left, -1 = upper left
 const SECTOR_COUNT := 6
 const SECTOR_STEP_DEG := 60.0
 const TOP_ANGLE_DEG := -90.0
@@ -22,6 +23,8 @@ const RIM_WIDTH := 2.0
 const FONT_SIZE := 16
 const CENTRE_FONT_SIZE := 15
 const SLOT_NONE := -99
+# @AI:VAR group opened only while a junction node is selected, otherwise the slot freezes
+const JUNCTION_SLOT := 2
 
 # @AI:VAR level 1 ring: third concentric circle, children split the 120 degree span below it
 const SUB_INNER_RADIUS := 134.0
@@ -48,6 +51,7 @@ enum Action {
 	LINE,
 	SPLIT,
 	MERGE,
+	GUIDE,
 }
 
 # @AI:VAR plain button actions: a slot without an entry here releases as NONE
@@ -56,11 +60,17 @@ const SLOT_ACTIONS := {
 }
 
 # @AI:VAR group table: any level 0 slot may own level 1, children are keyed -1 / +1 around it
+# @AI:VAR slot +2 (lower right) is the junction group, its only child arms the lane link edit
 const GROUPS := {
 	1: {
 		"label": "节点",
 		"children": {-1: "增节点", 1: "删节点"},
 		"actions": {-1: Action.SPLIT, 1: Action.MERGE},
+	},
+	2: {
+		"label": "路口",
+		"children": {0: "导向连线"},
+		"actions": {0: Action.GUIDE},
 	},
 }
 
@@ -90,6 +100,8 @@ var _parent_left := false
 var _parent_rearm := false
 var _expand := 0.0
 var _sub_expand := 0.0
+# @AI:VAR selection gate of JUNCTION_SLOT, pushed by hud.gd:set_selection_mode
+var _junction_ready := false
 var _expand_tween: Tween
 var _sub_tween: Tween
 var _fade_tween: Tween
@@ -133,7 +145,17 @@ func close() -> void:
 	_fade_tween.tween_callback(hide)
 
 
-# @AI:FN <=hud_base.gd:radial_move ; level 0 aims, level 1 only answers to its own parent slot
+# @AI:FN <=hud.gd:set_selection_mode ; a frozen junction slot draws dead and never opens level 1
+func set_junction_ready(on: bool) -> void:
+	if _junction_ready == on:
+		return
+	_junction_ready = on
+	if not on and _level == 1 and _parent == JUNCTION_SLOT:
+		_exit_sub()
+	queue_redraw()
+
+
+# @AI:FN <=hud.gd:radial_move ; level 0 aims, level 1 only answers to its own parent slot
 func set_cursor(cursor_viewport: Vector2) -> void:
 	if not _open:
 		return
@@ -167,7 +189,7 @@ func to_local_viewport(point: Vector2) -> Vector2:
 # @AI:FN <=set_cursor ; hover switches from anywhere, only entering the button area opens level 1
 func _cursor_level_zero(local: Vector2) -> void:
 	var slot := _slot_at(local)
-	if GROUPS.has(slot):
+	if _is_live(slot) and GROUPS.has(slot):
 		var came_from_other := _hover != slot
 		_hover = slot
 		var in_ring := (local - _center).length() <= OUTER_RADIUS + RING_PUSH
@@ -310,8 +332,10 @@ func _child_keys() -> PackedInt32Array:
 	return keys
 
 
-# @AI:FN <=_draw_level_zero, _draw_centre ; a slot is live when it owns an action or a group
+# @AI:FN <=_draw_level_zero, _draw_centre ; a slot is live when it owns an action or a ready group
 func _is_live(slot: int) -> bool:
+	if slot == JUNCTION_SLOT and not _junction_ready:
+		return false
 	return GROUPS.has(slot) or SLOT_LABELS.has(slot)
 
 

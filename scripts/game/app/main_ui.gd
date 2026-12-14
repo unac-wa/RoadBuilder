@@ -27,7 +27,7 @@ func _tick_autosave() -> void:
 
 # @AI:FN <=_write_autosave, _on_save_requested ; one capture path so both slot kinds freeze the same data
 func _capture_snapshot() -> SessionSnapshot:
-	return SessionSnapshot.capture(graph, _road_defaults, camera_rig, builder, auto_junction)
+	return SessionSnapshot.capture(graph, _road_defaults, camera_rig, auto_junction)
 
 
 # @AI:FN <=_write_autosave, _on_save_requested ; "base · date" keeps two saves of the same text apart
@@ -52,15 +52,25 @@ func _write_autosave() -> void:
 	_refresh_network_stats()
 
 
-# @AI:BLOCK tags=handlers,toggles
-# @AI:FN <=hud.crosswalks_toggled ; delegates to builder.set_show_crosswalks
+# @AI:BLOCK tags=handlers,toggles,junction.switch
+# @AI:FN <=junction_page.gd:crosswalks_toggled ; per junction instance switch, the graph emit rebuilds the zebra
 func _on_crosswalks_toggled(on: bool) -> void:
-	builder.set_show_crosswalks(on)
+	if _selected_node == -1 or not graph.nodes.has(_selected_node):
+		return
+	_begin_edit()
+	graph.set_junction_crosswalk(_selected_node, on)
+	_end_edit("junction.crosswalk")
+	_update_markers()
 
 
-# @AI:FN <=hud.lights_toggled ; delegates to builder.set_show_traffic_lights
+# @AI:FN <=junction_page.gd:lights_toggled ; per junction instance switch, the graph emit rebuilds the signals
 func _on_lights_toggled(on: bool) -> void:
-	builder.set_show_traffic_lights(on)
+	if _selected_node == -1 or not graph.nodes.has(_selected_node):
+		return
+	_begin_edit()
+	graph.set_junction_lights(_selected_node, on)
+	_end_edit("junction.lights")
+	_update_markers()
 
 
 # @AI:FN <=hud.prop_settings_changed ; every props edit becomes one undo step on the selected edge or node
@@ -492,7 +502,7 @@ func _on_load_requested(slot_index: int) -> void:
 		hud.reload_saves()
 		return
 	_reset_before_load()
-	snapshot.apply_to(graph, _road_defaults, camera_rig, builder)
+	snapshot.apply_to(graph, _road_defaults, camera_rig)
 	# @AI:WHY drop history on load: undoing across two different documents makes no sense
 	_history.reset()
 	_sync_history_buttons()
@@ -500,8 +510,6 @@ func _on_load_requested(slot_index: int) -> void:
 	_autosave_stamp = ""
 	auto_junction = snapshot.flags.auto_junction
 	hud.set_auto_junction(auto_junction)
-	hud.set_crosswalks(snapshot.flags.crosswalks)
-	hud.set_lights(snapshot.flags.traffic_lights)
 	_push_default_params()
 	_update_markers()
 	_update_info()

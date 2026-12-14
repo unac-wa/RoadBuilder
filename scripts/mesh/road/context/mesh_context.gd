@@ -254,8 +254,6 @@ const FRUSTUM_CULL_PLANS := 2
 var graph: RoadGraph
 # @AI:VAR job snapshot: non-null only while a rebuild job runs, every worker reads it instead of graph
 var snap: MeshSnapshot = null
-var show_crosswalks := true
-var show_traffic_lights := true
 var selected_edge := -1
 # @AI:VAR drag mirror: set by the facade, a drag skips the stagger delay of the rebuild scheduler
 var dragging := false
@@ -452,6 +450,24 @@ func snap_transition_median_pairs(nid: int) -> Array:
 	if snap != null:
 		return snap.transition_median_pair_rows(nid)
 	return graph.get_transition_median_pairs(nid)
+
+
+# @AI:FN <=paint/mesh_marks.gd:_build_crosswalks, job/mesh_dispatch.gd:_build_node ; per junction zebra switch
+# @AI:WHY frozen first: the zebra pass runs on a worker thread, a live read would race the HUD
+func snap_crosswalk(nid: int) -> bool:
+	if snap != null:
+		return snap.crosswalk(nid)
+	if graph != null:
+		return graph.get_junction_crosswalk(nid)
+	return false
+
+
+# @AI:FN <=paint/mesh_marks.gd:build_traffic ; per junction signal switch
+# @AI:WHY live graph: the signal pass runs on the main thread, so a frozen copy buys nothing
+func snap_lights(nid: int) -> bool:
+	if graph != null:
+		return graph.get_junction_lights(nid)
+	return true
 
 
 # @AI:FN <=road_topology.gd:segment_crossings ; broad-phase candidate ids around a new leg
