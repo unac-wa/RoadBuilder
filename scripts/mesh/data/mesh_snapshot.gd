@@ -82,8 +82,12 @@ func height(nid: int) -> float:
 
 # @AI:FN <=road_mesh_base._snap_degree
 # @AI:WHY a panel member reports the whole hull: one arm must not read as a dead end
+# @AI:WHY live group fallback: a decal or paint job freezes no junction row, so a member would
+#        count only its own two edges, read as a dead end and move its arrow onto the zebra
 func degree(nid: int) -> int:
 	var group_row := junction(nid)
+	if group_row == null and _live != null:
+		group_row = _live.junction_group(_live.junction_of(nid))
 	if group_row != null and group_row.panel_members.has(nid):
 		var cached: int = panel_degrees.get(group_row.rep, -1)
 		return cached if cached >= 0 else _panel_degree(group_row)
