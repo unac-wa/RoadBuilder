@@ -3,7 +3,7 @@ extends Node
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=sim_controller|deps=lane_graph.gd,route_planner.gd,vehicle_store.gd,pedestrian_store.gd,entity_bus.gd,signal_controller.gd,signal_plan.gd,follow_system.gd,change_system.gd,crossing_system.gd|callers=main.gd|risk=3
-#@ai:tags=sim,world,controller,lane_graph,route,rebuild,dirty,accumulator,stats,orphan,signal,congestion,spawn,collision,separation,junction.gate
+#@ai:tags=sim,world,controller,lane_graph,route,rebuild,dirty,accumulator,stats,orphan,signal,congestion,spawn,collision,separation,junction.gate,entry,queue.balance
 # @AI:IMPL owns the sim state and the rebuild loop: dirty graph -> lane table -> fixed-step systems
 # @AI:INVARIANT the lane table is rebuilt only between two steps, never inside one
 # @AI:INVARIANT a car whose lane vanished is released, never silently moved to another lane
@@ -37,6 +37,12 @@ const CHANGE_INTERVAL := 0.6
 # @AI:VAR congestion sampling: one sample per second, capacity assumes this bumper spacing
 const CONGESTION_INTERVAL := 1.0
 const VEHICLE_SPACING := 7.5
+
+# @AI:VAR entry pick: cars inside the last metres of a lane count as the queue that lane holds
+# @AI:VAR entry pick: slots a car may move off its geometric continuation, one keeps the junction hop sane
+# @AI:WHY weight: 1 / (1 + load) makes an empty lane twice as likely as a lane holding one car
+const QUEUE_RANGE := 60.0
+const ENTRY_STEP := 1
 
 # @AI:VAR default junction signal: two geometric phases, short enough for a city block
 const SIGNAL_GREEN := 7.0
@@ -431,7 +437,7 @@ func _next_lane(id: int, lane: int) -> int:
 		if lanes.manual_next_of(lane):
 			vehicles.route[id] = -1
 			vehicles.route_pos[id] = -1
-		return locked
+		return _prefer_clear(id, locked, lane)
 	var route := _ensure_route(id, lane)
 	if route >= 0:
 		var edges := routes.edges(route)
@@ -441,10 +447,62 @@ func _next_lane(id: int, lane: int) -> int:
 			# @AI:WHY node check: a route edge that does not touch this junction must not teleport the car
 			if entry >= 0 and lanes.entry_node[entry] == lanes.exit_node[lane]:
 				vehicles.route_pos[id] = pos + 1
-				return entry
+				return _prefer_clear(id, entry, lane)
 		vehicles.route[id] = -1
 		vehicles.route_pos[id] = -1
 	return -1
+
+
+# @AI:BLOCK tags=entry,queue.balance,approach ; spread the traffic of one approach over its equal lanes
+# @AI:FN <=_next_lane ; weighted pick among the entry lanes that leave on the same edge
+# @AI:INVARIANT candidates stay within ENTRY_STEP slots of entry, so the junction hop never swerves
+# @AI:WHY not the plain entry lane: several lanes may carry the planned turn, the nearest one may be the busy one
+# @AI:WHY weight not argmin: a car does not always take the shortest queue, so the flow keeps some spread
+func _prefer_clear(id: int, entry: int, from_lane: int) -> int:
+	var candidates := lanes.entry_lanes(lanes.exit_node[from_lane], lanes.edge_id_of[entry])
+	if candidates.size() < 2:
+		return entry
+	var want := _entry_next_edge(entry)
+	var slot: int = lanes.slot_of[entry]
+	var pool := PackedInt32Array()
+	var weights := PackedFloat32Array()
+	var total := 0.0
+	for cand: int in candidates:
+		if _entry_next_edge(cand) != want or absi(lanes.slot_of[cand] - slot) > ENTRY_STEP:
+			continue
+		var weight := 1.0 / (1.0 + float(_entry_load(cand)))
+		pool.append(cand)
+		weights.append(weight)
+		total += weight
+	if pool.size() < 2:
+		return entry
+	# @AI:WHY hash salt: a replay of the same id and lane must pick the same entry, no RNG state
+	# @AI:WHY not argmin: equal loads still draw a random lane, so the fleet keeps a natural spread
+	var roll := total * _unit(id, from_lane)
+	var last := pool.size() - 1
+	for i in pool.size():
+		roll -= weights[i]
+		if roll <= 0.0:
+			return pool[i]
+	return pool[last]
+
+
+# @AI:FN <=_prefer_clear ; downstream edge of an entry lane, -1 at a dead end
+func _entry_next_edge(entry: int) -> int:
+	var nxt: int = lanes.next_of(entry)
+	return lanes.edge_id_of[nxt] if nxt >= 0 else -1
+
+
+# @AI:FN <=_prefer_clear ; cars standing in the last QUEUE_RANGE metres of a lane
+# @AI:WHY the tail only: a few fast cars on an empty approach are not a queue
+func _entry_load(lane: int) -> int:
+	var slice := FollowSystem.lane_slice(vehicles, lane)
+	var from := lanes.lane_length(lane) - QUEUE_RANGE
+	var count := 0
+	for other: int in slice:
+		if vehicles.s[other] >= from:
+			count += 1
+	return count
 
 
 # @AI:FN <=_next_lane, spawn_one ; plan a route once, reuse the cached id afterwards

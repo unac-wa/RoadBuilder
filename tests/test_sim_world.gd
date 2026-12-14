@@ -125,7 +125,8 @@ func _test_travel() -> void:
 	_sim.vehicles.speed[id] = 10.0
 	_sim.vehicles.desired_speed[id] = 10.0
 	_sim.step(0.05)
-	_assert(_sim.vehicles.lane[id] == LaneGraph.encode(2, 2), "travel: the car continues on the next edge")
+	# @AI:WHY edge only: the entry pick may draw any qualifying lane of the next edge
+	_assert(_sim.lanes.edge_id_of[_sim.vehicles.lane[id]] == 2, "travel: the car continues on the next edge")
 	_assert(_sim.vehicles.s[id] < 1.0, "travel: the station wraps onto the new lane, got %.3f" % _sim.vehicles.s[id])
 
 	_sim.vehicles.s[id] = 99.99

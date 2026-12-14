@@ -35,8 +35,12 @@ const LANE_CHANGE_TIME := 1.6
 const LANE_CHANGE_YAW_MAX := 0.15
 
 # @AI:VAR junction turn: a cubic Bezier over the interior, control handle as a fraction of the gap
-# @AI:WHY proportional: the same 35% the junction guide wire uses, so the car turns along that wire
+# @AI:WHY proportional: the same 35% the junction wire uses, so the car turns along that wire
 const HOP_HANDLE_RATIO := 0.35
+
+# @AI:VAR entry blend: a lane change across the junction face is eased when the offset is this small
+# @AI:WHY a ceiling: a lane on the other side of the median must still snap, blending it would slide the car
+const ENTRY_BLEND_MAX := 3.8
 
 # @AI:VAR a gap shorter than this is a shared face, no arc is drawn
 const GAP_EPS := 0.05
@@ -115,6 +119,9 @@ class LaneGeom extends RefCounted:
 	var hop_c2 := Vector3.ZERO
 	var hop_d0 := Vector3.ZERO
 	var hop_d3 := Vector3.ZERO
+	# @AI:VAR lateral cursors of the two hop ends, the entry one re-anchors a blended entry
+	var hop_from := 0.0
+	var hop_to := 0.0
 
 
 # @AI:FN scene node of main.tscn ; self-wires to %SimWorld, scene order keeps it after SimWorld._ready
@@ -305,6 +312,8 @@ func _geom_for(lane: int) -> LaneGeom:
 		var handle := geom.gap * HOP_HANDLE_RATIO
 		geom.hop_c1 = from.origin + geom.hop_d0 * handle
 		geom.hop_c2 = to.origin - geom.hop_d3 * handle
+		geom.hop_from = geom.centre
+		geom.hop_to = lanes.center[next]
 		geom.hop = true
 	_geoms[lane] = geom
 	return geom
@@ -339,11 +348,20 @@ func _pose(view: CarView, id: int, lane: int, s: float, dt: float) -> Transform3
 	if geom == null or view.lane != lane:
 		var fresh := _geom_for(lane)
 		if geom == null or fresh.edge != geom.edge:
-			# @AI:WHY snap the lateral offset: the new lane may sit on the other side of the centre line
-			view.lat = fresh.centre
-			view.lat_from = fresh.centre
-			view.lat_to = fresh.centre
-			view.lat_t = 1.0
+			# @AI:WHY anchored on the hop end: the sim may land the car one lane beside the drawn hop
+			var anchor := geom.hop_to if geom != null and geom.hop else fresh.centre
+			if geom == null or absf(fresh.centre - anchor) > ENTRY_BLEND_MAX:
+				# @AI:WHY snap the lateral offset: the new lane may sit on the other side of the centre line
+				view.lat = fresh.centre
+				view.lat_from = fresh.centre
+				view.lat_to = fresh.centre
+				view.lat_t = 1.0
+			else:
+				# @AI:BLOCK tags=entry,blend ; the entry pick only stepped one lane, so ease it like a change
+				view.lat = anchor
+				view.lat_from = anchor
+				view.lat_to = fresh.centre
+				view.lat_t = 0.0
 		else:
 			# @AI:BLOCK tags=lane.change,blend ; same edge, so the move is pure lateral
 			view.lat_from = view.lat

@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://docs/AI_COMMENT_SPEC.md
 #@ai:role=sim_lane_topology|extends=refcounted|deps=lane_group.gd,curve_sample.gd,road_geometry.gd,lane_graph_build.gd|callers=lane_graph_build.gd,lane_graph_fill.gd,follow_system.gd,sim_world.gd,crossing_system.gd,route_planner.gd,change_system.gd,sim_view.gd|risk=3
-#@ai:tags=sim,lane,graph,lane_id,encode,next.lane,stop.line,solid.zone,stop.solid,speed.limit,arm,junction,turn,edge.link,routing,incremental,dirty.edge,dirty.node,version,face.cache,port.key,junction.rep,port.bucket,key.index,query,route.state,turn.cap,face.pose
+#@ai:tags=sim,lane,graph,lane_id,encode,next.lane,entry.lanes,stop.line,solid.zone,stop.solid,speed.limit,arm,junction,turn,edge.link,routing,incremental,dirty.edge,dirty.node,version,face.cache,port.key,junction.rep,port.bucket,key.index,query,route.state,turn.cap,face.pose
 # @AI:IMPL flat lane table for the sim: one integer id per drivable lane, no Lane or RoadEdge reference held
 # @AI:IMPL the road source is duck typed: it only needs edges and edge.get_tangent, see lane_graph_source.gd
 # @AI:IMPL junction groups: a port bucket, an arm list and a signal plan all live on the group rep
@@ -254,6 +254,23 @@ func entry_lane(key: int, edge_id: int, from_slot: int) -> int:
 			best_delta = delta
 			best = lane_id
 	return best
+
+
+# @AI:FN <=sim_world._prefer_clear ; every drivable lane of an edge at a port key that travels the same way
+# @AI:SYNC entry_lane: same direction test, but the whole slot list instead of the nearest slot
+func entry_lanes(key: int, edge_id: int) -> PackedInt32Array:
+	var result := PackedInt32Array()
+	if not edge_slots.has(edge_id) or not edge_nodes.has(edge_id):
+		return result
+	var want_forward: bool = edge_nodes[edge_id].x == key
+	for slot in edge_slots[edge_id]:
+		var lane_id := encode(edge_id, slot)
+		if not is_valid(lane_id):
+			continue
+		if (forward[lane_id] == 1) == want_forward:
+			continue
+		result.append(lane_id)
+	return result
 
 
 # @AI:FN <=LaneGraphFill._rebuild_node_links ; other port key of an edge, -1 when the edge is unknown
