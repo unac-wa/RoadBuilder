@@ -223,10 +223,10 @@ func _junction_leg_dir(point: Vector3, leg_hint: Vector3) -> Vector3:
 # @AI:BLOCK tags=junction.settle,group.explode
 # @AI:FN <=_handle_left_click ; turn every plain degree >= 3 node of one click into a junction group
 # @AI:INVARIANT an existing group is skipped, so a build never re-splits a protected junction
-# @AI:WHY one rebuild: the explosion runs after the surgery, the mesh then sees the final grouping
+# @AI:WHY scoped settle: the explosion runs after the surgery and commits only the new groups
 func _settle_junction_groups() -> void:
-	if graph.explode_pending_junctions() > 0:
-		graph.rebuild()
+	# @AI:WHY no rebuild: explode_pending_junctions commits its own scoped dirty set and changed signal
+	graph.explode_pending_junctions()
 
 
 # @AI:FN <=hud.curve_reset_requested ; drops manual offsets, auto tangents take over

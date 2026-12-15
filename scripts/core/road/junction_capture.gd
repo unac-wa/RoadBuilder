@@ -62,6 +62,7 @@ func junction_add_leg_pair(point: Vector3, jid: int, dir: Vector3, half_width: f
 
 
 # @AI:FN <=chain_builder.gd:create_chain, main_input.gd:_curve_click ; turn a deg-2 seam into two members of the group
+# @AI:SYNC road_graph.gd:commit_scoped
 # @AI:INVARIANT the seam is a plain degree 2 node: splitting a member would give one arm two nodes
 # @AI:INVARIANT both halves keep the seam position and height: the drawn road shape does not change
 # @AI:WHY endpoint rewrite instead of add_edge: the two halves keep their own curve and painted data
@@ -99,6 +100,13 @@ func junction_pair_from_seam(seam_node: int, jid: int) -> PackedInt32Array:
 	for fresh in result:
 		if not graph.add_junction_member(jid, fresh):
 			return PackedInt32Array()
+	# @AI:WHY scoped commit: remove_node saw no incident arm, the fresh members and their arms need the dirty marks
+	var seed_nodes := PackedInt32Array()
+	seed_nodes.append_array(result)
+	for member in group.members:
+		if graph.nodes.has(member) and not seed_nodes.has(member):
+			seed_nodes.append(member)
+	graph.commit_scoped(seed_nodes, ids)
 	if JunctionConfig.debug_on():
 		Log.info("group=%d rep=%d members=%d arm=edge:-1 angle=0.0 gap=0.00 reason=seam_pair=%d,%d" % [jid, group.rep, group.member_count(), result[0], result[1]], "junction", "junction_pair_from_seam")
 	return result

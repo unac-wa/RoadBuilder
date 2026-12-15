@@ -393,8 +393,10 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 			var trim := 0.0
 			if node.is_junction():
 				# @AI:WHY own apexes: a group arm is cut to its two miters, not to the ring maximum
-				var own := JunctionPanel.own_corners(node, corners, arm) if node.junction else corners
-				trim = minf(JunctionPanel.arm_trim(node, own, arm, curve), clip)
+				if node.junction:
+					trim = minf(JunctionPanel.arm_trim_own(node, corners, arm, curve), clip)
+				else:
+					trim = minf(JunctionPanel.arm_trim(node, corners, arm, curve), clip)
 			elif node.transition_length > 0.0:
 				trim = node.transition_length * 0.5
 			trim += slide

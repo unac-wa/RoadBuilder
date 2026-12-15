@@ -38,8 +38,8 @@ func flush_selection() -> void:
 	var ribbon := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
 	if ctx.selected_edge != -1 and ctx.graph != null and ctx.graph.edges.has(ctx.selected_edge):
 		var curve: CurveSample = ctx.edge_curves.get(ctx.selected_edge)
-		if curve == null:
-			curve = node_paint.sample_edge(ctx.selected_edge, node_paint.collect_node_info())
+		# @AI:WHY no fallback collect: collect_node_info outside COLLECT rebuilds every node on the main thread
+		# @AI:CONSTRAINT a missing curve waits for the next rebuild, the selection layer skips this pass
 		if curve != null:
 			edge_paint.build_selection_ribbon(curve, ribbon)
 	selection.upload(ribbon)
@@ -178,8 +178,17 @@ func _collect_all_scope() -> void:
 # @AI:INVARIANT an edge edit reaches its two faces, a node edit reaches every incident edge, never twice
 # @AI:WHY no second hop here: road_graph._mark_affected_scope already feeds every junction arm as a dirty edge
 func _merge_dirty_scope(dirty: Dictionary) -> void:
-	job.edges = dirty["edges"]
-	job.nodes = dirty["nodes"]
+	# @AI:WHY live filter: a deleted id in the scope made _info_scope_reps bail out to a full collect
+	job.edges = PackedInt32Array()
+	for eid in dirty["edges"]:
+		var live_eid := int(eid)
+		if ctx.graph.edges.has(live_eid) and not job.edges.has(live_eid):
+			job.edges.append(live_eid)
+	job.nodes = PackedInt32Array()
+	for nid in dirty["nodes"]:
+		var live_nid := int(nid)
+		if ctx.graph.nodes.has(live_nid) and not job.nodes.has(live_nid):
+			job.nodes.append(live_nid)
 	for nid in dirty["face_nodes"]:
 		_add_face_node(int(nid))
 	# @AI:WHY face only: a bent curve reshapes its own road, the neighbour sweeps stay cached
@@ -313,6 +322,12 @@ func _drop_node_scope(nid: int) -> void:
 func _custom_links_touched() -> bool:
 	if job.nodes.is_empty() and job.edges.is_empty() and job.face_nodes.is_empty():
 		# @AI:WHY short circuit: a paint or decal job cannot move a custom link anchor
+		# @AI:WHY deleted anchor: a cascade delete can drop a node a link still points at
+		for link in ctx.graph.custom_markings:
+			for key in ["a", "b"]:
+				var vertex: Dictionary = link[key]
+				if not ctx.graph.nodes.has(int(vertex.get("node", -1))):
+					return true
 		return false
 	for link in ctx.graph.custom_markings:
 		for key in ["a", "b"]:
@@ -335,7 +350,12 @@ func _step_rebuild() -> void:
 	while job.phase != MeshJob.RebuildPhase.IDLE:
 		match job.phase:
 			MeshJob.RebuildPhase.COLLECT:
-				job.info = node_paint.collect_node_info()
+				_seed_member_info()
+				# @AI:WHY guard: an empty geometry scope made collect_node_info clear the cache and rebuild every node
+				if job.all or not job.edges.is_empty() or not job.nodes.is_empty() or not job.face_nodes.is_empty():
+					job.info = node_paint.collect_node_info()
+				else:
+					job.info = ctx.info_cache.info
 				_prepare_scope()
 				_freeze_snapshot()
 				job.cursor = 0
@@ -362,7 +382,8 @@ func _step_rebuild() -> void:
 				if job.custom:
 					marks.rebuild_custom_layer()
 				# @AI:WHY gated: a paint-only job cannot move an arrow, the sticker pass is pure waste
-				if job.all or job.decal or not job.edges.is_empty() or not job.nodes.is_empty():
+				# @AI:WHY delete queue: a delete-only job still prunes the vanished edge stickers
+				if job.all or job.decal or not job.edges.is_empty() or not job.nodes.is_empty() or not ctx.deleted_edges.is_empty():
 					edge_paint.rebuild_arrow_stickers(_arrow_decal_scope(), job.all, ctx.deleted_edges)
 					_apply_arrow_paint_fallback()
 				job.upload_layers.clear()
@@ -409,14 +430,12 @@ func _finish_rebuild() -> void:
 	# @AI:WHY here: the prop builder reads the bands right after mesh_rebuilt, main thread only
 	# @AI:WHY scoped only: a decal-only job moved no geometry, the previous bands stay valid
 	var scoped := job.all or not job.edges.is_empty() or not job.nodes.is_empty() or not job.face_nodes.is_empty()
-	if scoped:
-		var band_info: Dictionary[int, NodeInfo] = job.info
-		if band_info.is_empty():
-			band_info = node_paint.collect_node_info()
-		node_paint.build_node_prop_band_cache(band_info)
-	job.info = {}
+	# @AI:WHY no fallback collect: job.info already holds the scoped collect result of this job
+	if scoped and not job.info.is_empty():
+		node_paint.build_node_prop_band_cache(job.info)
 	# @AI:WHY before the flush: 端点行必须在 mesh_rebuilt 之前就位, 否则小球要等下一次作业
 	dispatch.refresh_merged_guide_rows()
+	job.info = {}
 	# @AI:WHY only the rebuilt edges entered the index: no need to rasterise the whole network
 	if job.all:
 		ctx.spatial_dirty = true
@@ -428,7 +447,7 @@ func _finish_rebuild() -> void:
 		ctx.parts.ready = true
 		planner.force_refresh()
 	# @AI:WHY keep the set: a part dropped here left its chunks dirty, the follow-up job uploads them
-	# @AI:INVARIANT the follow-up is an all job: every deletion marks all, an all job recomposes every chunk
+	# @AI:INVARIANT the follow-up may be scoped: unindex_part set both the layer gate and the chunk mask
 	if late_drops > 0:
 		job.restart_pending = true
 	if not job.restart_pending:
@@ -451,6 +470,37 @@ func _finish_rebuild() -> void:
 	if job.restart_pending:
 		job.restart_pending = false
 		_schedule_rebuild(false)
+
+
+# @AI:FN <=_step_rebuild COLLECT ; bare NodeInfo entries for fresh junction members missing from the cache
+# @AI:WHY read only paint part: _info_scope_reps maps a panel member to its rep, a fresh member gets no entry
+# @AI:INVARIANT only missing members are seeded; cached entries keep their hull, trims and bands
+func _seed_member_info() -> void:
+	if job.all or ctx.graph == null:
+		return
+	var info: Dictionary[int, NodeInfo] = ctx.info_cache.info
+	var seeds := PackedInt32Array()
+	seeds.append_array(job.nodes)
+	seeds.append_array(job.face_nodes)
+	for eid in job.edges:
+		var edge: RoadEdge = ctx.graph.edges.get(eid)
+		if edge != null:
+			seeds.append(edge.a)
+			seeds.append(edge.b)
+	for nid in seeds:
+		if not ctx.graph.nodes.has(nid):
+			continue
+		var jid := ctx.graph.junction_of(nid)
+		if jid < 0:
+			continue
+		var group := ctx.graph.junction_group(jid)
+		if group == null:
+			continue
+		# @AI:WHY whole group: _info_group_node reads every member entry, even an armless one
+		for member in group.members:
+			if info.has(member) or not ctx.graph.nodes.has(member):
+				continue
+			info[member] = NodeInfo.new(ctx.graph.nodes[member], ctx.graph.get_node_height(member))
 
 
 # @AI:BLOCK tags=part.cache,parallel,dispatch,harvest
@@ -516,6 +566,18 @@ func _freeze_snapshot() -> void:
 		frozen.freeze_design(ctx.graph, nid)
 		frozen.freeze_junction(ctx.graph, nid)
 		frozen.freeze_crosswalk_switch(ctx.graph, nid)
+	# @AI:WHY edge ends: sample_edge reads snap_degree and snap_incident of both ends on the worker
+	for eid in frozen.edges:
+		var frozen_edge: RoadEdge = frozen.edges[eid]
+		var ends := PackedInt32Array([frozen_edge.a, frozen_edge.b])
+		for end_nid in ends:
+			if frozen.incident.has(end_nid) or not ctx.graph.nodes.has(end_nid):
+				continue
+			frozen.incident[end_nid] = ctx.graph.incident_edges(end_nid)
+			frozen.freeze_transition(ctx.graph, end_nid)
+			frozen.freeze_design(ctx.graph, end_nid)
+			frozen.freeze_junction(ctx.graph, end_nid)
+			frozen.freeze_crosswalk_switch(ctx.graph, end_nid)
 	ctx.snap = frozen
 
 

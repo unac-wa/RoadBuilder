@@ -39,7 +39,8 @@ static func corners(node: NodeInfo) -> PackedVector3Array:
 	return result
 
 
-# @AI:FN <=paint/mesh_node_paint.gd:collect_node_info pass 1 ; the two apexes flanking one arm of a sorted group ring
+# @AI:SPARE no current caller ; mesh_node_paint uses arm_trim_own instead
+# @AI:WHY the two apexes flanking one arm of a sorted group ring
 # @AI:WHY a group cut is per arm: the ring maximum would skew the through road of a ramp
 static func own_corners(node: NodeInfo, corners: PackedVector3Array, arm: ArmInfo) -> PackedVector3Array:
 	var count := node.arms.size()
@@ -82,6 +83,26 @@ static func arm_trim(node: NodeInfo, corners: PackedVector3Array, arm: ArmInfo, 
 			continue
 		var point := PointUtil.point_to_xz(corner)
 		proj = maxf(proj, (point - origin).dot(dir) + CORNER_RADIUS)
+	return arc_reach(curve, arm.at_a, node.pos, arm.dir, proj)
+
+
+# @AI:FN <=paint/mesh_node_paint.gd:collect_node_info pass 1 ; own-corner arm trim without the temp array
+# @AI:WHY identical to arm_trim(own_corners(...)): prev then own apex, finite filter, same fallback
+# @AI:WHY per arm avoids copying a two element PackedVector3Array per arm per rebuild
+static func arm_trim_own(node: NodeInfo, corners: PackedVector3Array, arm: ArmInfo, curve: CurveSample) -> float:
+	var count := node.arms.size()
+	var index := node.arms.find(arm)
+	if index == -1 or corners.size() != count:
+		return arm_trim(node, corners, arm, curve)
+	var proj := arm.half_width
+	var origin := PointUtil.point_to_xz(node.pos)
+	var dir := PointUtil.point_to_xz(arm.dir)
+	var prev_corner := corners[(index + count - 1) % count]
+	if prev_corner.is_finite():
+		proj = maxf(proj, (PointUtil.point_to_xz(prev_corner) - origin).dot(dir) + CORNER_RADIUS)
+	var own_corner := corners[index]
+	if own_corner.is_finite():
+		proj = maxf(proj, (PointUtil.point_to_xz(own_corner) - origin).dot(dir) + CORNER_RADIUS)
 	return arc_reach(curve, arm.at_a, node.pos, arm.dir, proj)
 
 

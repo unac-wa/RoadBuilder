@@ -1,7 +1,7 @@
 class_name Geometry2DUtil
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=geometry.2d|deps=none|callers=junction_geometry_util.gd,curve_util.gd,road_polygon.gd,road_geometry.gd,junction_hull.gd|risk=2
+#@ai:role=geometry.2d|deps=none|callers=junction_geometry_util.gd,curve_util.gd,road_polygon.gd,road_geometry.gd,junction_hull.gd,junction_setback.gd|risk=2
 #@ai:tags=geometry,polyline,intersect,distance,offset,bezier,polygon
 # @AI:INVARIANT plane=Vector2(x=world.x ,y=world.z) ; y untouched
 # @AI:INVARIANT all members static ; no instance state
@@ -182,6 +182,19 @@ static func line_intersection_2d(p: Vector2, dir_p: Vector2, q: Vector2, dir_q: 
 # @AI:HAZARD OVERLAP mu belongs to point ; not to other
 static func segment_intersection(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vector2, eps := 1e-6) -> SegmentHit:
 	var hit := SegmentHit.new()
+	segment_intersection_into(a0, a1, b0, b1, hit, eps)
+	return hit
+
+
+# @AI:FN <=junction_setback._polyline_hit, _polylines_cross_after ; allocation free variant reusing hit
+# @AI:INVARIANT writes hit exactly like segment_intersection ; returns hit.kind != NONE
+# @AI:INVARIANT near collinear distance keeps the EPS dead-line branch and cached da/offset
+static func segment_intersection_into(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vector2, hit: SegmentHit, eps := 1e-6) -> bool:
+	hit.kind = SegmentHit.Kind.NONE
+	hit.point = Vector2.ZERO
+	hit.other = Vector2.ZERO
+	hit.lambda = 0.0
+	hit.mu = 0.0
 
 	var da := a1 - a0
 	var db := b1 - b0
@@ -190,7 +203,7 @@ static func segment_intersection(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vect
 	var length_b := db.length()
 
 	if length_a <= eps or length_b <= eps:
-		return hit
+		return false
 
 	var denom := da.cross(db)
 	var offset := b0 - a0
@@ -203,43 +216,58 @@ static func segment_intersection(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vect
 		var mu_slack := eps / length_b
 
 		if lambda < -lambda_slack or lambda > 1.0 + lambda_slack:
-			return hit
+			return false
 		if mu < -mu_slack or mu > 1.0 + mu_slack:
-			return hit
+			return false
 
 		hit.kind = SegmentHit.Kind.POINT
 		hit.lambda = clampf(lambda, 0.0, 1.0)
 		hit.mu = clampf(mu, 0.0, 1.0)
 		hit.point = a0 + da * hit.lambda
-		return hit
+		return true
 
 	# @AI:WHY near-parallel ; only a collinear pair can share points
-	if _distance_point_line(b0, a0, a1) > eps or _distance_point_line(b1, a0, a1) > eps:
-		return hit
+	# @AI:WHY inline _distance_point_line with cached da/length_a/offset ; b1 - a0 kept direct
+	var dist_0 := 0.0
+	if length_a <= EPS:
+		dist_0 = b0.distance_to(a0)
+	else:
+		dist_0 = absf(da.cross(offset)) / length_a
+	if dist_0 > eps:
+		return false
+	var dist_1 := 0.0
+	if length_a <= EPS:
+		dist_1 = b1.distance_to(a0)
+	else:
+		dist_1 = absf(da.cross(b1 - a0)) / length_a
+	if dist_1 > eps:
+		return false
 
 	var inv_len_a_sq := 1.0 / (length_a * length_a)
-	var param_0 := (b0 - a0).dot(da) * inv_len_a_sq
+	var param_0 := offset.dot(da) * inv_len_a_sq
 	var param_1 := (b1 - a0).dot(da) * inv_len_a_sq
 
 	var low := maxf(minf(param_0, param_1), 0.0)
 	var high := minf(maxf(param_0, param_1), 1.0)
 
 	if high < low:
-		return hit
+		return false
 
 	if (high - low) * length_a <= eps:
+		var point := a0 + da * low
 		hit.kind = SegmentHit.Kind.POINT
 		hit.lambda = low
-		hit.mu = closest_param_on_segment(a0 + da * low, b0, b1)
-		hit.point = a0 + da * low
-		return hit
+		hit.mu = closest_param_on_segment(point, b0, b1)
+		hit.point = point
+		return true
 
+	var start := a0 + da * low
 	hit.kind = SegmentHit.Kind.OVERLAP
 	hit.lambda = low
-	hit.mu = closest_param_on_segment(a0 + da * low, b0, b1)
-	hit.point = a0 + da * low
+	hit.mu = closest_param_on_segment(start, b0, b1)
+	hit.point = start
 	hit.other = a0 + da * high
-	return hit
+	return true
 
 
 # @AI:SCHEMA returns Vector2(t ,u) ; t on dir ,u in [0,1] ; miss -> (INF ,INF)

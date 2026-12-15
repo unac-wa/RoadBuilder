@@ -6,8 +6,10 @@ extends RefCounted
 #@ai:tags=worker.thread,parallel,task,merge,paint.sink,guide.row,part.cache,delete.guard,layer.mask
 # @AI:INVARIANT geometry of the MESH phase runs on worker threads against a frozen MeshSnapshot
 # @AI:INVARIANT a worker writes its own MeshTask, its own MeshPaintJob and its own target builders only
-# @AI:INVARIANT worker tasks are observed only after completion; inline tasks execute under the same deadline
+# @AI:INVARIANT every geometry task runs on WorkerThreadPool: the main thread never builds geometry inline
+# @AI:INVARIANT worker tasks are observed only after completion; the wait call never blocks on a live task
 # @AI:INVARIANT a result whose edge or node is gone by merge time is dropped: deletion never resurrects geometry
+# @AI:HAZARD add_task error: task_id < 0 falls back to _run_mesh_task on the main thread, never to a blocking wait
 
 # @AI:VAR injected context, job record, publisher and the three paint parts
 var ctx: MeshContext
@@ -16,39 +18,36 @@ var publisher: MeshSectorPublisher
 var edge_paint: MeshEdgePaint
 var node_paint: MeshNodePaint
 var marks: MeshMarks
-# @AI:FN <=_step_rebuild MESH ; split into worker batches or deadline-resumable single-item inline tasks
-# @AI:WHY inline below the threshold: a one-edge drag loses more to thread handoff than it gains
+# @AI:FN <=_step_rebuild MESH ; split into worker batches, even a one-edge drag leaves the main thread
+# @AI:WHY all worker: a new road or junction job is small, and inline geometry is the exact main-thread stall
 func dispatch_mesh() -> void:
 	job.tasks.clear()
 	job.merge_task_cursor = 0
-	var parallel := job.edges.size() + job.nodes.size() + job.paint.size() + job.face_nodes.size() > PARALLEL_MIN_ITEMS
-	var edge_batch_size := PARALLEL_BATCH_EDGES if parallel else 1
-	for batch in MeshChunkMath.split_ids(job.edges, edge_batch_size):
+	for batch in MeshChunkMath.split_ids(job.edges, PARALLEL_BATCH_EDGES):
 		var task := MeshTask.new(MeshTask.Kind.EDGE, batch)
-		if parallel:
-			task.task_id = WorkerThreadPool.add_task(_run_mesh_task.bind(task), false, "road_mesh_edge")
-			task.dispatched = true
+		_dispatch_task(task, "road_mesh_edge")
 		job.tasks.append(task)
-	var node_batch_size := PARALLEL_BATCH_NODES if parallel else 1
-	for batch in MeshChunkMath.split_ids(job.nodes, node_batch_size):
+	for batch in MeshChunkMath.split_ids(job.nodes, PARALLEL_BATCH_NODES):
 		var task := MeshTask.new(MeshTask.Kind.NODE, batch)
-		if parallel:
-			task.task_id = WorkerThreadPool.add_task(_run_mesh_task.bind(task), false, "road_mesh_node")
-			task.dispatched = true
+		_dispatch_task(task, "road_mesh_node")
 		job.tasks.append(task)
-	for batch in MeshChunkMath.split_ids(job.paint, edge_batch_size):
+	for batch in MeshChunkMath.split_ids(job.paint, PARALLEL_BATCH_EDGES):
 		var paint_task := MeshTask.new(MeshTask.Kind.EDGE, batch)
 		paint_task.paint_only = true
-		if parallel:
-			paint_task.task_id = WorkerThreadPool.add_task(_run_mesh_task.bind(paint_task), false, "road_mesh_paint")
-			paint_task.dispatched = true
+		_dispatch_task(paint_task, "road_mesh_paint")
 		job.tasks.append(paint_task)
-	for batch in MeshChunkMath.split_ids(job.face_nodes, node_batch_size):
+	for batch in MeshChunkMath.split_ids(job.face_nodes, PARALLEL_BATCH_NODES):
 		var seam_task := MeshTask.new(MeshTask.Kind.NODE, batch)
-		if parallel:
-			seam_task.task_id = WorkerThreadPool.add_task(_run_mesh_task.bind(seam_task), false, "road_mesh_face")
-			seam_task.dispatched = true
+		_dispatch_task(seam_task, "road_mesh_face")
 		job.tasks.append(seam_task)
+
+
+# @AI:FN <=dispatch_mesh ; hand one task to the worker pool, mark inline fallback on pool refusal
+func _dispatch_task(task: MeshTask, tag: String) -> void:
+	var task_id := WorkerThreadPool.add_task(_run_mesh_task.bind(task), false, tag)
+	if task_id >= 0:
+		task.task_id = task_id
+		task.dispatched = true
 
 
 # @AI:FN <=_step_rebuild MESH ; process one bounded task/result/sink operation per budget check
@@ -59,13 +58,14 @@ func harvest_mesh(deadline: int) -> bool:
 			return false
 		var task: MeshTask = job.tasks[job.merge_task_cursor]
 		if not task.completed:
-			if not task.dispatched:
-				_run_mesh_task(task)
-				task.dispatched = true
-			if task.task_id >= 0 and not WorkerThreadPool.is_task_completed(task.task_id):
-				return false
-			if task.task_id >= 0:
+			if task.dispatched and task.task_id >= 0:
+				if not WorkerThreadPool.is_task_completed(task.task_id):
+					return false
+				# @AI:INVARIANT non blocking: the task already completed, this call only reaps its id
 				WorkerThreadPool.wait_for_task_completion(task.task_id)
+			else:
+				# @AI:WHY fallback only: add_task refused, run inline instead of stalling the job
+				_run_mesh_task(task)
 			task.completed = true
 		var result_count := task.edge_results.size() if task.kind == MeshTask.Kind.EDGE else task.node_results.size()
 		while task.merge_cursor < result_count:
@@ -227,18 +227,23 @@ func _merge_sink_rows(source: Array[Dictionary], target: Array[Dictionary]) -> v
 
 
 # @AI:BLOCK tags=junction.design,guide.line,node.merge
-# @AI:FN <=_finish_rebuild ; merged group keys get a live fallback row set, every member arm owns a ball
-# @AI:WHY 主线程重算: 成员任务可能不在本次作业作用域内, 只靠 worker sink 会让并入路段端点整批缺失
+# @AI:FN <=_finish_rebuild ; merged group keys touched by this job get a live fallback row set
+# @AI:WHY scoped: 全局遍历并入组会在主线程重算所有节点, 新建交口只需要本次作用域内的组
 # @AI:INVARIANT key = group.rep ; 面板手臂先入, 成员手臂后入, 由 _merge_sink 按 edge+lane 去重
+# @AI:INVARIANT reads ctx.info_cache.info only: never calls collect_node_info on the main thread
 func refresh_merged_guide_rows() -> void:
 	if ctx.graph == null:
 		return
-	var info := node_paint.collect_node_info()
-	for jid in ctx.graph.junctions:
-		var group: JunctionGroup = ctx.graph.junctions[jid]
+	var info: Dictionary[int, NodeInfo] = ctx.info_cache.info
+	if info.is_empty():
+		return
+	for jid in _touched_merged_groups():
+		var group: JunctionGroup = ctx.graph.junctions.get(jid)
 		if group == null or not group.merged:
 			continue
 		var key := group.rep
+		if not ctx.graph.nodes.has(key):
+			continue
 		var sink := PaintSink.new()
 		# @AI:WHY panel first: 面板组的成员条目没有手臂, 手臂只挂在合成 NodeInfo 上
 		if node_paint.renders_panel(key):
@@ -253,6 +258,36 @@ func refresh_merged_guide_rows() -> void:
 		# @AI:WHY erase first: 旧行可能属于已解散的并入成员, 整键重建比增量合并更稳
 		ctx.info_cache.guide_points.erase(key)
 		_merge_sink(sink)
+
+
+# @AI:FN <=refresh_merged_guide_rows ; merged junction ids touched by this job scope
+# @AI:INVARIANT all job covers every merged group; a scoped job resolves member edits via junction_of
+func _touched_merged_groups() -> PackedInt32Array:
+	var jids := PackedInt32Array()
+	if job.all:
+		for jid in ctx.graph.junctions:
+			var all_group: JunctionGroup = ctx.graph.junctions[jid]
+			if all_group != null and all_group.merged:
+				jids.append(int(jid))
+		return jids
+	var seeds := PackedInt32Array()
+	seeds.append_array(job.nodes)
+	seeds.append_array(job.face_nodes)
+	for eid in job.edges:
+		var edge: RoadEdge = ctx.graph.edges.get(eid)
+		if edge != null:
+			seeds.append(edge.a)
+			seeds.append(edge.b)
+	for nid in seeds:
+		if not ctx.graph.nodes.has(nid):
+			continue
+		var jid := ctx.graph.junction_of(nid)
+		if jid < 0 or jids.has(jid):
+			continue
+		var group: JunctionGroup = ctx.graph.junctions.get(jid)
+		if group != null and group.merged:
+			jids.append(jid)
+	return jids
 
 
 # @AI:FN <=_prepare_scope ; forget one node's seam paint and vertex anchors
@@ -279,7 +314,6 @@ func drop_crosswalk_paint(nid: int) -> void:
 
 
 # @AI:VAR job budget aliases: values are defined in context/mesh_job.gd only
-const PARALLEL_MIN_ITEMS := MeshJob.PARALLEL_MIN_ITEMS
 const PARALLEL_BATCH_EDGES := MeshJob.PARALLEL_BATCH_EDGES
 const PARALLEL_BATCH_NODES := MeshJob.PARALLEL_BATCH_NODES
 

@@ -346,9 +346,29 @@ func set_selected_edge(eid: int) -> void:
 func get_edge_curve(eid: int) -> CurveSample:
 	if _ctx.edge_curves.has(eid):
 		return _ctx.edge_curves[eid]
-	if _ctx.graph == null or not _ctx.graph.edges.has(eid):
+	var edge: RoadEdge = _ctx.graph.edges.get(eid) if _ctx.graph != null else null
+	if edge == null:
 		return null
-	return _node_paint.sample_edge(eid, _node_paint.collect_node_info())
+	var info: Dictionary[int, NodeInfo] = {}
+	info[edge.a] = _query_entry(edge.a)
+	info[edge.b] = _query_entry(edge.b)
+	if info[edge.a] == null or info[edge.b] == null:
+		return null
+	return _node_paint.sample_edge(eid, info)
+
+
+# @AI:FN <=get_edge_curve, get_edge_control_points, get_arm_face, get_transition_seams ; one cached node entry
+# @AI:WHY no collect: calling collect_node_info outside COLLECT rebuilds every node on the main thread
+# @AI:WHY targeted entry: duplicating the whole cache per edge made a sim full pass O(E*N)
+# @AI:HAZARD never mutate the returned entry: sampling only reads trims and arms
+func _query_entry(nid: int) -> NodeInfo:
+	var info: Dictionary[int, NodeInfo] = _ctx.snap.info if _ctx.snap != null else _ctx.info_cache.info
+	var entry: NodeInfo = info.get(nid)
+	if entry != null:
+		return entry
+	if _ctx.graph == null or not _ctx.graph.nodes.has(nid):
+		return null
+	return NodeInfo.new(_ctx.graph.nodes[nid], _ctx.graph.get_node_height(nid))
 
 
 # @AI:FN <=road_area_builder._mark_dirty ; scope of the last finished job, read only
@@ -496,32 +516,36 @@ static func curve_percent_from_ratio(ratio: float) -> float:
 
 
 # @AI:FN <=main.gd curve markers, handle drag
-# @AI:HAZARD recomputes node info: O(E) per call; click-rate usage only
+# @AI:WHY cached info: never triggers a main thread collect on click
 func get_edge_control_points(eid: int) -> CurveSample:
-	if _ctx.graph == null or not _ctx.graph.edges.has(eid):
+	var edge: RoadEdge = _ctx.graph.edges.get(eid) if _ctx.graph != null else null
+	if edge == null:
 		return null
-	var info := _node_paint.collect_node_info()
+	var info: Dictionary[int, NodeInfo] = {}
+	info[edge.a] = _query_entry(edge.a)
+	info[edge.b] = _query_entry(edge.b)
+	if info[edge.a] == null or info[edge.b] == null:
+		return null
 	return _node_paint.sample_edge(eid, info)
 
 
 # @AI:FN <=selection_presenter.gd:_build_junction_arms, _rebuild_arm_handles ; arm face frame for gizmos
 # @AI:INVARIANT center == arm end node + outward*trim + left*lateral
 # @AI:WHY group aware: a panel owns every member arm, a hull-less merge owns one arm per member info
-# @AI:HAZARD recomputes node info: O(E) per call; selection/_ctx.graph-change rate only
+# @AI:WHY cached info: never triggers a main thread collect when the selection refreshes
 func get_arm_face(nid: int, eid: int) -> ArmFace:
 	if _ctx.graph == null or not _ctx.graph.nodes.has(nid) or not _ctx.graph.edges.has(eid):
 		return null
-	var info := _node_paint.collect_node_info()
+	var edge: RoadEdge = _ctx.graph.edges[eid]
 	var rep := _ctx.graph.junction_rep(nid) if _ctx.graph.is_junction_member(nid) else nid
-	var node: NodeInfo = info.get(rep)
+	var node: NodeInfo = _query_entry(rep)
 	var arm := _find_arm(node, eid)
 	# @AI:WHY fallback: a hull-less merged group keeps every arm on its own member info
 	if arm == null and _ctx.graph.is_junction_member(nid):
-		var memb_edge: RoadEdge = _ctx.graph.edges[eid]
-		for end_nid in PackedInt32Array([memb_edge.a, memb_edge.b]):
+		for end_nid in PackedInt32Array([edge.a, edge.b]):
 			if _ctx.graph.junction_rep(end_nid) != rep:
 				continue
-			var end_node: NodeInfo = info.get(_node_paint.render_owner(end_nid))
+			var end_node: NodeInfo = _query_entry(_node_paint.render_owner(end_nid))
 			var found := _find_arm(end_node, eid)
 			if found == null:
 				continue
@@ -529,6 +553,11 @@ func get_arm_face(nid: int, eid: int) -> ArmFace:
 			arm = found
 			break
 	if node == null or arm == null:
+		return null
+	var info: Dictionary[int, NodeInfo] = {}
+	info[edge.a] = _query_entry(edge.a)
+	info[edge.b] = _query_entry(edge.b)
+	if info[edge.a] == null or info[edge.b] == null:
 		return null
 	var curve := _node_paint.sample_edge(eid, info)
 	if curve == null:
@@ -538,7 +567,6 @@ func get_arm_face(nid: int, eid: int) -> ArmFace:
 	var end := curve.a if at_a else curve.b
 	if not _ctx.graph.nodes.has(end):
 		return null
-	var edge := _ctx.graph.edges[eid]
 	var trim := node.get_trim(eid)
 	var tangent := (curve.start_dir if at_a else curve.end_dir).normalized()
 	var left := RoadGeometry.lateral(tangent)
@@ -568,12 +596,12 @@ func _find_arm(node: NodeInfo, eid: int) -> ArmInfo:
 
 # @AI:FN <=selection_presenter.gd:_build_junction_markings ; seam pairs the transition node really paints
 # @AI:WHY HUD must mirror _build_transition_markings: a row that paints nothing must not exist
-# @AI:HAZARD recomputes node info: O(E) per call, selection/HUD refresh rate only
+# @AI:WHY cached info: a missing node waits for the next rebuild instead of a main thread collect
 func get_transition_seams(nid: int) -> Array[Dictionary]:
 	var seams: Array[Dictionary] = []
 	if _ctx.graph == null or not _ctx.graph.nodes.has(nid):
 		return seams
-	var node: NodeInfo = _node_paint.collect_node_info().get(nid)
+	var node: NodeInfo = _query_entry(nid)
 	if node == null or node.arms.size() != DEGREE_PASS_THROUGH or node.transition_length <= 0.0:
 		return seams
 	var start_specs := _marks.arm_marking_specs(node.arms[0], -1.0)
