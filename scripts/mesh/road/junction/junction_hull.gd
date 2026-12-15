@@ -2,7 +2,7 @@ class_name JunctionHull
 extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=junction_hull|deps=arm_info.gd,point_util.gd,geometry2d_util.gd|callers=paint/mesh_node_paint.gd|risk=3
+#@ai:role=junction_hull|deps=arm_info.gd,point_util.gd,geometry2d_util.gd|callers=junction/junction_panel.gd|risk=3
 #@ai:tags=junction.hull,convex.hull,nose,large.angle,simple.polygon,height.blend,arm.face
 # @AI:INVARIANT pure functions only: no node, no graph, no mesh, no log access
 # @AI:INVARIANT loop results are planar XZ; convex_hull is CCW and keeps no collinear point
@@ -12,7 +12,7 @@ extends RefCounted
 const EPS := 1e-4
 
 
-# @AI:FN <=road_mesh_junction._build_junction_loop hull fallback ; four XZ points per arm face
+# @AI:FN <=junction/junction_panel.gd:build_loop hull fallback ; four XZ points per arm face
 # @AI:WHY four: both face corners plus both mouth corners keep an absorbed arm inside the hull
 static func arm_face_points(arms: Array[ArmInfo]) -> PackedVector3Array:
 	var result := PackedVector3Array()
@@ -27,7 +27,7 @@ static func arm_face_points(arms: Array[ArmInfo]) -> PackedVector3Array:
 	return result
 
 
-# @AI:FN <=_fallback_hull ; monotone chain, CCW, collinear points dropped
+# @AI:FN <=junction/junction_panel.gd:_fallback_hull ; monotone chain, CCW, collinear points dropped
 # @AI:INVARIANT the result is the outer bound of every input point: a convex hull, never a star
 static func convex_hull(points: PackedVector2Array) -> PackedVector2Array:
 	if points.size() < 3:
@@ -53,7 +53,7 @@ static func convex_hull(points: PackedVector2Array) -> PackedVector2Array:
 	return lower
 
 
-# @AI:FN <=road_mesh_junction._loop_valid ; false when two non adjacent edges cross
+# @AI:FN <=junction/junction_panel.gd:_loop_valid ; false when two non adjacent edges cross
 # @AI:WHY crossings are the fold signature of a reversed fillet: the panel would self shade
 # @AI:WHY inlined cross plus box reject: four static calls per pair measured ~1us, a 36 point loop has 600 pairs
 static func is_simple(loop: PackedVector2Array) -> bool:
@@ -92,7 +92,7 @@ static func is_simple(loop: PackedVector2Array) -> bool:
 	return true
 
 
-# @AI:FN <=road_mesh_junction._append_nose ; pointed tip between two nearly parallel faces
+# @AI:FN <=junction/junction_panel.gd:_append_nose ; pointed tip between two nearly parallel faces
 # @AI:INVARIANT the tip never passes the miter apex and never exceeds extension
 # @AI:WHY clamped: an unbounded ramp wedge would shoot a spike across the neighbouring road
 static func nose_polygon(arm_a: ArmInfo, arm_b: ArmInfo, extension: float) -> PackedVector2Array:
@@ -115,7 +115,7 @@ static func nose_polygon(arm_a: ArmInfo, arm_b: ArmInfo, extension: float) -> Pa
 	return PackedVector2Array([a0, mid + reach.normalized() * limit, b0])
 
 
-# @AI:FN <=road_mesh_junction._append_nose ; inverse distance weight of both arm heights
+# @AI:FN <=junction/junction_panel.gd:_append_nose ; inverse distance weight of both arm heights
 # @AI:INVARIANT w = 1 / (d + 1e-4): a tip on one face returns that face height exactly
 static func blend_height(point: Vector3, center_a: Vector3, height_a: float, center_b: Vector3, height_b: float) -> float:
 	var d_a := (PointUtil.point_to_xz(point) - PointUtil.point_to_xz(center_a)).length()

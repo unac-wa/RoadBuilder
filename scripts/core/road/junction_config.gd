@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=junction_config|deps=logger.gd|callers=road_state.gd,road_graph.gd|risk=2
-#@ai:tags=junction.config,threshold,clamp,cfg,tuning,external.params
+#@ai:tags=junction.config,threshold,clamp,cfg,tuning,external.params,corner.clip
 # @AI:INVARIANT every numeric value is clamped into RANGES on write
 # @AI:INVARIANT a missing config file keeps the defaults and writes nothing to disk
 # @AI:HAZARD set_value clamps NaN down to the lower bound: never trust a HUD field
@@ -24,10 +24,13 @@ const RANGES: Dictionary[StringName, Vector2] = {
 	&"large_angle_deg": Vector2(90.0, 179.0),
 	&"nose_extension_ratio": Vector2(0.0, 2.0),
 	&"min_hull_area": Vector2(0.0, 100.0),
+	&"corner_reach_ratio": Vector2(0.2, 1.0),
+	&"corner_min_bulge": Vector2(0.0, 2.0),
+	&"setback_clearance": Vector2(0.0, 2.0),
 }
 
 # @AI:VAR boolean keys: 1.0 = on, 0.0 = off when reached through set_value/get_value
-const BOOL_KEYS: Array[StringName] = [&"migration_enabled", &"debug_log"]
+const BOOL_KEYS: Array[StringName] = [&"migration_enabled", &"debug_log", &"setback_enabled"]
 
 # @AI:VAR junction tuning: read by the capture rules, the hull builder and the migration switch
 static var weld_radius := 2.0
@@ -40,8 +43,12 @@ static var corner_radius := 3.0
 static var large_angle_deg := 120.0
 static var nose_extension_ratio := 0.5
 static var min_hull_area := 0.5
+static var corner_reach_ratio := 0.85
+static var corner_min_bulge := 0.35
+static var setback_clearance := 0.25
 static var migration_enabled := true
 static var debug_log := true
+static var setback_enabled := true
 
 
 # @AI:FN <=main startup, settings apply ; absent file keeps the defaults, nothing is written
@@ -80,8 +87,12 @@ static func to_dict() -> Dictionary[StringName, Variant]:
 		&"large_angle_deg": large_angle_deg,
 		&"nose_extension_ratio": nose_extension_ratio,
 		&"min_hull_area": min_hull_area,
+		&"corner_reach_ratio": corner_reach_ratio,
+		&"corner_min_bulge": corner_min_bulge,
+		&"setback_clearance": setback_clearance,
 		&"migration_enabled": migration_enabled,
 		&"debug_log": debug_log,
+		&"setback_enabled": setback_enabled,
 	}
 
 
@@ -120,10 +131,18 @@ static func set_value(key: String, value: float) -> void:
 			nose_extension_ratio = _clamped(key, value)
 		&"min_hull_area":
 			min_hull_area = _clamped(key, value)
+		&"corner_reach_ratio":
+			corner_reach_ratio = _clamped(key, value)
+		&"corner_min_bulge":
+			corner_min_bulge = _clamped(key, value)
+		&"setback_clearance":
+			setback_clearance = _clamped(key, value)
 		&"migration_enabled":
 			migration_enabled = value >= 0.5
 		&"debug_log":
 			debug_log = value >= 0.5
+		&"setback_enabled":
+			setback_enabled = value >= 0.5
 		_:
 			Log.warn("junction config unknown key=%s" % key, "junction", "set_value")
 
@@ -151,10 +170,18 @@ static func get_value(key: String) -> float:
 			return nose_extension_ratio
 		&"min_hull_area":
 			return min_hull_area
+		&"corner_reach_ratio":
+			return corner_reach_ratio
+		&"corner_min_bulge":
+			return corner_min_bulge
+		&"setback_clearance":
+			return setback_clearance
 		&"migration_enabled":
 			return 1.0 if migration_enabled else 0.0
 		&"debug_log":
 			return 1.0 if debug_log else 0.0
+		&"setback_enabled":
+			return 1.0 if setback_enabled else 0.0
 	Log.warn("junction config unknown key=%s" % key, "junction", "get_value")
 	return 0.0
 

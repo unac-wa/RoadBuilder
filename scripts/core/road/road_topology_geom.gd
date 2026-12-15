@@ -16,7 +16,7 @@ func _end_ctrl(edge_id: int, node_id: int) -> Vector3:
 	return curve.ctrl_b - curve.p3
 
 
-# @AI:FN <=absorb_short_arms ; arm length the junction body needs, mirrors _junction_trim
+# @AI:FN <=absorb_short_arms ; arm length the junction body needs, mirrors junction/junction_panel.gd:arm_trim
 # @AI:WHY skew crossings project far: the curb apex sits at half width / tan(angle/2)
 func _arm_reach(node_id: int, edge_id: int, planned: Array[Vector3] = [], planned_half := 0.0) -> float:
 	var edge: RoadEdge = graph.edges[edge_id]

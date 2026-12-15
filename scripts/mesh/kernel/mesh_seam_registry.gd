@@ -2,7 +2,7 @@ class_name MeshSeamRegistry
 extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=mesh_seam_registry|deps=|callers=paint/mesh_node_paint.gd:_junction_trim|risk=3
+#@ai:role=mesh_seam_registry|deps=|callers=junction/junction_panel.gd:arm_trim|risk=3
 #@ai:tags=seam,trim,backoff,clamp,required,record,report,junction
 # @AI:INVARIANT every entry point is static and owns no Node and no graph: pure float math
 # @AI:INVARIANT record runs on the main thread only: _collect_node_info is stepped from _process
@@ -20,7 +20,7 @@ const MIN_VISIBLE_PAINT := 1.0
 static var _entries: Array[Dictionary] = []
 
 
-# @AI:FN <=road_mesh_junction._junction_trim ; canonical backoff of one arm end
+# @AI:FN <=junction/junction_panel.gd:arm_trim ; canonical backoff of one arm end
 # @AI:WHY half_width first: the face already covers its own lanes before any apex is cleared
 # @AI:WHY corner_radius last: the fillet arc bulges beyond the apex by one radius
 # required = half_width + max_corner_projection + corner_radius + TRIM_SAFETY
@@ -28,7 +28,7 @@ static func required_trim(half_width: float, max_corner_projection: float, corne
 	return half_width + max_corner_projection + corner_radius + TRIM_SAFETY
 
 
-# @AI:FN <=road_mesh_junction._junction_trim ; required capped by TRIM_MAX_RATIO * edge_length
+# @AI:FN <=junction/junction_panel.gd:arm_trim ; required capped by TRIM_MAX_RATIO * edge_length
 # @AI:BOUNDARY a limit below required wins: an overrun seam is worse than a short cut
 static func clamp_trim(required: float, edge_length: float) -> float:
 	var limit := edge_length * TRIM_MAX_RATIO
@@ -37,7 +37,7 @@ static func clamp_trim(required: float, edge_length: float) -> float:
 	return required
 
 
-# @AI:FN <=road_mesh_junction._junction_trim ; append one audit entry when the cut fell short
+# @AI:FN <=junction/junction_panel.gd:arm_trim ; append one audit entry when the cut fell short
 # @AI:WHY both tests: a short cut leaks under the hull, a paint starved seam drops its markings
 static func record(edge_id: int, node_id: int, required: float, applied: float, available: float) -> void:
 	var reason := ""

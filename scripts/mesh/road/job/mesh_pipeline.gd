@@ -268,6 +268,8 @@ func _consume_deleted() -> int:
 		var id := int(nid)
 		if ctx.graph.nodes.has(id):
 			continue
+		# @AI:WHY here not in _drop_node_cache: a scope drop runs after the collect, it would erase a live entry
+		ctx.info_cache.info.erase(id)
 		if _drop_node_cache(id):
 			dropped += 1
 	return dropped

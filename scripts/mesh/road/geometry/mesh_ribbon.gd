@@ -170,13 +170,13 @@ static func wall_normal(p0: Vector3, p1: Vector3, center: Vector3, inward: bool)
 	return normal
 
 
-# @AI:FN <=junction/paint/mesh_node_paint.gd:_append_corner_arc, _corner_arc_length ; quadratic bezier sample
+# @AI:SPARE legacy quadratic corner helper: the panel uses JunctionCornerCurve.sample_cubic
 static func quadratic_point(p0: Vector3, p1: Vector3, p2: Vector3, t: float) -> Vector3:
 	var u := 1.0 - t
 	return p0 * (u * u) + p1 * (2.0 * u * t) + p2 * (t * t)
 
 
-# @AI:FN <=junction/paint/mesh_node_paint.gd:_append_corner_arc ; unit lateral pointing away from the node
+# @AI:SPARE legacy quadratic corner helper ; unit lateral pointing away from the node
 static func arc_outward(p: Vector3, p0: Vector3, p1: Vector3, p2: Vector3, t: float, center: Vector3) -> Vector3:
 	var u := 1.0 - t
 	var delta := (p1 - p0) * (2.0 * u) + (p2 - p1) * (2.0 * t)
@@ -188,7 +188,7 @@ static func arc_outward(p: Vector3, p0: Vector3, p1: Vector3, p2: Vector3, t: fl
 	return normal
 
 
-# @AI:FN <=junction/paint/mesh_node_paint.gd:_build_junction_loop, _append_corner_arc ; append a loop vertex plus its track elevation
+# @AI:FN <=junction/junction_panel.gd:build_loop, _append_corner_curve, _append_nose ; append a loop vertex plus its track elevation
 # @AI:INVARIANT near-duplicate neighbours are skipped, loop and elevations stay the same length
 static func loop_append(loop: PackedVector2Array, elevations: PackedFloat32Array, p: Vector3) -> void:
 	var q := PointUtil.point_to_xz(p)
@@ -198,7 +198,7 @@ static func loop_append(loop: PackedVector2Array, elevations: PackedFloat32Array
 	elevations.append(p.y)
 
 
-# @AI:FN <=junction/paint/mesh_node_paint.gd:_build_junction_loop ; drop closing duplicate, force CCW, keep the track in step
+# @AI:FN <=junction/junction_panel.gd:build_loop ; drop closing duplicate, force CCW, keep the track in step
 static func close_ring(ring: PackedVector2Array, elevations: PackedFloat32Array) -> void:
 	if ring.size() >= 2 and ring[0].distance_to(ring[ring.size() - 1]) < MIN_CAP_LENGTH:
 		ring.remove_at(ring.size() - 1)

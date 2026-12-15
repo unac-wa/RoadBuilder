@@ -164,7 +164,7 @@ static func _split_by_error(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, 
 
 # @AI:FN <=sample_cubic ; split the first and last segment until each is under END_STEP
 # @AI:WHY packed arrays are passed by value: the refined pair is rebuilt and copied back in place
-# @AI:HAZARD end segments feed _arc_reach and _end_corners, a coarse one shifts the arm face
+# @AI:HAZARD end segments feed junction/junction_panel.gd:arc_reach and _end_corners, a coarse one shifts the arm face
 static func _refine_ends(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, points: PackedVector3Array, params: PackedFloat32Array) -> void:
 	if points.size() < 2:
 		return

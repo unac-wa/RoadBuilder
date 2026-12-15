@@ -33,7 +33,8 @@ class Arc extends RefCounted:
 	var sweep := 0.0
 
 
-# @AI:FN <=road_mesh_junction._append_corner_arc ; smooth corner through both faces, G2 at the joints
+# @AI:SPARE legacy miter corner: the panel uses JunctionCornerCurve cubic instead
+# @AI:FN ; smooth corner through both faces, G2 at the joints
 # @AI:WHY tangents read q0->apex and apex->q2: the blend leaves each face along the old miter direction
 static func sample_corner(q0: Vector3, apex: Vector3, q2: Vector3, strength := STRENGTH_DEFAULT, sagitta := RoadSampler.SAGITTA_DEFAULT) -> PackedVector3Array:
 	var in_dir := apex - q0
@@ -116,7 +117,7 @@ static func fit_radius(q0: Vector3, apex: Vector3, q2: Vector3, radius: float) -
 	return clampf(minf(radius, budget / half), RADIUS_MIN, RADIUS_MAX)
 
 
-# @AI:FN <=road_mesh_junction._corner_usable ; SVG rule: 1 / sin(theta / 2) above the limit becomes a bevel
+# @AI:FN <=junction/junction_panel.gd:_corner_usable ; SVG rule: 1 / sin(theta / 2) above the limit becomes a bevel
 static func miter_fits(wedge_deg: float, limit := MITER_LIMIT) -> bool:
 	var half := deg_to_rad(maxf(wedge_deg, 0.001)) * 0.5
 	var ratio := 1.0 / maxf(sin(half), 0.0001)

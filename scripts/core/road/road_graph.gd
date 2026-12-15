@@ -8,7 +8,8 @@ extends Node
 # @AI:INVARIANT node positions stay planar(y=0); elevation lives in node_heights only
 # @AI:INVARIANT every mutation emits changed; mesh builder rebuilds via deferred flush
 # @AI:INVARIANT every changed.emit is preceded by mark_all/mark_edge/mark_node
-# @AI:INVARIANT structural edits(clear/add/remove/weld/restore/bulk) always mark_all
+# @AI:INVARIANT structural edits(clear/remove/weld/restore/bulk) always mark_all
+# @AI:INVARIANT add_edge scopes the job to its own edge, its two ends and their one hop
 # @AI:INVARIANT every removed edge or node id is recorded once in the delete queue until a consumer takes it
 # @AI:INVARIANT a junction group keeps >= survival_floor live members; prune_junction dissolves the rest
 # @AI:INVARIANT no graph edge joins two members of one group: the lane graph links them by rep
@@ -16,7 +17,7 @@ extends Node
 # @AI:WHY the paint maps live in stores: this class owns topology, signals and the dirty set only
 # @AI:SYNC custom_marking_store.gd:links ; transition_override_store.gd:markings,colors,patterns,medians,pairs ; junction_switch_store.gd:crosswalks,lights
 
-signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,set_junction_crosswalk,set_junction_lights,clear_junction_markings,move_node,set_node_height,remove_node,add_edge,add_edge_from_template,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,apply_road_presets,reverse_lane_group,set_node_prop_override,set_junction_design,toggle_junction_guide_override,rebuild,merge_nodes ; connect=main.gd:_ready,road_mesh_builder.gd:setup
+signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,set_junction_crosswalk,set_junction_lights,clear_junction_markings,move_node,set_node_height,remove_node,_commit_edge_added,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,apply_road_presets,reverse_lane_group,set_node_prop_override,set_junction_design,toggle_junction_guide_override,rebuild,merge_nodes ; connect=main.gd:_ready,road_mesh_builder.gd:setup
 
 # @AI:VAR custom link bulge default, percent of chord; stored per link so links never share a curve
 const DEFAULT_CUSTOM_CURVE := 50.0
@@ -585,7 +586,7 @@ func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: LaneGr
 	_queue_guide_node(a)
 	_queue_guide_node(b)
 	Log.info("edge add id=%d %d-%d width=%.2f lanes=%d" % [id, a, b, edge.width, edge.lane_group.lane_count()], "road_graph", "add_edge")
-	_commit_all()
+	_commit_edge_added(id, a, b)
 	return id
 
 
@@ -618,7 +619,7 @@ func add_edge_from_template(a: int, b: int, template: RoadEdge) -> int:
 	_queue_guide_node(a)
 	_queue_guide_node(b)
 	Log.info("edge add from template id=%d %d-%d width=%.2f lanes=%d" % [id, a, b, edge.width, edge.lane_group.lane_count()], "road_graph", "add_edge_from_template")
-	_commit_all()
+	_commit_edge_added(id, a, b)
 	return id
 
 
@@ -1814,6 +1815,22 @@ func mark_all() -> void:
 # @AI:WHY pair: store classes never emit, the graph is the single notification source
 func _commit_all() -> void:
 	mark_all()
+	changed.emit()
+
+
+# @AI:FN <=add_edge, add_edge_from_template ; a new road only reshapes its own ends
+# @AI:WHY scoped: mark_all rebuilt every edge and every panel of the old network per segment
+func _commit_edge_added(eid: int, a: int, b: int) -> void:
+	mark_edge(eid)
+	mark_node(a)
+	mark_node(b)
+	# @AI:WHY junction end: a new arm moves the hull, every sibling arm keeps a stale trim until re-swept
+	if junction_of(a) >= 0:
+		_mark_junction_group(a)
+	if junction_of(b) >= 0:
+		_mark_junction_group(b)
+	# @AI:WHY sim stays whole: the lane table is cheap and is not part of this optimisation
+	_sim_dirty_all = true
 	changed.emit()
 
 

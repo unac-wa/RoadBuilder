@@ -2,8 +2,8 @@ class_name MeshNodePaint
 extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=mesh_node_paint|deps=context/mesh_context.gd,context/mesh_job.gd,cache/mesh_node_info_cache.gd,node_info.gd,arm_info.gd,curve_sample.gd,junction_design.gd,junction_hull.gd,junction_config.gd,junction_group.gd,geometry/road_mesh_geometry.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|callers=job/mesh_dispatch.gd,job/mesh_pipeline.gd,road_mesh_builder.gd|risk=5
-#@ai:tags=node.info,tangent,arm.face,trim,grade,junction,hull,fillet,curb,transition.band,junction.design,guide.line,node.band
+#@ai:role=mesh_node_paint|deps=context/mesh_context.gd,context/mesh_job.gd,cache/mesh_node_info_cache.gd,node_info.gd,arm_info.gd,curve_sample.gd,junction_design.gd,junction_hull.gd,junction_config.gd,junction_group.gd,junction/junction_setback.gd,junction/junction_panel.gd,kernel/road_fillet.gd,geometry/road_mesh_geometry.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|callers=job/mesh_dispatch.gd,job/mesh_pipeline.gd,road_mesh_builder.gd|risk=5
+#@ai:tags=node.info,tangent,arm.face,trim,grade,junction,hull,fillet,curb,transition.band,junction.design,guide.line,node.band,small.angle,corner.clip,setback,retreat,ramp,junction.panel
 # @AI:INVARIANT node info is the only producer of tangents, trims and face frames for the mesh
 # @AI:INVARIANT a worker writes this part only through MeshPaintJob, never a context field
 # @AI:CONSTRAINT read from the main thread only: a worker must never touch the prop band cache
@@ -301,8 +301,11 @@ func sample_edge(eid: int, info: Dictionary[int, NodeInfo], use_cache := true) -
 	curve.params = geo.params
 	curve.total = geo.total
 	# @AI:VAR corner insets keep arm sidewalk ribbons out of the junction pocket square
-	var node_a: NodeInfo = info[a_id]
-	var node_b: NodeInfo = info[b_id]
+	# @AI:WHY guard: an incremental job may carry an edge whose far end was never scoped
+	var node_a: NodeInfo = info.get(a_id)
+	var node_b: NodeInfo = info.get(b_id)
+	if node_a == null or node_b == null:
+		return null
 	curve.trim_a = node_a.get_trim(eid)
 	curve.trim_b = node_b.get_trim(eid)
 	curve.inset_left_a = node_a.get_inset_left(eid)
@@ -340,8 +343,7 @@ func _end_grade(eid: int, edge: RoadEdge, nid: int, at_b: bool, span: float) -> 
 # @AI:BLOCK tags=node.info,arm.face,node.info.scope
 # @AI:FN <=rebuild, get_edge_control_points, get_arm_face ; derives arms, trim, loop and bands
 # @AI:INVARIANT trim = max(own half width, every apex projection + CORNER_RADIUS), one pass
-# @AI:WHY shared corners kill the road/junction seam: both meshes use identical points
-# @AI:WHY three passes: the pair budget needs both raw trims before any face is placed
+# @AI:WHY shared corners kill the seam: passes 1/1.4/1.5/2 settle trims before any face lands
 # @AI:INVARIANT a junction member owns no arms: its panel, bands and dead end belong to the group rep
 # @AI:WHY incremental: only the panels of this job are derived, the rest keep hull and corner bands
 func collect_node_info() -> Dictionary[int, NodeInfo]:
@@ -375,13 +377,13 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 			node.transition_length = RoadMeshGeometry.transition_length(ctx, nid, node, curves)
 		var corners: PackedVector3Array = []
 		if node.is_junction():
-			corners = _junction_corners(node)
+			corners = JunctionPanel.corners(node)
+			var is_split := _junction_split(node)
 			# @AI:WHY before the trim pass: a nose apex must not stretch the cut of its arms
-			_drop_nose_corners(node, corners)
+			JunctionPanel.drop_nose_corners(node, corners, is_split)
 			corners_by_node[nid] = corners
-		# @AI:VAR group cut budget: every apex reach plus half the widest arm, shared by all members
-		# @AI:WHY d_clip = d_max + 0.5 * max_width: one ring cut keeps the group hull convex
-		var clip := _group_clip(node, corners) if node.junction else INF
+		# @AI:VAR group cut budget d_max + 0.5 * max_width: one ring cut keeps the group hull convex
+		var clip := JunctionPanel.group_clip(node, corners) if node.junction else INF
 		for arm in node.arms:
 			var curve: CurveSample = curves.get(arm.edge_id)
 			if curve == null:
@@ -391,8 +393,8 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 			var trim := 0.0
 			if node.is_junction():
 				# @AI:WHY own apexes: a group arm is cut to its two miters, not to the ring maximum
-				var own := _own_corners(node, corners, arm) if node.junction else corners
-				trim = minf(_junction_trim(node, own, arm, curve), clip)
+				var own := JunctionPanel.own_corners(node, corners, arm) if node.junction else corners
+				trim = minf(JunctionPanel.arm_trim(node, own, arm, curve), clip)
 			elif node.transition_length > 0.0:
 				trim = node.transition_length * 0.5
 			trim += slide
@@ -402,8 +404,10 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 			else:
 				pair.y = trim
 			raw_trim[arm.edge_id] = pair
-	# @AI:VAR pass 1.5: too-short edge -> junction ends absorb, hull bridges the mouth
-	# @AI:WHY clamping alone pulled the face inside the hull and notched every neighbor
+	# @AI:VAR pass 1.4: adaptive setback, a narrow pair retreats before its faces cross
+	for nid in scope:
+		JunctionSetback.apply(ctx.graph, info[nid], raw_trim, curves)
+	# @AI:VAR pass 1.5: too-short edge -> junction ends absorb ; clamping alone notched every neighbor
 	for nid in scope:
 		var short_node: NodeInfo = info[nid]
 		if not short_node.is_junction():
@@ -492,18 +496,27 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 		# @AI:WHY degree<3 owns no loop: deg-2 mismatch is handled by _build_transition
 		if not node.is_junction():
 			continue
-		node.hull = _build_junction_loop(node, corners_by_node.get(nid, PackedVector3Array()))
+		node.hull = JunctionPanel.build_loop(node, corners_by_node.get(nid, PackedVector3Array()), _junction_split(node))
 	ctx.info_cache.dirty = false
 	return info
+
+
+# @AI:FN <=collect_node_info pass 1, pass 3 ; true when the group joins or forks arms instead of crossing them
+# @AI:WHY passed to JunctionPanel as split: the panel module holds no graph access
+func _junction_split(node: NodeInfo) -> bool:
+	if ctx.graph == null or node.group == -1:
+		return false
+	var group: JunctionGroup = ctx.graph.junction_group(ctx.graph.junction_of(node.group))
+	return group != null and group.kind != JunctionGroup.Kind.INTERSECTION
 
 
 # @AI:FN <=_collect_node_info ; panels to rebuild this job, empty = full rebuild
 # @AI:INVARIANT same scope as the mesh job: a panel whose part is not re-meshed keeps its old info
 # @AI:WHY not global: one drag used to rebuild 64 panels and 36 junction hulls for 2..4 moved edges
+# @AI:WHY no count guard: a new node is created by _info_rebuild_nodes, a whole pass wasted the win
 func _info_scope_reps() -> PackedInt32Array:
 	# @AI:WHY phase guard: a getter outside COLLECT holds the previous job scope, only a full pass is safe
-	# @AI:WHY count guard: a node added or removed leaves a hole the patch cannot fill
-	if job.phase != MeshJob.RebuildPhase.COLLECT or job.all or ctx.info_cache.info.size() != ctx.graph.nodes.size():
+	if job.phase != MeshJob.RebuildPhase.COLLECT or job.all:
 		return PackedInt32Array()
 	var seeds := PackedInt32Array()
 	seeds.append_array(job.nodes)
@@ -522,12 +535,8 @@ func _info_scope_reps() -> PackedInt32Array:
 			return PackedInt32Array()
 		# @AI:WHY render owner: a hull-less member keeps its own entry, a panel member shares the rep
 		var rep := render_owner(nid)
-		if reps.has(rep):
-			continue
-		# @AI:WHY miss: a panel without a cached entry cannot be patched, only rebuilt whole
-		if not ctx.info_cache.info.has(rep):
-			return PackedInt32Array()
-		reps.append(rep)
+		if not reps.has(rep):
+			reps.append(rep)
 	return reps
 
 
@@ -653,48 +662,11 @@ func _trim_owner(info: Dictionary[int, NodeInfo], nid: int) -> NodeInfo:
 	return info.get(render_owner(nid))
 
 
-# @AI:FN <=_group_clip ; the two apexes flanking one arm of a sorted group ring
-# @AI:WHY a group cut is per arm: the ring maximum would skew the through road of a ramp
-func _own_corners(node: NodeInfo, corners: PackedVector3Array, arm: ArmInfo) -> PackedVector3Array:
-	var count := node.arms.size()
-	var index := node.arms.find(arm)
-	if index == -1 or corners.size() != count:
-		return corners
-	var result := PackedVector3Array()
-	result.append(corners[(index + count - 1) % count])
-	result.append(corners[index])
-	return result
-
-
-# @AI:FN <=_collect_node_info pass 1 ; one ring cut for the whole group
-# @AI:WHY shared: a per arm cut turns the hull concave and reopens the seam at the narrow arm
-func _group_clip(node: NodeInfo, corners: PackedVector3Array) -> float:
-	var origin := Vector2(node.pos.x, node.pos.z)
-	var reach := 0.0
-	var max_width := 0.0
-	for arm in node.arms:
-		max_width = maxf(max_width, arm.half_width * 2.0)
-		reach = maxf(reach, arm.half_width)
-		var dir := Vector2(arm.dir.x, arm.dir.z)
-		for corner in corners:
-			if not corner.is_finite():
-				continue
-			reach = maxf(reach, (Vector2(corner.x, corner.z) - origin).dot(dir) + CORNER_RADIUS)
-	return reach + 0.5 * max_width
-
-
-
-
 # @AI:VAR node prop bands: flat pairs [inner0, outer0, inner1, outer1, ...] of every node
 # @AI:SCHEMA node_prop_band_map: nid:int -> Array[PackedVector3Array] ; inner = curb, outer = walk rim
 # @AI:INVARIANT cleared in _begin_rebuild, refilled on the main thread by _finish_rebuild
 # @AI:CONSTRAINT read from the main thread only: a worker must never touch this cache
 var node_prop_band_map: Dictionary[int, Array] = {}
-
-# @AI:VAR nose opening: a merge or diverge group grows a nose from this face wedge angle
-# @AI:WHY lower than the config threshold: a ramp mouth is a narrow wedge, its faces are wide open
-const NOSE_SPLIT_WEDGE_DEG := 90.0
-
 
 
 # @AI:BLOCK tags=junction,surface,curb
@@ -985,293 +957,6 @@ func _append_transition_band_pairs(node: NodeInfo, bands: Array[PackedVector3Arr
 	bands.append(left_outer)
 	bands.append(right_inner)
 	bands.append(right_outer)
-
-
-# @AI:BLOCK tags=junction,trim,corners,loop,fillet
-# @AI:FN <=_collect_node_info ; curb corner apex per adjacent arm pair, INF when parallel
-# @AI:INVARIANT uses lane-edge lines only: independent of trim, offset and slide
-func _junction_corners(node: NodeInfo) -> PackedVector3Array:
-	var result: PackedVector3Array = []
-	var count := node.arms.size()
-	for i in count:
-		var arm := node.arms[i]
-		var next := node.arms[(i + 1) % count]
-		var p_a := node.pos + RoadGeometry.lateral(arm.dir) * arm.half_width
-		var p_b := node.pos - RoadGeometry.lateral(next.dir) * next.half_width
-		var hit := RoadGeometry.line_intersection(p_a, arm.dir, p_b, next.dir)
-		result.append(hit.point if hit.is_hit() else Vector3.INF)
-	return result
-
-
-# @AI:FN <=_collect_node_info ; trim covers own width + every apex + fillet radius
-# @AI:WHY apex margin > 0 keeps the arc convex: without it the fillet inverts inward
-# @AI:WHY arc length instead of chord: a curved arm needs extra length to reach the miter ring
-# @AI:INVARIANT the arm end, not the info key, decides the curve side: a group arm leaves a member
-func _junction_trim(node: NodeInfo, corners: PackedVector3Array, arm: ArmInfo, curve: CurveSample) -> float:
-	var proj := arm.half_width
-	var origin := PointUtil.point_to_xz(node.pos)
-	var dir := PointUtil.point_to_xz(arm.dir)
-	for corner in corners:
-		if not corner.is_finite():
-			continue
-		var point := PointUtil.point_to_xz(corner)
-		proj = maxf(proj, (point - origin).dot(dir) + CORNER_RADIUS)
-	return _arc_reach(curve, arm.at_a, node.pos, arm.dir, proj)
-
-
-# @AI:FN <=_junction_trim ; arc length from this node end until the planar reach hits target
-# @AI:INVARIANT a straight arm returns exactly target: projection grows with arc length
-# @AI:HAZARD a curve bending away returns its full length; the caller clamps by TRIM_MAX_RATIO
-func _arc_reach(curve: CurveSample, at_a: bool, origin: Vector3, dir: Vector3, target: float) -> float:
-	var points := curve.points
-	var count := points.size()
-	if count < 2 or target <= 0.0:
-		return maxf(target, 0.0)
-	var previous: Vector3 = points[0] if at_a else points[count - 1]
-	var travelled := 0.0
-	var previous_reach := maxf((previous - origin).dot(dir), 0.0)
-	for step in range(1, count):
-		var point: Vector3 = points[step] if at_a else points[count - 1 - step]
-		var span := previous.distance_to(point)
-		var reach := (point - origin).dot(dir)
-		if reach >= target and reach > previous_reach:
-			var frac := clampf((target - previous_reach) / (reach - previous_reach), 0.0, 1.0)
-			return travelled + span * frac
-		travelled += span
-		previous_reach = reach
-		previous = point
-	return travelled
-
-
-# @AI:FN <=_collect_node_info ; one CCW loop: end faces + fillet arcs, plus curb band outlines
-# @AI:INVARIANT arc samples ARE band inner points: panel and curb band share one curve
-# @AI:WHY unusable apex(parallel/reflex) falls back to a chord: loop stays simple
-# @AI:WHY absorbed arms are bridged: their deep notch used to shift every neighbour face
-# @AI:WHY large angle: a ramp wedge gets a nose instead of a reversed fillet
-# @AI:HAZARD a crossing or too small loop falls back to the convex hull of the arm faces
-func _build_junction_loop(node: NodeInfo, corners: PackedVector3Array) -> PackedVector2Array:
-	var loop := PackedVector2Array()
-	# @AI:VAR absolute y per loop vertex: the panel follows the graded arm faces
-	var elevations := PackedFloat32Array()
-	var count := node.arms.size()
-	var i := 0
-	while i < count:
-		var arm := node.arms[i]
-		if arm.absorbed:
-			i += 1
-			continue
-		# @AI:VAR skip absorbed mouths: the chord spans straight to the next real face
-		var step := 1
-		while step < count and node.arms[(i + step) % count].absorbed:
-			step += 1
-		var next := node.arms[(i + step) % count]
-		MeshRibbon.loop_append(loop, elevations, arm.c_right)
-		MeshRibbon.loop_append(loop, elevations, arm.c_left)
-		var corner := Vector3.INF
-		if step == 1 and i < corners.size():
-			corner = corners[i]
-		if step >= count:
-			MeshRibbon.loop_append(loop, elevations, next.c_right)
-			i += step
-			continue
-		if _fillet_fits(node, corner, arm, next):
-			_append_corner_arc(loop, elevations, node, corner, arm, next)
-			i += step
-			continue
-		if step == 1 and _nose_wanted(node, arm, next):
-			_append_nose(loop, elevations, node, arm, next)
-		elif _straight_pair(arm, next):
-			# @AI:WHY collinear pair still needs a curb band: chord alone leaves the walk open
-			_append_straight_band(node, arm, next)
-		MeshRibbon.loop_append(loop, elevations, next.c_right)
-		i += step
-	MeshRibbon.close_ring(loop, elevations)
-	if not _loop_valid(loop):
-		Log.warn("group=%d rep=%d members=%d arm=-1 angle=0.0 gap=0.0 reason=hull_fallback" % [node.group, node.group, node.arms.size()], "junction", "_build_junction_loop")
-		node.corner_inner.clear()
-		node.corner_outer.clear()
-		loop = _fallback_hull(node)
-		elevations = PackedFloat32Array()
-	node.hull_y = elevations
-	return loop
-
-
-# @AI:FN <=_build_junction_loop ; fillet only when the apex is usable and the arc fits the trim
-# @AI:INVARIANT both tests reject a large angle: the arc would swing past the face and invert
-func _fillet_fits(node: NodeInfo, corner: Vector3, arm: ArmInfo, next: ArmInfo) -> bool:
-	if not _corner_usable(node, corner, arm, next):
-		return false
-	var budget := minf(node.get_trim(arm.edge_id), node.get_trim(next.edge_id))
-	return _corner_arc_length(arm.c_left, corner, next.c_right) <= budget
-
-
-# @AI:FN <=_fillet_fits ; sampled arc length of the quadratic corner fillet
-func _corner_arc_length(q0: Vector3, apex: Vector3, q2: Vector3) -> float:
-	var total := 0.0
-	var previous := q0
-	for step in range(1, CORNER_ARC_STEPS + 1):
-		var point := MeshRibbon.quadratic_point(q0, apex, q2, float(step) / float(CORNER_ARC_STEPS))
-		total += previous.distance_to(point)
-		previous = point
-	return total
-
-
-# @AI:FN <=_collect_node_info pass 1 ; drop the apex of a nose pair before any trim is measured
-# @AI:WHY the apex of a 15 deg ramp wedge sits ~50 m out: trimming there eats the whole approach
-func _drop_nose_corners(node: NodeInfo, corners: PackedVector3Array) -> void:
-	var count := node.arms.size()
-	if corners.size() != count:
-		return
-	for i in count:
-		var arm := node.arms[i]
-		if arm.absorbed:
-			continue
-		if _nose_wanted(node, arm, node.arms[(i + 1) % count]):
-			corners[i] = Vector3.INF
-
-
-# @AI:FN <=_build_junction_loop ; nose when the face wedge is wide, i.e. a ramp or channelized turn
-# @AI:WHY wedge = 180 - angle between outward dirs: two nearly parallel arms open a wide wedge
-func _nose_wanted(node: NodeInfo, arm: ArmInfo, next: ArmInfo) -> bool:
-	var wedge := 180.0 - rad_to_deg(arm.dir.angle_to(next.dir))
-	if wedge >= JunctionConfig.large_angle_deg:
-		return true
-	return node.junction and wedge >= NOSE_SPLIT_WEDGE_DEG and _junction_split(node)
-
-
-# @AI:FN <=_nose_wanted ; true when the group joins or forks arms instead of crossing them
-func _junction_split(node: NodeInfo) -> bool:
-	if ctx.graph == null or node.group == -1:
-		return false
-	var group: JunctionGroup = ctx.graph.junction_group(ctx.graph.junction_of(node.group))
-	return group != null and group.kind != JunctionGroup.Kind.INTERSECTION
-
-
-# @AI:FN <=_build_junction_loop ; pointed tip between two faces, elevation blended from both
-# @AI:INVARIANT the tip stays inside the miter apex: nose_polygon clamps the extension
-func _append_nose(loop: PackedVector2Array, elevations: PackedFloat32Array, node: NodeInfo, arm: ArmInfo, next: ArmInfo) -> void:
-	var extension := JunctionConfig.nose_extension_ratio * 2.0 * maxf(arm.half_width, next.half_width)
-	var polygon := JunctionHull.nose_polygon(arm, next, extension)
-	if polygon.size() < 3:
-		return
-	var tip := Vector3(polygon[1].x, 0.0, polygon[1].y)
-	tip.y = JunctionHull.blend_height(tip, arm.c_left, arm.c_left.y, next.c_right, next.c_right.y)
-	MeshRibbon.loop_append(loop, elevations, tip)
-	_append_nose_band(node, arm, next, tip)
-
-
-# @AI:FN <=_append_nose ; curb band over the nose, inner points ARE the loop points
-# @AI:WHY same outer offset as _append_straight_band: the walk keeps one width over the tip
-func _append_nose_band(node: NodeInfo, arm: ArmInfo, next: ArmInfo, tip: Vector3) -> void:
-	var sw_a := maxf(arm.sidewalk_left, 0.0)
-	var sw_b := maxf(next.sidewalk_right, 0.0)
-	if maxf(sw_a, sw_b) <= MIN_CORNER_SIDEWALK:
-		return
-	var out_a := RoadGeometry.lateral(arm.dir)
-	var out_b := -RoadGeometry.lateral(next.dir)
-	var tip_out := out_a * sw_a + out_b * sw_b
-	if tip_out.length() < MIN_CAP_LENGTH:
-		tip_out = out_a * sw_a
-	node.corner_inner.append(PackedVector3Array([arm.c_left, tip, next.c_right]))
-	node.corner_outer.append(PackedVector3Array([
-		arm.c_left + out_a * sw_a,
-		tip + tip_out,
-		next.c_right + out_b * sw_b,
-	]))
-
-
-# @AI:FN <=_build_junction_loop ; simple polygon with enough area, else the hull fallback wins
-func _loop_valid(loop: PackedVector2Array) -> bool:
-	if loop.size() < 3:
-		return false
-	if RoadGeometry.signed_area(loop) < JunctionConfig.min_hull_area:
-		return false
-	return JunctionHull.is_simple(loop)
-
-
-# @AI:FN <=_build_junction_loop ; convex hull of every arm face, the outer bound of the panel
-# @AI:INVARIANT elevations are dropped: the hull reorders vertices, so it fills flat at node.elev
-func _fallback_hull(node: NodeInfo) -> PackedVector2Array:
-	var faces := JunctionHull.arm_face_points(node.arms)
-	var flat := PackedVector2Array()
-	flat.resize(faces.size())
-	for i in faces.size():
-		flat[i] = Vector2(faces[i].x, faces[i].z)
-	return JunctionHull.convex_hull(flat)
-
-
-# @AI:FN <=_build_junction_loop ; quadratic fillet + matching curb band outline
-func _append_corner_arc(loop: PackedVector2Array, elevations: PackedFloat32Array, node: NodeInfo, corner: Vector3, arm: ArmInfo, next: ArmInfo) -> void:
-	var q0 := arm.c_left
-	var q2 := next.c_right
-	var sw_a := maxf(arm.sidewalk_left, 0.0)
-	var sw_b := maxf(next.sidewalk_right, 0.0)
-	var has_band := maxf(sw_a, sw_b) > MIN_CORNER_SIDEWALK
-	var inner := PackedVector3Array()
-	var outer := PackedVector3Array()
-	if has_band:
-		inner.append(q0)
-		outer.append(q0 + RoadGeometry.lateral(arm.dir) * sw_a)
-	for step in range(1, CORNER_ARC_STEPS + 1):
-		var t := float(step) / float(CORNER_ARC_STEPS)
-		var p := MeshRibbon.quadratic_point(q0, corner, q2, t)
-		MeshRibbon.loop_append(loop, elevations, p)
-		if not has_band or step == CORNER_ARC_STEPS:
-			continue
-		var outward := MeshRibbon.arc_outward(p, q0, corner, q2, t, node.pos)
-		var width := lerpf(sw_a, sw_b, MathUtil.smoothstep01(t))
-		inner.append(p)
-		outer.append(p + outward * width)
-	if has_band:
-		inner.append(q2)
-		outer.append(q2 - RoadGeometry.lateral(next.dir) * sw_b)
-		node.corner_inner.append(inner)
-		node.corner_outer.append(outer)
-
-
-# @AI:FN <=_build_junction_loop ; straight-through pair: the chord between faces IS the curb line
-func _straight_pair(arm: ArmInfo, next: ArmInfo) -> bool:
-	return arm.dir.dot(next.dir) <= -STRAIGHT_PAIR_DOT
-
-
-# @AI:FN <=_build_junction_loop ; flat curb band bridging two collinear faces, no fillet
-func _append_straight_band(node: NodeInfo, arm: ArmInfo, next: ArmInfo) -> void:
-	var q0 := arm.c_left
-	var q2 := next.c_right
-	var sw_a := maxf(arm.sidewalk_left, 0.0)
-	var sw_b := maxf(next.sidewalk_right, 0.0)
-	if maxf(sw_a, sw_b) <= MIN_CORNER_SIDEWALK:
-		return
-	var inner := PackedVector3Array([q0, q2])
-	var outer := PackedVector3Array([
-		q0 + RoadGeometry.lateral(arm.dir) * sw_a,
-		q2 - RoadGeometry.lateral(next.dir) * sw_b,
-	])
-	node.corner_inner.append(inner)
-	node.corner_outer.append(outer)
-
-
-# @AI:FN <=_build_junction_loop ; apex must sit outside both end faces, else the arc inverts
-func _corner_usable(node: NodeInfo, corner: Vector3, arm: ArmInfo, next: ArmInfo) -> bool:
-	if not corner.is_finite():
-		return false
-	var point := PointUtil.point_to_xz(corner)
-	var origin := PointUtil.point_to_xz(node.pos)
-	var dir_a := PointUtil.point_to_xz(arm.dir)
-	var dir_b := PointUtil.point_to_xz(next.dir)
-	# @AI:WHY apex behind a face (or inside the pocket) bends the fillet across the asphalt
-	if (point - origin).dot(dir_a) <= CORNER_MIN_GAP:
-		return false
-	if (point - origin).dot(dir_b) <= CORNER_MIN_GAP:
-		return false
-	if (point - origin).dot(dir_a) >= node.get_trim(arm.edge_id) - CORNER_MIN_GAP:
-		return false
-	if (point - origin).dot(dir_b) >= node.get_trim(next.edge_id) - CORNER_MIN_GAP:
-		return false
-	return true
-
-
-
 
 
 # @AI:INVARIANT worker path: design rows come from ctx.snap, pick rows leave through sink.guide_points

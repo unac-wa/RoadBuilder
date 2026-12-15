@@ -172,7 +172,7 @@ func design(nid: int) -> JunctionDesign:
 	return designs.get(nid, null)
 
 
-# @AI:FN <=degree, road_mesh_junction._junction_split ; group of a member or of the rep itself
+# @AI:FN <=degree, paint/mesh_node_paint.gd:_junction_split ; group of a member or of the rep itself
 # @AI:INVARIANT keyed by rep first: a rep that is also a member resolves without the member map
 func junction(nid: int) -> JunctionGroup:
 	if junctions.has(nid):

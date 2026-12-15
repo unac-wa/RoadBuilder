@@ -17,7 +17,7 @@ const COLLINEAR_EPS := 1e-6
 const EAR_LIMIT := 4096
 
 
-# @AI:FN <=road_mesh_builder._build_junction_loop ; drop duplicates and collinear middles, orient CCW
+# @AI:FN <=junction/junction_panel.gd:build_loop ; drop duplicates and collinear middles, orient CCW
 # @AI:WHY winding first then drop: a reversed loop drops the other middle point of a hairpin
 # @AI:BOUNDARY returns an empty array when fewer than three distinct points survive
 static func normalize(loop: PackedVector2Array, eps := EPS) -> PackedVector2Array:
