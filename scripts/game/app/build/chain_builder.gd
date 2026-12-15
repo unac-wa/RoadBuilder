@@ -1,7 +1,7 @@
 class_name ChainBuilder
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=chain_builder|deps=road_graph.gd,road_topology.gd,road_geometry.gd|callers=main_base.gd:_create_chain,main_base.gd:_cleanup_junction_ends,main_input.gd:_build_click|risk=4
 #@ai:tags=build,chain,junction,weld,subdivide,stub,clearance,crossing,group.entry,seam.pair,near.cleanup
 # @AI:INVARIANT edge creation stays in the owner: edge_writer is the only writer of new edges

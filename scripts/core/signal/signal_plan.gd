@@ -1,7 +1,7 @@
 class_name SignalPlan
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=signal_plan_model|deps=signal_conflict.gd|callers=signal_controller.gd,main_ui.gd|risk=3
 #@ai:tags=signal,plan,phase,timing,save
 # @AI:INVARIANT at least one phase; cycle_length == sum of green + yellow + all_red

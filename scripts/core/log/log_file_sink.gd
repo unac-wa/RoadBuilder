@@ -1,7 +1,7 @@
 class_name LogFileSink
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=log_file_sink|deps=none|callers=logger.gd|risk=2
 #@ai:tags=log,sink,file,rotate,retention,name
 # @AI:INVARIANT writes happen on the logger worker thread only: no reentrancy

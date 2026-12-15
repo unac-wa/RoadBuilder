@@ -1,4 +1,4 @@
-// @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+// @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 //@ai:role=marking_shader|deps=docs|callers=procedural_textures.gd|risk=2
 //@ai:tags=shader,marking,paint,relief,wear,normal
 

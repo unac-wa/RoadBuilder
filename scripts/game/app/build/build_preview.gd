@@ -1,7 +1,7 @@
 class_name BuildPreview
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=build_preview_sampling|deps=build_mode.gd|callers=main_base.gd:_build_preview_points|risk=2
 #@ai:tags=build,preview,ghost,bezier,arc,complex,transition
 # @AI:INVARIANT same solvers as the commit: the ghost tail must match the landed curve

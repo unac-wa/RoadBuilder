@@ -1,7 +1,7 @@
 class_name SectorGrid
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_sector_grid|deps=none|callers=road_mesh_builder.gd|risk=3
 #@ai:tags=sector,grid,cell,subdivision,chunk,aabb,lod,density
 # @AI:INVARIANT base cell = 128m square, key = (floor(x/128), floor(z/128)); no clamp

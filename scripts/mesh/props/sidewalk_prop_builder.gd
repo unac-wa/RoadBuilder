@@ -1,7 +1,7 @@
 class_name SidewalkPropBuilder
 extends Node3D
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sidewalk_prop_builder|deps=road_graph.gd,road_edge.gd,curve_sample.gd,sidewalk_prop_settings.gd,prop_side_settings.gd,prop_context.gd,prop_generator.gd,prop_bucket.gd,sidewalk_prop.gd,tree_prop_generator.gd,prop_mesh_factory.gd,road_mesh_builder.gd|callers=main.gd|risk=4
 #@ai:tags=prop,sidewalk,tree,multimesh,multimesh.buffer,packed.buffer,cell,dirty.cell,hysteresis,rebuild,pool,lod
 # @AI:INVARIANT one MultiMeshInstance3D per (cell, kind, species, lod); instances are reused, never freed by a rebuild
@@ -14,7 +14,7 @@ extends Node3D
 # @AI:INVARIANT scale and tint are baked at generation: the upload path never calls a generator hash again
 # @AI:INVARIANT only cells of the road plan are generated and uploaded, plus a 1500m engine range test
 # @AI:SYNC road_mesh_builder.gd:get_edge_curve ; scatters along the same curve the sidewalk mesh used
-# @AI:SYNC road_mesh_junction.gd:get_node_prop_band_map ; junction and transition seam bands
+# @AI:SYNC paint/mesh_node_paint.gd:get_node_prop_band_map ; junction and transition seam bands
 # @AI:SYNC road_mesh_builder.gd:mesh_rebuilt ; one throttled rebuild per settled mesh pass
 # @AI:CONSTRAINT never queue_free an instance during rebuild: recycle into _pool instead
 
@@ -23,7 +23,7 @@ const CELL_SIZE := 128.0
 # @AI:VAR rebuild throttle: one drag emits graph.changed dozens of times
 const REBUILD_MIN_INTERVAL_MSEC := 80
 # @AI:VAR hard cap on uploaded props: guards a pathological spacing value
-const MAX_PROPS := 20000
+const MAX_PROPS := 0
 # @AI:VAR culling: props follow the road plan (frustum + 1500m) and the engine range test
 const PROP_VIEW_RADIUS := 1500.0
 const VISIBILITY_REFRESH_MSEC := 150

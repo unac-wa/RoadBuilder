@@ -1,7 +1,7 @@
 class_name RoadHUD
 extends CanvasLayer
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_shell|extends=CanvasLayer|deps=bus/*.gd,hud_style.gd,block_base.gd,hud_card.gd,hud_tab_bar.gd,hide_button.gd,ui_theme.gd,hud.tscn,hud_main_card.tscn,hud_inspector_card.tscn,hud_build_bar.tscn,radial_menu.gd,eyedropper_button.gd,save_confirm_button.gd|callers=main.gd,main_ui.gd,main_base.gd,main_input.gd|next=none|risk=3
 #@ai:tags=hud,shell,assembly,bus,card,tab,layout,ui.scale,hide,window,status,eyedropper,radial,wheel,facade,build.bar,lazy.slot
 # @AI:INVARIANT shell owns the eight region buses: blocks never reference each other

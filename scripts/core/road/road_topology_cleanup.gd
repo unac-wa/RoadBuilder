@@ -1,7 +1,7 @@
 class_name RoadTopologyCleanup
 extends RoadTopologySplit
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_topology_cleanup|extends=road_topology_split.gd|deps=road_topology_split.gd,road_graph.gd,road_edge.gd,curve_sample.gd,road_geometry.gd,junction_config.gd|next=road_topology_crossings.gd|risk=5
 #@ai:tags=stub.prune,absorb,weld,junction.near.cleanup,node.prune,seam.dissolve,arm.reach,trim.reach
 

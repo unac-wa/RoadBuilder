@@ -1,7 +1,7 @@
 class_name HudMarkingPage
 extends HudBlock
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_marking_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,marking_bus.gd,session_bus.gd,lane_bus.gd,marking_pick_row.gd|callers=hud.gd,main_base.gd|risk=3
 #@ai:tags=hud,marking,marking.row,road.paint,highlight,hover,auto.spec,lane.count,row.pool,scene.template
 # @AI:INVARIANT marking row index == RoadEdge slot id; option index == enum value

@@ -1,6 +1,6 @@
 class_name RoadCurveFrames
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_curve_frames|deps=road_geometry.gd,curve_sample.gd,curve_util.gd|callers=context/mesh_context.gd,paint/mesh_edge_paint.gd,paint/mesh_marks.gd,paint/mesh_marks.gd,road_mesh_builder.gd|risk=3
 #@ai:tags=curve,offset,lateral,dir,end.tangent,pick,distance,height,layer
 # @AI:VAR endpoint tangent snap: matches the ribbon endpoint laterals exactly

@@ -1,7 +1,7 @@
 class_name HudJunctionMarkings
 extends HudBlock
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_junction_markings|extends=HudBlock|deps=block_base.gd,hud_style.gd,ui_factory.gd,junction_bus.gd,session_bus.gd,junction_marking_entry.gd,crosswalk_entry.gd,save_confirm_button.gd,marking_pick_row.gd,crosswalk_row.gd|callers=hud.gd,main_base.gd|risk=3
 #@ai:tags=hud,junction,junction.marking,crosswalk,row,row.pool,row.budget,highlight,hover,clear.all,auto.label,scene.template
 # @AI:INVARIANT junction row key is "x:edge:slot" for crosswalks, "c:id" / "t:..." for custom and seam links

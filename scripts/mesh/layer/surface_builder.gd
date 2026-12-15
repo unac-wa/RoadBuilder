@@ -1,7 +1,7 @@
 class_name SurfaceBuilder
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_accumulator|deps=point_util.gd|callers=road_mesh_builder.gd,mesh_layer.gd,sector_layer.gd|risk=3
 #@ai:tags=mesh,surface.builder,vertex,triangle,bounds.minmax,buffer.reuse
 # @AI:INVARIANT winding normalized so geo normal opposes requested normal; prevents backface artifacts

@@ -1,7 +1,7 @@
 class_name RoadPreset
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_preset_model|deps=road_edge.gd,lane_group.gd,lane.gd|callers=main_ui.gd,hud_build_bar.gd,road_graph.gd|risk=2
 #@ai:tags=build,preset,config,category,search,lane.group
 # @AI:INVARIANT a preset stores surface params + lane stack + sparse marking overrides only

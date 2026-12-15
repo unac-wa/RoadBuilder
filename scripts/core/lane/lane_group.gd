@@ -1,7 +1,7 @@
 class_name LaneGroup
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=lane_group_model|deps=lane.gd|callers=road_edge.gd,road_graph.gd,road_topology.gd,hud_editor.gd|risk=3
 #@ai:tags=lane.group,offset,total,direction,reverse,mirror
 # @AI:INVARIANT index 0 is leftmost viewed from a to b

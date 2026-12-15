@@ -1,7 +1,7 @@
 class_name HudCard
 extends Control
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_card_controller|extends=Control|deps=hud_style.gd|callers=hud.gd|risk=2
 #@ai:tags=hud,card,panel,drag,collapse,persist,refit,self.managed
 # @AI:INVARIANT the card owns its chrome, drag, fold and height: the shell assigns id only

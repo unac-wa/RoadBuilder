@@ -1,7 +1,7 @@
 class_name MeshPaintJob
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_paint_job|deps=context/mesh_context.gd,node_info.gd,paint_sink.gd,surface_builder.gd|callers=job/mesh_dispatch.gd,paint/mesh_edge_paint.gd,paint/mesh_node_paint.gd|risk=4
 #@ai:tags=mesh,paint.job,worker.thread,layers,sink,task.local
 # @AI:INVARIANT one paint job per MeshTask: a worker writes this object, its builders and its sink only

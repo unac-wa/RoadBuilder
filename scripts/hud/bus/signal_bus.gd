@@ -1,5 +1,5 @@
 extends Node
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_signal_bus|deps=none|callers=hud.gd,signal_page.gd,main.gd|risk=2
 #@ai:tags=hud,bus,signal,traffic.light,phase,timing,monitor
 # @AI:INVARIANT region bus: shell owns one instance, blocks only emit or listen

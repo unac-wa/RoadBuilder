@@ -1,6 +1,6 @@
 extends SceneTree
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=crossing_system_test|deps=lane_graph.gd,signal_controller.gd,signal_plan.gd,crossing_system.gd|callers=none|risk=1
 #@ai:tags=test,sim,crossing,stop.line,signal,barrier,red.light,yellow.light,arm,incremental,refresh,patch
 # @AI:FN run: godot --headless --path . --script res://tests/test_crossing_system.gd

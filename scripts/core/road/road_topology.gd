@@ -1,7 +1,7 @@
 class_name RoadTopology
 extends JunctionCapture
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_topology_surgery|extends=junction_capture.gd|deps=road_graph.gd,road_edge.gd,curve_sample.gd,point_hit.gd|callers=main.gd,chain_builder.gd,input_build.gd|risk=4
 #@ai:chain=road_topology_state.gd,road_topology_geom.gd,road_topology_split.gd,road_topology_cleanup.gd,road_topology_crossings.gd,junction_capture.gd,road_topology.gd
 #@ai:tags=topology,join,edge.cross,junction.finish,curve.split

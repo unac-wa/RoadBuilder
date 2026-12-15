@@ -1,7 +1,7 @@
 class_name ProceduralTextures
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=texture_material_cache|deps=godot.Image,FastNoiseLite,RandomNumberGenerator,asphalt.gdshader,marking.gdshader,arrow_sticker.gdshader,gizmo.gdshader|callers=main.gd,road_mesh_builder.gd|risk=2
 #@ai:tags=texture,material,asphalt,sidewalk,ground,marking,arrow,sticker,gizmo
 # @AI:INVARIANT explicit static caches: second call returns the same instance

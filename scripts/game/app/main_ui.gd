@@ -1,7 +1,7 @@
 class_name RoadBuilderUI
 extends MarkingPopup
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=scene_part5_ui_handlers|extends=marking_popup.gd|deps=marking_popup.gd,selection_presenter.gd,save_slot.gd,session_snapshot.gd,lane_preset.gd,paint_mark.gd,road_preset.gd,build_mode.gd,build_constraint.gd|callers=main_input.gd,main.gd|risk=3
 #@ai:split=part5/7|prev=view/marking_popup.gd|next=main_input.gd
 #@ai:tags=handlers,build.mode,preset,replace,lane.ops,autosave,junction.design,graph.changed

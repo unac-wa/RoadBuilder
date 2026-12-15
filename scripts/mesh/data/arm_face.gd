@@ -1,7 +1,7 @@
 class_name ArmFace
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=arm_face_frame|deps=none|callers=road_mesh_builder.gd,main.gd,arm_handle_data.gd|risk=3
 #@ai:tags=junction,arm.face,geometry,face
 # @AI:INVARIANT center == node + outward*trim + left*lateral

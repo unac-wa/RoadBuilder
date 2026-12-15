@@ -1,7 +1,7 @@
 class_name CurveUtil
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=curve_util|deps=none|callers=mesh/road/geometry/curve_frames.gd,game/app/main.gd|risk=2
 #@ai:tags=curve,tangent,offset,arc,bezier,intersection,segment,nearest,split
 # @AI:INVARIANT every entry point is static: the class is never instantiated

@@ -1,7 +1,7 @@
 class_name CrossingSystem
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim.crossing_system|deps=lane_graph.gd,signal_controller.gd,signal_plan.gd|callers=sim_world.gd,follow_system.gd|risk=3
 #@ai:tags=sim,crossing,stop.line,signal,barrier,red.light,yellow.light,pedestrian,yield,request,right.on.red,incremental,refresh,dirty.edge,index
 # @AI:IMPL stop line barrier provider for FollowSystem: one row per lane id, rebuilt only when a lamp changes

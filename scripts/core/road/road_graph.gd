@@ -1,7 +1,7 @@
 class_name RoadGraph
 extends Node
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd,custom_marking_store.gd,transition_override_store.gd,junction_switch_store.gd,junction_design.gd,graph_adjacency.gd|callers=main.gd,road_mesh_builder.gd|risk=4
 #@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,junction.height.gate,adjacency,incident,seam.key,dirty.set,delete.queue,id.alloc,weld.guard,scope,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration,node.merge,junction.switch,crosswalk,traffic.light
 # @AI:INVARIANT road width independent of lane widths; lane widths only drive markings

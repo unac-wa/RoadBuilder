@@ -1,7 +1,7 @@
 class_name RoadBuilderInputPaint
 extends RoadBuilderInputGuide
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=input_paint|extends=input/input_guide.gd|deps=road_replace.gd,road_preset.gd|next=input/input_select.gd|risk=4
 #@ai:tags=replace,replace.rect,box.pick,road.preset
 

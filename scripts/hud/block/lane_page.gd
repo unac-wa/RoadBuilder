@@ -1,7 +1,7 @@
 class_name HudLanePage
 extends HudBlock
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_lane_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,lane_bus.gd,surface_bus.gd,lane.gd,lane_group.gd,bike_lane_calculator.gd,lane_row.gd|callers=hud.gd,main_ui.gd|risk=3
 #@ai:tags=hud,lane,row.pool,scene,bike,width,speed,arrow,setback,insert,reverse,total
 # @AI:INVARIANT _lanes is a UI-owned mirror: the graph stays authoritative until the user edits

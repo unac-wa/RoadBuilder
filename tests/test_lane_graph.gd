@@ -1,6 +1,6 @@
 extends SceneTree
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=lane_graph_test|deps=lane_graph.gd,lane_group.gd,vehicle_store.gd,follow_system.gd|callers=none|risk=1
 #@ai:tags=test,sim,lane,graph,encode,next.lane,stop.line,speed.limit,clamp,incremental,equivalence,grid,benchmark
 # @AI:FN run: godot --headless --path . --script res://tests/test_lane_graph.gd

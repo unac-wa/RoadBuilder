@@ -1,7 +1,7 @@
 class_name RoadBuilderInputGuide
 extends RoadBuilderUI
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=input_guide|extends=main_ui.gd|deps=main_ui.gd,selection_presenter.gd,road_graph.gd,lane.gd|next=input/input_paint.gd|risk=4
 #@ai:tags=guide.click,guide.line,lane.arrow,arrow.mask,transition,arrow.aggregate
 

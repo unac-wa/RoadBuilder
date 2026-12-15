@@ -1,7 +1,7 @@
 class_name TrafficLightSystem
 extends Node3D
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=traffic_signals|deps=signal_spec.gd,signal_unit.gd|callers=road_mesh_builder.gd|risk=2
 #@ai:tags=traffic,signal,light,node,reuse,view.range,cull
 # @AI:INVARIANT reuse units by key+phase to avoid rebuild churn

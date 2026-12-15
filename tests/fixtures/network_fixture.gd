@@ -1,7 +1,7 @@
 class_name NetworkFixture
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=test.network_fixture|deps=road_edge.gd,lane_group.gd|callers=test_sim_skeleton.gd,test_snapshot_version.gd|risk=1
 #@ai:tags=test,fixture,network,cross,t.junction,roundabout,arm.angle
 # @AI:INVARIANT output matches RoadState.from_dict input: nodes [[nid, Vector3]], edges [[eid, edge_dict]]

@@ -1,6 +1,6 @@
 class_name LaneGraphFill
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim_lane_graph_fill|deps=lane_graph.gd,lane_graph_source.gd,lane_group.gd,curve_sample.gd,road_geometry.gd|callers=lane_graph_build.gd|risk=3
 #@ai:tags=sim,lane,graph,fill,lane.row,face.cache,stop.line,solid.zone,port.key,junction.rep,port.bucket,next.lane,continuation,gap,neighbor,lane.change,turn.link
 # @AI:IMPL all static: the first parameter t is the LaneGraph table this pass reads and writes

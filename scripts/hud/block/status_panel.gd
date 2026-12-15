@@ -1,7 +1,7 @@
 class_name HudStatusPanel
 extends HudBlock
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_status_panel|extends=HudBlock|deps=block_base.gd,hud_style.gd|callers=hud.gd|risk=1
 #@ai:tags=hud,status,pill,info,flash,layout
 # @AI:INVARIANT read only block: it renders HudSessionBus text and never writes data

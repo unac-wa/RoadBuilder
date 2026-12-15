@@ -1,7 +1,7 @@
 class_name RoadTopologyState
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_topology_state|extends=none|deps=road_graph.gd,road_edge.gd,curve_sample.gd|next=road_topology_geom.gd|risk=4
 #@ai:tags=topology,split,junction.auto,merge,stub,absorb,weld,constants
 

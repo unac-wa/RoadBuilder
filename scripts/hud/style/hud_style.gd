@@ -1,7 +1,7 @@
 class_name HudStyle
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_style|deps=ui_factory.gd,drag_number.gd,collapse_arrow.gd,marking_catalog.gd,road_graph.gd,lane.gd|callers=all hud blocks|risk=2
 #@ai:tags=hud,style,theme,palette,metric,builder,section,number.field,option
 # @AI:INVARIANT one palette and one metric table for every block: no block declares its own

@@ -1,7 +1,7 @@
 class_name ChangeSystem
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim.change_system|deps=vehicle_store.gd,lane_graph.gd,follow_system.gd,route_planner.gd|callers=sim_world.gd|risk=3
 #@ai:tags=sim,change,lane,mobil,keep.right,strategic,route,gap,cooldown,bias,politeness,lookahead,stay.bias,solid.zone,manoeuvre,turn.lane,transition,lane.drop,merge,chain
 # @AI:IMPL simplified MOBIL: one lane change per car per tick, right lane tried first

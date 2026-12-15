@@ -1,7 +1,7 @@
 class_name GraphSerializer
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=graph_serializer|deps=none|callers=road_state.gd,custom_marking_store.gd|risk=2
 #@ai:tags=save,encode,rows,roundtrip,transitions,custom.line,serialize
 # @AI:INVARIANT every map becomes array pairs: ConfigFile cannot round-trip a non-string key

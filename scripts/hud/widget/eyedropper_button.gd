@@ -1,7 +1,7 @@
 class_name EyedropperButton
 extends Button
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=eyedropper_button|deps=hud_style.gd|callers=hud.gd,hud.tscn|risk=1
 #@ai:tags=hud,pick,button,float,icon
 # @AI:INVARIANT the round face is a StyleBox override: it draws UNDER the label

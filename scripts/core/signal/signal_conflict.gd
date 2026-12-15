@@ -1,7 +1,7 @@
 class_name SignalConflict
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=signal_conflict_rules|deps=none|callers=signal_plan.gd,junction_arm_row.gd|risk=3
 #@ai:tags=signal,conflict,phase,arm,angle
 # @AI:INVARIANT stateless: every function is static, no fields, headless safe

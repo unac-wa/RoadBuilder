@@ -1,7 +1,7 @@
 class_name SessionSnapshot
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=session_snapshot|deps=road_state.gd,road_defaults.gd,camera_pose.gd,view_flags.gd|callers=save_slot.gd,main_ui.gd|risk=2
 #@ai:tags=save,session,snapshot,record
 # @AI:INVARIANT one snapshot owns every record a save needs: nothing else is written to disk

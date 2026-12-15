@@ -1,7 +1,7 @@
 class_name HudPerfReadout
 extends HudBlock
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_perf_readout|extends=HudBlock|deps=block_base.gd,hud_style.gd|callers=hud.gd|risk=1
 #@ai:tags=hud,perf,fps,vehicle.count,readout,layout
 # @AI:INVARIANT read only block: it mirrors HudSessionBus.perf_changed

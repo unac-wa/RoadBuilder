@@ -1,7 +1,7 @@
 class_name UITheme
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_theme_factory|deps=none|callers=hud.gd|risk=1
 #@ai:tags=theme,palette,button,slider,scroll,popup,card,status
 # @AI:WHY runtime theme: the whole HUD is built in code, no .tres to keep in sync

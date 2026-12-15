@@ -1,7 +1,7 @@
 class_name SimView
 extends Node3D
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim_view|deps=sim_world.gd,lane_graph.gd,road_geometry.gd,curve_sample.gd|callers=main.gd|risk=2
 #@ai:tags=sim,view,vehicle,multimesh,box,placeholder,transform,lateral,heading,lane.change,turn,junction.gap,lod,cache
 # @AI:IMPL placeholder vehicles: one MultiMesh of unit boxes, per car scale carries the random size

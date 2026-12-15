@@ -1,7 +1,7 @@
 class_name SelectionPresenter
 extends RoadBuilderBase
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=scene_part3_view|extends=main_base.gd|deps=main_base.gd,gizmo/marker_factory.gd,junction_arm.gd,junction_marking_entry.gd,crosswalk_entry.gd,median_pair_entry.gd,paint_mark.gd,lane.gd|callers=view/marking_popup.gd,main_ui.gd,main_input.gd,main.gd|risk=4
 #@ai:split=part3/7|prev=main_base.gd|next=view/marking_popup.gd
 #@ai:tags=view,markers,info,gizmo.refresh,junction.rows,hud.stats,mileage,median,node.dot,multimesh,junction.design,preview.arms,guide.edit,lane.link,hint.wire,member.handle,junction.rep,junction.center

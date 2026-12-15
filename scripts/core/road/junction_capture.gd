@@ -1,7 +1,7 @@
 class_name JunctionCapture
 extends RoadTopologyCrossings
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=junction_capture|extends=road_topology_crossings.gd|deps=road_topology_crossings.gd,road_topology_geom.gd,road_graph.gd,road_edge.gd,junction_group.gd,junction_config.gd|next=road_topology.gd|risk=5
 #@ai:tags=junction.capture,group.reach,leg.attach,seam.pair,member.guard,arm.angle,stub
 

@@ -1,7 +1,7 @@
 class_name PickContext
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=pick_context|deps=road_graph.gd,road_mesh_builder.gd|callers=pick_target.gd,eyedropper_tool.gd,road_pick_target.gd|risk=1
 #@ai:tags=pick,context,scene,readonly
 # @AI:INVARIANT read-only view: a target must never mutate graph or builder

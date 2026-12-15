@@ -1,7 +1,7 @@
 class_name ChannelRowItem
 extends HBoxContainer
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_channel_row|extends=HBoxContainer|deps=scenes/hud/rows/channel_row.tscn|callers=junction_page.gd|risk=1
 #@ai:tags=hud,junction.channelization,row,scene
 

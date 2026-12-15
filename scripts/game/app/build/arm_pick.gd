@@ -1,7 +1,7 @@
 class_name ArmPick
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=arm_pick|deps=road_graph.gd,road_mesh_builder.gd,road_topology.gd,arm_handle_data.gd,curve_sample.gd,road_geometry.gd|callers=main_base.gd:_try_pick_arm_handle,main_base.gd:_pick_road_arm,main_base.gd:_resolve_arm_node,main_base.gd:_dragging_arm|risk=4
 #@ai:tags=arm.pick,junction,gizmo,curvature,curve.nearest,transition,arm.drag
 # @AI:INVARIANT helpers are stateless: graph, builder, topology and radii are passed in

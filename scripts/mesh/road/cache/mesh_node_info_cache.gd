@@ -1,7 +1,7 @@
 class_name MeshNodeInfoCache
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_node_info_cache|deps=node_info.gd|callers=context/mesh_job.gd,paint/mesh_node_paint.gd,job/mesh_dispatch.gd,job/mesh_pipeline.gd,road_mesh_builder.gd|risk=4
 #@ai:tags=mesh,node.info,curve.cache,curve.planar,guide.row,sample
 # @AI:INVARIANT pure data: no chain file, no RoadMeshBuilder reference

@@ -1,10 +1,10 @@
 class_name PedestrianGraph
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim.pedestrian_graph|deps=road_graph.gd|callers=crossing_system.gd|risk=2
 #@ai:tags=sim,pedestrian,graph,sidewalk,compile
-# @AI:SKELETON empty implementation, signature change must sync docs/PLAN_P0_P2.md 4.3
+# @AI:SKELETON empty implementation, signature change must sync docs/05_planning/P0-P2细化执行单.md 4.3
 # @AI:INVARIANT build only reads RoadGraph; the skeleton compiles no path
 # @AI:CONSTRAINT no mesh, no Node
 

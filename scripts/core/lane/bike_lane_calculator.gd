@@ -1,7 +1,7 @@
 class_name BikeLaneCalculator
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=bike_lane_calculator|deps=none|callers=road_edge.gd,hud_editor.gd|risk=2
 #@ai:tags=bike.lane,width,offset,auto.layout
 # @AI:INVARIANT lateral is +left of a->b; the road spans [-W/2,+W/2]

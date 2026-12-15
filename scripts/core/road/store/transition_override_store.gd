@@ -1,7 +1,7 @@
 class_name TransitionOverrideStore
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=transition_override_store|deps=road_edge.gd|callers=road_graph.gd|risk=2
 #@ai:tags=transition.override,seam.key,median,junction.marking,node.paint
 # @AI:SCHEMA markings: nid:int -> (seam_key:String -> MarkingForm:int); seam key = "ea:sa|eb:sb" sorted

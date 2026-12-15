@@ -1,6 +1,6 @@
 extends SceneTree
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=change_system_test|deps=change_system.gd,follow_system.gd,lane_graph.gd,vehicle_store.gd|callers=none|risk=2
 #@ai:tags=test,sim,change,lane,mobil,keep.right,cooldown,strategic,cross,boundary,gap,dead.end,stay.bias,solid.zone,manoeuvre
 # @AI:FN run: godot --headless --path . --script res://tests/test_change_system.gd

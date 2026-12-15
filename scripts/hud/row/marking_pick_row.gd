@@ -1,7 +1,7 @@
 class_name MarkingPickRow
 extends HBoxContainer
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=marking_pick_row|extends=HBoxContainer|deps=none|callers=marking_page.gd,junction_markings.gd|risk=1
 #@ai:tags=hud,marking,row,template,picker,remove
 # @AI:INVARIANT option index == RoadEdge.MarkingForm / MarkingPattern / MarkingColor

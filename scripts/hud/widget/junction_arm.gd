@@ -1,7 +1,7 @@
 class_name JunctionArm
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=junction_arm_row_model|deps=none|callers=main.gd,hud.gd|risk=2
 #@ai:tags=hud,junction.arm,panel.data
 # @AI:INVARIANT edge_id + at_b identify one node end; label is display only

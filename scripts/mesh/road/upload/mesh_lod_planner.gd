@@ -1,7 +1,7 @@
 class_name MeshLodPlanner
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_lod_planner|deps=cache/mesh_sector_index.gd,sector_grid.gd,sector_lod.gd,sector_layer.gd,upload/mesh_sector_publisher.gd,geometry/mesh_chunk_math.gd|callers=context/mesh_job.gd,job/mesh_pipeline.gd,road_mesh_builder.gd|risk=5
 #@ai:tags=lod,visibility,plan,frustum.cull,compose.queue,overlay,chunk.tier,camera
 # @AI:INVARIANT a cell outside the padded camera frustum is dropped only after FRUSTUM_CULL_PLANS plans

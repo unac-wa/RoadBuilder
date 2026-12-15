@@ -1,7 +1,7 @@
 class_name PropSideSettings
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=prop_side_settings|deps=none|callers=sidewalk_prop_settings.gd,road_edge.gd,hud|risk=2
 #@ai:tags=prop,tree,species,sidewalk,settings
 # @AI:INVARIANT species is one PropSideSettings.Species value; NONE spawns nothing on this side

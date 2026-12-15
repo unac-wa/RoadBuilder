@@ -1,7 +1,7 @@
 class_name CustomMarkingStore
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=custom_marking_store|deps=road_edge.gd,graph_serializer.gd|callers=road_graph.gd|risk=2
 #@ai:tags=marking.store,custom.line,anchor,id.alloc,serialize,link.crud
 # @AI:SCHEMA links[]: id:int ; form:int ; pattern:int ; color:int ; curve:float(percent) ; a:anchor ; b:anchor ; anchor=node,group,index

@@ -1,7 +1,7 @@
 class_name RoadMeshBuilder
 extends Node3D
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_orchestrator|deps=context/mesh_context.gd,context/mesh_job.gd,context/mesh_paint_job.gd,job/mesh_pipeline.gd,job/mesh_dispatch.gd,paint/mesh_edge_paint.gd,paint/mesh_node_paint.gd,paint/mesh_marks.gd,geometry/road_mesh_geometry.gd,cache/mesh_part_cache.gd,cache/mesh_node_info_cache.gd,cache/mesh_sector_index.gd,upload/mesh_sector_publisher.gd,upload/mesh_lod_planner.gd,sector_layer.gd,traffic_light_system.gd|callers=main.gd,main_base.gd,main_ui.gd,road_area_builder.gd,sidewalk_prop_builder.gd,arm_pick.gd,tests/test_mesh_hash.gd|risk=5
 #@ai:chain=road_mesh_builder.gd
 #@ai:tags=mesh,rebuild,incremental,part.cache,dirty.set,drag,sample,curve.cache,node.info,pick,highlight,anchor,sector,lod,chunk,worker.thread,facade,composition.root,owner.slot

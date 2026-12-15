@@ -1,7 +1,7 @@
 class_name MeshNodePaint
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_node_paint|deps=context/mesh_context.gd,context/mesh_job.gd,cache/mesh_node_info_cache.gd,node_info.gd,arm_info.gd,curve_sample.gd,junction_design.gd,junction_hull.gd,junction_config.gd,junction_group.gd,geometry/road_mesh_geometry.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|callers=job/mesh_dispatch.gd,job/mesh_pipeline.gd,road_mesh_builder.gd|risk=5
 #@ai:tags=node.info,tangent,arm.face,trim,grade,junction,hull,fillet,curb,transition.band,junction.design,guide.line,node.band
 # @AI:INVARIANT node info is the only producer of tangents, trims and face frames for the mesh

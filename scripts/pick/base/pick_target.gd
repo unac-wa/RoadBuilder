@@ -1,7 +1,7 @@
 class_name PickTarget
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=pick_target_contract|deps=pick_context.gd,pick_snapshot.gd|callers=pick_registry.gd,road_pick_target.gd|risk=2
 #@ai:tags=pick,target,contract,extend
 # @AI:INVARIANT probe returns a flat hit distance >= 0, -1 means miss

@@ -1,7 +1,7 @@
 class_name SignalUnit
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=traffic_signal_unit|deps=none|callers=traffic_light_system.gd|risk=2
 #@ai:tags=traffic,signal,state,color
 # @AI:INVARIANT lamps indexed by State: GREEN, YELLOW, RED

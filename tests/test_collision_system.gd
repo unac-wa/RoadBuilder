@@ -1,6 +1,6 @@
 extends SceneTree
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=collision_system_test|deps=collision_system.gd,follow_system.gd,lane_graph.gd,vehicle_store.gd|callers=none|risk=2
 #@ai:tags=test,sim,collision,separation,overlap,jam,unstick,spill,ttc,emergency,safe.gap,turn.cap,gate
 # @AI:FN run: godot --headless --path . --script res://tests/test_collision_system.gd

@@ -1,7 +1,7 @@
 class_name HudUiFactory
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_widget_factory|extends=RefCounted|deps=none|callers=hud_base.gd,hud_marking_panel.gd,hud_junction_panel.gd,hud_editor.gd,hud_lane_panel.gd,hud_prop_panel.gd,hud.gd|next=hud_base.gd|risk=1
 #@ai:tags=hud,widget,factory,label,accent,tool.button,tool.strip,free.children,keys.match
 # @AI:WHY static only: pure construction helpers carry no HUD state, palette + metrics arrive as parameters

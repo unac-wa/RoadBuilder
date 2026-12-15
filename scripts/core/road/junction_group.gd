@@ -1,7 +1,7 @@
 class_name JunctionGroup
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=junction_group_model|deps=none|callers=road_graph.gd,road_state.gd|risk=3
 #@ai:tags=junction.group,member,rep,center,panel,legacy,merged,row,save,deep.copy
 # @AI:INVARIANT members are distinct node ids; no road joins two members of one group

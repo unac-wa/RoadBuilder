@@ -1,7 +1,7 @@
 class_name MarkingRowKey
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=marking.row.key|deps=none|callers=main_base.gd,road_graph.gd,transition_override_store.gd|risk=2
 #@ai:tags=junction,marking,key,parse
 # @AI:INVARIANT row keys are HUD facing: crosswalk "x:<edge>:<slot>", custom "c:<id>", transition "t:<node>:<ea>:<sa>:<eb>:<sb>"

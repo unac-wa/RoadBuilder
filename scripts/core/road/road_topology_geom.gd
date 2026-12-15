@@ -1,7 +1,7 @@
 class_name RoadTopologyGeom
 extends RoadTopologyState
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_topology_geom|extends=road_topology_state.gd|deps=road_topology_state.gd,road_graph.gd,road_edge.gd,curve_sample.gd,road_geometry.gd,geometry2d_util.gd,point_util.gd,junction_config.gd|next=road_topology_split.gd|risk=4
 #@ai:tags=geom,curve.param,bezier.split,tangent,body.reach,arm.reach,split.params,segment.hit
 

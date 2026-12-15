@@ -1,7 +1,7 @@
 class_name SectorLayer
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_sector_layer|deps=surface_builder.gd|callers=road_mesh_builder.gd|risk=3
 #@ai:tags=mesh,layer,sector,chunk,pool,lod,visibility,retain,hide,show,deferred
 # @AI:INVARIANT one MeshInstance3D per composed chunk, keyed by (cell_size, key); it may be hidden

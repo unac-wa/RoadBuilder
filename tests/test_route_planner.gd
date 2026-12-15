@@ -1,6 +1,6 @@
 extends SceneTree
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=route_planner_test|deps=route_planner.gd,lane_graph.gd,lane_group.gd|callers=none|risk=1
 #@ai:tags=test,sim,route,planner,dijkstra,congestion,turn.cost,cache,heap
 # @AI:FN run: godot --headless --path . --script res://tests/test_route_planner.gd

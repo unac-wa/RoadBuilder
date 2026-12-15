@@ -1,7 +1,7 @@
 class_name CameraRig
 extends Node3D
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=camera_rig|deps=project.input_map|callers=main.gd|risk=2
 #@ai:tags=camera,scene.node,orbit,input,zoom,zoom.hud.gate,focus,tween,jump,home,pan.limit,map.extent
 # @AI:INVARIANT orbit space is XZ only; pitch clamped so eye never dips below target

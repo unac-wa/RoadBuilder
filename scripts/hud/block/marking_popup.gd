@@ -1,7 +1,7 @@
 class_name HudMarkingPopup
 extends HudBlock
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_marking_popup|extends=HudBlock|deps=block_base.gd,hud_style.gd,marking_bus.gd,session_bus.gd|callers=hud.gd|risk=3
 #@ai:tags=hud,marking,popup,quick.editor,drag,clamp,crosswalk,curve,length
 # @AI:INVARIANT the popup only mirrors HudMarkingBus state; every edit leaves through the bus

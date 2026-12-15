@@ -1,6 +1,6 @@
 extends SceneTree
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=logger_selftest|deps=logger.gd,log_file_sink.gd|callers=none|risk=2
 #@ai:tags=test,log,format,rotate,retention,async,switch
 # @AI:INVARIANT exits 0 only when every assertion passed

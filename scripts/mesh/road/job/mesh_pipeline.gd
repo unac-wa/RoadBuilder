@@ -1,7 +1,7 @@
 class_name MeshPipeline
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_pipeline|deps=context/mesh_context.gd,context/mesh_job.gd,context/mesh_paint_job.gd,job/mesh_dispatch.gd,mesh_snapshot.gd,mesh_task.gd,upload/mesh_sector_publisher.gd,upload/mesh_lod_planner.gd,paint/mesh_edge_paint.gd,paint/mesh_node_paint.gd,paint/mesh_marks.gd|callers=road_mesh_builder.gd|risk=5
 #@ai:tags=rebuild,staged,dirty.scope,scope,prune,freeze,selection,decal,paint.fallback,upload,compose,signal,delete.queue,layer.mask
 # @AI:INVARIANT every upload composes cached clean parts + this job parts; no part is dropped

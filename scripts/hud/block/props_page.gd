@@ -1,7 +1,7 @@
 class_name HudPropsPage
 extends HudBlock
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_props_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,prop_bus.gd,sidewalk_prop_settings.gd,prop_side_settings.gd|callers=hud.gd|risk=2
 #@ai:tags=hud,props,sidewalk,tree,species,scope,override,settings,scene
 # @AI:INVARIANT _is_syncing guards programmatic widget writes: they never reach the bus

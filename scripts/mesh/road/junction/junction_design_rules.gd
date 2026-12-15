@@ -1,6 +1,6 @@
 class_name JunctionDesignRules
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=junction_design_rules|deps=node_info.gd,arm_info.gd,road_edge.gd,lane.gd,junction_design.gd,road_geometry.gd|callers=paint/mesh_node_paint.gd|risk=4
 #@ai:tags=junction.design,wait.area,channelization,lane.center,arm.frame
 # @AI:INVARIANT stateless: NodeInfo + ArmInfo + constants only, no paint target and no job state

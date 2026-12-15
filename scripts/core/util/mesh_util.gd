@@ -1,7 +1,7 @@
 class_name MeshUtil
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_util|deps=curve_util.gd,point_util.gd|callers=mesh/road/context/mesh_context.gd|risk=2
 #@ai:tags=mesh,surface,quad,ribbon,polygon,triangulate,uv,merge
 # @AI:INVARIANT every entry point is static: the class is never instantiated

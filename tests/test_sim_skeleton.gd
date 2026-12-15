@@ -1,6 +1,6 @@
 extends SceneTree
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim_skeleton_selftest|deps=vehicle_store.gd,pedestrian_store.gd,entity_bus.gd,signal_plan.gd,signal_controller.gd,signal_conflict.gd,pedestrian_graph.gd,network_fixture.gd|callers=none|risk=2
 #@ai:tags=test,sim,skeleton,store,bus,signal
 # @AI:INVARIANT exits 0 only when every assertion passed

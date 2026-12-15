@@ -1,7 +1,7 @@
 class_name RoadReplace
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_replace_plan|deps=road_graph.gd,road_preset.gd,curve_sample.gd|callers=main.gd,main_ui.gd|risk=2
 #@ai:tags=replace,batch,box.select,preserve.geometry
 # @AI:INVARIANT replacement never writes ctrl points, tangents, offsets or node positions

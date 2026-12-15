@@ -1,7 +1,7 @@
 class_name MeshChunkMath
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_chunk_math|deps=sector_grid.gd|callers=road_mesh_builder.gd|risk=2
 #@ai:tags=mesh,chunk,sector,mask,part.handle,batch,hermite,lod
 # @AI:INVARIANT a chunk key is floor(world / chunk_size) on x and z

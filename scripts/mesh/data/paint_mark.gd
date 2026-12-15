@@ -1,7 +1,7 @@
 class_name PaintMark
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=paint_mark|callers=road_mesh_builder.gd,main_ui.gd,main_base.gd,main.gd|risk=3
 #@ai:tags=paint,pick,hover,popup,identity
 

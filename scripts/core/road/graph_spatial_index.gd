@@ -1,7 +1,7 @@
 class_name GraphSpatialIndex
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=graph_spatial_index|deps=road_graph.gd|callers=road_graph.gd|risk=4
 #@ai:tags=spatial,node,group,incremental,query,body.reach
 # @AI:INVARIANT writes queue local ids; queries never rebuild the whole graph.

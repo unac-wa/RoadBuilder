@@ -1,6 +1,6 @@
 class_name MeshRibbon
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_ribbon|deps=curve_frames.gd,road_geometry.gd,surface_builder.gd,mesh_util.gd,point_util.gd,math_util.gd,curve_sample.gd|callers=context/mesh_context.gd,paint/mesh_marks.gd,paint/mesh_marks.gd,paint/mesh_marks.gd,junction/paint/mesh_node_paint.gd,paint/mesh_node_paint.gd|risk=4
 #@ai:tags=mesh,ribbon,polyline,dash,solid,quad,loop,fillet
 # @AI:INVARIANT stateless: every input arrives as a parameter, no instance state and no static var

@@ -1,6 +1,6 @@
 class_name Log
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=logger_core|deps=log_file_sink.gd|callers=main.gd,main_base.gd,main_ui.gd,road_graph.gd,save_slot.gd,session_snapshot.gd,road_mesh_builder.gd|risk=3
 #@ai:tags=log,level,trace,async,format,rotate,switch
 # @AI:INVARIANT every row carries timestamp(ms), level, trace id, module, function, message

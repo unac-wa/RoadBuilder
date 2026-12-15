@@ -1,7 +1,7 @@
 class_name PickRegistry
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=pick_registry|deps=pick_target.gd,pick_filter.gd,pick_context.gd,road_pick_target.gd|callers=eyedropper_tool.gd|risk=2
 #@ai:tags=pick,registry,target,probe
 # @AI:INVARIANT one target per type_id: a second register of the same id is ignored

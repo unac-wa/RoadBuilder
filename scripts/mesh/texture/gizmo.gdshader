@@ -1,4 +1,4 @@
-// @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+// @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 //@ai:role=gizmo_shader|deps=docs|callers=procedural_textures.gd|risk=2
 //@ai:tags=shader,gizmo,marker,rim,preview
 

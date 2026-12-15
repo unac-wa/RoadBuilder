@@ -1,7 +1,7 @@
 class_name RoutePlanner
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim.route_planner|deps=lane_graph.gd|callers=sim_world.gd,change_system.gd|risk=3
 #@ai:tags=sim,route,planner,dijkstra,edge.route,congestion,turn.cost,heap,cache
 # @AI:IMPL edge level Dijkstra over LaneGraph.next_states, one cached edge route per (from edge, to edge)

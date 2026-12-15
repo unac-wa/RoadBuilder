@@ -1,7 +1,7 @@
 class_name EdgePaintContext
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=edge_paint_context|deps=road_edge.gd:MarkingColor,curve_sample.gd,surface_builder.gd|callers=paint/mesh_edge_paint.gd|risk=2
 #@ai:tags=paint,marking,edge,context,builder
 

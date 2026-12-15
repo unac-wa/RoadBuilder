@@ -1,7 +1,7 @@
 class_name CurveSample
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=edge_curve_sample|deps=math_util.gd,curve_util.gd|callers=road_mesh_builder.gd|risk=4
 #@ai:tags=curve,sample,offset,dash,length,lateral.table,cache,bezier.param
 # @AI:INVARIANT trim_* = arc hidden under junction hull; total includes both trims

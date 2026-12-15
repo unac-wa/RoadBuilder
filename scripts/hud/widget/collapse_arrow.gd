@@ -1,7 +1,7 @@
 class_name CollapseArrow
 extends Control
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=collapse_arrow|deps=none|callers=hud_base.gd|risk=1
 #@ai:tags=section,collapse,arrow,draw
 # @AI:WHY drawn triangle: the default font may lack triangle glyphs, and this stays crisp

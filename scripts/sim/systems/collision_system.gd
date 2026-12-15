@@ -1,7 +1,7 @@
 class_name CollisionSystem
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim.collision_system|deps=vehicle_store.gd,follow_system.gd,lane_graph.gd|callers=sim_world.gd|risk=3
 #@ai:tags=sim,collision,overlap,separation,position.correction,jam,evacuation,queue,unstick,spillback
 # @AI:IMPL last safety net: after the IDM pass, push overlapping followers back and open a jam

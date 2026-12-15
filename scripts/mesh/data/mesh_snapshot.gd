@@ -1,7 +1,7 @@
 class_name MeshSnapshot
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_job_snapshot|deps=road_graph.gd,road_edge.gd,node_info.gd,junction_design.gd,junction_group.gd|callers=context/mesh_context.gd,road_mesh_builder.gd|risk=4
 #@ai:tags=mesh,snapshot,thread,read.only,job.scope,junction.design,junction.group,member.degree,merged.degree,junction.switch,crosswalk
 # @AI:INVARIANT frozen by the main thread in _begin_rebuild, read by every worker, never written after

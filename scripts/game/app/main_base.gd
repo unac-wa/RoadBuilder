@@ -1,7 +1,7 @@
 class_name RoadBuilderBase
 extends MarkerFactory
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=scene_part2_foundation|extends=marker_factory.gd|deps=marker_factory.gd,ground_probe.gd,build_snap.gd,build_preview.gd,arm_pick.gd,chain_builder.gd,road_graph.gd,road_defaults.gd,road_edge.gd,lane.gd,road_mesh_builder.gd,road_topology.gd,hud.gd,camera_rig.gd,point_hit.gd,arm_handle_data.gd,junction_arm.gd,paint_mark.gd,undo_history.gd,sidewalk_prop_builder.gd|callers=view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd,main_input.gd,main.gd|risk=4
 #@ai:split=part2/7|next=view/selection_presenter.gd
 #@ai:tags=scene,scene.node,camera.node,state,build,build.height,elevation.gate,chain,input.snap,undo,history,autosave,junction.drag,member.drag

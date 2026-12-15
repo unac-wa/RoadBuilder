@@ -1,7 +1,7 @@
 class_name HudJunctionPage
 extends HudBlock
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_junction_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,ui_factory.gd,junction_bus.gd,junction_arm.gd,junction_arm_row.gd,channel_row.gd,wait_row.gd,transition_pair_row.gd,median_pair_entry.gd,junction_design.gd,road_graph.gd|callers=hud.gd|risk=3
 #@ai:tags=hud,junction,page,arm,arm.row,arm.check,junction.design,guide.line,channelization,wait.area,crosswalk,lights,median.pair,row.scene,collapse
 # @AI:INVARIANT the page never writes road_graph: every edit leaves through HudJunctionBus

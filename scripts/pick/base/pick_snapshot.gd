@@ -1,7 +1,7 @@
 class_name PickSnapshot
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=pick_snapshot|deps=pick_target.gd|callers=road_pick_snapshot.gd,eyedropper_tool.gd|risk=2
 #@ai:tags=pick,snapshot,deep.copy
 # @AI:INVARIANT payload is deep-copied at capture time: it never shares refs with the source

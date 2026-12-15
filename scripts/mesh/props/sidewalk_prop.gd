@@ -1,7 +1,7 @@
 class_name SidewalkProp
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sidewalk_prop_record|deps=none|callers=prop_generator.gd,tree_prop_generator.gd,sidewalk_prop_builder.gd|risk=2
 #@ai:tags=prop,tree,instance,transform
 # @AI:INVARIANT transform maps the prop's local origin (base at y=0) into world space

@@ -1,7 +1,7 @@
 class_name BuildConstraint
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=build_constraint_math|deps=none|callers=main_base.gd,hud_build_bar.gd|risk=1
 #@ai:tags=build,constraint,align,angle,spacing
 # @AI:INVARIANT settle never moves the anchor: only the free cursor point is rewritten

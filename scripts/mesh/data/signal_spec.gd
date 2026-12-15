@@ -1,7 +1,7 @@
 class_name SignalSpec
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=traffic_signal_spec|deps=none|callers=road_mesh_builder.gd,traffic_light_system.gd|risk=2
 #@ai:tags=traffic,signal,spec,phase
 # @AI:INVARIANT identity = (node_id, edge_id, phase); rebuild reuses units with equal identity

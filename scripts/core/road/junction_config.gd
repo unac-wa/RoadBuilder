@@ -1,7 +1,7 @@
 class_name JunctionConfig
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=junction_config|deps=logger.gd|callers=road_state.gd,road_graph.gd|risk=2
 #@ai:tags=junction.config,threshold,clamp,cfg,tuning,external.params
 # @AI:INVARIANT every numeric value is clamped into RANGES on write

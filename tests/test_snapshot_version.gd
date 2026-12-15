@@ -1,6 +1,6 @@
 extends SceneTree
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=snapshot_version_selftest|deps=session_snapshot.gd,road_state.gd,network_fixture.gd|callers=none|risk=2
 #@ai:tags=test,save,version,migrate,roundtrip
 # @AI:INVARIANT exits 0 only when every assertion passed

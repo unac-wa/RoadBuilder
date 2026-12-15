@@ -1,7 +1,7 @@
 class_name RoadBuilderInputTopology
 extends RoadBuilderInputBuild
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=input_topology|extends=input/input_build.gd|deps=input/input_paint.gd,road_topology.gd,road_graph.gd|next=main_input.gd|risk=4
 #@ai:tags=split,merge,node.merge,line.tool,cross,paint.anchor
 

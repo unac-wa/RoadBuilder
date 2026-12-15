@@ -1,7 +1,7 @@
 class_name LaneGraph
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim_lane_topology|extends=refcounted|deps=lane_group.gd,curve_sample.gd,road_geometry.gd,lane_graph_build.gd|callers=lane_graph_build.gd,lane_graph_fill.gd,follow_system.gd,sim_world.gd,crossing_system.gd,route_planner.gd,change_system.gd,sim_view.gd|risk=3
 #@ai:tags=sim,lane,graph,lane_id,encode,next.lane,entry.lanes,stop.line,solid.zone,stop.solid,speed.limit,arm,junction,turn,edge.link,routing,incremental,dirty.edge,dirty.node,version,face.cache,port.key,junction.rep,port.bucket,key.index,query,route.state,turn.cap,face.pose
 # @AI:IMPL flat lane table for the sim: one integer id per drivable lane, no Lane or RoadEdge reference held
@@ -28,7 +28,7 @@ extends RefCounted
 # @AI:CONSTRAINT no mesh, no Node, no file access, no Log dependency (must run under --script)
 # @AI:CONSTRAINT the incremental path never scans the whole lane table: only the guard is O(edges)
 # @AI:WHY no live_lanes repair: the guard rejects any lane count change, so a row never loses validity
-# @AI:SYNC docs/模拟架构.md:5.2
+# @AI:SYNC docs/01_architecture/模拟架构.md:5.2
 
 # @AI:VAR slot field width: 5 bits, so one edge carries at most MAX_SLOTS lanes
 const SLOT_BITS := 5

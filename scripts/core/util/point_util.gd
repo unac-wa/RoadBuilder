@@ -1,7 +1,7 @@
 class_name PointUtil
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=point_util|deps=none|callers=curve_util.gd,mesh_util.gd,road_geometry.gd,road_topology.gd,surface_builder.gd,context/mesh_context.gd,junction_hull.gd,main.gd|risk=1
 #@ai:tags=point,aabb,center,project,simplify
 # @AI:INVARIANT every entry point is static: the class is never instantiated

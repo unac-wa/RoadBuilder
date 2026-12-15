@@ -1,10 +1,10 @@
 class_name VehicleStore
 extends EntitySlotStore
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim.vehicle_store|deps=entity_slot_store.gd|callers=follow_system.gd,crossing_system.gd|risk=3
 #@ai:tags=sim,vehicle,column,store,slot,time.headway,accel.max,noise,eta
-# @AI:SKELETON empty implementation, signature change must sync docs/PLAN_P0_P2.md 4.3
+# @AI:SKELETON empty implementation, signature change must sync docs/05_planning/P0-P2细化执行单.md 4.3
 # @AI:INVARIANT row index is the entity id; released ids are reused via the free slot stack
 # @AI:INVARIANT release() resets lane to -1, so lane >= 0 alone means live and simulated
 # @AI:INVARIANT one column per attribute; a new column only touches _push_row and columns()

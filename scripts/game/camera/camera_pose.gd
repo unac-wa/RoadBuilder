@@ -1,7 +1,7 @@
 class_name CameraPose
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=camera_pose_record|deps=camera_rig.gd|callers=session_snapshot.gd|risk=1
 #@ai:tags=save,camera,pose,record
 # @AI:INVARIANT clamps live in CameraRig.set_pose: this record only carries raw values

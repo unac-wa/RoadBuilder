@@ -1,7 +1,7 @@
 ﻿class_name MeshContext
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_context|deps=road_graph.gd,mesh_snapshot.gd,cache/mesh_part_cache.gd,cache/mesh_node_info_cache.gd,cache/mesh_sector_index.gd,roadspatial_index.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|callers=road_mesh_builder.gd,job/mesh_pipeline.gd,job/mesh_dispatch.gd,paint/mesh_edge_paint.gd,paint/mesh_node_paint.gd,paint/mesh_marks.gd|risk=5
 #@ai:tags=mesh,context,constant,snap,paint.primitive,spatial,overlay,anchor,curve.cache,job.scope,layer.mask,delete.set
 # @AI:INVARIANT no part holds a RoadMeshBuilder reference: this file is the only shared cell

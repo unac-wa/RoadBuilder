@@ -1,7 +1,7 @@
 class_name SideFace
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=side_face|callers=paint/mesh_node_paint.gd|risk=2
 #@ai:tags=transition,band,face,sidewalk
 

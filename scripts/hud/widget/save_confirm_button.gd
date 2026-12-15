@@ -1,7 +1,7 @@
 class_name SaveConfirmButton
 extends HBoxContainer
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_confirm_button|deps=none|callers=hud_editor.gd|risk=2
 #@ai:tags=hud,button,confirm,countdown,delete,overwrite,signal
 # @AI:INVARIANT states are exclusive: action | countdown | yes-no, children are hidden, never freed

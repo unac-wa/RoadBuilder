@@ -1,7 +1,7 @@
 class_name ArmInfo
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=junction_arm_info|deps=none|callers=road_mesh_builder.gd|risk=4
 #@ai:tags=junction,arm,node.info,trim
 # @AI:INVARIANT dir is OUTWARD at this node; angle = atan2(dir.z, dir.x)

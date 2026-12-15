@@ -1,7 +1,7 @@
 class_name MeshTask
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_parallel_task|deps=paint_sink.gd|callers=road_mesh_builder.gd|risk=3
 #@ai:tags=mesh,worker.thread,batch,result
 # @AI:INVARIANT exactly one worker writes a task; the main thread reads it only after completion

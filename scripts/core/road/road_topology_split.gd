@@ -1,7 +1,7 @@
 class_name RoadTopologySplit
 extends RoadTopologyGeom
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_topology_split|extends=road_topology_geom.gd|deps=road_topology_geom.gd,road_graph.gd,road_edge.gd,curve_sample.gd,road_geometry.gd|next=road_topology_cleanup.gd|risk=5
 #@ai:tags=split,split.edge,dissolve,merge,inherit,tangent,curve.param
 

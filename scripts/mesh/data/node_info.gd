@@ -1,7 +1,7 @@
 class_name NodeInfo
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=junction_node_info|deps=arm_info.gd|callers=road_mesh_builder.gd|risk=4
 #@ai:tags=junction,node.info,trim,corner
 # @AI:INVARIANT arms are sorted by angle; loop end faces ARE arm end-face corners

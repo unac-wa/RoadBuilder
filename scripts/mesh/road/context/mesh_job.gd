@@ -1,7 +1,7 @@
 class_name MeshJob
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_job|deps=none|callers=road_mesh_builder.gd,job/mesh_pipeline.gd,job/mesh_dispatch.gd,paint/mesh_node_paint.gd|risk=4
 #@ai:tags=mesh,job.scope,dirty.set,phase,budget,worker.batch,upload.layer
 # @AI:INVARIANT pure record: no function reaches the graph, the caches or a Node

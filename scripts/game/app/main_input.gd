@@ -1,7 +1,7 @@
 class_name RoadBuilderInput
 extends RoadBuilderInputTopology
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=scene_part6_input|extends=input/input_topology.gd|deps=input/input_guide.gd,input/input_paint.gd,input/input_select.gd,input/input_delete.gd,input/input_build.gd,input/input_topology.gd,main_ui.gd,ground_probe.gd,arm_pick.gd,chain_builder.gd,road_topology.gd,build_mode.gd,build_constraint.gd,road_replace.gd,road_preset.gd,point_util.gd,curve_util.gd,paint_mark.gd|callers=main.gd|risk=4
 #@ai:split=part6/7|prev=main_ui.gd|next=main.gd
 #@ai:chain=input/input_guide.gd,input/input_paint.gd,input/input_select.gd,input/input_delete.gd,input/input_build.gd,input/input_topology.gd,main_input.gd

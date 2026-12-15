@@ -1,7 +1,7 @@
 class_name LockButton
 extends Button
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=lock_icon_button|deps=none|callers=hud.gd|risk=1
 #@ai:tags=lock,toggle,icon,draw,chain,width.lock
 # @AI:WHY no icon asset: the chain is drawn with primitives so it always matches the theme

@@ -1,7 +1,7 @@
 class_name MeshDispatch
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_dispatch|deps=context/mesh_context.gd,context/mesh_job.gd,context/mesh_paint_job.gd,mesh_task.gd,mesh_snapshot.gd,paint_sink.gd,paint/mesh_edge_paint.gd,paint/mesh_node_paint.gd,paint/mesh_marks.gd,upload/mesh_sector_publisher.gd|callers=job/mesh_pipeline.gd|risk=5
 #@ai:tags=worker.thread,parallel,task,merge,paint.sink,guide.row,part.cache,delete.guard,layer.mask
 # @AI:INVARIANT geometry of the MESH phase runs on worker threads against a frozen MeshSnapshot

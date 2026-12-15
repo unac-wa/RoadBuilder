@@ -1,7 +1,7 @@
 class_name MarkingPopup
 extends SelectionPresenter
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=scene_part4_paint_popup|extends=selection_presenter.gd|deps=selection_presenter.gd,paint_mark.gd,road_edge.gd,road_mesh_builder.gd,road_geometry.gd,road_graph.gd|callers=main_ui.gd,main_input.gd,main.gd|risk=4
 #@ai:split=part4/7|prev=view/selection_presenter.gd|next=main_ui.gd
 #@ai:tags=popup,marking.paint,selection.paint,junction.marking,crosswalk,transition,paint.owner,hover.row,junction.rep,junction.degree

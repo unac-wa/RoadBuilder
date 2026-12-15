@@ -1,6 +1,6 @@
 extends Node
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_hash_selftest|deps=road_mesh_builder.gd,road_graph.gd|callers=none|risk=3
 #@ai:tags=test,mesh,hash,regression,geometry,refactor,vertex
 # @AI:INVARIANT exits 0 only when a stable digest was produced

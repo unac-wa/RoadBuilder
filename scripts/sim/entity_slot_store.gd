@@ -1,7 +1,7 @@
 class_name EntitySlotStore
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim.slot_store|deps=none|callers=vehicle_store.gd,pedestrian_store.gd|risk=3
 #@ai:tags=sim,store,slot,pool,column,entity
 # @AI:INVARIANT row index is the entity id; released ids are reused via the free slot stack

@@ -1,10 +1,10 @@
 class_name PedestrianStore
 extends EntitySlotStore
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim.pedestrian_store|deps=entity_slot_store.gd|callers=crossing_system.gd|risk=3
 #@ai:tags=sim,pedestrian,column,store,slot
-# @AI:SKELETON empty implementation, signature change must sync docs/PLAN_P0_P2.md 4.3
+# @AI:SKELETON empty implementation, signature change must sync docs/05_planning/P0-P2细化执行单.md 4.3
 # @AI:INVARIANT row index is the entity id; released ids are reused via the free slot stack
 # @AI:INVARIANT one column per attribute; a new column only touches _push_row and columns()
 # @AI:CONSTRAINT no mesh, no Node, no per-entity RefCounted

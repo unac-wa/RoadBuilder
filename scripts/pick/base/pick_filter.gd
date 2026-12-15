@@ -1,7 +1,7 @@
 class_name PickFilter
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=pick_filter|deps=pick_target.gd|callers=pick_registry.gd|risk=1
 #@ai:tags=pick,filter,type,gating
 # @AI:INVARIANT an empty type_ids accepts every target

@@ -1,7 +1,7 @@
 class_name JunctionArmRow
 extends HBoxContainer
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_arm_row|extends=HBoxContainer|deps=scenes/hud/rows/junction_arm_row.tscn|callers=junction_page.gd|risk=2
 #@ai:tags=hud,junction.arm,widgets,row,scene,arm.check
 # @AI:INVARIANT widgets come from the row scene once per edge set; values refresh in place

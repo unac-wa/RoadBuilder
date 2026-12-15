@@ -1,7 +1,7 @@
 class_name SidewalkPropSettings
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sidewalk_prop_settings|deps=prop_side_settings.gd|callers=road_edge.gd,sidewalk_prop_builder.gd,hud,main_ui.gd|risk=3
 #@ai:tags=prop,sidewalk,tree,settings,spacing,lateral,save
 # @AI:INVARIANT every float field stays inside its MIN/MAX pair and on the 0.25 grid after sanitize()

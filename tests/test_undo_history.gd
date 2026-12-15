@@ -1,6 +1,6 @@
 extends Node
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=undo_history_selftest|deps=undo_history.gd,road_state.gd,road_graph.gd|callers=none|risk=2
 #@ai:tags=test,undo,redo,history,merge,snapshot,depth.cap
 # @AI:INVARIANT exits 0 only when every assertion passed

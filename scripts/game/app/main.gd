@@ -1,6 +1,6 @@
 extends RoadBuilderInput
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=scene_part7_bootstrap|extends=main_input.gd|deps=main_input.gd,sim_world.gd,sim_view.gd,signal_router.gd,point_util.gd|callers=none_root_node3d|risk=4
 #@ai:split=part7/7|prev=main_input.gd|parts=gizmo/marker_factory.gd,main_base.gd,view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd,main_input.gd
 #@ai:tags=ready,scene.node,bootstrap,process,preview,preview.camera,measure,hover,signal,phase,timing,monitor,junction.design,probe

@@ -1,7 +1,7 @@
 class_name RoadEdge
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_edge_model|deps=lane_group.gd,sidewalk_prop_settings.gd|callers=road_graph.gd,road_mesh_builder.gd,main.gd,hud.gd|risk=4
 #@ai:tags=edge,lane.group,marking,param,slot,offset,prop,sidewalk.tree,elevation,vertical.curve
 # @AI:INVARIANT width is road surface width; lane_group owns lanes and their offset

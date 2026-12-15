@@ -1,6 +1,6 @@
 
 extends Node
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_session_bus|deps=none|callers=hud.gd,main_card_block.gd,status_panel.gd,main.gd|risk=2
 #@ai:tags=hud,bus,signal,tool,session,history,layout,status,measure,stats
 # @AI:INVARIANT region bus: shell owns one instance, blocks only emit or listen

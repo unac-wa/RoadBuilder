@@ -1,7 +1,7 @@
 class_name RoadBuilderInputBuild
 extends RoadBuilderInputDelete
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=input_build|extends=input/input_delete.gd|deps=main_base.gd,road_topology.gd,build_mode.gd,road_geometry.gd,road_graph.gd,curve_util.gd|next=input/input_topology.gd|risk=5
 #@ai:tags=build,curve.build,curve.arc,transition,junction.capture,height.gate,chain
 

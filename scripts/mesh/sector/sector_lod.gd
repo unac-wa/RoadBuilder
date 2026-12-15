@@ -1,7 +1,7 @@
 class_name SectorLod
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_sector_lod|deps=none|callers=road_mesh_builder.gd|risk=3
 #@ai:tags=sector,lod,tier,distance,hysteresis,layer.mask
 # @AI:INVARIANT tier 0 < 300m draws every layer at 128m, tier 1 < 1000m at 256m, tier 2 beyond at 512m

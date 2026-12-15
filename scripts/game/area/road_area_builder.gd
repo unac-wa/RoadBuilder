@@ -1,7 +1,7 @@
 class_name RoadAreaBuilder
 extends Node3D
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_area_collision|deps=road_graph.gd,road_edge.gd,road_mesh_builder.gd,curve_sample.gd,road_geometry.gd|callers=main.gd|risk=4
 #@ai:tags=area,collision,static.body,prism,footprint,rebuild,throttle,sweep
 # @AI:INVARIANT one Area3D + one StaticBody3D per edge; both share ONE ConcavePolygonShape3D

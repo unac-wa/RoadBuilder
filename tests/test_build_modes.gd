@@ -1,6 +1,6 @@
 extends Node
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=build_modes_selftest|deps=build_mode.gd,build_constraint.gd,road_preset.gd,road_replace.gd,road_graph.gd|callers=none|risk=2
 #@ai:tags=test,build,mode,constraint,preset,replace,preserve.geometry
 # @AI:INVARIANT exits 0 only when every assertion passed

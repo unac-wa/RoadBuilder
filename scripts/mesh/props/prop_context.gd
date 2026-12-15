@@ -1,7 +1,7 @@
 class_name PropContext
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=prop_generation_context|deps=road_edge.gd,curve_sample.gd,sidewalk_prop_settings.gd|callers=prop_generator.gd,tree_prop_generator.gd,sidewalk_prop_builder.gd|risk=2
 #@ai:tags=prop,context,edge,curve,settings,node.band,junction.prop
 # @AI:INVARIANT settings is the resolved record: edge/node override when present, else the global one

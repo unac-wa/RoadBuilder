@@ -1,7 +1,7 @@
 class_name FollowSystem
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim.follow_system|deps=vehicle_store.gd|callers=main.gd|risk=3
 #@ai:tags=sim,follow,vehicle,idm,lane,car_following,gap,leader,bucket,semi_implicit,noise,eta,ou,ma.idm,bayesian,calibration,hierarchy,safe.gap,ttc,emergency,spill,junction.gate,turn.cap,manoeuvre,lane_cache,lane.table,stale,rebuild,bounds
 # @AI:IMPL IDM car following: keep one s-sorted id list per lane, compute every acceleration,

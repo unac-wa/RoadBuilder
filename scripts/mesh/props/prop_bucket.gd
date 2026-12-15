@@ -1,7 +1,7 @@
 class_name PropBucket
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=prop_bucket|deps=sidewalk_prop.gd|callers=sidewalk_prop_builder.gd|risk=2
 #@ai:tags=prop,bucket,cell,species,batch,packed.column
 # @AI:INVARIANT one bucket per (cell, kind, species, lod): one MultiMesh instance per bucket

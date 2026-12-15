@@ -1,7 +1,7 @@
 class_name PropMeshFactory
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=prop_mesh_factory|deps=prop_side_settings.gd|callers=sidewalk_prop_builder.gd,tree_prop_generator.gd|risk=3
 #@ai:tags=tree,lod,billboard,fixed.y,far.lod,cluster.block,gltf,box,startup.load,cache.mode,scn.size,thread.preload
 # @AI:INVARIANT one ArrayMesh and one material per species and lod: every instance shares them

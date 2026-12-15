@@ -1,7 +1,7 @@
 class_name SignalMonitorRowItem
 extends HBoxContainer
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_signal_monitor_row|extends=HBoxContainer|deps=scenes/hud/rows/signal_monitor_row.tscn|callers=signal_page.gd|risk=1
 #@ai:tags=hud,signal,monitor,row,scene,color.cache
 # @AI:WHY row scene: a live monitor row is one node title plus one lamp state label

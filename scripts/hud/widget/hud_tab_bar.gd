@@ -1,7 +1,7 @@
 class_name HudTabBar
 extends HBoxContainer
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_tab_bar|extends=HBoxContainer|deps=none|callers=hud.gd,hud_inspector_card.tscn|risk=2
 #@ai:tags=hud,inspector,tab,page,switch,filter,self.managed
 # @AI:INVARIANT child index == tab id: the scene keeps the buttons in Tab order

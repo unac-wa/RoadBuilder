@@ -1,7 +1,7 @@
 class_name HudSignalPage
 extends HudBlock
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_signal_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,ui_factory.gd,signal_bus.gd,signal_plan.gd,signal_phase_row.gd,signal_monitor_row.gd|callers=hud.gd|risk=3
 #@ai:tags=hud,signal,traffic.light,phase,timing,monitor,mode.tab,clipboard,row.scene
 # @AI:INVARIANT the page never writes the graph: a save leaves through signal_phase_saved only

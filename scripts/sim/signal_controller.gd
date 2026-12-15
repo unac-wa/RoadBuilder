@@ -1,10 +1,10 @@
 class_name SignalController
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim.signal_controller|deps=signal_plan.gd|callers=main.gd,follow_system.gd|risk=3
 #@ai:tags=sim,signal,phase,timing,controller,junction
-# @AI:SKELETON empty implementation, signature change must sync docs/PLAN_P0_P2.md 4.3
+# @AI:SKELETON empty implementation, signature change must sync docs/05_planning/P0-P2细化执行单.md 4.3
 # @AI:INVARIANT state_for is the only timing source for vehicles; callers never own a clock
 # @AI:INVARIANT -1 means no plan, the caller falls back to the yield rule table
 # @AI:CONSTRAINT core only; never reference rendering types

@@ -1,7 +1,7 @@
 class_name HudMainCardBlock
 extends HudBlock
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_main_card_block|extends=HudBlock|deps=block_base.gd,hud_style.gd,session_bus.gd,marking_bus.gd,build_bus.gd,junction_bus.gd,save_slot.gd,save_confirm_button.gd,collapse_arrow.gd|callers=hud.gd:reload_saves,hud.gd:set_ui_scale_percent,hud.gd:sync_resolution,hud_main_card.tscn|risk=3
 #@ai:tags=hud,main.card,toolbar,tool,help,history,measure,stats,line.options,replace,save.slot,save.header,display,resolution,ui.scale,layout.reset
 # @AI:INVARIANT the card never writes the graph: every intent leaves through a region bus

@@ -1,7 +1,7 @@
 class_name MeshLayer
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_layer_binding|deps=surface_builder.gd|callers=road_mesh_builder.gd|risk=2
 #@ai:tags=mesh,layer,surface,array,buffer.reuse
 # @AI:INVARIANT instance.mesh is assigned once, on the first upload

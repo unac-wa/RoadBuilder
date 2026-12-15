@@ -1,7 +1,7 @@
 class_name CrosswalkRowItem
 extends HBoxContainer
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=crosswalk_row|extends=HBoxContainer|deps=drag_number.gd|callers=junction_markings.gd|risk=1
 #@ai:tags=hud,crosswalk,row,template,length,color
 # @AI:INVARIANT the row is a template: the page only writes the value and wires the signals

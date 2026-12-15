@@ -1,7 +1,7 @@
 class_name GroundProbe
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=input_probe|deps=point_hit.gd,road_graph.gd,road_mesh_builder.gd,road_geometry.gd,curve_util.gd,curve_sample.gd|callers=main_base.gd:_ground_point_at,main_base.gd:_snap_point,main_base.gd:_snap_target,build_snap.gd:settle|risk=3
 #@ai:tags=input,ray,ground,projection,snap,cursor,pick,height,gate,deck,layer,elevation
 # @AI:INVARIANT every helper is stateless: camera, graph and thresholds are passed in

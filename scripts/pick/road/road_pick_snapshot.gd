@@ -1,7 +1,7 @@
 class_name RoadPickSnapshot
 extends PickSnapshot
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_pick_snapshot|deps=pick_snapshot.gd,road_edge.gd,road_pick_target.gd|callers=road_pick_target.gd,eyedropper_tool.gd,main.gd|risk=3
 #@ai:tags=pick,road,snapshot,deep.copy,lane.group,marking,node
 # @AI:INVARIANT edge is a RoadEdge.copy(): lanes, speed limits and marking maps are isolated

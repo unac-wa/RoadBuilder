@@ -1,7 +1,7 @@
 class_name LanePreset
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=lane_preset_model|deps=lane.gd,lane_group.gd,road_edge.gd|callers=road_graph.gd,hud_editor.gd,main_ui.gd|risk=2
 #@ai:tags=lane.preset,save,apply,speed.marking,config
 # @AI:INVARIANT a preset stores lane structure, speed limits and sparse marking overrides only

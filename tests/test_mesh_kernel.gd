@@ -1,6 +1,6 @@
 extends Node
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=kernel_selftest|deps=road_sampler.gd,road_fillet.gd,road_polygon.gd,mesh_quality.gd|callers=none|risk=2
 #@ai:tags=test,kernel,sampler,fillet,polygon,quality,regression
 # @AI:INVARIANT exits 0 only when every case passed

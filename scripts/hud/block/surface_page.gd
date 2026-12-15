@@ -1,7 +1,7 @@
 class_name HudSurfacePage
 extends HudBlock
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_surface_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,surface_bus.gd,lock_button.gd,drag_number.gd|callers=hud.gd|risk=2
 #@ai:tags=hud,surface,road.width,sidewalk,stop.solid,elevation,ramp,offset,curve,lock
 # @AI:INVARIANT the page owns only the road tab fields; lane rows belong to lane_page

@@ -1,7 +1,7 @@
 class_name PropGenerator
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=prop_generator_base|deps=prop_context.gd,sidewalk_prop.gd|callers=tree_prop_generator.gd,sidewalk_prop_builder.gd|risk=2
 #@ai:tags=prop,generator,base,scatter
 # @AI:INVARIANT generate() never mutates the context or the settings record

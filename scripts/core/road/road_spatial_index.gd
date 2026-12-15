@@ -1,7 +1,7 @@
 ﻿class_name RoadSpatialIndex
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=xz_spatial_hash|deps=none|callers=road_mesh_builder.gd|risk=2
 #@ai:tags=spatial.hash,index,pick,query
 # @AI:INVARIANT cells are floor(xz / CELL_SIZE); y ignored, the network stays planar

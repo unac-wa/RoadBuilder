@@ -1,5 +1,5 @@
 extends Node
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_build_bus|deps=build_mode.gd,build_constraint.gd,road_preset.gd|callers=hud.gd,main_card_block.gd,main.gd|risk=2
 #@ai:tags=hud,bus,signal,build,mode,constraint,preset,replace,curve,build.height
 # @AI:INVARIANT region bus: shell owns one instance, blocks only emit or listen

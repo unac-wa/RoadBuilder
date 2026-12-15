@@ -1,6 +1,6 @@
 class_name RoadMeshGeometry
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_mesh_geometry|deps=mesh_chunk_math.gd,arm_info.gd|callers=paint/mesh_node_paint.gd|risk=3
 #@ai:tags=grade,elevation,hermite,tangent,sort,arm
 # @AI:INVARIANT stateless: planar samples and scalar profiles arrive as parameters

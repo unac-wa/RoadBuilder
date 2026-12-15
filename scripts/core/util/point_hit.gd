@@ -1,7 +1,7 @@
 class_name PointHit
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=ground_ray_result|deps=none|callers=road_geometry.gd,main.gd|risk=1
 #@ai:tags=input,ray,hit,ground
 # @AI:INVARIANT valid=false => point is meaningless; test is_hit() before reading point

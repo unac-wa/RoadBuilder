@@ -1,7 +1,7 @@
 class_name ArmHandleData
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=arm_gizmo_data|deps=arm_face.gd|callers=main_base.gd,arm_pick.gd,view/selection_presenter.gd|risk=3
 #@ai:tags=junction,arm.handle,gizmo,state
 # @AI:INVARIANT one record per visible gizmo; position mirrors the mesh instance

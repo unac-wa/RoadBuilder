@@ -1,10 +1,10 @@
 class_name EntityBus
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim.entity_bus|deps=none|callers=crossing_system.gd,main.gd|risk=2
 #@ai:tags=sim,event,bus,queue,crossing
-# @AI:SKELETON empty implementation, signature change must sync docs/PLAN_P0_P2.md 4.3
+# @AI:SKELETON empty implementation, signature change must sync docs/05_planning/P0-P2细化执行单.md 4.3
 # @AI:INVARIANT payload is stored verbatim; the bus never validates or rewrites it
 # @AI:INVARIANT drain returns every pending record and leaves the queue empty
 # @AI:CONSTRAINT vehicles and pedestrians never share state; cross-class talk goes through this bus

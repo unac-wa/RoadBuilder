@@ -1,7 +1,7 @@
 class_name RoadBuilderInputSelect
 extends RoadBuilderInputPaint
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=input_select|extends=input/input_paint.gd|deps=input/input_guide.gd,selection_presenter.gd,main_base.gd|next=input/input_delete.gd|risk=4
 #@ai:tags=select,pick,node.drag,member.drag,arm.drag,curve.handle
 

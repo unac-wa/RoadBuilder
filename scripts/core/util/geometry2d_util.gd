@@ -1,6 +1,6 @@
 class_name Geometry2DUtil
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=geometry.2d|deps=none|callers=junction_geometry_util.gd,curve_util.gd,road_polygon.gd,road_geometry.gd,junction_hull.gd|risk=2
 #@ai:tags=geometry,polyline,intersect,distance,offset,bezier,polygon
 # @AI:INVARIANT plane=Vector2(x=world.x ,y=world.z) ; y untouched

@@ -1,7 +1,7 @@
 class_name ViewFlags
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=view_flag_record|deps=none|callers=session_snapshot.gd|risk=1
 #@ai:tags=save,flags,junction
 # @AI:INVARIANT the main scene owns auto_junction; this record only carries the value across a save

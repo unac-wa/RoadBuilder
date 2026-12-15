@@ -1,7 +1,7 @@
 class_name EyedropperTool
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=eyedropper_tool|deps=pick_registry.gd,pick_context.gd,pick_snapshot.gd,road_pick_snapshot.gd,road_pick_target.gd|callers=main.gd,main_base.gd|risk=3
 #@ai:tags=pick,eyedropper,tool,snapshot,template,signal
 # @AI:INVARIANT the tool never mutates the graph: it only probes and deep-copies

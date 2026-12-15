@@ -1,7 +1,7 @@
 class_name PaintSink
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_paint_sink|deps=none|callers=mesh_task.gd,road_mesh_builder.gd,paint/mesh_node_paint.gd,paint/mesh_node_paint.gd,paint/mesh_marks.gd,paint/mesh_marks.gd,paint/mesh_marks.gd|risk=3
 #@ai:tags=mesh,paint.cache,thread,worker.local,junction.design,guide.line
 # @AI:INVARIANT one sink per worker task: it must never be shared across threads

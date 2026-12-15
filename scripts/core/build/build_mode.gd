@@ -1,7 +1,7 @@
 class_name BuildMode
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=build_mode_catalog|deps=curve_math.gd|callers=main_base.gd,main.gd,hud_build_bar.gd|risk=2
 #@ai:tags=build,mode,arc,complex,transition,bezier,g2,curve.math
 # @AI:INVARIANT this file owns mode metadata only: every curve formula lives in curve_math.gd

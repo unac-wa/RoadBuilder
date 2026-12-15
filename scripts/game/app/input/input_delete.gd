@@ -1,7 +1,7 @@
 class_name RoadBuilderInputDelete
 extends RoadBuilderInputSelect
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=input_delete|extends=input/input_select.gd|deps=input/input_guide.gd,road_graph.gd|next=input/input_build.gd|risk=4
 #@ai:tags=delete,node.delete,edge.delete,junction.delete,selection
 

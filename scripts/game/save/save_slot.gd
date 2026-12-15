@@ -1,7 +1,7 @@
 class_name SaveSlot
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=save_slot_storage|deps=session_snapshot.gd|callers=hud_editor.gd,main_ui.gd|risk=2
 #@ai:tags=save,slot,storage,config.file
 # @AI:INVARIANT slot count is not fixed: one section per existing slot, ids never reused implicitly

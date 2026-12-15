@@ -1,7 +1,7 @@
 class_name HudHideButton
 extends Button
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_hide_button|extends=Button|deps=hud_style.gd|callers=hud.gd,hud.tscn|risk=1
 #@ai:tags=hud,hide,strip,toggle,self.managed
 # @AI:INVARIANT hidden state keeps one slim restore strip at the left edge

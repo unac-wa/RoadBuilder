@@ -1,7 +1,7 @@
 class_name JunctionSwitchStore
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=junction_switch_store|deps=none|callers=road_graph.gd|risk=1
 #@ai:tags=junction.switch,crosswalk,traffic.light,instance,flag
 # @AI:SCHEMA crosswalks: key:int -> bool; key = -(jid+1) for a grouped junction, node id for a plain node

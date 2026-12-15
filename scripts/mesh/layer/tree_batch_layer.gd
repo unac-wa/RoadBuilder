@@ -1,10 +1,10 @@
 class_name TreeBatchLayer
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh.tree_batch_layer|deps=none|callers=road_mesh_builder.gd|risk=2
 #@ai:tags=mesh,tree,batch,chunk,buffer
-# @AI:SKELETON empty implementation, signature change must sync docs/PLAN_P0_P2.md 4.3
+# @AI:SKELETON empty implementation, signature change must sync docs/05_planning/P0-P2细化执行单.md 4.3
 # @AI:INVARIANT buffers only: this class never creates a Node3D or a MultiMeshInstance3D
 # @AI:INVARIANT layout matches RenderingServer: 3 columns of 4 floats, basis_x + origin.x first
 # @AI:CONSTRAINT at most MAX_TREES_PER_CHUNK trees per chunk, extra rows are truncated

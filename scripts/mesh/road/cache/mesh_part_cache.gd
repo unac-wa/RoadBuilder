@@ -1,7 +1,7 @@
 class_name MeshPartCache
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_part_cache|deps=none|callers=context/mesh_job.gd,job/mesh_pipeline.gd,job/mesh_dispatch.gd,road_mesh_builder.gd|risk=4
 #@ai:tags=mesh,part.cache,surface.builder,rebuild,dirty.part
 # @AI:INVARIANT pure data: no chain file, no RoadMeshBuilder reference, no function body

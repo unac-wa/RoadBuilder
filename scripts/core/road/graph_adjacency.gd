@@ -1,7 +1,7 @@
 class_name GraphAdjacency
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=graph_adjacency|deps=road_edge.gd|callers=road_graph.gd|risk=3
 #@ai:tags=adjacency,incident,degree,neighbour,cache,lazy.rebuild
 # @AI:INVARIANT the cache is rebuilt from the live edge map only after invalidate()

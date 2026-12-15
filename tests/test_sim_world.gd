@@ -1,6 +1,6 @@
 extends SceneTree
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim_world_test|deps=sim_world.gd,lane_graph.gd,lane_group.gd,vehicle_store.gd|callers=none|risk=1
 #@ai:tags=test,sim,world,lane_graph,rebuild,dirty,orphan,stats
 # @AI:FN run: godot --headless --path . --script res://tests/test_sim_world.gd

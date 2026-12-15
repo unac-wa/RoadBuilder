@@ -1,6 +1,6 @@
 class_name LaneGraphSource
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim_lane_graph_source|deps=lane_group.gd,lane.gd|callers=lane_graph_build.gd,lane_graph_fill.gd|risk=3
 #@ai:tags=sim,lane,graph,source,duck.type,junction.rep,port.key,node.count,slot
 # @AI:IMPL all static: the source graph is duck typed, this is the only file that knows its method names

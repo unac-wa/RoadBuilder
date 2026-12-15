@@ -1,7 +1,7 @@
 class_name RoadDefaults
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=new_road_defaults|deps=road_edge.gd:Param|callers=main.gd,road_graph.gd|risk=1
 #@ai:tags=defaults,param,config
 # @AI:INVARIANT mirrors RoadEdge defaults; new edges copy these values at creation

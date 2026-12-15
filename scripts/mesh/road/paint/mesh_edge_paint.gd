@@ -1,7 +1,7 @@
 class_name MeshEdgePaint
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_edge_paint|deps=context/mesh_context.gd,marking_row.gd,edge_paint_context.gd,curve_sample.gd,node_info.gd,surface_builder.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|callers=job/mesh_dispatch.gd,job/mesh_pipeline.gd,road_mesh_builder.gd|risk=5
 #@ai:tags=mesh,edge.sweep,sweep.span,sidewalk,selection,marking,stop.line,direction.arrow,arrow.sticker,lane.tint,median,strip,rail,delete.set
 # @AI:INVARIANT paint order: MARK_Y > TINT_Y > ROAD_Y, all defined in context/mesh_context.gd
@@ -43,7 +43,7 @@ const DASH_LOOP_LIMIT := MeshContext.DASH_LOOP_LIMIT
 # @AI:INVARIANT paint order: MARK_Y > TINT_Y > ROAD_Y, defined in context/mesh_context.gd
 
 
-# @AI:VAR direction arrow base units in centimetres: docs/arrows.md figure 42, scaled by length / 3 m
+# @AI:VAR direction arrow base units in centimetres: docs/02_road_mesh/纵向标线标准_GB5768.3-2025.md 图 10, scaled by length / 3 m
 const ARROW_BASE_WIDTH := 0.15
 const ARROW_HEAD_RATIO := 3.0
 # @AI:VAR arrow tip gap behind the stop-line band: the first group sits clear of the zebra

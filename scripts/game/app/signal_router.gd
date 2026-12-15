@@ -1,7 +1,7 @@
 class_name HudSignalRouter
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_signal_router|deps=hud.gd,bus/session_bus.gd,bus/surface_bus.gd,bus/lane_bus.gd,bus/marking_bus.gd,bus/junction_bus.gd,bus/signal_bus.gd,bus/prop_bus.gd,bus/build_bus.gd,road_edge.gd|callers=main.gd:_connect_hud|risk=3
 #@ai:tags=hud.wiring,signal,router,table,binding,bus,phase,monitor
 # @AI:INVARIANT one row per bus signal; each row is a persistent connection, no one-shot flag

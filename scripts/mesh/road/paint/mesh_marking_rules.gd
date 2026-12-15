@@ -1,6 +1,6 @@
 class_name MeshMarkingRules
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_marking_rules|deps=road_edge.gd,lane.gd,marking_catalog.gd,marking_row.gd|callers=context/mesh_context.gd,paint/mesh_edge_paint.gd,paint/mesh_marks.gd,paint/mesh_marks.gd,paint/mesh_marks.gd,paint/mesh_marks.gd,paint/mesh_marks.gd,paint/mesh_node_paint.gd|risk=4
 #@ai:tags=marking,marking.zone,marking.style,stop.solid,dash,width
 # @AI:INVARIANT stateless: layout rules only, no paint target and no node state

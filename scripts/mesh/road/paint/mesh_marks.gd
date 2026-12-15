@@ -1,7 +1,7 @@
 class_name MeshMarks
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_marks|deps=context/mesh_context.gd,paint/mesh_edge_paint.gd,paint/mesh_node_paint.gd,seam_spec.gd,arm_info.gd,paint_sink.gd,signal_spec.gd,traffic_light_system.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|callers=job/mesh_dispatch.gd,job/mesh_pipeline.gd,road_mesh_builder.gd|risk=5
 #@ai:tags=mesh,median,transition.marking,anchor,hover,highlight,pick,crosswalk,zebra,custom.line,bezier,traffic.light,seam,arm.face
 # @AI:INVARIANT hover state lives in the context: this part only reads and rewrites it

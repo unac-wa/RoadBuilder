@@ -1,7 +1,7 @@
 class_name RoadRadialMenu
 extends Control
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_radial_wheel|deps=none|callers=hud.gd,hud_base.gd,main.gd|risk=3
 #@ai:tags=radial,wheel,right.click,hud,tool,tool.split,tool.merge,tool.line,tween,animation,fade,expand,sub.menu,guide.line,guide.edit
 # @AI:INVARIANT level 0 slot id: 0 = line, +1 = node group, +2 = junction group, -99 = centre

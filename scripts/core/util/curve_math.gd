@@ -1,7 +1,7 @@
 class_name CurveMath
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=curve_math|deps=road_geometry.gd|callers=build_mode.gd|risk=2
 #@ai:tags=curve,bezier,sample,tangent,arc,transition,g2,curvature,fold,pure.math
 # @AI:INVARIANT every entry point is static: the class is never instantiated

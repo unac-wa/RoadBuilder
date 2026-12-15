@@ -1,7 +1,7 @@
 class_name MeshSectorPublisher
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_sector_publisher|deps=cache/mesh_part_cache.gd,cache/mesh_sector_index.gd,sector_grid.gd,sector_layer.gd,surface_builder.gd,geometry/mesh_chunk_math.gd|callers=context/mesh_job.gd,job/mesh_pipeline.gd,job/mesh_dispatch.gd,upload/mesh_lod_planner.gd,road_mesh_builder.gd|risk=5
 #@ai:tags=sector,chunk,index,upload,compose,part.cache,dirty.set,dirty.layer,owner.slot,dirty.chunk,part.update,layer.mask
 # @AI:INVARIANT one part is drawn by one chunk: the chunk holding its owner slot, never its 2..4 cells

@@ -1,7 +1,7 @@
 class_name JunctionMarkingEntry
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=junction_marking_entry|callers=main_ui.gd,hud_editor.gd|risk=1
 #@ai:tags=hud,junction.marking,row,entry
 

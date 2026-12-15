@@ -1,7 +1,7 @@
 class_name HudPresetsPage
 extends HudBlock
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_presets_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,lane_bus.gd,marking_bus.gd,lane_preset.gd,save_confirm_button.gd|callers=hud.gd|risk=2
 #@ai:tags=hud,preset,lane.preset,storage,save,apply,delete,overwrite,confirm,scene
 # @AI:INVARIANT dropdown item 0 is the create entry: saving never needs a free slot in advance

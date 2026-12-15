@@ -1,6 +1,6 @@
 extends SceneTree
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=follow_system_selftest|deps=vehicle_store.gd,follow_system.gd|callers=none|risk=2
 #@ai:tags=test,sim,follow,idm,lane,free_flow,car_following,substep,isolation,noise,eta,reproducible
 # @AI:INVARIANT exits 0 only when every assertion passed

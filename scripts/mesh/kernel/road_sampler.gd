@@ -1,7 +1,7 @@
 class_name RoadSampler
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=adaptive_curve_sampler|deps=road_geometry.gd,sampled_cubic.gd|callers=road_fillet.gd,road_mesh_builder.gd,tests/test_mesh_kernel.gd|risk=3
 #@ai:tags=curve,sample,sagitta,curvature,adaptive,arc.length,bezier,bezier.param,fillet
 # @AI:INVARIANT every entry point is static: the class is never instantiated

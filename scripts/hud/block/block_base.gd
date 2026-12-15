@@ -1,7 +1,7 @@
 class_name HudBlock
 extends Control
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_block_base|deps=none|callers=all hud blocks|risk=1
 #@ai:tags=hud,block,base,attach,sync.guard
 # @AI:INVARIANT a block owns only its own widgets and never reaches into another block

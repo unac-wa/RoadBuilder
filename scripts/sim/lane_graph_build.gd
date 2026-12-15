@@ -1,6 +1,6 @@
 class_name LaneGraphBuild
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim_lane_graph_build|deps=lane_graph.gd,lane_graph_fill.gd,lane_graph_source.gd,lane_group.gd,curve_sample.gd|callers=lane_graph.gd|risk=3
 #@ai:tags=sim,lane,graph,build,incremental,dirty.edge,dirty.node,guard,version,allocate,turn.cap,port.key,junction.rep,key.index
 # @AI:IMPL all static: the first parameter t is the LaneGraph table this step reads and writes

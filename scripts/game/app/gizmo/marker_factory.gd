@@ -1,7 +1,7 @@
 class_name MarkerFactory
 extends Node3D
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=scene_part1_gizmo|deps=procedural_textures.gd|callers=main.gd:_ready,view/selection_presenter.gd:_rebuild_arm_handles,view/selection_presenter.gd:_rebuild_guide_handles,view/selection_presenter.gd:_update_gizmo_hover|risk=3
 #@ai:split=part1/7|next=main_base.gd
 #@ai:tags=gizmo,marker,factory,ring,arrow,preview,hover,pole,guide.edit

@@ -1,7 +1,7 @@
 class_name MedianPairEntry
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=median_pair_entry|callers=main_ui.gd,hud.gd|risk=1
 #@ai:tags=hud,transition.median,pairing,row,entry
 

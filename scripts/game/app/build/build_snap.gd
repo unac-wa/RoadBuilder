@@ -1,7 +1,7 @@
 class_name BuildSnap
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=input_build_snap|deps=ground_probe.gd,build_constraint.gd,road_graph.gd|callers=main_base.gd:_settle_build_point,main_base.gd:_chain_origin|risk=2
 #@ai:tags=input.snap,constraint,angle,chain,anchor
 # @AI:INVARIANT every helper is stateless: graph, constraint and thresholds are passed in

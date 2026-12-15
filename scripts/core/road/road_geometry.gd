@@ -1,7 +1,7 @@
 class_name RoadGeometry
 extends RefCounted
 
-# @AI:SPEC res://docs/AI_COMMENT_SPEC.md
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=xz_geometry_utils|deps=point_hit.gd,point_util.gd|callers=road_graph.gd,road_mesh_builder.gd,traffic_light_system.gd,main.gd|risk=3
 #@ai:tags=geometry,intersection,polyline,angle,distance
 # @AI:INVARIANT helpers ignore y except at_height/bezier; node positions stay planar (y = 0)
