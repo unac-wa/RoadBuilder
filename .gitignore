@@ -18,3 +18,5 @@ Thumbs.db
 # Tree source art: the .blend files are hundreds of MB, keep them out of git
 models/boader_trees/**/*.blend
 models/boader_trees/**/*.blend1
+# Godot unwrap cache
+*.unwrap_cache
