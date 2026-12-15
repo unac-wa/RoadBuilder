@@ -16,6 +16,11 @@ var highlight_layer: MeshLayer
 var traffic: TrafficLightSystem
 # @AI:VAR median strip body: edge strips and seam bands must loft identically
 var edge_paint: MeshEdgePaint
+# @AI:VAR nid -> cached signal specs; scoped jobs recompute only their own junctions
+# @AI:SCHEMA traffic_specs: nid:int -> Array[SignalSpec]
+var traffic_specs: Dictionary[int, Array] = {}
+# @AI:VAR set when a deleted junction leaves the cache: the next traffic pass must rebuild
+var traffic_dirty := true
 # @AI:VAR constant aliases: every value is defined in context/mesh_context.gd only
 const MARK_Y := MeshContext.MARK_Y
 const UP := MeshContext.UP
@@ -1163,21 +1168,27 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 			var face_y := (arm.c_left.y + arm.c_right.y) * 0.5
 			var near_y := face_y
 			var far_y := face_y
-			var curve: CurveSample = ctx.edge_curves.get(arm.edge_id)
+			# @AI:WHY frozen curve: the worker thread must not read the main thread edge_curves cache
+			var curve: CurveSample = ctx.snap_curve(arm.edge_id)
+			var center := node.pos + dir * (pad + band * 0.5)
+			var near_pos := center - dir * (band * 0.5)
+			var far_pos := center + dir * (band * 0.5)
 			if curve != null:
 				var at_a := arm.at_a
 				var face_s := curve.trim_a if at_a else curve.total - curve.trim_b
 				var step := 1.0 if at_a else -1.0
+				var s_near := face_s + step * ZEBRA_START_PAD
+				var s_far := face_s + step * (ZEBRA_START_PAD + band)
 				var s_mid := face_s + step * (ZEBRA_START_PAD + band * 0.5)
 				dir = RoadCurveFrames.dir_at(curve, s_mid) * step
-				# @AI:WHY station heights: a level band on a climb sinks under the asphalt and vanishes
-				near_y = RoadGeometry.point_at_station(curve, face_s + step * ZEBRA_START_PAD).y
-				far_y = RoadGeometry.point_at_station(curve, face_s + step * (ZEBRA_START_PAD + band)).y
+				# @AI:WHY station frame: curve trim, setback and elevation stay identical to the edge ribbon
+				near_pos = RoadGeometry.point_at_station(curve, s_near)
+				far_pos = RoadGeometry.point_at_station(curve, s_far)
+				near_y = near_pos.y
+				far_y = far_pos.y
+				center = RoadGeometry.point_at_station(curve, s_mid)
 			var lat := RoadGeometry.lateral(dir)
-			var center := node.pos + dir * (pad + band * 0.5)
 			center.y = (near_y + far_y) * 0.5
-			var near_pos := center - dir * (band * 0.5)
-			var far_pos := center + dir * (band * 0.5)
 			near_pos.y = near_y
 			far_pos.y = far_y
 			sink.crosswalk_paints.append({
@@ -1230,34 +1241,89 @@ func _draw_crosswalk_form(center: Vector3, dir: Vector3, lat: Vector3, reach: fl
 
 
 # @AI:SYNC traffic_light_system.gd:rebuild
-# @AI:FN <=rebuild ; builds the spec list, delegates node lifecycle to the signal system
+# @AI:FN <=job/mesh_pipeline.gd:_step_rebuild DETAIL ; scoped traffic refresh, flattened only on a change
 # @AI:WHY phase=i%2: alternating arms get opposing green windows
-func build_traffic(info: Dictionary[int, NodeInfo]) -> void:
+# @AI:WHY per node cache: paint, decal and delete jobs skip the signal system entirely
+func build_traffic(info: Dictionary[int, NodeInfo], scope: PackedInt32Array, full: bool) -> void:
 	if traffic == null:
 		return
+	var changed := full or traffic_dirty
+	traffic_dirty = false
+	if full:
+		traffic_specs.clear()
+		for nid in info:
+			_cache_traffic_node(info, int(nid))
+	else:
+		for nid in scope:
+			if _cache_traffic_node(info, nid):
+				changed = true
+	if not changed:
+		return
 	var specs: Array[SignalSpec] = []
-	for nid in info:
-		var node: NodeInfo = info[nid]
-		if not node.is_junction():
-			continue
-		if not ctx.snap_lights(nid):
-			continue
-		for i in node.arms.size():
-			var arm := node.arms[i]
-			# @AI:WHY absorbed arms: a signal pole would stand inside the bridged hull mouth
-			if arm.absorbed:
-				continue
-			var spec := SignalSpec.new()
-			spec.node_id = nid
-			spec.edge_id = arm.edge_id
-			spec.phase = i % 2
-			spec.pos = node.pos
-			spec.dir = arm.dir
-			spec.half_width = arm.half_width
-			spec.sidewalk = (arm.sidewalk_left + arm.sidewalk_right) * 0.5
-			spec.trim = node.get_trim(arm.edge_id)
+	for nid in traffic_specs:
+		for spec in traffic_specs[nid]:
 			specs.append(spec)
 	traffic.rebuild(specs)
+
+
+# @AI:FN <=build_traffic ; recompute one junction node, true when its signal spec list changed
+func _cache_traffic_node(info: Dictionary[int, NodeInfo], nid: int) -> bool:
+	var fresh := _traffic_specs_for(info, nid)
+	if fresh.is_empty():
+		if not traffic_specs.has(nid):
+			return false
+		traffic_specs.erase(nid)
+		return true
+	if traffic_specs.has(nid) and _traffic_specs_equal(traffic_specs[nid], fresh):
+		return false
+	traffic_specs[nid] = fresh
+	return true
+
+
+# @AI:FN <=_cache_traffic_node ; build the signal specs of one junction node
+func _traffic_specs_for(info: Dictionary[int, NodeInfo], nid: int) -> Array[SignalSpec]:
+	var specs: Array[SignalSpec] = []
+	var node: NodeInfo = info.get(nid)
+	if node == null or not node.is_junction() or not ctx.snap_lights(nid):
+		return specs
+	for i in node.arms.size():
+		var arm := node.arms[i]
+		# @AI:WHY absorbed arms: a signal pole would stand inside the bridged hull mouth
+		if arm.absorbed:
+			continue
+		var spec := SignalSpec.new()
+		spec.node_id = nid
+		spec.edge_id = arm.edge_id
+		spec.phase = i % 2
+		spec.pos = node.pos
+		spec.dir = arm.dir
+		spec.half_width = arm.half_width
+		spec.sidewalk = (arm.sidewalk_left + arm.sidewalk_right) * 0.5
+		spec.trim = node.get_trim(arm.edge_id)
+		specs.append(spec)
+	return specs
+
+
+# @AI:FN <=_cache_traffic_node ; exact field compare: equality keeps the cache and skips the rebuild
+func _traffic_specs_equal(a: Array, b: Array) -> bool:
+	if a.size() != b.size():
+		return false
+	for i in a.size():
+		var x: SignalSpec = a[i]
+		var y: SignalSpec = b[i]
+		if x.node_id != y.node_id or x.edge_id != y.edge_id or x.phase != y.phase:
+			return false
+		if not x.pos.is_equal_approx(y.pos) or not x.dir.is_equal_approx(y.dir):
+			return false
+		if not is_equal_approx(x.half_width, y.half_width) or not is_equal_approx(x.sidewalk, y.sidewalk) or not is_equal_approx(x.trim, y.trim):
+			return false
+	return true
+
+
+# @AI:FN <=job/mesh_pipeline.gd:_consume_deleted ; a deleted junction leaves the cache and forces a rebuild
+func drop_traffic_node(nid: int) -> void:
+	if traffic_specs.erase(nid):
+		traffic_dirty = true
 
 
 

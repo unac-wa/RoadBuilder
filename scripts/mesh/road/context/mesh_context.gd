@@ -462,6 +462,14 @@ func snap_crosswalk(nid: int) -> bool:
 	return false
 
 
+# @AI:FN <=paint/mesh_marks.gd:_build_crosswalks ; per edge curve for the zebra worker
+# @AI:WHY snapshot only under a job: edge_curves is empty or mid merge when the first zebra runs
+func snap_curve(eid: int) -> CurveSample:
+	if snap != null:
+		return snap.curve(eid)
+	return edge_curves.get(eid)
+
+
 # @AI:FN <=paint/mesh_marks.gd:build_traffic ; per junction signal switch
 # @AI:WHY live graph: the signal pass runs on the main thread, so a frozen copy buys nothing
 func snap_lights(nid: int) -> bool:

@@ -1254,9 +1254,9 @@ func nearest_node(pos: Vector3, max_dist: float) -> int:
 	return best
 
 
-# @AI:FN <=weld_nearby, main_input.gd:_attach_fresh_node, road_topology absorb flows ; collapse from_id into to_id in place
+# @AI:FN <=weld_nearby, input_build.gd:_attach_fresh_node, road_topology absorb flows ; collapse from_id into to_id in place
 # @AI:INVARIANT a welded edge keeps its per-end data: the physical end did not move
-# @AI:WHY 重复连线一律拒绝，禁止静默删除既有路段: a refused weld leaves the graph untouched
+# @AI:WHY duplicate links refused: a refused weld leaves the graph untouched
 # @AI:VAR allow_junction: reserved for an explicit merge tool, default refuses junction members
 func weld_node(from_id: int, to_id: int, allow_junction := false) -> bool:
 	if from_id == to_id or not nodes.has(from_id) or not nodes.has(to_id):
@@ -1327,7 +1327,7 @@ func weld_node(from_id: int, to_id: int, allow_junction := false) -> bool:
 # @AI:FN <=main_input.gd:_build_click, main.gd merge tool ; collapse every close node pair
 # @AI:WHY a junction beside an existing node leaves an untrimmable sliver: weld first
 # @AI:INVARIANT keep ids win: the pair always collapses into the kept node
-# @AI:VAR scope: non-empty restricts the pair to nodes of the current build, empty = whole graph
+# @AI:VAR scope: non-empty keeps pairs with at least one endpoint in scope, empty = whole graph
 # @AI:WHY scope: without anchors a global weld would merge unrelated nodes
 func weld_nearby(radius: float, keep: PackedInt32Array = [], scope: PackedInt32Array = []) -> void:
 	if radius <= 0.0:
@@ -1339,15 +1339,23 @@ func weld_nearby(radius: float, keep: PackedInt32Array = [], scope: PackedInt32A
 		for nid in nodes:
 			ids.append(nid)
 	else:
+		# @AI:WHY nearby neighbours included: scope filters the pair, not the candidate set
 		for nid in scope:
-			if nodes.has(nid) and not ids.has(nid):
+			if not nodes.has(nid):
+				continue
+			if not ids.has(nid):
 				ids.append(nid)
+			for near in spatial_nodes(nodes[nid], nodes[nid], radius):
+				if nodes.has(near) and not ids.has(near):
+					ids.append(near)
 	ids.sort()
 	var skipped := 0
 	for i in ids.size():
 		if not nodes.has(ids[i]):
 			continue
 		for j in range(i + 1, ids.size()):
+			if not nodes.has(ids[i]):
+				break
 			if not nodes.has(ids[j]):
 				continue
 			if not scope.is_empty() and not scope.has(ids[i]) and not scope.has(ids[j]):
@@ -1612,6 +1620,10 @@ func prune_junction(jid: int) -> void:
 	if group.members.size() < group.survival_floor():
 		for nid in group.members:
 			node_junction.erase(nid)
+			# @AI:WHY dissolved member becomes plain: its body coverage and degree-3 queue must refresh
+			_spatial.touch_node(self, nid)
+			if nodes.has(nid) and degree(nid) >= 3:
+				_queue_junction_candidate(nid)
 		_spatial.touch_group(jid)
 		junctions.erase(jid)
 		Log.info("group=%d rep=%d members=%d reason=dissolve" % [jid, group.rep, group.members.size()], "junction", "prune_junction")

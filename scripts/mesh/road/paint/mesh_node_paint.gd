@@ -13,6 +13,9 @@ var ctx: MeshContext
 var job: MeshJob
 # @AI:VAR seam paint and seam bands of one transition: marks owns the marking side
 var marks: MeshMarks
+# @AI:VAR scope reps plus one-hop adjacency of the last collect; scoped band and traffic passes read it
+# @AI:INVARIANT never read before a collect ran on this job: paint, decal and delete jobs leave it stale
+var last_scope_nodes := PackedInt32Array()
 # @AI:VAR constant aliases: every value is defined in context/mesh_context.gd only
 const CURB_HEIGHT := MeshContext.CURB_HEIGHT
 const MARK_Y := MeshContext.MARK_Y
@@ -69,10 +72,14 @@ func renders_panel(nid: int) -> bool:
 # @AI:FN <=_collect_node_info first ; only fully-auto matching degree-2 nodes share one travel tangent
 # @AI:WHY a shared tangent dragged the neighbour out of shape: manual and banded ends keep their own dir
 # @AI:INVARIANT manual and banded seams are stitched by _build_transition instead of forced parallel
-func _resolve_node_tangents() -> void:
-	ctx.node_tangent_override.clear()
-	ctx.seam_band_nodes.clear()
-	for nid in ctx.graph.nodes:
+func _resolve_node_tangents(scope: PackedInt32Array, full: bool) -> void:
+	if full:
+		ctx.node_tangent_override.clear()
+		ctx.seam_band_nodes.clear()
+	for nid in scope:
+		ctx.node_tangent_override.erase(nid)
+		ctx.seam_band_nodes.erase(nid)
+	for nid in scope:
 		if ctx.graph.degree(nid) != DEGREE_PASS_THROUGH:
 			continue
 		var inc := ctx.graph.incident_edges(nid)
@@ -91,6 +98,36 @@ func _resolve_node_tangents() -> void:
 		dirs[e1] = -travel
 		dirs[e2] = travel
 		ctx.node_tangent_override[nid] = dirs
+
+
+# @AI:FN <=collect_node_info ; scope reps, their ring members and the far ends of every ring edge
+# @AI:WHY one hop: a moved edge or node only changes the tangent cache of its own ends
+# @AI:INVARIANT never walks ctx.graph.nodes: cost follows the junction ring degree, not the network size
+func _tangent_scope(scope: PackedInt32Array) -> PackedInt32Array:
+	var affected := PackedInt32Array()
+	var seen: Dictionary[int, bool] = {}
+	for nid in scope:
+		if not ctx.graph.nodes.has(nid):
+			continue
+		if not seen.has(nid):
+			seen[nid] = true
+			affected.append(nid)
+		var ring := _info_ring(nid)
+		for member in ring:
+			if ctx.graph.nodes.has(member) and not seen.has(member):
+				seen[member] = true
+				affected.append(member)
+		for eid in _ring_edges(ring):
+			var edge: RoadEdge = ctx.graph.edges.get(eid)
+			if edge == null:
+				continue
+			if ctx.graph.nodes.has(edge.a) and not seen.has(edge.a):
+				seen[edge.a] = true
+				affected.append(edge.a)
+			if ctx.graph.nodes.has(edge.b) and not seen.has(edge.b):
+				seen[edge.b] = true
+				affected.append(edge.b)
+	return affected
 
 
 # @AI:FN <=_resolve_node_tangents ; mirrors _arm_attributes_match from raw edge data only
@@ -355,12 +392,17 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 		if ctx.info_cache.info.size() == ctx.graph.nodes.size():
 			return ctx.info_cache.info
 		ctx.info_cache.dirty = true
-	_resolve_node_tangents()
 	# @AI:VAR empty scope = full rebuild: first build, node add/remove, or a broken job view
 	var scope := _info_scope_reps()
-	if scope.is_empty():
+	var full := scope.is_empty()
+	if full:
 		ctx.info_cache.info.clear()
 		scope = _info_all_reps()
+	if full:
+		last_scope_nodes = scope
+	else:
+		last_scope_nodes = _tangent_scope(scope)
+	_resolve_node_tangents(last_scope_nodes, full)
 	_info_rebuild_nodes(scope)
 	var info := ctx.info_cache.info
 	_info_rebuild_arms(scope)
@@ -667,7 +709,7 @@ func _trim_owner(info: Dictionary[int, NodeInfo], nid: int) -> NodeInfo:
 
 # @AI:VAR node prop bands: flat pairs [inner0, outer0, inner1, outer1, ...] of every node
 # @AI:SCHEMA node_prop_band_map: nid:int -> Array[PackedVector3Array] ; inner = curb, outer = walk rim
-# @AI:INVARIANT cleared in _begin_rebuild, refilled on the main thread by _finish_rebuild
+# @AI:INVARIANT full build clears in _begin_rebuild; scoped jobs rewrite only last_scope_nodes on finish
 # @AI:CONSTRAINT read from the main thread only: a worker must never touch this cache
 var node_prop_band_map: Dictionary[int, Array] = {}
 
@@ -901,15 +943,29 @@ func getnode_prop_band_map() -> Dictionary[int, Array]:
 
 # @AI:FN <=road_mesh_builder._finish_rebuild ; refill the cache from the settled node info
 # @AI:WHY caller passes the info: _collect_node_info lives in road_mesh_builder.gd, never in this base
-func build_node_prop_band_cache(job_info: Dictionary[int, NodeInfo]) -> void:
-	node_prop_band_map.clear()
+func build_node_prop_band_cache(job_info: Dictionary[int, NodeInfo], full: bool) -> void:
 	if ctx.graph == null:
 		return
-	for nid in job_info:
-		var bands := _node_band_pairs(job_info[nid])
-		if bands.is_empty():
-			continue
-		node_prop_band_map[int(nid)] = bands
+	if full:
+		node_prop_band_map.clear()
+		for nid in job_info:
+			_cache_node_band(job_info, int(nid))
+		return
+	for nid in last_scope_nodes:
+		_cache_node_band(job_info, nid)
+
+
+# @AI:FN <=build_node_prop_band_cache ; rewrite one node entry, drop it when no band remains
+func _cache_node_band(job_info: Dictionary[int, NodeInfo], nid: int) -> void:
+	var node: NodeInfo = job_info.get(nid)
+	if node == null:
+		node_prop_band_map.erase(nid)
+		return
+	var bands := _node_band_pairs(node)
+	if bands.is_empty():
+		node_prop_band_map.erase(nid)
+		return
+	node_prop_band_map[nid] = bands
 
 
 # @AI:FN <=_build_node_prop_band_cache ; flat pair list of one node: corner bands, then seam bands

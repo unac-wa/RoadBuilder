@@ -159,7 +159,9 @@ func _begin_rebuild() -> void:
 	# @AI:WHY scoped only: a decal or paint job leaves the bands, the node info and the spatial hash intact
 	var geometry_scope := job.all or not job.edges.is_empty() or not job.nodes.is_empty() or not job.face_nodes.is_empty()
 	if geometry_scope:
-		node_paint.node_prop_band_map.clear()
+		# @AI:WHY all only: scoped jobs rewrite their own band entries in _finish_rebuild, untouched stay cached
+		if job.all:
+			node_paint.node_prop_band_map.clear()
 		ctx.info_cache.dirty = true
 	job.custom = job.all or _custom_links_touched()
 	Log.debug("mesh rebuild begin edges=%d nodes=%d all=%s" % [job.edges.size(), job.nodes.size(), str(job.all)], "road_mesh_builder", "_begin_rebuild")
@@ -279,6 +281,10 @@ func _consume_deleted() -> int:
 			continue
 		# @AI:WHY here not in _drop_node_cache: a scope drop runs after the collect, it would erase a live entry
 		ctx.info_cache.info.erase(id)
+		ctx.node_tangent_override.erase(id)
+		ctx.seam_band_nodes.erase(id)
+		node_paint.node_prop_band_map.erase(id)
+		marks.drop_traffic_node(id)
 		if _drop_node_cache(id):
 			dropped += 1
 	return dropped
@@ -309,6 +315,7 @@ func _drop_node_cache(nid: int) -> bool:
 	dispatch.drop_node_paint(nid)
 	dispatch.drop_crosswalk_paint(nid)
 	ctx.info_cache.guide_points.erase(nid)
+	node_paint.node_prop_band_map.erase(nid)
 	return dropped > 0
 
 
@@ -339,6 +346,28 @@ func _custom_links_touched() -> bool:
 				if job.edges.has(eid):
 					return true
 	return false
+
+
+# @AI:FN <=_step_rebuild DETAIL ; junction reps whose info this job refreshed
+# @AI:WHY scoped: paint, decal and delete jobs carry no junction change, the cached traffic stays
+func _traffic_scope() -> PackedInt32Array:
+	var scope := PackedInt32Array()
+	if job.all:
+		return scope
+	for nid in job.nodes:
+		_add_traffic_rep(scope, nid)
+	for nid in job.face_nodes:
+		_add_traffic_rep(scope, nid)
+	return scope
+
+
+# @AI:FN <=_traffic_scope ; map a dirty member to its panel rep, deduplicated
+func _add_traffic_rep(scope: PackedInt32Array, nid: int) -> void:
+	if not ctx.graph.nodes.has(nid):
+		return
+	var rep := node_paint.render_owner(nid)
+	if not scope.has(rep):
+		scope.append(rep)
 
 
 # @AI:FN <=_process ; phases chain inside one budget slice, small jobs land in a single frame
@@ -406,7 +435,7 @@ func _step_rebuild() -> void:
 				# @AI:WHY plan refresh before the uploads finish: new parts must become visible now
 				planner.force_refresh()
 				planner.tick_lod()
-				marks.build_traffic(job.info)
+				marks.build_traffic(job.info, _traffic_scope(), job.all)
 				_finish_rebuild()
 			_:
 				job.phase = MeshJob.RebuildPhase.IDLE
@@ -432,7 +461,7 @@ func _finish_rebuild() -> void:
 	var scoped := job.all or not job.edges.is_empty() or not job.nodes.is_empty() or not job.face_nodes.is_empty()
 	# @AI:WHY no fallback collect: job.info already holds the scoped collect result of this job
 	if scoped and not job.info.is_empty():
-		node_paint.build_node_prop_band_cache(job.info)
+		node_paint.build_node_prop_band_cache(job.info, job.all)
 	# @AI:WHY before the flush: 端点行必须在 mesh_rebuilt 之前就位, 否则小球要等下一次作业
 	dispatch.refresh_merged_guide_rows()
 	job.info = {}
@@ -566,6 +595,11 @@ func _freeze_snapshot() -> void:
 		frozen.freeze_design(ctx.graph, nid)
 		frozen.freeze_junction(ctx.graph, nid)
 		frozen.freeze_crosswalk_switch(ctx.graph, nid)
+	# @AI:WHY arm edges: the zebra worker samples arm curves and edge ends from the frozen view
+	for nid in job.nodes:
+		_freeze_arm_edges(frozen, job.info.get(nid))
+	for nid in job.face_nodes:
+		_freeze_arm_edges(frozen, job.info.get(nid))
 	# @AI:WHY edge ends: sample_edge reads snap_degree and snap_incident of both ends on the worker
 	for eid in frozen.edges:
 		var frozen_edge: RoadEdge = frozen.edges[eid]
@@ -579,6 +613,41 @@ func _freeze_snapshot() -> void:
 			frozen.freeze_junction(ctx.graph, end_nid)
 			frozen.freeze_crosswalk_switch(ctx.graph, end_nid)
 	ctx.snap = frozen
+	_freeze_scope_curves(frozen)
+
+
+# @AI:FN <=_freeze_snapshot ; copy each direct arm edge of one scope node once
+func _freeze_arm_edges(frozen: MeshSnapshot, node: NodeInfo) -> void:
+	if node == null:
+		return
+	for arm in node.arms:
+		var eid := arm.edge_id
+		if frozen.edges.has(eid):
+			continue
+		var edge: RoadEdge = ctx.graph.edges.get(eid)
+		if edge != null:
+			frozen.edges[eid] = edge.copy()
+
+
+# @AI:FN <=_freeze_snapshot ; main thread: sample the arm curves with the same info and frozen graph as edge workers
+# @AI:INVARIANT worker crosswalk code reads snap_curve only, never the main thread edge_curves cache
+func _freeze_scope_curves(frozen: MeshSnapshot) -> void:
+	for nid in job.nodes:
+		_freeze_node_curves(frozen, job.info.get(nid))
+	for nid in job.face_nodes:
+		_freeze_node_curves(frozen, job.info.get(nid))
+
+
+# @AI:FN <=_freeze_scope_curves ; maybe nothing to place, cache only the curve we can produce
+func _freeze_node_curves(frozen: MeshSnapshot, node: NodeInfo) -> void:
+	if node == null or not node.is_junction():
+		return
+	for arm in node.arms:
+		if arm.absorbed or frozen.curves.has(arm.edge_id):
+			continue
+		var curve: CurveSample = node_paint.sample_edge(arm.edge_id, job.info, true)
+		if curve != null:
+			frozen.curves[arm.edge_id] = curve
 
 
 # @AI:VAR constant aliases: values are defined in the mesh context only

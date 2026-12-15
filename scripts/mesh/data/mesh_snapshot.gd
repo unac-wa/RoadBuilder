@@ -2,10 +2,10 @@ class_name MeshSnapshot
 extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=mesh_job_snapshot|deps=road_graph.gd,road_edge.gd,node_info.gd,junction_design.gd,junction_group.gd|callers=context/mesh_context.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=mesh,snapshot,thread,read.only,job.scope,junction.design,junction.group,member.degree,merged.degree,junction.switch,crosswalk
+#@ai:role=mesh_job_snapshot|deps=road_graph.gd,road_edge.gd,node_info.gd,curve_sample.gd,junction_design.gd,junction_group.gd|callers=context/mesh_context.gd,road_mesh_builder.gd|risk=4
+#@ai:tags=mesh,snapshot,thread,read.only,job.scope,curve,junction.design,junction.group,member.degree,merged.degree,junction.switch,crosswalk
 # @AI:INVARIANT frozen by the main thread in _begin_rebuild, read by every worker, never written after
-# @AI:INVARIANT nodes table is complete; edges, incident and transition overrides cover the job scope only
+# @AI:INVARIANT nodes table is complete; edges, curves, incident and transition overrides cover the job scope and its arm edges only
 # @AI:HAZARD an out-of-scope edge falls back to the live RoadEdge: the main thread must not edit it mid-job
 # @AI:WHY copy the scope: workers then read immutable lane data while the user keeps dragging
 
@@ -17,6 +17,10 @@ var incident: Dictionary[int, PackedInt32Array] = {}
 
 # @AI:VAR nid -> elevation; frozen with the nodes so workers can shape the grade
 var node_heights: Dictionary[int, float] = {}
+
+# @AI:VAR eid -> arm curve of a scope junction; sampled on the main thread before dispatch
+# @AI:WHY frozen: worker zebra paint must not read the main thread edge_curves cache mid merge
+var curves: Dictionary[int, CurveSample] = {}
 
 var transition_forms: Dictionary[int, Dictionary] = {}
 var transition_colors: Dictionary[int, Dictionary] = {}
@@ -60,6 +64,11 @@ func has_edge(eid: int) -> bool:
 	if edges.has(eid):
 		return true
 	return _live != null and _live.edges.has(eid)
+
+
+# @AI:FN <=road_mesh_base._snap_curve ; null means the edge is absent or shorter than the curve minimum
+func curve(eid: int) -> CurveSample:
+	return curves.get(eid, null)
 
 
 # @AI:FN <=road_mesh_base._snap_node ; node positions are copied whole, so this never falls back

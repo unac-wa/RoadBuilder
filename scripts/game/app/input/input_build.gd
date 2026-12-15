@@ -2,7 +2,7 @@ class_name RoadBuilderInputBuild
 extends RoadBuilderInputDelete
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=input_build|extends=input/input_delete.gd|deps=main_base.gd,road_topology.gd,build_mode.gd,road_geometry.gd,road_graph.gd,curve_util.gd|next=input/input_topology.gd|risk=5
+#@ai:role=input_build|extends=input/input_delete.gd|deps=main_base.gd,road_topology.gd,build_mode.gd,road_geometry.gd,road_graph.gd,curve_util.gd,junction_config.gd|next=input/input_topology.gd|risk=5
 #@ai:tags=build,curve.build,curve.arc,transition,junction.capture,height.gate,chain
 
 
@@ -25,7 +25,7 @@ func _build_click(point: Vector3) -> void:
 		var keep: PackedInt32Array = []
 		keep.append(_chain_anchor)
 		# @AI:WHY without an anchor a global weld merges nodes of unrelated roads: only the chain anchor may pull nodes together
-		graph.weld_nearby(RoadTopology.AUTO_WELD_RADIUS, keep, keep)
+		graph.weld_nearby(maxf(RoadTopology.AUTO_WELD_RADIUS, JunctionConfig.weld_radius), keep, keep)
 	# @AI:WHY deferred split: the confirming click performs the surgery the preview announced
 	# @AI:WHY the confirming click already shows the leg: it feeds the junction arm reach test
 	if _chain_pending_edge != -1:
@@ -138,7 +138,7 @@ func _attach_fresh_node(node_id: int, target_height := 0.0) -> int:
 	var placed := graph.nodes[node_id]
 	# @AI:WHY skipped while preserving: the fresh node is kept, only the cursor position snaps
 	if not preserve_curves:
-		var neighbour := _nearest_other_node(node_id, placed, RoadTopology.AUTO_WELD_RADIUS)
+		var neighbour := _nearest_other_node(node_id, placed, maxf(RoadTopology.AUTO_WELD_RADIUS, JunctionConfig.weld_radius), target_height)
 		# @AI:WHY only a completed weld returns the neighbour: a refused weld keeps the fresh node alive
 		if neighbour != -1 and absf(graph.get_node_height(neighbour) - target_height) <= RoadGraph.JUNCTION_HEIGHT_THRESHOLD and graph.weld_node(node_id, neighbour):
 			return neighbour
@@ -189,12 +189,15 @@ func _attach_fresh_node(node_id: int, target_height := 0.0) -> int:
 	return node_id
 
 
-# @AI:FN <=_attach_fresh_node ; nearest node other than the given one
-func _nearest_other_node(node_id: int, placed: Vector3, radius: float) -> int:
+# @AI:FN <=_attach_fresh_node ; nearest weldable node other than the given one
+# @AI:WHY skip unweldable candidates: a member or far deck must not shadow a valid same-deck node
+func _nearest_other_node(node_id: int, placed: Vector3, radius: float, target_height := 0.0) -> int:
 	var best := -1
 	var best_distance := radius
 	for nid in graph.spatial_nodes(placed, placed, radius):
-		if nid == node_id:
+		if nid == node_id or not graph.nodes.has(nid) or graph.is_junction_member(nid):
+			continue
+		if absf(graph.get_node_height(nid) - target_height) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
 			continue
 		var distance := placed.distance_to(graph.nodes[nid])
 		if distance < best_distance:
