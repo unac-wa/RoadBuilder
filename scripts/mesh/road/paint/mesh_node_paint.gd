@@ -417,13 +417,14 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 			if short_curve == null:
 				continue
 			var short_pair: Vector2 = raw_trim.get(short_arm.edge_id, Vector2.ZERO)
-			if short_pair.x + short_pair.y > short_curve.total - MIN_MID_SEGMENT:
+			# @AI:WHY tolerance: x + (cap - x) can round one ulp past the budget and absorb the arm
+			if short_pair.x + short_pair.y > short_curve.total - MIN_MID_SEGMENT + CORNER_MIN_GAP:
 				short_arm.absorbed = true
 	# @AI:VAR pass 2: drawable trims, clamped per end, then scaled to the pair budget
 	for nid in scope:
 		var node: NodeInfo = info[nid]
-		# @AI:WHY junction ratio: a group face may reach further than a plain node end
-		var ratio := JunctionConfig.max_trim_ratio if node.junction else TRIM_MAX_RATIO
+		# @AI:WHY junction ratio: pass 1.4 solves every deg>=3 node with JunctionConfig.max_trim_ratio
+		var ratio := JunctionConfig.max_trim_ratio if (node.junction or node.is_junction()) else TRIM_MAX_RATIO
 		for arm in node.arms:
 			var curve: CurveSample = curves.get(arm.edge_id)
 			if curve == null:
@@ -442,7 +443,7 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 			continue
 		var sum := node_a.get_trim(eid) + node_b.get_trim(eid)
 		var budget := maxf(curve.total - MIN_MID_SEGMENT, 0.0)
-		if sum <= budget or sum <= 0.0:
+		if sum <= budget + CORNER_MIN_GAP or sum <= 0.0:
 			continue
 		var scale := budget / sum
 		node_a.trim[eid] = node_a.get_trim(eid) * scale

@@ -3,13 +3,13 @@ extends Node
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd,custom_marking_store.gd,transition_override_store.gd,junction_switch_store.gd,junction_design.gd,graph_adjacency.gd|callers=main.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,junction.height.gate,adjacency,incident,seam.key,dirty.set,delete.queue,id.alloc,weld.guard,scope,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration,node.merge,junction.switch,crosswalk,traffic.light
+#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,junction.height.gate,adjacency,incident,seam.key,dirty.set,delete.queue,id.alloc,weld.guard,scope,closure,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration,node.merge,junction.switch,crosswalk,traffic.light
 # @AI:INVARIANT road width independent of lane widths; lane widths only drive markings
 # @AI:INVARIANT node positions stay planar(y=0); elevation lives in node_heights only
 # @AI:INVARIANT every mutation emits changed; mesh builder rebuilds via deferred flush
 # @AI:INVARIANT every changed.emit is preceded by mark_all/mark_edge/mark_node
 # @AI:INVARIANT structural edits(clear/remove/weld/restore/bulk) always mark_all
-# @AI:INVARIANT add_edge scopes the job to its own edge, its two ends and their one hop
+# @AI:INVARIANT add_edge scopes the job to its own edge, its two ends and every touched junction arm
 # @AI:INVARIANT every removed edge or node id is recorded once in the delete queue until a consumer takes it
 # @AI:INVARIANT a junction group keeps >= survival_floor live members; prune_junction dissolves the rest
 # @AI:INVARIANT no graph edge joins two members of one group: the lane graph links them by rep
@@ -449,25 +449,26 @@ func set_node_height(nid: int, height: float) -> void:
 	else:
 		node_heights[nid] = clamped
 	mark_node(nid)
-	for eid in incident_edges(nid):
-		mark_edge(eid)
-	_mark_junction_group(nid)
+	if junction_of(nid) >= 0:
+		_mark_junction_group(nid)
+	else:
+		_mark_affected_scope(incident_edges(nid))
 	changed.emit()
 
 
 # @AI:FN <=main.gd node drag (select tool)
-# @AI:WHY curve-handle flow: every incident road rebuilds both its faces and its deg-2 partner,
-# so the seam band stitches on both sides, while the roads beyond that node stay cached
+# @AI:WHY closure scope: incident roads plus every junction at either end must re-sweep its arms
 func move_node(id: int, pos: Vector3) -> void:
 	if not nodes.has(id):
 		return
 	nodes[id] = Vector3(pos.x, 0.0, pos.z)
 	_spatial.touch_node(self, id)
-	for eid in incident_edges(id):
-		_mark_tangent_scope(eid)
 	mark_node_face(id)
 	mark_sim_node(id)
-	_mark_junction_group(id)
+	if junction_of(id) >= 0:
+		_mark_junction_group(id)
+	else:
+		_mark_affected_scope(incident_edges(id))
 	changed.emit()
 
 
@@ -487,11 +488,14 @@ func move_junction(jid: int, delta: Vector3) -> void:
 		nodes[nid] = Vector3(pos.x + delta.x, 0.0, pos.z + delta.z)
 		_spatial.touch_node(self, nid)
 	refresh_junction(jid)
+	var seeds := PackedInt32Array()
 	for nid in group.members:
-		for eid in incident_edges(nid):
-			_mark_tangent_scope(eid)
+		if not nodes.has(nid):
+			continue
 		mark_node_face(nid)
 		mark_sim_node(nid)
+		seeds.append_array(incident_edges(nid))
+	_mark_affected_scope(seeds)
 	changed.emit()
 
 
@@ -660,12 +664,16 @@ func remove_edge_cascade(id: int) -> void:
 
 
 # @AI:FN <=main_ui.gd:_on_setting_changed ; RoadEdge.Param whitelist
+# @AI:WHY closure scope: width and sidewalk reshape the arm faces and sibling trims; stop line is paint only
 func set_edge_param(id: int, param: int, value: float) -> void:
 	var edge := _edge_or_null(id)
 	if edge == null:
 		return
 	edge.set_param(param, value)
-	mark_edge(id)
+	if param == RoadEdge.Param.STOP_SOLID:
+		mark_edge(id)
+	else:
+		_mark_tangent_scope(id)
 	changed.emit()
 
 
@@ -892,6 +900,7 @@ func set_lane_offset(edge_id: int, value: float) -> void:
 
 # @AI:FN <=main.gd arm row spin + gizmo drag
 # @AI:INVARIANT slide is setback only: negative would push the face inside the hull
+# @AI:WHY handle drag: the face trim moves, so every arm of both junction ends must re-sweep
 func set_edge_end_offset(edge_id: int, at_b: bool, lateral: float, slide: float) -> void:
 	var edge := _edge_or_null(edge_id)
 	if edge == null:
@@ -901,7 +910,7 @@ func set_edge_end_offset(edge_id: int, at_b: bool, lateral: float, slide: float)
 	if is_equal_approx(edge.get_offset(at_b), lateral) and is_equal_approx(edge.get_slide(at_b), setback):
 		return
 	edge.set_end_offset(at_b, lateral, slide)
-	mark_edge(edge_id)
+	_mark_tangent_scope(edge_id)
 	changed.emit()
 
 
@@ -1120,18 +1129,21 @@ func apply_lane_preset(edge_id: int, preset: LanePreset) -> void:
 
 # @AI:FN <=road_replace.gd:apply_many ; swap type + markings on many roads, one rebuild
 # @AI:INVARIANT curve fields stay untouched: replacement must never bend an existing road
+# @AI:WHY closure scope: a width or sidewalk change reshapes every junction arm it meets
 func apply_road_presets(edge_ids: PackedInt32Array, preset: RoadPreset, keep_width := false) -> int:
 	if preset == null:
 		return 0
 	var applied := 0
+	var seeds := PackedInt32Array()
 	for eid in edge_ids:
 		if not edges.has(eid):
 			continue
 		preset.write_to(edges[eid], keep_width)
-		mark_edge(eid)
+		seeds.append(eid)
 		applied += 1
 	if applied == 0:
 		return 0
+	_mark_affected_scope(seeds)
 	Log.info("road preset applied ids=%d preset=%s" % [applied, preset.id], "road_graph", "apply_road_presets")
 	changed.emit()
 	return applied
@@ -1645,18 +1657,21 @@ func _detach_junction(nid: int) -> void:
 
 # @AI:FN <=move_node, set_node_height ; refresh the centre, then dirty every member and its arms
 # @AI:WHY the junction face is drawn from the centre: one member move changes the whole hull
+# @AI:WHY closure: nested junctions touched by an arm must re-sweep their sibling arms too
 func _mark_junction_group(nid: int) -> void:
 	var jid := junction_of(nid)
 	if jid < 0:
 		return
 	refresh_junction(jid)
 	var group := junction_group(jid)
-	# @AI:WHY tangent scope: an arm rebuild must pull its deg-2 partner along, else the seam band splits
+	if group == null:
+		return
+	var seeds := PackedInt32Array()
 	for member in group.members:
 		mark_node_face(member)
 		mark_sim_node(member)
-		for eid in incident_edges(member):
-			_mark_tangent_scope(eid)
+		seeds.append_array(incident_edges(member))
+	_mark_affected_scope(seeds)
 
 
 # @AI:FN <=road_topology.gd:junction_pair_from_seam ; drops the cached adjacency after an endpoint rewrite
@@ -1770,8 +1785,8 @@ func mark_decal(eid := -1) -> void:
 		_dirty_decal_edges.append(eid)
 
 
-# @AI:FN <=curve/tangent edits, transition seam and median edits ; hull and seam paint only
-# @AI:WHY no incident edge: an arm sweep changes only with its own curve or lane data
+# @AI:FN <=_mark_affected_scope, _mark_junction_group, move_node, transition seam and median edits ; hull and seam paint only
+# @AI:WHY no incident edge here: the closure decides which arms join; this only records the face
 func mark_node_face(nid: int) -> void:
 	if nid < 0:
 		return
@@ -1820,34 +1835,82 @@ func _commit_all() -> void:
 
 # @AI:FN <=add_edge, add_edge_from_template ; a new road only reshapes its own ends
 # @AI:WHY scoped: mark_all rebuilt every edge and every panel of the old network per segment
+# @AI:WHY closure scope: a junction end must re-sweep every sibling arm, plain deg>=3 and grouped alike
 func _commit_edge_added(eid: int, a: int, b: int) -> void:
-	mark_edge(eid)
 	mark_node(a)
 	mark_node(b)
-	# @AI:WHY junction end: a new arm moves the hull, every sibling arm keeps a stale trim until re-swept
-	if junction_of(a) >= 0:
-		_mark_junction_group(a)
-	if junction_of(b) >= 0:
-		_mark_junction_group(b)
+	_mark_affected_scope(PackedInt32Array([eid]))
 	# @AI:WHY sim stays whole: the lane table is cheap and is not part of this optimisation
 	_sim_dirty_all = true
 	changed.emit()
 
 
-# @AI:FN <=set_edge_curve, reset_edge_curve, set_edge_tangents ; edge + its two face ends + deg-2 partners
-# @AI:WHY face scope: the handle bends this road only, its neighbours keep their cached sweep
-func _mark_tangent_scope(eid: int) -> void:
-	mark_edge(eid)
-	var edge := _edge_or_null(eid)
-	if edge == null:
-		return
-	for nid in [edge.a, edge.b]:
-		mark_node_face(nid)
-		if degree(nid) != 2:
+# @AI:FN <=move_node, move_junction, set_node_height, _commit_edge_added, set_edge_end_offset, set_edge_curve, reset_edge_curve, set_edge_tangents, set_edge_param ; closure over edge ends and touched junctions
+# @AI:WHY closure: a junction arm trim change must re-sweep every arm of that junction, not one hop
+# @AI:INVARIANT visited sets terminate each junction/group expansion; deg-2 partners add one edge, not a chain
+func _mark_affected_scope(seed_edges: PackedInt32Array) -> void:
+	var pending := PackedInt32Array()
+	for eid in seed_edges:
+		pending.append(eid)
+	var partners := PackedInt32Array()
+	var seen_edges := PackedInt32Array()
+	var seen_nodes := PackedInt32Array()
+	var seen_groups := PackedInt32Array()
+	var cursor := 0
+	var partner_cursor := 0
+	while cursor < pending.size() or partner_cursor < partners.size():
+		var eid := 0
+		var can_spread := true
+		if cursor < pending.size():
+			eid = pending[cursor]
+			cursor += 1
+		else:
+			eid = partners[partner_cursor]
+			partner_cursor += 1
+			can_spread = false
+		if seen_edges.has(eid):
 			continue
-		for inc in incident_edges(nid):
-			if inc != eid:
-				mark_edge(inc)
+		var edge: RoadEdge = edges.get(eid)
+		if edge == null:
+			continue
+		seen_edges.append(eid)
+		mark_edge(eid)
+		for nid in [edge.a, edge.b]:
+			if not nodes.has(nid) or seen_nodes.has(nid):
+				continue
+			seen_nodes.append(nid)
+			mark_node_face(nid)
+			var jid := junction_of(nid)
+			if jid >= 0:
+				if seen_groups.has(jid):
+					continue
+				seen_groups.append(jid)
+				refresh_junction(jid)
+				var group := junction_group(jid)
+				if group == null:
+					continue
+				for member in group.members:
+					mark_node_face(member)
+					mark_sim_node(member)
+					for inc in incident_edges(member):
+						if not seen_edges.has(inc):
+							pending.append(inc)
+				continue
+			var deg := degree(nid)
+			if deg >= 3:
+				for inc in incident_edges(nid):
+					if not seen_edges.has(inc):
+						pending.append(inc)
+			elif deg == 2 and can_spread:
+				for inc in incident_edges(nid):
+					if inc != eid and not seen_edges.has(inc):
+						partners.append(inc)
+
+
+# @AI:FN <=set_edge_curve, reset_edge_curve, set_edge_tangents, set_edge_end_offset, set_edge_param ; one-edge seed of the junction closure
+# @AI:WHY closure scope: the handle bends this road, every arm at either junction end shares the retreat
+func _mark_tangent_scope(eid: int) -> void:
+	_mark_affected_scope(PackedInt32Array([eid]))
 
 
 # @AI:FN =>mesh builder:_begin_rebuild ; take-and-clear, one frame of writes merges

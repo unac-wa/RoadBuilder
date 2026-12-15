@@ -176,7 +176,7 @@ func _collect_all_scope() -> void:
 
 # @AI:FN <=_begin_rebuild incremental branch ; dirty ids expanded by exactly one hop
 # @AI:INVARIANT an edge edit reaches its two faces, a node edit reaches every incident edge, never twice
-# @AI:WHY no second hop: the old endpoint escalation rebuilt a whole junction for one handle drag
+# @AI:WHY no second hop here: road_graph._mark_affected_scope already feeds every junction arm as a dirty edge
 func _merge_dirty_scope(dirty: Dictionary) -> void:
 	job.edges = dirty["edges"]
 	job.nodes = dirty["nodes"]
