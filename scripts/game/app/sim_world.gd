@@ -314,6 +314,8 @@ func _rebuild_signals() -> void:
 	for node in lanes.ports:
 		if lanes.arm_count(node) < SIGNAL_MIN_ARMS:
 			continue
+		if not _junction_lights_on(node):
+			continue
 		var angles := PackedFloat32Array()
 		for angle in lanes.arm_angles(node):
 			angles.append(rad_to_deg(angle))
@@ -325,6 +327,13 @@ func _rebuild_signals() -> void:
 		_apply_signal_overrides(node, plan)
 		signals.set_plan(plan)
 		_signal_nodes.append(node)
+
+
+# @AI:FN <=_rebuild_signals ; graph is duck typed, a missing query keeps the auto plan
+func _junction_lights_on(node: int) -> bool:
+	if graph != null and graph.has_method("get_junction_lights"):
+		return bool(graph.get_junction_lights(node))
+	return true
 
 
 # @AI:FN <=_rebuild_signals ; per phase user timing wins over the rebuilt constants

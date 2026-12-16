@@ -370,7 +370,7 @@ func set_junction_crosswalk(nid: int, on: bool) -> void:
 	changed.emit()
 
 
-# @AI:FN <=mesh_context.gd:snap_lights, selection_presenter.gd:_update_info ; auto default when no row
+# @AI:FN <=mesh_context.gd:snap_lights, selection_presenter.gd:_update_info, sim_world.gd:_junction_lights_on ; auto default when no row
 func get_junction_lights(nid: int) -> bool:
 	return _switches.light_of(junction_switch_key(nid), _switch_auto(nid))
 
