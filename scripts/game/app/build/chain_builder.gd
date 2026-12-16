@@ -70,13 +70,14 @@ func create_chain(from_node: int, to_node: int) -> int:
 	for entry in entries:
 		var nid := int(entry["node"])
 		if entry.has("group"):
-			# @AI:WHY pair first: a leg crossing the group needs a member before and after the body
-			var pair := topology.junction_add_leg_pair(graph.junction_center(nid), int(entry["group"]), leg_dir, half_width)
+			# @AI:WHY hit point on the leg: an off-centre crossing must keep the drawn line straight
+			var hit_point := from_pos.lerp(to_pos, clampf(float(entry["ta"]), 0.0, 1.0))
+			var pair := topology.junction_add_leg_pair(hit_point, int(entry["group"]), leg_dir, half_width)
 			if pair.size() == 2:
 				chain.append(pair[0])
 				chain.append(pair[1])
 				continue
-			var seam := graph.add_node(graph.junction_center(nid), graph.get_node_height(nid))
+			var seam := graph.add_node(hit_point, graph.get_node_height(nid))
 			seams.append({"node": seam, "group": int(entry["group"])})
 			chain.append(seam)
 			continue

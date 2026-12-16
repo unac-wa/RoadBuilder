@@ -127,8 +127,9 @@ func _capture(point: Vector3, jid: int, dir: Vector3, half_width: float, allow_s
 	if distance > max_half + JunctionConfig.capture_margin:
 		return _capture_miss(point, "reach", group, -1, 0.0, distance)
 	# @AI:WHY snap to the hull face: a leg starting inside the body has no visible asphalt of its own
+	# @AI:WHY pair path keeps point: its two members must stay on the drawn leg to keep the road straight
 	var seam := point
-	if distance < max_half and outward.length() > RoadGeometry.EPS:
+	if not allow_stub and distance < max_half and outward.length() > RoadGeometry.EPS:
 		seam = centre + outward * max_half
 	var angle := 180.0
 	var arm_edge := -1

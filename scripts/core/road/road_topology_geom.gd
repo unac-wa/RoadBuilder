@@ -65,7 +65,7 @@ func junction_at_point(point: Vector3) -> int:
 		var group: JunctionGroup = graph.junction_group(int(jid))
 		if group == null:
 			continue
-		var reach := _group_arm_half(int(jid)) + JunctionConfig.capture_margin
+		var reach := _group_body_reach(int(jid)) + JunctionConfig.capture_margin
 		var distance := RoadGeometry.flat_distance(point, group.center)
 		if distance <= reach and distance < best_d:
 			best_d = distance
@@ -112,7 +112,8 @@ func _inherit(source: RoadEdge, target: RoadEdge, keep_original_a: bool) -> void
 
 # @AI:FN <=split_edge, join_edges ; validate and resolve split parameter, {} when illegal
 # @AI:SCHEMA split_params: curve:CurveSample ; t:float ; point:Vector3
-func _split_params(edge_id: int, point: Vector3, reuse_node: int, guard: float = MIN_SPLIT_OFFSET) -> Dictionary:
+# @AI:VAR ignore_transition_trim: an auto crossing may split inside a deg-2 transition band and fold its seam after
+func _split_params(edge_id: int, point: Vector3, reuse_node: int, guard: float = MIN_SPLIT_OFFSET, ignore_transition_trim := false) -> Dictionary:
 	if not graph.edges.has(edge_id):
 		return {}
 	var edge: RoadEdge = graph.edges[edge_id]
@@ -125,16 +126,48 @@ func _split_params(edge_id: int, point: Vector3, reuse_node: int, guard: float =
 		point = graph.nodes[reuse_node]
 	# @AI:WHY the reach shrinks with the drawn band: trim-heavy junctions leave a narrow strip, and a
 	# @AI:WHY total-based reach pushed every crossing into the trim, so wide roads got no auto junction
-	var drawn := maxf(curve.total - curve.trim_a - curve.trim_b, 0.0)
+	var trim_a := _split_trim(edge_id, edge.a, curve.trim_a, ignore_transition_trim)
+	var trim_b := _split_trim(edge_id, edge.b, curve.trim_b, ignore_transition_trim)
+	var drawn := maxf(curve.total - trim_a - trim_b, 0.0)
 	if drawn <= MIN_SEGMENT_LENGTH:
 		return {}
 	var t := _curve_param(curve, point)
 	var split_point := RoadGeometry.bezier_point(curve.p0, curve.ctrl_a, curve.ctrl_b, curve.p3, t)
 	var reach := minf(guard, drawn * 0.25)
 	var s := _arc_at_param(curve, t)
-	if s < curve.trim_a + reach or s > curve.total - curve.trim_b - reach:
+	if s < trim_a + reach or s > curve.total - trim_b - reach:
 		return {}
 	return {"curve": curve, "t": t, "point": split_point}
+
+
+# @AI:FN <=_split_params ; trim that still blocks a split, a deg-2 transition band yields to auto crossings
+# @AI:WHY a transition band hides its own centreline: refusing splits left new roads unable to join the seam
+func _split_trim(edge_id: int, node_id: int, trim: float, ignore_transition_trim: bool) -> float:
+	if not ignore_transition_trim or trim <= 0.001:
+		return trim
+	if not _is_transition_node(node_id):
+		return trim
+	var edge: RoadEdge = graph.edges[edge_id]
+	return minf(edge.get_slide(node_id == edge.b), trim)
+
+
+# @AI:FN <=_split_trim, node_hits_on_curve ; deg-2 seam that owns a visible transition band
+# @AI:WHY ordinary deg-2 seams stay skipped: their faces meet and a split nearby already connects
+func _is_transition_node(node_id: int) -> bool:
+	if not graph.nodes.has(node_id) or graph.is_junction_member(node_id) or graph.degree(node_id) != 2:
+		return false
+	for eid in graph.incident_edges(node_id):
+		if not graph.edges.has(eid):
+			continue
+		var curve: CurveSample = _curve_source.call(eid)
+		if curve == null:
+			continue
+		var trim := curve.trim_a if curve.a == node_id else curve.trim_b
+		var edge: RoadEdge = graph.edges[eid]
+		var slide := edge.get_slide(node_id == edge.b)
+		if trim - slide > 0.001:
+			return true
+	return false
 
 
 # @AI:FN <=_split_params ; Bezier t of the nearest point on the sampled polyline
@@ -200,7 +233,7 @@ func _node_near(point: Vector3, radius: float) -> bool:
 
 
 # @AI:FN <=_inside_body, node_hits_on_leg, node_hits_on_curve ; radius of the junction body centred on a node
-# @AI:WHY 捕获半径只认沥青半宽: trim and arm reach made a new road grazing the junction get sucked in
+# @AI:WHY real trim: the mesh hides the whole arm band, so a leg crossing it must still find the junction
 # @AI:INVARIANT the capture radius only counts from degree 3: a seam hides no junction
 # @AI:INVARIANT a member reports its group hull: its own physical degree is 1, the body belongs to the group
 func body_reach(node_id: int) -> float:
@@ -208,7 +241,7 @@ func body_reach(node_id: int) -> float:
 		return AUTO_WELD_RADIUS
 	var jid := graph.junction_of(node_id)
 	if jid >= 0:
-		return maxf(AUTO_WELD_RADIUS, _group_arm_half(jid))
+		return maxf(AUTO_WELD_RADIUS, _group_body_reach(jid))
 	var reach := AUTO_WELD_RADIUS
 	# @AI:WHY only degree 3+ owns a junction body: a seam or a dead end must keep the plain weld radius,
 	# @AI:WHY otherwise a crossing beside a mid-road node would vanish without any node to reuse
@@ -219,7 +252,41 @@ func body_reach(node_id: int) -> float:
 			continue
 		var edge: RoadEdge = graph.edges[eid]
 		reach = maxf(reach, edge.width * 0.5)
+		var trim := _end_trim(eid, node_id)
+		if trim > 0.001:
+			reach = maxf(reach, trim + MIN_STUB_SPLIT_OFFSET)
 	return reach
+
+
+# @AI:FN <=body_reach, junction_at_point ; deepest arm face around one group
+# @AI:WHY the hull reaches further than the widest half width when roads are wide or skew
+func _group_body_reach(jid: int) -> float:
+	var group := graph.junction_group(jid)
+	if group == null:
+		return 0.0
+	var reach := _group_arm_half(jid)
+	for member in group.members:
+		for eid in graph.incident_edges(member):
+			if not graph.edges.has(eid):
+				continue
+			var edge: RoadEdge = graph.edges[eid]
+			reach = maxf(reach, edge.width * 0.5)
+			var trim := _end_trim(eid, member)
+			if trim > 0.001:
+				reach = maxf(reach, trim + MIN_STUB_SPLIT_OFFSET)
+	return reach
+
+
+# @AI:FN <=body_reach, _group_body_reach ; mesh trim at one edge end, 0 when the builder has no curve yet
+func _end_trim(edge_id: int, node_id: int) -> float:
+	var curve: CurveSample = _curve_source.call(edge_id)
+	if curve == null:
+		return 0.0
+	if curve.a == node_id:
+		return curve.trim_a
+	if curve.b == node_id:
+		return curve.trim_b
+	return 0.0
 
 
 # @AI:FN <=_collect_crossings, _collect_curve_crossings ; true when the point sits under a junction body

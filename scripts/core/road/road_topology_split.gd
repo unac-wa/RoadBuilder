@@ -10,8 +10,8 @@ extends RoadTopologyGeom
 # @AI:SCHEMA split_result: node:int ; lower:int ; upper:int ; empty on failure
 # @AI:VAR reuse_node: caller already owns a node at the crossing (join tool second split)
 # @AI:VAR lock_tangents: junction splits pin the seam; plain split keeps deg-2 pass-through
-func split_edge(edge_id: int, point: Vector3, reuse_node: int = -1, lock_tangents: bool = true, guard: float = MIN_SPLIT_OFFSET) -> Dictionary:
-	var params := _split_params(edge_id, point, reuse_node, guard)
+func split_edge(edge_id: int, point: Vector3, reuse_node: int = -1, lock_tangents: bool = true, guard: float = MIN_SPLIT_OFFSET, ignore_transition_trim := false) -> Dictionary:
+	var params := _split_params(edge_id, point, reuse_node, guard, ignore_transition_trim)
 	if params.is_empty():
 		return {}
 	var edge: RoadEdge = graph.edges[edge_id]
@@ -53,8 +53,43 @@ func split_edge(edge_id: int, point: Vector3, reuse_node: int = -1, lock_tangent
 		graph.set_edge_tangents(upper_id, Vector3.ZERO, edge.get_tangent(edge.b))
 	if graph.last_curve_edge == edge_id:
 		graph.last_curve_edge = upper_id
+	var station := _arc_at_param(curve, t)
+	var fold_a := ignore_transition_trim and _is_transition_node(edge.a) and station <= curve.trim_a - edge.get_slide(false) + MIN_STUB_SPLIT_OFFSET
+	var fold_b := ignore_transition_trim and _is_transition_node(edge.b) and curve.total - station <= curve.trim_b - edge.get_slide(true) + MIN_STUB_SPLIT_OFFSET
+	var neighbor_a := _outer_neighbor(edge.a, node_id) if fold_a else edge.a
+	var neighbor_b := _outer_neighbor(edge.b, node_id) if fold_b else edge.b
 	graph.remove_edge(edge_id)
+	# @AI:WHY fold a transition seam the split landed in: keeping both overlaps two bodies on one edge
+	if fold_a:
+		dissolve_node(edge.a)
+	if fold_b:
+		dissolve_node(edge.b)
+	if fold_a:
+		lower_id = _split_side_edge(node_id, neighbor_a, lower_id)
+	if fold_b:
+		upper_id = _split_side_edge(node_id, neighbor_b, upper_id)
 	return {"node": node_id, "lower": lower_id, "upper": upper_id}
+
+
+# @AI:FN <=split_edge ; neighbour beyond a transition seam before that seam is dissolved
+func _outer_neighbor(node_id: int, split_node: int) -> int:
+	for eid in graph.incident_edges(node_id):
+		if not graph.edges.has(eid):
+			continue
+		var other: int = graph.edges[eid].other_node(node_id)
+		if other != split_node:
+			return other
+	return node_id
+
+
+# @AI:FN <=split_edge ; surviving half edge after a transition fold rewrote the split piece
+func _split_side_edge(node_id: int, neighbor: int, fallback: int) -> int:
+	if graph.edges.has(fallback) and graph.edges[fallback].other_node(node_id) == neighbor:
+		return fallback
+	for eid in graph.incident_edges(node_id):
+		if graph.edges.has(eid) and graph.edges[eid].other_node(node_id) == neighbor:
+			return eid
+	return fallback
 
 
 # @AI:FN <=main.gd merge tool ; fuse the two roads around a degree-2 node into one
@@ -103,4 +138,4 @@ func dissolve_node(node_id: int) -> int:
 # @AI:FN <=main.gd build path, apply_crossings ; split that may land right next to a face
 # @AI:WHY the resulting sliver is pruned at once: only degenerate halves must be refused
 func split_for_junction(edge_id: int, point: Vector3, reuse_node: int = -1) -> Dictionary:
-	return split_edge(edge_id, point, reuse_node, true, MIN_STUB_SPLIT_OFFSET)
+	return split_edge(edge_id, point, reuse_node, true, MIN_STUB_SPLIT_OFFSET, true)

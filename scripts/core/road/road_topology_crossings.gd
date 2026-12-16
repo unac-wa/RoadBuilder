@@ -111,7 +111,7 @@ func _prepare_probe(eid: int, skip_nodes: PackedInt32Array) -> CurveProbe:
 
 
 # @AI:FN <=input_build.gd:_curve_click ; existing junction nodes the sampled curve runs through
-# @AI:WHY deg-2 nodes are skipped: their seams are real edges, a split there already connects
+# @AI:WHY transition seams are reused like junctions: their band hides the centreline from a split
 # @AI:INVARIANT a member is skipped: the leg reuses the whole group, never a single arm of it
 # @AI:SCHEMA curve_node_hit: ta:float ; node:int ; group:int (group hits only)
 func node_hits_on_curve(points: PackedVector3Array, skip_nodes: PackedInt32Array, height_a := 0.0, height_b := 0.0) -> Array[Dictionary]:
@@ -131,7 +131,9 @@ func node_hits_on_curve(points: PackedVector3Array, skip_nodes: PackedInt32Array
 		var span := ab.length()
 		var span_squared := maxf(ab.length_squared(), MIN_SEGMENT_LENGTH)
 		for nid in graph.spatial_nodes(a, b, AUTO_WELD_RADIUS):
-			if skip_nodes.has(nid) or graph.degree(nid) < 3 or graph.is_junction_member(int(nid)):
+			if skip_nodes.has(nid) or graph.is_junction_member(int(nid)):
+				continue
+			if graph.degree(nid) < 3 and not _is_transition_node(int(nid)):
 				continue
 			var point: Vector3 = graph.nodes[nid]
 			var ta := (point - a).dot(ab) / span_squared
