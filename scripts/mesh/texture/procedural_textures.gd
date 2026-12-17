@@ -84,11 +84,11 @@ static var _preview_material: ShaderMaterial
 # @AI:FN <=sidewalk_material, ground_material ; shared surface shader, only the map set differs
 static func _bind_surface_maps(mat: ShaderMaterial, albedo: Texture2D, normal: Texture2D, rough: Texture2D, ao: Texture2D, tile_uv_scale: float) -> void:
 	mat.shader = SURFACE_SHADER
-	mat.set_shader_parameter("albedo_tex", albedo)
-	mat.set_shader_parameter("normal_tex", normal)
-	mat.set_shader_parameter("roughness_tex", rough)
-	mat.set_shader_parameter("ao_tex", ao)
-	mat.set_shader_parameter("tile_uv_scale", tile_uv_scale)
+	mat.set_shader_parameter(&"albedo_tex", albedo)
+	mat.set_shader_parameter(&"normal_tex", normal)
+	mat.set_shader_parameter(&"roughness_tex", rough)
+	mat.set_shader_parameter(&"ao_tex", ao)
+	mat.set_shader_parameter(&"tile_uv_scale", tile_uv_scale)
 
 
 # @AI:FN =>road_mesh_builder.setup ; pavement slabs, sidewalk uv unit is 2m
@@ -97,11 +97,11 @@ static func sidewalk_material() -> ShaderMaterial:
 		return _sidewalk_material
 	var mat := ShaderMaterial.new()
 	_bind_surface_maps(mat, PAVEMENT_ALBEDO, PAVEMENT_NORMAL, PAVEMENT_ROUGH, PAVEMENT_AO, SIDEWALK_UV_METRES / SIDEWALK_TILE_METRES)
-	mat.set_shader_parameter("albedo_gain", 0.78)
-	mat.set_shader_parameter("albedo_tint", Color(0.97, 0.98, 1.0))
-	mat.set_shader_parameter("roughness_base", SIDEWALK_ROUGHNESS)
-	mat.set_shader_parameter("normal_strength", 0.8)
-	mat.set_shader_parameter("macro_strength", 0.28)
+	mat.set_shader_parameter(&"albedo_gain", 0.78)
+	mat.set_shader_parameter(&"albedo_tint", Color(0.97, 0.98, 1.0))
+	mat.set_shader_parameter(&"roughness_base", SIDEWALK_ROUGHNESS)
+	mat.set_shader_parameter(&"normal_strength", 0.8)
+	mat.set_shader_parameter(&"macro_strength", 0.28)
 	_sidewalk_material = mat
 	return _sidewalk_material
 
@@ -112,22 +112,22 @@ static func ground_material() -> ShaderMaterial:
 		return _ground_material
 	var mat := ShaderMaterial.new()
 	_bind_surface_maps(mat, GROUND_ALBEDO, GROUND_NORMAL, GROUND_ROUGH, GROUND_AO, 1.0)
-	mat.set_shader_parameter("albedo_gain", 0.66)
-	mat.set_shader_parameter("albedo_tint", Color(0.92, 0.93, 0.9))
-	mat.set_shader_parameter("roughness_base", GROUND_ROUGHNESS)
-	mat.set_shader_parameter("normal_strength", 1.0)
-	mat.set_shader_parameter("macro_strength", 0.44)
-	mat.set_shader_parameter("macro2_strength", 0.26)
+	mat.set_shader_parameter(&"albedo_gain", 0.66)
+	mat.set_shader_parameter(&"albedo_tint", Color(0.92, 0.93, 0.9))
+	mat.set_shader_parameter(&"roughness_base", GROUND_ROUGHNESS)
+	mat.set_shader_parameter(&"normal_strength", 1.0)
+	mat.set_shader_parameter(&"macro_strength", 0.44)
+	mat.set_shader_parameter(&"macro2_strength", 0.26)
 	# @AI:WHY ground only: pavement joints must stay crisp, dirt tiles are what the eye catches
-	mat.set_shader_parameter("mirror_tiling", 1.0)
-	mat.set_shader_parameter("albedo_tex2", GROUND2_ALBEDO)
-	mat.set_shader_parameter("normal_tex2", GROUND2_NORMAL)
-	mat.set_shader_parameter("roughness_tex2", GROUND2_ROUGH)
-	mat.set_shader_parameter("ao_tex2", GROUND2_AO)
-	mat.set_shader_parameter("blend_scale", 0.02)
-	mat.set_shader_parameter("blend_strength", 0.55)
-	mat.set_shader_parameter("uv_scale2", 0.35)
-	mat.set_shader_parameter("albedo_gain2", 0.38)
+	mat.set_shader_parameter(&"mirror_tiling", 1.0)
+	mat.set_shader_parameter(&"albedo_tex2", GROUND2_ALBEDO)
+	mat.set_shader_parameter(&"normal_tex2", GROUND2_NORMAL)
+	mat.set_shader_parameter(&"roughness_tex2", GROUND2_ROUGH)
+	mat.set_shader_parameter(&"ao_tex2", GROUND2_AO)
+	mat.set_shader_parameter(&"blend_scale", 0.02)
+	mat.set_shader_parameter(&"blend_strength", 0.55)
+	mat.set_shader_parameter(&"uv_scale2", 0.35)
+	mat.set_shader_parameter(&"albedo_gain2", 0.38)
 	_ground_material = mat
 	return _ground_material
 
@@ -136,10 +136,10 @@ static func ground_material() -> ShaderMaterial:
 # @AI:FN <=asphalt_material, lane_tint_material ; same 8K PBR map set on both asphalt shaders
 static func _bind_asphalt_maps(mat: ShaderMaterial) -> void:
 	mat.shader = ASPHALT_SHADER
-	mat.set_shader_parameter("albedo_tex", ASPHALT_ALBEDO)
-	mat.set_shader_parameter("normal_tex", ASPHALT_NORMAL)
-	mat.set_shader_parameter("roughness_tex", ASPHALT_ROUGH)
-	mat.set_shader_parameter("ao_tex", ASPHALT_AO)
+	mat.set_shader_parameter(&"albedo_tex", ASPHALT_ALBEDO)
+	mat.set_shader_parameter(&"normal_tex", ASPHALT_NORMAL)
+	mat.set_shader_parameter(&"roughness_tex", ASPHALT_ROUGH)
+	mat.set_shader_parameter(&"ao_tex", ASPHALT_AO)
 
 
 # @AI:FN =>road_mesh_builder.setup ; all noise lives in the shader, no texture upload
@@ -159,7 +159,7 @@ static func marking_material(color: Color) -> ShaderMaterial:
 		return _marking_materials[color]
 	var mat := ShaderMaterial.new()
 	mat.shader = MARKING_SHADER
-	mat.set_shader_parameter("albedo_color", color)
+	mat.set_shader_parameter(&"albedo_color", color)
 	_marking_materials[color] = mat
 	return mat
 
@@ -172,11 +172,11 @@ static func arrow_sticker_material(texture: Texture2D) -> ShaderMaterial:
 		return _arrow_sticker_materials[key]
 	var mat := ShaderMaterial.new()
 	mat.shader = ARROW_STICKER_SHADER
-	mat.set_shader_parameter("albedo_texture", texture)
-	mat.set_shader_parameter("albedo_color", ARROW_STICKER_TINT)
-	mat.set_shader_parameter("alpha_cut", ARROW_STICKER_ALPHA_CUT)
-	mat.set_shader_parameter("edge_aspect", float(texture.get_width()) / float(maxi(texture.get_height(), 1)))
-	mat.set_shader_parameter("roughness_paint", ARROW_STICKER_ROUGHNESS)
+	mat.set_shader_parameter(&"albedo_texture", texture)
+	mat.set_shader_parameter(&"albedo_color", ARROW_STICKER_TINT)
+	mat.set_shader_parameter(&"alpha_cut", ARROW_STICKER_ALPHA_CUT)
+	mat.set_shader_parameter(&"edge_aspect", float(texture.get_width()) / float(maxi(texture.get_height(), 1)))
+	mat.set_shader_parameter(&"roughness_paint", ARROW_STICKER_ROUGHNESS)
 	_arrow_sticker_materials[key] = mat
 	return mat
 
@@ -198,10 +198,10 @@ static func gizmo_material(color: Color) -> ShaderMaterial:
 		return _gizmo_materials[color]
 	var mat := ShaderMaterial.new()
 	mat.shader = GIZMO_SHADER
-	mat.set_shader_parameter("base_color", color)
-	mat.set_shader_parameter("rim_color", color.lerp(Color.WHITE, GIZMO_RIM_WHITEN))
-	mat.set_shader_parameter("rim_power", GIZMO_RIM_POWER)
-	mat.set_shader_parameter("rim_gain", GIZMO_RIM_GAIN)
+	mat.set_shader_parameter(&"base_color", color)
+	mat.set_shader_parameter(&"rim_color", color.lerp(Color.WHITE, GIZMO_RIM_WHITEN))
+	mat.set_shader_parameter(&"rim_power", GIZMO_RIM_POWER)
+	mat.set_shader_parameter(&"rim_gain", GIZMO_RIM_GAIN)
 	_gizmo_materials[color] = mat
 	return _gizmo_materials[color]
 
@@ -212,10 +212,10 @@ static func gizmo_hover_material(color: Color) -> ShaderMaterial:
 		return _gizmo_hover_materials[color]
 	var mat := ShaderMaterial.new()
 	mat.shader = GIZMO_SHADER
-	mat.set_shader_parameter("base_color", color.lerp(Color.WHITE, GIZMO_HOVER_WHITEN))
-	mat.set_shader_parameter("rim_color", Color.WHITE)
-	mat.set_shader_parameter("rim_power", GIZMO_RIM_POWER)
-	mat.set_shader_parameter("rim_gain", GIZMO_HOVER_RIM_GAIN)
+	mat.set_shader_parameter(&"base_color", color.lerp(Color.WHITE, GIZMO_HOVER_WHITEN))
+	mat.set_shader_parameter(&"rim_color", Color.WHITE)
+	mat.set_shader_parameter(&"rim_power", GIZMO_RIM_POWER)
+	mat.set_shader_parameter(&"rim_gain", GIZMO_HOVER_RIM_GAIN)
 	_gizmo_hover_materials[color] = mat
 	return _gizmo_hover_materials[color]
 
@@ -226,11 +226,11 @@ static func gizmo_border_material(color: Color) -> ShaderMaterial:
 		return _preview_material
 	var mat := ShaderMaterial.new()
 	mat.shader = GIZMO_SHADER
-	mat.set_shader_parameter("base_color", color)
-	mat.set_shader_parameter("rim_color", color.lerp(Color.WHITE, GIZMO_RIM_WHITEN))
-	mat.set_shader_parameter("rim_gain", PREVIEW_RIM_GAIN)
-	mat.set_shader_parameter("border_width", PREVIEW_BORDER_WIDTH)
-	mat.set_shader_parameter("border_gain", PREVIEW_BORDER_GAIN)
+	mat.set_shader_parameter(&"base_color", color)
+	mat.set_shader_parameter(&"rim_color", color.lerp(Color.WHITE, GIZMO_RIM_WHITEN))
+	mat.set_shader_parameter(&"rim_gain", PREVIEW_RIM_GAIN)
+	mat.set_shader_parameter(&"border_width", PREVIEW_BORDER_WIDTH)
+	mat.set_shader_parameter(&"border_gain", PREVIEW_BORDER_GAIN)
 	_preview_material = mat
 	return _preview_material
 
@@ -242,8 +242,8 @@ static func lane_tint_material(color: Color) -> ShaderMaterial:
 		return _tint_materials[color]
 	var mat := ShaderMaterial.new()
 	_bind_asphalt_maps(mat)
-	mat.set_shader_parameter("tint_color", Vector3(color.r, color.g, color.b))
-	mat.set_shader_parameter("tint_amount", 1.0)
+	mat.set_shader_parameter(&"tint_color", Vector3(color.r, color.g, color.b))
+	mat.set_shader_parameter(&"tint_amount", 1.0)
 	_tint_materials[color] = mat
 	return mat
 
