@@ -53,6 +53,7 @@ func build() -> void:
 	HudSessionBus.selection_mode_changed.connect(_on_selection_mode)
 	# @AI:WHY lane bus: AUTO items resolve against the selected edge lane list
 	HudLaneBus.lanes_changed.connect(_on_lanes_changed)
+	HudLaneBus.lanes_cleared.connect(func() -> void: _lanes.clear())
 	_rebuild_rows()
 
 
@@ -76,9 +77,11 @@ func _on_markings_changed(forms: Dictionary, patterns: Dictionary, colors: Dicti
 
 # @AI:FN <=HudLaneBus.lanes_changed ; lane list drives the AUTO label resolution
 func _on_lanes_changed(group: LaneGroup, _selected: int) -> void:
+	_lanes.clear()
 	if group == null:
 		return
-	_lanes = group.lanes
+	for lane in group.lanes:
+		_lanes.append(lane.copy())
 	_refresh_auto_labels()
 
 

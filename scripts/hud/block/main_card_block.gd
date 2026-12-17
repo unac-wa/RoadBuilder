@@ -2,7 +2,7 @@ class_name HudMainCardBlock
 extends HudBlock
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=hud_main_card_block|extends=HudBlock|deps=block_base.gd,hud_style.gd,session_bus.gd,marking_bus.gd,build_bus.gd,junction_bus.gd,save_slot.gd,save_confirm_button.gd,collapse_arrow.gd|callers=hud.gd:reload_saves,hud.gd:set_ui_scale_percent,hud.gd:sync_resolution,hud_main_card.tscn|risk=3
+#@ai:role=hud_main_card_block|extends=HudBlock|deps=block_base.gd,hud_style.gd,session_bus.gd,marking_bus.gd,build_bus.gd,junction_bus.gd,save_slot.gd,save_confirm_button.gd,collapse_arrow.gd|callers=hud.gd:set_save_slots,hud.gd:set_ui_scale_percent,hud.gd:sync_resolution,hud_main_card.tscn|risk=3
 #@ai:tags=hud,main.card,toolbar,tool,help,history,measure,stats,line.options,replace,save.slot,save.header,display,resolution,ui.scale,layout.reset
 # @AI:INVARIANT the card never writes the graph: every intent leaves through a region bus
 # @AI:INVARIANT programmatic widget writes keep _is_syncing set, so mirrors never echo as intent
@@ -29,7 +29,14 @@ const WINDOW_MATCH_TOLERANCE := 8
 @onready var _redo_button: Button = %RedoButton
 
 # @AI:VAR readouts: measure text and network counters, then the build gate checkbox
-@onready var _measure_label: Label = %MeasureLabel
+@onready var top_strip: HBoxContainer = %TopStrip
+@onready var _files: PopupPanel = %Files
+@onready var _settings: PopupPanel = %Settings
+@onready var _pause: Button = %PauseButton
+@onready var _run: Button = %RunButton
+@onready var _rates: Array[Button] = [%Speed1, %Speed2, %Speed4]
+var _speed := 1.0
+const RATES: Array[float] = [1.0, 2.0, 4.0]
 @onready var _stats_label: Label = %StatsLabel
 @onready var _auto_junction_check: CheckBox = %AutoJunctionCheck
 
@@ -47,29 +54,20 @@ const WINDOW_MATCH_TOLERANCE := 8
 @onready var _replace_keep_check: CheckBox = %ReplaceKeepCheck
 
 # @AI:VAR display + actions: foldable display section, resolution, ui zoom, reset/clear
-@onready var _display_header: HBoxContainer = %DisplaySectionHeader
-@onready var _display_body: VBoxContainer = %DisplayBody
-@onready var _display_arrow: CollapseArrow = %DisplayArrow
 @onready var _resolution_option: OptionButton = %ResolutionOption
 @onready var _ui_scale_option: OptionButton = %UiScaleOption
 @onready var _reset_button: Button = %ResetButton
 @onready var _clear_button: SaveConfirmButton = %ClearButton
 
 # @AI:VAR save slots: scene rows, name + save, then slot pick + load/delete
-@onready var _save_header: HBoxContainer = %SaveHeader
-@onready var _save_body: VBoxContainer = %SaveBody
-@onready var _save_arrow: CollapseArrow = %SaveArrow
 @onready var _save_name: LineEdit = %SaveName
 @onready var _save_action: SaveConfirmButton = %SaveAction
 @onready var _save_option: OptionButton = %SaveOption
 @onready var _save_load_button: Button = %SaveLoad
 @onready var _save_delete: SaveConfirmButton = %SaveDelete
 
-# @AI:VAR slot cache: dropdown index -> SaveSlot, rebuilt by reload_saves
+# @AI:VAR slot cache: dropdown index -> SaveSlot, rebuilt by set_save_slots
 var _slots: Array[SaveSlot] = []
-
-# @AI:VAR lazy slot list: the save section is folded at boot, the read waits for the first open
-var _saves_loaded := false
 
 # @AI:VAR replace preset ids: dropdown index -> stable preset id
 var _replace_ids: PackedStringArray = []
@@ -79,6 +77,7 @@ var _replace_ids: PackedStringArray = []
 # @AI:FN <=attach ; wire the scene widgets, the save block sits above the display section
 func build() -> void:
 	_wire_toolbar()
+	_wire_top_strip()
 	_wire_line_options()
 	_wire_replace()
 	_wire_actions()
@@ -86,6 +85,45 @@ func build() -> void:
 	# @AI:VAR save/load block: folded by default, it is a session action like clear/reset
 	_wire_save()
 	_connect_buses()
+
+
+func _wire_top_strip() -> void:
+	%FilesButton.pressed.connect(_open_popup.bind(_files, %FilesButton))
+	%DisplayButton.pressed.connect(_open_popup.bind(_settings, %DisplayButton))
+	_files.popup_hide.connect(_abort_confirms)
+	_settings.popup_hide.connect(_clear_button.abort)
+	_pause.pressed.connect(_request_speed.bind(0.0))
+	_run.pressed.connect(_resume)
+	for i in _rates.size():
+		_rates[i].pressed.connect(_request_speed.bind(RATES[i]))
+	%AutoPause.toggled.connect(func(on: bool) -> void: HudSessionBus.auto_pause_changed.emit(on))
+	%ShowHandles.toggled.connect(func(on: bool) -> void: HudSessionBus.handles_changed.emit(on))
+	_sync_playback(false)
+
+
+func _open_popup(popup: PopupPanel, anchor: Button) -> void:
+	popup.reset_size()
+	var origin := anchor.get_global_rect().end - Vector2(anchor.size.x, -8)
+	var available: Vector2 = hud.hud_view_size() - Vector2(popup.size)
+	popup.popup(Rect2i(Vector2i(origin.clamp(Vector2.ZERO, available.max(Vector2.ZERO))), popup.size))
+
+
+func _request_speed(scale: float) -> void:
+	if scale > 0.0:
+		_speed = scale
+	_sync_playback(is_zero_approx(scale))
+	HudSessionBus.speed_requested.emit(scale)
+
+
+func _resume() -> void:
+	_request_speed(_speed)
+
+
+func _sync_playback(paused: bool) -> void:
+	_pause.set_pressed_no_signal(paused)
+	_run.set_pressed_no_signal(not paused)
+	for i in _rates.size():
+		_rates[i].set_pressed_no_signal(is_equal_approx(RATES[i], _speed))
 
 
 # @AI:FN <=build ; help toggle, status mirror, the seven exclusive tools and history buttons
@@ -132,14 +170,11 @@ func _wire_replace() -> void:
 func _wire_actions() -> void:
 	_reset_button.pressed.connect(func() -> void: HudSessionBus.layout_reset_requested.emit())
 	# @AI:VAR clear: destructive, so it reuses the countdown + yes/no flow of the save delete button
-	_clear_button.set_action("清空路网", true)
-	_clear_button.set_action_tooltip("移除全部节点与路段")
 	_clear_button.confirmed.connect(func() -> void: HudSessionBus.clear_requested.emit())
 
 
 # @AI:FN <=build ; display foldout, resolution presets and the ui zoom row
 func _wire_display() -> void:
-	HudStyle.adopt_collapsible(_display_header, _display_body, _display_arrow, false)
 	for preset in WINDOW_PRESETS:
 		_resolution_option.add_item("%d × %d" % [preset.x, preset.y])
 	_resolution_option.add_item("全屏")
@@ -156,7 +191,6 @@ func _wire_display() -> void:
 func _connect_buses() -> void:
 	HudSessionBus.tool_state_changed.connect(_on_tool_state_changed)
 	HudSessionBus.history_state_changed.connect(_on_history_state_changed)
-	HudSessionBus.measure_changed.connect(_on_measure_changed)
 	HudSessionBus.stats_changed.connect(_on_stats_changed)
 	HudSessionBus.status_visible_changed.connect(_on_status_visible_changed)
 	HudMarkingBus.line_curve_state_changed.connect(_on_line_curve_state_changed)
@@ -198,6 +232,7 @@ func _on_tool_state_changed(tool: int) -> void:
 # @AI:FN <=help toggle button ; fold the shortcut cheatsheet in and out
 func _on_help_toggled() -> void:
 	_help_box.visible = _help_toggle.button_pressed
+	_settings.reset_size.call_deferred()
 
 
 # @AI:FN <=status check ; emit the intent, then persist the choice
@@ -221,17 +256,11 @@ func _on_history_state_changed(can_undo: bool, can_redo: bool) -> void:
 	_redo_button.disabled = not can_redo
 
 
-# @AI:FN <=HudSessionBus.measure_changed ; empty text hides the readout, same text is skipped
-func _on_measure_changed(text: String) -> void:
-	_measure_label.visible = not text.is_empty()
-	if _measure_label.text != text:
-		_measure_label.text = text
-
-
 # @AI:FN <=HudSessionBus.stats_changed ; same text is skipped, empty never hides
 func _on_stats_changed(text: String) -> void:
 	if _stats_label.text != text:
 		_stats_label.text = text
+		_stats_label.tooltip_text = text
 
 
 # @AI:FN <=auto junction checkbox ; gated emit, the data layer owns the flag
@@ -379,38 +408,19 @@ func sync_resolution() -> void:
 
 # @AI:BLOCK tags=save.slot,storage
 # @AI:FN <=build ; adopt the scene slot block, then wire its confirm flows
-# @AI:SIG connect=_save_body.visibility_changed->_on_save_body_visibility_changed
 func _wire_save() -> void:
-	HudStyle.adopt_collapsible(_save_header, _save_body, _save_arrow, false)
 	# @AI:VAR save/overwrite: plain save commits at once, overwrite asks for the confirm flow
-	_save_action.set_action_tooltip("保存为新档位\n选中已有档位时变为覆盖")
 	_save_action.confirmed.connect(_on_save_pressed)
 	_save_option.item_selected.connect(_on_save_option_selected)
 	_save_load_button.pressed.connect(_on_load_pressed)
 	# @AI:VAR delete: countdown then yes/no, the first click never deletes
-	_save_delete.set_action("删除", true)
-	_save_delete.set_action_tooltip("删除选中档位")
 	_save_delete.confirmed.connect(_on_slot_delete_pressed)
-	# @AI:WHY lazy: the save section starts folded, the slot table is only read on the first open
-	_save_body.visibility_changed.connect(_on_save_body_visibility_changed)
 
 
-# @AI:FN <=_wire_save, _save_body.visibility_changed ; read the slot table the first time it opens
-func _on_save_body_visibility_changed() -> void:
-	if _saves_loaded or not _save_body.is_visible_in_tree():
-		return
-	reload_saves()
-
-
-# @AI:FN <=_wire_save, main_ui save/delete handlers ; rebuild the dropdown, item 0 = new slot
-# @AI:INVARIANT dropdown item 0 is the create entry: saving never needs a free slot in advance
-func reload_saves(select_index: int = -1) -> void:
-	if _save_option == null:
-		return
-	_saves_loaded = true
+func set_save_slots(slots: Array[SaveSlot], select_index := -1) -> void:
 	_abort_confirms()
 	_is_syncing = true
-	_slots = SaveSlot.list_all()
+	_slots = slots
 	_save_option.clear()
 	_save_option.add_item("+ 新建存档位")
 	for slot in _slots:
@@ -421,7 +431,7 @@ func reload_saves(select_index: int = -1) -> void:
 	_refresh_save_buttons()
 
 
-# @AI:FN <=reload_saves ; dropdown position of a slot id, 0 for the create entry
+# @AI:FN <=set_save_slots ; dropdown position of a slot id, 0 for the create entry
 func _slot_position(slot_index: int) -> int:
 	for i in _slots.size():
 		if _slots[i].index == slot_index:
@@ -448,7 +458,7 @@ func _selected_slot() -> SaveSlot:
 	return null
 
 
-# @AI:FN <=reload_saves, _on_save_option_selected ; an existing slot swaps save to overwrite
+# @AI:FN <=set_save_slots, _on_save_option_selected ; an existing slot swaps save to overwrite
 func _refresh_save_buttons() -> void:
 	if _save_action == null:
 		return
@@ -485,7 +495,7 @@ func _on_slot_delete_pressed() -> void:
 		HudSessionBus.slot_delete_requested.emit(slot_index)
 
 
-# @AI:FN <=reload_saves, _on_save_option_selected, _refresh_save_buttons ; drop pending confirms
+# @AI:FN <=set_save_slots, _on_save_option_selected, _refresh_save_buttons ; drop pending confirms
 func _abort_confirms() -> void:
 	if _save_action != null:
 		_save_action.abort()

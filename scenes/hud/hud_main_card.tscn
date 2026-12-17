@@ -1,8 +1,10 @@
 [gd_scene format=3 uid="uid://bom72gscjt3i5"]
 
-[ext_resource type="Script" uid="uid://ipdqknl2wqp8" path="res://scripts/hud/widget/collapse_arrow.gd" id="1_arrow"]
-[ext_resource type="Script" uid="uid://douee6ng7b27" path="res://scripts/hud/widget/save_confirm_button.gd" id="2_confirm"]
+[ext_resource type="PackedScene" path="res://scenes/hud/save_confirm_button.tscn" id="2_confirm"]
 [ext_resource type="Script" uid="uid://d2meopl64pg6p" path="res://scripts/hud/block/main_card_block.gd" id="3_main_block"]
+[ext_resource type="PackedScene" path="res://scenes/hud/pages/perf_readout.tscn" id="6_perf"]
+[ext_resource type="Script" uid="uid://bskvcqh8yglth" path="res://scripts/hud/widget/hide_button.gd" id="9_hide"]
+[ext_resource type="Script" uid="uid://cqgyiyyrkqwib" path="res://scripts/hud/widget/eyedropper_button.gd" id="10_eyedropper"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_card"]
 content_margin_left = 16.0
@@ -26,7 +28,7 @@ shadow_offset = Vector2(0, 4)
 [sub_resource type="ButtonGroup" id="ButtonGroup_tools"]
 
 [node name="MainCard" type="PanelContainer" unique_id=1884773666]
-custom_minimum_size = Vector2(460, 0)
+custom_minimum_size = Vector2(136, 0)
 offset_left = 18.0
 offset_top = 60.0
 offset_right = 478.0
@@ -35,7 +37,7 @@ theme_override_styles/panel = SubResource("StyleBoxFlat_card")
 
 [node name="Body" type="VBoxContainer" parent="." unique_id=1390848456]
 layout_mode = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 6
 
 [node name="Header" type="HBoxContainer" parent="Body" unique_id=747544844]
 custom_minimum_size = Vector2(0, 30)
@@ -54,7 +56,7 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(0.95, 0.95, 0.95, 1)
 theme_override_font_sizes/font_size = 18
-text = "ROAD BUILDER"
+text = "工具"
 
 [node name="CollapseButton" type="Button" parent="Body/Header" unique_id=1524136324]
 custom_minimum_size = Vector2(22, 22)
@@ -76,37 +78,10 @@ horizontal_scroll_mode = 0
 [node name="Content" type="VBoxContainer" parent="Body/Scroll" unique_id=1374666505]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_constants/separation = 10
+theme_override_constants/separation = 6
 script = ExtResource("3_main_block")
 
-[node name="SubtitleRow" type="HBoxContainer" parent="Body/Scroll/Content" unique_id=1043092342]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="Subtitle" type="Label" parent="Body/Scroll/Content/SubtitleRow" unique_id=1426137258]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
-theme_override_font_sizes/font_size = 14
-text = "道路建造器 · 曲线道路与逐车道编辑"
-
-[node name="HelpToggle" type="Button" parent="Body/Scroll/Content/SubtitleRow" unique_id=515993745]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(34, 0)
-layout_mode = 2
-tooltip_text = "展开快捷键与操作说明"
-focus_mode = 0
-theme_type_variation = &"GhostButton"
-toggle_mode = true
-text = "?"
-
-[node name="StatusCheck" type="CheckBox" parent="Body/Scroll/Content" unique_id=624463051]
-unique_name_in_owner = true
-layout_mode = 2
-tooltip_text = "关闭后顶部提示框不再显示"
-text = "显示提示信息"
-
-[node name="ToolTop" type="HBoxContainer" parent="Body/Scroll/Content" unique_id=2101649851]
+[node name="ToolTop" type="VBoxContainer" parent="Body/Scroll/Content" unique_id=2101649851]
 layout_mode = 2
 theme_override_constants/separation = 6
 
@@ -128,7 +103,7 @@ custom_minimum_size = Vector2(0, 38)
 layout_mode = 2
 size_flags_horizontal = 3
 tooltip_text = "建造 · 快捷键 2
-左键连续放置节点，右键或 Esc 结束"
+短按右键回退一步，Esc 取消当前操作"
 toggle_mode = true
 button_group = SubResource("ButtonGroup_tools")
 text = "建造 [2]"
@@ -144,7 +119,7 @@ toggle_mode = true
 button_group = SubResource("ButtonGroup_tools")
 text = "推土机 [3]"
 
-[node name="ToolMiddle" type="HBoxContainer" parent="Body/Scroll/Content" unique_id=209817105]
+[node name="ToolMiddle" type="VBoxContainer" parent="Body/Scroll/Content" unique_id=209817105]
 layout_mode = 2
 theme_override_constants/separation = 6
 
@@ -157,9 +132,9 @@ tooltip_text = "设置标线 · 快捷键 4
 连接端点顶点绘制自定义标线"
 toggle_mode = true
 button_group = SubResource("ButtonGroup_tools")
-text = "设置标线 [4]"
+text = "画标线 [4]"
 
-[node name="ToolBottom" type="HBoxContainer" parent="Body/Scroll/Content" unique_id=1566734701]
+[node name="ToolBottom" type="VBoxContainer" parent="Body/Scroll/Content" unique_id=1566734701]
 layout_mode = 2
 theme_override_constants/separation = 6
 
@@ -195,65 +170,6 @@ tooltip_text = "合并节点 · 快捷键 7
 toggle_mode = true
 button_group = SubResource("ButtonGroup_tools")
 text = "合并节点 [7]"
-
-[node name="HistoryRow" type="HBoxContainer" parent="Body/Scroll/Content" unique_id=1183963104]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="UndoButton" type="Button" parent="Body/Scroll/Content/HistoryRow" unique_id=1565696433]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 34)
-layout_mode = 2
-size_flags_horizontal = 3
-tooltip_text = "撤销上一步操作"
-disabled = true
-text = "撤销 (Ctrl+Z)"
-
-[node name="RedoButton" type="Button" parent="Body/Scroll/Content/HistoryRow" unique_id=653375059]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 34)
-layout_mode = 2
-size_flags_horizontal = 3
-tooltip_text = "重做已撤销的操作 · Ctrl+Y"
-disabled = true
-text = "重做 (Ctrl+Shift+Z)"
-
-[node name="MeasureLabel" type="Label" parent="Body/Scroll/Content" unique_id=909016068]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-theme_override_colors/font_color = Color(0.46, 0.46, 0.5, 1)
-theme_override_font_sizes/font_size = 13
-horizontal_alignment = 1
-
-[node name="StatsLabel" type="Label" parent="Body/Scroll/Content" unique_id=919816247]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_colors/font_color = Color(0.46, 0.46, 0.5, 1)
-theme_override_font_sizes/font_size = 13
-horizontal_alignment = 1
-
-[node name="HelpBox" type="VBoxContainer" parent="Body/Scroll/Content" unique_id=636448193]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-theme_override_constants/separation = 10
-
-[node name="HelpSeparator" type="HSeparator" parent="Body/Scroll/Content/HelpBox" unique_id=510989640]
-layout_mode = 2
-
-[node name="HelpText" type="Label" parent="Body/Scroll/Content/HelpBox" unique_id=1349222778]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.46, 0.46, 0.5, 1)
-theme_override_font_sizes/font_size = 13
-text = "左键 按当前工具操作 · 右键点击或 Esc 结束连续建造
-右键拖动 弹出工具轮盘, 松开执行: 上 设置标线 / 右 节点(再滑出 增节点·删节点)
-选择模式拖动节点形成曲线
-拖动蓝/红球调整贝塞尔控制点
-选中路口勾选道路，拖动黄/青球偏移端面
-属性检查器按 路面/标线/预设 分页，选路口切到交口页
-按住 Shift 建造时按 15° 吸附方向
-中键旋转  滚轮缩放  WASD 平移  Tab 隐藏界面"
 
 [node name="AutoJunctionCheck" type="CheckBox" parent="Body/Scroll/Content" unique_id=44305683]
 unique_name_in_owner = true
@@ -344,14 +260,235 @@ tooltip_text = "保留原道路宽度,只替换车道与标线"
 button_pressed = true
 text = "保留宽度"
 
-[node name="ActionsSeparator" type="HSeparator" parent="Body/Scroll/Content" unique_id=1860975244]
+[node name="EyedropperButton" type="Button" parent="Body/Scroll/Content" unique_id=1264923827]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 4
+tooltip_text = "吸管 · 吸取道路参数
+吸取后自动进入建造模式"
+script = ExtResource("10_eyedropper")
+
+[node name="TopStrip" type="HBoxContainer" parent="Body/Scroll/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Brand" type="Label" parent="Body/Scroll/Content/TopStrip"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "ROAD BUILDER"
+theme_override_colors/font_color = Color(1, 0.502, 0.094, 1)
+theme_override_font_sizes/font_size = 17
+
+[node name="FileDivider" type="VSeparator" parent="Body/Scroll/Content/TopStrip"]
+unique_name_in_owner = true
 layout_mode = 2
 
-[node name="ActionsRow" type="HBoxContainer" parent="Body/Scroll/Content" unique_id=206902766]
+
+[node name="FilesButton" type="Button" parent="Body/Scroll/Content/TopStrip"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+text = "存读档"
+tooltip_text = "保存、读取或删除路网存档"
+
+
+[node name="HistoryRow" type="HBoxContainer" parent="Body/Scroll/Content/TopStrip" unique_id=1183963104]
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="ResetButton" type="Button" parent="Body/Scroll/Content/ActionsRow" unique_id=716670868]
+[node name="UndoButton" type="Button" parent="Body/Scroll/Content/TopStrip/HistoryRow" unique_id=1565696433]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 34)
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "撤销上一步操作 · Ctrl+Z"
+disabled = true
+text = "撤销"
+
+[node name="RedoButton" type="Button" parent="Body/Scroll/Content/TopStrip/HistoryRow" unique_id=653375059]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 34)
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "重做已撤销的操作 · Ctrl+Y"
+disabled = true
+text = "重做"
+
+[node name="SimDivider" type="VSeparator" parent="Body/Scroll/Content/TopStrip"]
+unique_name_in_owner = true
+layout_mode = 2
+
+
+[node name="PauseButton" type="Button" parent="Body/Scroll/Content/TopStrip"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+text = "暂停"
+tooltip_text = "暂停交通模拟"
+toggle_mode = true
+
+[node name="RunButton" type="Button" parent="Body/Scroll/Content/TopStrip"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+text = "运行"
+tooltip_text = "继续交通模拟"
+toggle_mode = true
+
+[node name="Speed1" type="Button" parent="Body/Scroll/Content/TopStrip"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+text = "1×"
+tooltip_text = "切换模拟倍率"
+toggle_mode = true
+
+[node name="Speed2" type="Button" parent="Body/Scroll/Content/TopStrip"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+text = "2×"
+tooltip_text = "切换模拟倍率"
+toggle_mode = true
+
+[node name="Speed4" type="Button" parent="Body/Scroll/Content/TopStrip"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+text = "4×"
+tooltip_text = "切换模拟倍率"
+toggle_mode = true
+
+[node name="AutoPause" type="CheckBox" parent="Body/Scroll/Content/TopStrip"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "编辑暂停"
+tooltip_text = "编辑道路时自动暂停交通模拟"
+
+[node name="ShowHandles" type="CheckBox" parent="Body/Scroll/Content/TopStrip"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "手柄"
+button_pressed = true
+tooltip_text = "显示三维编辑手柄"
+
+[node name="ViewDivider" type="VSeparator" parent="Body/Scroll/Content/TopStrip"]
+unique_name_in_owner = true
+layout_mode = 2
+
+
+[node name="DisplayButton" type="Button" parent="Body/Scroll/Content/TopStrip"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+text = "显示"
+tooltip_text = "显示设置、布局和帮助"
+
+
+[node name="StatsLabel" type="Label" parent="Body/Scroll/Content/TopStrip" unique_id=919816247]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.72, 0.72, 0.72, 1)
+theme_override_font_sizes/font_size = 13
+size_flags_horizontal = 3
+horizontal_alignment = 1
+clip_text = true
+text_overrun_behavior = 3
+
+[node name="Files" type="PopupPanel" parent="Body/Scroll/Content/TopStrip"]
+unique_name_in_owner = true
+min_size = Vector2i(412, 120)
+
+[node name="SaveBody" type="VBoxContainer" parent="Body/Scroll/Content/TopStrip/Files" unique_id=1431917249]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SaveNameRow" type="HBoxContainer" parent="Body/Scroll/Content/TopStrip/Files/SaveBody" unique_id=85308725]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SaveName" type="LineEdit" parent="Body/Scroll/Content/TopStrip/Files/SaveBody/SaveNameRow" unique_id=387245027]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "存档名称"
+
+[node name="SaveAction" parent="Body/Scroll/Content/TopStrip/Files/SaveBody/SaveNameRow" unique_id=574662513 instance=ExtResource("2_confirm")]
+unique_name_in_owner = true
+layout_mode = 2
+action_text = "保存"
+action_tooltip = "保存为新档位\n选中已有档位时变为覆盖"
+
+[node name="SaveSlotRow" type="HBoxContainer" parent="Body/Scroll/Content/TopStrip/Files/SaveBody" unique_id=1117099808]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SaveOption" type="OptionButton" parent="Body/Scroll/Content/TopStrip/Files/SaveBody/SaveSlotRow" unique_id=371159111]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+clip_text = true
+fit_to_longest_item = false
+
+[node name="SaveLoad" type="Button" parent="Body/Scroll/Content/TopStrip/Files/SaveBody/SaveSlotRow" unique_id=25402346]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+text = "读取"
+
+[node name="SaveDelete" parent="Body/Scroll/Content/TopStrip/Files/SaveBody/SaveSlotRow" unique_id=1561206704 instance=ExtResource("2_confirm")]
+unique_name_in_owner = true
+layout_mode = 2
+action_text = "删除"
+action_tooltip = "删除选中档位"
+requires_confirmation = true
+
+[node name="Settings" type="PopupPanel" parent="Body/Scroll/Content/TopStrip"]
+unique_name_in_owner = true
+min_size = Vector2i(412, 120)
+
+[node name="DisplayBody" type="VBoxContainer" parent="Body/Scroll/Content/TopStrip/Settings" unique_id=1206496216]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ResolutionOption" type="OptionButton" parent="Body/Scroll/Content/TopStrip/Settings/DisplayBody" unique_id=1050812133]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "切换窗口分辨率，HUD 会自动等比缩放"
+
+[node name="ScaleRow" type="HBoxContainer" parent="Body/Scroll/Content/TopStrip/Settings/DisplayBody" unique_id=1978539161]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ScaleTitle" type="Label" parent="Body/Scroll/Content/TopStrip/Settings/DisplayBody/ScaleRow" unique_id=1899283901]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 16
+text = "UI 缩放"
+
+[node name="UiScaleOption" type="OptionButton" parent="Body/Scroll/Content/TopStrip/Settings/DisplayBody/ScaleRow" unique_id=933888144]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "界面整体缩放,默认 100% 即 2560 × 1440 下的大小
+更高分辨率保持该大小,更低分辨率按比例缩小"
+
+
+[node name="StatusCheck" type="CheckBox" parent="Body/Scroll/Content/TopStrip/Settings/DisplayBody" unique_id=624463051]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "关闭后顶部提示框不再显示"
+text = "显示提示信息"
+
+[node name="ActionsRow" type="HBoxContainer" parent="Body/Scroll/Content/TopStrip/Settings/DisplayBody" unique_id=206902766]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="ResetButton" type="Button" parent="Body/Scroll/Content/TopStrip/Settings/DisplayBody/ActionsRow" unique_id=716670868]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
@@ -359,146 +496,68 @@ size_flags_horizontal = 3
 tooltip_text = "恢复卡片默认位置与展开状态"
 text = "重置布局"
 
-[node name="ClearButton" type="HBoxContainer" parent="Body/Scroll/Content/ActionsRow" unique_id=773025313]
+[node name="ClearButton" parent="Body/Scroll/Content/TopStrip/Settings/DisplayBody/ActionsRow" unique_id=773025313 instance=ExtResource("2_confirm")]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_constants/separation = 5
-script = ExtResource("2_confirm")
+action_text = "清空路网"
+action_tooltip = "移除全部节点与路段"
+requires_confirmation = true
 
-[node name="SaveHeader" type="HBoxContainer" parent="Body/Scroll/Content" unique_id=845539960]
-unique_name_in_owner = true
+[node name="SubtitleRow" type="HBoxContainer" parent="Body/Scroll/Content/TopStrip/Settings/DisplayBody" unique_id=1043092342]
 layout_mode = 2
-mouse_default_cursor_shape = 2
 theme_override_constants/separation = 6
 
-[node name="SaveAccentBar" type="ColorRect" parent="Body/Scroll/Content/SaveHeader" unique_id=6351614]
-custom_minimum_size = Vector2(3, 12)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-color = Color(0.945, 0.49, 0.125, 1)
-
-[node name="SaveTitle" type="Label" parent="Body/Scroll/Content/SaveHeader" unique_id=1809568159]
+[node name="Subtitle" type="Label" parent="Body/Scroll/Content/TopStrip/Settings/DisplayBody/SubtitleRow" unique_id=1426137258]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
-text = "存档 / 读档"
+text = "操作说明"
 
-[node name="SaveSpacer" type="Control" parent="Body/Scroll/Content/SaveHeader" unique_id=874196933]
-layout_mode = 2
-size_flags_horizontal = 3
-mouse_filter = 2
-
-[node name="SaveArrow" type="Control" parent="Body/Scroll/Content/SaveHeader" unique_id=1450563423]
+[node name="HelpToggle" type="Button" parent="Body/Scroll/Content/TopStrip/Settings/DisplayBody/SubtitleRow" unique_id=515993745]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(34, 0)
 layout_mode = 2
-mouse_filter = 2
-script = ExtResource("1_arrow")
+tooltip_text = "展开快捷键与操作说明"
+focus_mode = 0
+theme_type_variation = &"GhostButton"
+toggle_mode = true
+text = "?"
 
-[node name="SaveBody" type="VBoxContainer" parent="Body/Scroll/Content" unique_id=1431917249]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="SaveNameRow" type="HBoxContainer" parent="Body/Scroll/Content/SaveBody" unique_id=85308725]
-layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="SaveName" type="LineEdit" parent="Body/Scroll/Content/SaveBody/SaveNameRow" unique_id=387245027]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-placeholder_text = "存档名称"
-
-[node name="SaveAction" type="HBoxContainer" parent="Body/Scroll/Content/SaveBody/SaveNameRow" unique_id=574662513]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_constants/separation = 5
-script = ExtResource("2_confirm")
-
-[node name="SaveSlotRow" type="HBoxContainer" parent="Body/Scroll/Content/SaveBody" unique_id=1117099808]
-layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="SaveOption" type="OptionButton" parent="Body/Scroll/Content/SaveBody/SaveSlotRow" unique_id=371159111]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-clip_text = true
-fit_to_longest_item = false
-
-[node name="SaveLoad" type="Button" parent="Body/Scroll/Content/SaveBody/SaveSlotRow" unique_id=25402346]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(64, 0)
-layout_mode = 2
-text = "读取"
-
-[node name="SaveDelete" type="HBoxContainer" parent="Body/Scroll/Content/SaveBody/SaveSlotRow" unique_id=1561206704]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_constants/separation = 5
-script = ExtResource("2_confirm")
-
-[node name="DisplaySectionHeader" type="HBoxContainer" parent="Body/Scroll/Content" unique_id=2061377374]
-unique_name_in_owner = true
-layout_mode = 2
-mouse_default_cursor_shape = 2
-theme_override_constants/separation = 6
-
-[node name="DisplayAccentBar" type="ColorRect" parent="Body/Scroll/Content/DisplaySectionHeader" unique_id=1091209268]
-custom_minimum_size = Vector2(3, 12)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-color = Color(0.945, 0.49, 0.125, 1)
-
-[node name="DisplayTitle" type="Label" parent="Body/Scroll/Content/DisplaySectionHeader" unique_id=1903693943]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
-theme_override_font_sizes/font_size = 14
-text = "显示"
-
-[node name="DisplaySpacer" type="Control" parent="Body/Scroll/Content/DisplaySectionHeader" unique_id=1510347596]
-layout_mode = 2
-size_flags_horizontal = 3
-mouse_filter = 2
-
-[node name="DisplayArrow" type="Control" parent="Body/Scroll/Content/DisplaySectionHeader" unique_id=1236398734]
-unique_name_in_owner = true
-layout_mode = 2
-mouse_filter = 2
-script = ExtResource("1_arrow")
-
-[node name="DisplayBody" type="VBoxContainer" parent="Body/Scroll/Content" unique_id=1206496216]
+[node name="HelpBox" type="VBoxContainer" parent="Body/Scroll/Content/TopStrip/Settings/DisplayBody" unique_id=636448193]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 10
 
-[node name="ResolutionOption" type="OptionButton" parent="Body/Scroll/Content/DisplayBody" unique_id=1050812133]
+[node name="HelpSeparator" type="HSeparator" parent="Body/Scroll/Content/TopStrip/Settings/DisplayBody/HelpBox" unique_id=510989640]
+layout_mode = 2
+
+[node name="HelpText" type="Label" parent="Body/Scroll/Content/TopStrip/Settings/DisplayBody/HelpBox" unique_id=1349222778]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.8, 0.8, 0.82, 1)
+text = "短按右键退一步，长按右键打开工具轮盘
+Esc 取消未完成的操作或退出当前编辑层级
+单击选择路段，再点车道进入编辑
+Shift 或 Ctrl 追加选择，拖动节点调整道路
+拖动蓝、红手柄调整曲线，拖动黄、青手柄调整路口
+建造时按住 Shift 吸附角度
+中键旋转，滚轮缩放，WASD 平移
+Tab 隐藏或恢复界面"
+
+[node name="PerfReadout" parent="Body/Scroll/Content/TopStrip" unique_id=1235271462 instance=ExtResource("6_perf")]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_horizontal = 3
-tooltip_text = "切换窗口分辨率，HUD 会自动等比缩放"
 
-[node name="ScaleRow" type="HBoxContainer" parent="Body/Scroll/Content/DisplayBody" unique_id=1978539161]
-layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="ScaleTitle" type="Label" parent="Body/Scroll/Content/DisplayBody/ScaleRow" unique_id=1899283901]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
-theme_override_font_sizes/font_size = 16
-text = "UI 缩放"
-
-[node name="UiScaleOption" type="OptionButton" parent="Body/Scroll/Content/DisplayBody/ScaleRow" unique_id=933888144]
+[node name="HideButton" type="Button" parent="Body/Scroll/Content/TopStrip" unique_id=1586445142]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(76, 30)
 layout_mode = 2
-size_flags_horizontal = 3
-tooltip_text = "界面整体缩放,默认 100% 即 2560 × 1440 下的大小
-更高分辨率保持该大小,更低分辨率按比例缩小"
+tooltip_text = "隐藏界面 (Tab)"
+focus_mode = 0
+theme_type_variation = &"GhostButton"
+text = "隐藏"
+script = ExtResource("9_hide")

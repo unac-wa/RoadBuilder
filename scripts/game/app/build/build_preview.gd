@@ -25,3 +25,20 @@ static func transition_points(from: Vector3, to: Vector3, head_dir: Vector3, hea
 	var plan := BuildMode.transition_g2(from, to, head_dir, tail_dir, head_kappa, tail_kappa)
 	var offsets: PackedVector3Array = plan["offsets"]
 	return BuildMode.sample_curve(from, from + offsets[0], to + offsets[1], to)
+
+
+static func horizontal_length(points: PackedVector3Array) -> float:
+	var total := 0.0
+	for i in range(1, points.size()):
+		total += RoadGeometry.flat_distance(points[i - 1], points[i])
+	return maxf(total, RoadGeometry.EPS)
+
+
+static func place_strip(strip: MeshInstance3D, start: Vector3, end: Vector3, width: float, lift: float) -> void:
+	var delta := end - start
+	strip.visible = RoadGeometry.flat_distance(start, end) > RoadGeometry.EPS
+	if not strip.visible:
+		return
+	var side := Vector3.UP.cross(delta).normalized()
+	var normal := delta.cross(side).normalized()
+	strip.transform = Transform3D(Basis(side * width, normal, delta), (start + end) * 0.5 + Vector3.UP * lift)

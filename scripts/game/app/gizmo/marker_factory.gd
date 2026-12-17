@@ -62,6 +62,8 @@ const ARM_HEAD_RADIUS := 0.50
 const ARM_HEAD_LENGTH := 0.75
 const ARM_HEAD_SEGMENTS := 16
 const ARM_SLIDE_LENGTH := 2.6
+const ARM_SLIDE_STOP_WIDTH := 0.12
+const ARM_SLIDE_BUTTON_SIZE := 0.8
 
 # @AI:VAR guide endpoints: small sphere per entry lane while the guide edit mode is armed
 const GUIDE_HANDLE_RADIUS := 0.40
@@ -316,8 +318,113 @@ func _make_arm_handle(handle_name: String, material: Material, pos: Vector3, dir
 	handle.name = handle_name
 	handle.position = pos
 	handle.rotation.y = atan2(dir.x, dir.z)
-	_add_arm_rod(handle, 0.0, ARM_SLIDE_LENGTH - ARM_HEAD_LENGTH * 0.5, material)
-	_add_arm_head(handle, ARM_SLIDE_LENGTH, material)
+	_add_arm_rod(handle, 0.0, ARM_SLIDE_LENGTH, material)
+	for stop_at in [0.0, ARM_SLIDE_LENGTH]:
+		var stop := MeshInstance3D.new()
+		stop.name = "RailStop"
+		var mesh := CylinderMesh.new()
+		mesh.top_radius = ARM_SLIDE_STOP_WIDTH
+		mesh.bottom_radius = ARM_SLIDE_STOP_WIDTH
+		mesh.height = 0.18
+		mesh.radial_segments = 8
+		stop.mesh = mesh
+		stop.material_override = material
+		stop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		stop.position = Vector3(0, 0, stop_at)
+		handle.add_child(stop)
+	var grip := MeshInstance3D.new()
+	grip.name = "SlideGrip"
+	var grip_mesh := BoxMesh.new()
+	grip_mesh.size = Vector3(ARM_SLIDE_BUTTON_SIZE, ARM_SLIDE_BUTTON_SIZE, ARM_SLIDE_BUTTON_SIZE * 0.72)
+	grip.mesh = grip_mesh
+	grip.material_override = material
+	grip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	grip.position.z = 0.0
+	handle.add_child(grip)
+	var inset := MeshInstance3D.new()
+	inset.name = "SlideButtonInset"
+	var inset_mesh := BoxMesh.new()
+	inset_mesh.size = Vector3(ARM_SLIDE_BUTTON_SIZE * 0.70, ARM_SLIDE_BUTTON_SIZE * 0.70, ARM_SLIDE_BUTTON_SIZE * 0.72 * 0.72)
+	inset.mesh = inset_mesh
+	inset.material_override = ProceduralTextures.gizmo_material(Color("#153039"))
+	inset.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	inset.position.z = -0.01
+	handle.add_child(inset)
+	var arrow := Node3D.new()
+	arrow.name = "DirectionArrow"
+	arrow.position.z = ARM_SLIDE_LENGTH
+	_add_arm_head(arrow, ARM_HEAD_LENGTH, material)
+	handle.add_child(arrow)
+	add_child(handle)
+	return handle
+
+
+func _make_member_button(
+	handle_name: String,
+	ordinal: int,
+	pos: Vector3,
+	road_direction: Vector3,
+	junction_center: Vector3
+) -> Node3D:
+	var handle := Node3D.new()
+	handle.name = handle_name
+	handle.position = pos
+	var spoke := MeshInstance3D.new()
+	spoke.name = "JunctionSpoke"
+	var spoke_mesh := ImmediateMesh.new()
+	spoke_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	var button_anchor := Vector3(0, 0.25, 0)
+	var road_start := pos + road_direction.normalized() * 22.0
+	spoke_mesh.surface_add_vertex(road_start - pos)
+	spoke_mesh.surface_add_vertex(button_anchor)
+	spoke_mesh.surface_add_vertex(junction_center - pos)
+	spoke_mesh.surface_add_vertex(button_anchor)
+	spoke_mesh.surface_end()
+	spoke.mesh = spoke_mesh
+	var spoke_material := StandardMaterial3D.new()
+	spoke_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	spoke_material.albedo_color = Color("#ff9a38")
+	spoke_material.no_depth_test = true
+	spoke_material.render_priority = 2
+	spoke.material_override = spoke_material
+	spoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	handle.add_child(spoke)
+	var base := MeshInstance3D.new()
+	base.name = "Base"
+	var base_mesh := CylinderMesh.new()
+	base_mesh.top_radius = 0.48
+	base_mesh.bottom_radius = 0.48
+	base_mesh.height = 0.20
+	base_mesh.radial_segments = 8
+	base.mesh = base_mesh
+	base.material_override = ProceduralTextures.gizmo_material(Color("#2a2117"))
+	base.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	handle.add_child(base)
+	var button := MeshInstance3D.new()
+	button.name = "Button"
+	var button_mesh := CylinderMesh.new()
+	button_mesh.top_radius = 0.40
+	button_mesh.bottom_radius = 0.40
+	button_mesh.height = 0.19
+	button_mesh.radial_segments = 8
+	button.mesh = button_mesh
+	button.material_override = ProceduralTextures.gizmo_material(Color("#ff9a38"))
+	button.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	button.position.y = 0.14
+	handle.add_child(button)
+	var index := Label3D.new()
+	index.name = "Index"
+	index.text = str(ordinal + 1)
+	index.font_size = 32
+	index.outline_size = 8
+	index.outline_modulate = Color("#20170f")
+	index.modulate = Color("#fff0dc")
+	index.pixel_size = 0.008
+	index.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	index.no_depth_test = true
+	index.position.y = 0.38
+	index.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	handle.add_child(index)
 	add_child(handle)
 	return handle
 

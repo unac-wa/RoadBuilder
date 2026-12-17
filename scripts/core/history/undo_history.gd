@@ -82,6 +82,12 @@ func commit(graph: RoadGraph, tag: String = "") -> void:
 	_merge_at = now
 
 
+# @AI:FN <=cancel or rejected build ; restore the transaction without adding a history entry
+func rollback(graph: RoadGraph) -> void:
+	if _before != null and graph != null:
+		_after_jump(_before, graph)
+
+
 # @AI:FN <=cancel paths ; drops the open transaction without touching the graph
 func cancel() -> void:
 	_before = null
@@ -112,7 +118,7 @@ func _jump(from_stack: Array[RoadState], to_stack: Array[RoadState], graph: Road
 
 # @AI:FN <=_jump ; shared install path so both directions reset the merge bookkeeping
 func _after_jump(state: RoadState, graph: RoadGraph) -> void:
-	state.apply_to(graph)
+	state.apply_to(graph, false)
 	_reset_merge()
 
 
@@ -149,6 +155,8 @@ static func _same_state(a: RoadState, b: RoadState) -> bool:
 		return a == b
 	if a.nodes.size() != b.nodes.size() or a.edges.size() != b.edges.size():
 		return false
+	if a.node_heights != b.node_heights:
+		return false
 	if a.custom_markings.size() != b.custom_markings.size():
 		return false
 	if a.counters != b.counters or a.last_curve_edge != b.last_curve_edge:
@@ -168,6 +176,15 @@ static func _same_state(a: RoadState, b: RoadState) -> bool:
 		return false
 	if a.transition_patterns != b.transition_patterns:
 		return false
+	if a.transition_medians != b.transition_medians or a.transition_median_pairs != b.transition_median_pairs:
+		return false
+	if a.junction_crosswalks != b.junction_crosswalks or a.junction_lights != b.junction_lights:
+		return false
+	if a.junctions.size() != b.junctions.size():
+		return false
+	for i in a.junctions.size():
+		if a.junctions[i].to_row() != b.junctions[i].to_row():
+			return false
 	if a.node_props.size() != b.node_props.size():
 		return false
 	for nid in a.node_props:

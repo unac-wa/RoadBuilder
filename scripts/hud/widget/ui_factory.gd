@@ -14,8 +14,8 @@ extends RefCounted
 static func label(text: String, size: int, color: Color) -> Label:
 	var label := Label.new()
 	label.text = text
-	label.add_theme_font_size_override("font_size", size)
-	label.add_theme_color_override("font_color", color)
+	label.add_theme_font_size_override(&"font_size", size)
+	label.add_theme_color_override(&"font_color", color)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return label
 
@@ -33,7 +33,7 @@ static func accent_bar(height: float, color: Color) -> ColorRect:
 # @AI:FN spare ; full-width tool strip, the live tool rows are static nodes in hud_main_card.tscn
 static func tool_strip(parent: VBoxContainer, separation: int) -> HBoxContainer:
 	var strip := HBoxContainer.new()
-	strip.add_theme_constant_override("separation", separation)
+	strip.add_theme_constant_override(&"separation", separation)
 	parent.add_child(strip)
 	return strip
 

@@ -6,7 +6,7 @@ extends Node
 # @AI:INVARIANT plain signals carry UI intent; *_state_* signals carry data layer state back
 
 # @AI:VAR UI intent: one broadcast per props edit, the app routes it to global or one edge
-signal prop_settings_changed  # @AI:SIG emit=props_page.gd ; connect=main.gd:_connect_hud
+signal prop_settings_changed(settings: SidewalkPropSettings)  # @AI:SIG emit=props_page.gd ; connect=main.gd:_connect_hud
 signal prop_override_clear_requested  # @AI:SIG emit=props_page.gd ; connect=main.gd:_connect_hud
 
 # @AI:VAR data layer state: selected edge override, null = editing the global defaults

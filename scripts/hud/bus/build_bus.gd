@@ -1,4 +1,7 @@
 extends Node
+signal continuous_toggled(on: bool)
+signal tangent_toggled(on: bool)
+signal heights_updated(height_a: float, height_b: float)
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_build_bus|deps=build_mode.gd,build_constraint.gd,road_preset.gd|callers=hud.gd,main_card_block.gd,main.gd|risk=2
 #@ai:tags=hud,bus,signal,build,mode,constraint,preset,replace,curve,build.height
@@ -11,6 +14,8 @@ signal build_constraint_toggled(kind: int, on: bool)  # @AI:SIG emit=hud_build_b
 signal build_constraint_value_changed(kind: int, value: float)  # @AI:SIG emit=hud_build_bar.gd:_wire_bus ; connect=signal_router.gd
 signal road_preset_selected(preset_id: String)  # @AI:SIG emit=hud_build_bar.gd:_wire_bus ; connect=signal_router.gd
 signal road_preset_save_requested  # @AI:SIG emit=hud_build_bar.gd:_wire_bus ; connect=signal_router.gd
+signal road_preset_rename_requested(preset_id: String, new_name: String)
+signal road_preset_delete_requested(preset_id: String)
 signal preserve_curves_toggled(on: bool)  # @AI:SIG emit=hud_build_bar.gd:_wire_bus ; connect=signal_router.gd
 signal build_height_changed(at_b: bool, value: float)  # @AI:SIG emit=hud_build_bar.gd:_wire_bus ; connect=signal_router.gd
 
@@ -24,4 +29,4 @@ signal build_mode_state_changed(mode: int)  # @AI:SIG emit=hud.gd:set_build_mode
 signal build_constraints_changed(constraint: BuildConstraint)  # @AI:SIG emit=hud.gd:set_build_constraints ; connect=hud.gd:_build_bar
 signal preserve_curves_state_changed(on: bool)  # @AI:SIG emit=hud.gd:set_preserve_curves ; connect=hud.gd:_build_bar
 signal replace_mode_state_changed(on: bool)  # @AI:SIG emit=hud.gd:set_replace_mode ; connect=main_card_block.gd
-signal road_presets_changed(presets: Array)  # @AI:SIG emit=hud.gd:_attach_blocks,add_build_preset,hud_build_bar.gd:_wire_bus ; connect=main_card_block.gd
+signal road_presets_changed(presets: Array)  # @AI:SIG emit=hud.gd ; connect=main_card_block.gd

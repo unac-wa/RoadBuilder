@@ -139,7 +139,7 @@ func _commit_prop_change() -> void:
 	settings.sanitize()
 	_prop_edge_has_override = true
 	_refresh_prop_controls()
-	HudPropBus.prop_settings_changed.emit()
+	HudPropBus.prop_settings_changed.emit(settings.copy())
 
 
 # @AI:BLOCK tags=props,api,state

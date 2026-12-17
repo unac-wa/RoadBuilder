@@ -57,6 +57,9 @@ enum Tab {
 	PRESETS,
 	JUNCTION,
 	SIGNAL,
+	LANES,
+	ELEVATION,
+	ADVANCED,
 }
 
 
@@ -79,7 +82,7 @@ var _blocks: Array[Node] = []
 
 # @AI:VAR inspector pages: resolved and attached only when the card is first created
 var _inspector_blocks: Array[Node] = []
-var _main_block: Node
+var _main_block: HudMainCardBlock
 var _surface_page: Node
 var _lane_page: Node
 var _marking_page: Node
@@ -94,6 +97,7 @@ var _perf_block: Node
 
 # @AI:VAR build bar: docked under HUDStack, instanced on the first build tool press
 var _build_bar: RoadBuildBar
+var _build_card: HudCard
 
 # @AI:VAR preset rows: owned by the shell so id lookups work before the bar exists
 var _build_presets: Array[RoadPreset] = []
@@ -126,9 +130,10 @@ func _ready() -> void:
 		push_error("HUD: MainCard panel missing")
 		return
 	# @AI:WHY lazy inspector: the inspector scene is heavy and hidden until the first selection
-	_build_presets = RoadPreset.load_all()
 	_collect_blocks()
 	_attach_blocks()
+	var top: HBoxContainer = _main_block.top_strip
+	_track_card(HudCard.wrap_strip(_stack, top, ""), HudStyle.CARD_TOP)
 	# @AI:VAR shell intent: layout reset and status visibility are pure view actions
 	HudSessionBus.layout_reset_requested.connect(reset_layout)
 	HudSessionBus.status_visible_changed.connect(_on_status_visible)
@@ -136,7 +141,7 @@ func _ready() -> void:
 	HudSessionBus.tool_state_changed.connect(_on_build_tool_changed)
 	# @AI:VAR hide toggle: always visible above the cards, collapses to a left edge strip
 	_hide_button.pressed.connect(_toggle_hud_hidden)
-	# @AI:VAR eyedropper entry: round floating button bottom left, outside the hideable stack
+	# @AI:VAR eyedropper entry: part of the collapsible tool card
 	_eyedropper_button.toggled.connect(_on_eyedropper_toggled)
 	# @AI:VAR radial wheel: last child of root so it paints above every card
 	_root.move_child(radial_menu, -1)
@@ -153,17 +158,17 @@ func _ready() -> void:
 func _bind_scene() -> void:
 	_root = %HUDRoot as Control
 	_stack = %HUDStack as Control
-	_hide_button = %HideButton as HudHideButton
 	radial_menu = %RadialMenu as RoadRadialMenu
 	_status_block = %StatusBar
-	_perf_block = %PerfReadout
 	_marking_popup = %MarkingPopup
-	_eyedropper_button = %EyedropperButton as EyedropperButton
 
 
 # @AI:FN <=_ready ; resolve the always-on blocks, the inspector pages wait for their card
 func _collect_blocks() -> void:
-	_main_block = _main_card.content
+	_main_block = _main_card.content as HudMainCardBlock
+	_perf_block = _main_block.get_node("%PerfReadout")
+	_hide_button = _main_block.get_node("%HideButton") as HudHideButton
+	_eyedropper_button = _main_block.get_node("%EyedropperButton") as EyedropperButton
 	_blocks = [_main_block, _marking_popup, _status_block, _perf_block]
 
 
@@ -171,7 +176,7 @@ func _collect_blocks() -> void:
 func _collect_inspector_blocks() -> void:
 	var inspector_box := _prop_card.content
 	_surface_page = inspector_box.get_node("SurfacePage")
-	_lane_page = _surface_page.get_node("LanePage")
+	_lane_page = inspector_box.get_node("LanePage")
 	_marking_page = inspector_box.get_node("MarkingsPage/RoadMarkings")
 	_junction_markings = inspector_box.get_node("MarkingsPage/JunctionMarkings")
 	_presets_page = inspector_box.get_node("PresetsPage")
@@ -213,14 +218,38 @@ func _bind_tabs() -> void:
 		Tab.JUNCTION: box.get_node("JunctionPage") as Control,
 		Tab.SIGNAL: box.get_node("SignalPage") as Control,
 	}
-	_tab_bar.bind_pages(pages)
-	_tab_bar.show_tab(Tab.SURFACE)
+	pages[Tab.LANES] = _lane_page
+	for group in ["Elevation", "Advanced"]:
+		var page := box.get_node(group + "Page") as Control
+		pages[Tab.ELEVATION if group == "Elevation" else Tab.ADVANCED] = page
+		HudStyle.adopt_collapsible(page.get_node(group + "Header"), page.get_node(group + "Body"), page.get_node(group + "Header/" + group + "Arrow"))
+	_tab_bar.bind_pages(pages, _prop_card.scroll)
+	_tab_bar.folds_changed.connect(_save_layout)
+	_tab_bar.tab_selected.connect(func(tab: int) -> void: HudSessionBus.inspector_tab_selected.emit(tab))
 
 
 # @AI:FN <=blocks ; open one inspector tab without echoing a button press
+func open_section(tab: int) -> void:
+	if _prop_card != null:
+		_prop_card.expand()
+		show_tab(tab)
+
+
+func open_lane_kind() -> void:
+	open_section(Tab.LANES)
+	await get_tree().process_frame
+	if _lane_page != null and _lane_page.is_visible_in_tree():
+		_lane_page.open_kind_menu()
+
+
 func show_tab(tab_id: int) -> void:
 	if _tab_bar != null:
 		_tab_bar.show_tab(tab_id)
+
+
+func markings_open() -> bool:
+	return _prop_card != null and _prop_card.panel.is_visible_in_tree() \
+		and _tab_bar != null and _tab_bar.current_tab() == Tab.MARKINGS
 
 
 # @AI:BLOCK tags=card,track
@@ -262,15 +291,23 @@ func _load_card_layout(card: HudCard) -> void:
 	if config.load(HudStyle.LAYOUT_PATH) != OK:
 		return
 	card.restore(config)
+	if card == _prop_card:
+		_tab_bar.restore(config)
 
 
 # @AI:FN <=card layout_dirty, ui scale drag end ; write positions + folded flags
-func _save_layout() -> void:
+func _save_layout(reset := false) -> void:
 	var config := ConfigFile.new()
 	# @AI:WHY load first: a card that is still lazy keeps its saved section
 	config.load(HudStyle.LAYOUT_PATH)
+	if reset:
+		for section in [HudStyle.CARD_ROAD, HudStyle.CARD_BUILD, "inspector_groups"]:
+			if config.has_section(section):
+				config.erase_section(section)
 	for card in _cards:
 		card.store(config)
+	if _tab_bar != null:
+		_tab_bar.store(config)
 	config.set_value(HudStyle.LAYOUT_DISPLAY_SECTION, "ui_scale", _ui_scale_percent)
 	config.set_value(HudStyle.LAYOUT_DISPLAY_SECTION, "status_visible", _status_visible)
 	config.save(HudStyle.LAYOUT_PATH)
@@ -283,10 +320,11 @@ func persist_layout() -> void:
 
 # @AI:FN <=HudSessionBus.layout_reset_requested ; back to default columns, everything expanded
 func reset_layout() -> void:
-	var origin := HudStyle.STACK_OFFSET + Vector2(0.0, HudStyle.HUD_TOP_INSET)
-	for i in _cards.size():
-		_cards[i].reset_at(origin + Vector2(HudStyle.PANEL_WIDTH + HudStyle.PANEL_COLUMN_GAP, 0.0) * float(i))
-	_save_layout()
+	for card in _cards:
+		card.reset_layout()
+	if _tab_bar != null:
+		_tab_bar.restore(ConfigFile.new())
+	_save_layout(true)
 
 
 # @AI:BLOCK tags=responsive,scale,hide
@@ -316,9 +354,6 @@ func _layout_floats() -> void:
 	for block in _blocks:
 		if block != null and block.has_method("layout"):
 			block.call("layout", view)
-	_eyedropper_button.layout(view)
-	if _build_bar != null:
-		_build_bar.layout(view)
 
 
 # @AI:FN <=main_card_block.gd ui scale row ; card offsets follow the zoom ratio
@@ -363,17 +398,22 @@ func _toggle_hud_hidden() -> void:
 
 # @AI:FN <=_toggle_hud_hidden, Tab ; hidden state keeps one slim restore button at the left edge
 func _set_hud_hidden(hidden: bool) -> void:
+	if _hud_hidden == hidden:
+		return
 	_hud_hidden = hidden
+	_hide_button.reparent(_root if hidden else _main_block.top_strip, false)
+	_hide_button.set_hidden_visual(hidden)
+	_hide_button.tooltip_text = "显示界面 (Tab)" if hidden else "隐藏界面 (Tab)"
 	if _stack != null:
 		_stack.visible = not hidden
-	if _marking_popup != null:
-		_marking_popup.visible = false
-	_hide_button.set_hidden_visual(hidden)
+	if hidden:
+		radial_close()
+		_release_input_focus()
 
 
 # @AI:FN engine key filter ; Tab toggles the whole HUD without touching 3D tools
-func _unhandled_key_input(event: InputEvent) -> void:
-	if not (event is InputEventKey):
+func _input(event: InputEvent) -> void:
+	if not event is InputEventKey or get_viewport().gui_get_focus_owner() is LineEdit:
 		return
 	var key := event as InputEventKey
 	if key.pressed and not key.echo and key.keycode == KEY_TAB:
@@ -425,10 +465,10 @@ func radial_move(view_pos: Vector2) -> void:
 		radial_menu.set_cursor(view_pos)
 
 
-# @AI:FN <=main.gd right release ; hide the wheel
-func radial_close() -> void:
+# @AI:FN <=main_input.gd ; fade on confirmation, hide immediately on cancel
+func radial_close(confirmed := false) -> void:
 	if radial_menu != null:
-		radial_menu.close()
+		radial_menu.close(confirmed)
 
 
 # @AI:FN <=main.gd right release ; action id of the current ring state, NONE when nothing armed
@@ -460,16 +500,14 @@ func set_selection_mode(mode: int) -> void:
 	if mode != SelectionMode.NONE:
 		_ensure_inspector()
 	if _prop_card != null:
-		_prop_card.panel.visible = mode != SelectionMode.NONE
+		_prop_card.set_available(mode != SelectionMode.NONE)
 	if _tab_bar != null:
 		if mode == SelectionMode.ROAD:
-			_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.SURFACE, Tab.MARKINGS, Tab.PROPS, Tab.PRESETS]), Tab.SURFACE)
+			_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.SURFACE, Tab.LANES, Tab.ELEVATION, Tab.ADVANCED, Tab.MARKINGS, Tab.PROPS, Tab.PRESETS]), mode)
 		elif mode == SelectionMode.JUNCTION:
-			_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.JUNCTION, Tab.SIGNAL, Tab.MARKINGS, Tab.PROPS]), Tab.JUNCTION)
+			_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.JUNCTION, Tab.SIGNAL, Tab.MARKINGS, Tab.PROPS]), mode)
 	# @AI:VAR blocks toggle their own sections: road markings vs junction markings
 	HudSessionBus.selection_mode_changed.emit(mode)
-	if radial_menu != null:
-		radial_menu.set_junction_ready(mode == SelectionMode.JUNCTION)
 
 
 # @AI:FN <=main_base.gd:history ; undo/redo availability
@@ -722,9 +760,21 @@ func set_replace_mode(on: bool) -> void:
 	HudBuildBus.replace_mode_state_changed.emit(on)
 
 
-# @AI:FN <=main_ui.gd:_find_preset ; live preset list owned by this shell
-func build_presets() -> Array[RoadPreset]:
-	return _build_presets
+var _active_build_id := ""
+
+
+func set_active_build_preset(id: String) -> void:
+	_active_build_id = id
+	if _build_bar != null:
+		_build_bar.set_active_preset(id)
+
+
+# Display copies only. The application persists the preset list.
+func set_build_presets(presets: Array[RoadPreset]) -> void:
+	_build_presets = presets
+	if _build_bar != null:
+		_build_bar.adopt_presets(_build_presets)
+	HudBuildBus.road_presets_changed.emit(_build_presets)
 
 
 # @AI:FN <=main_ui.gd:_on_road_preset_save_requested ; persist a new card
@@ -735,22 +785,16 @@ func add_build_preset(preset: RoadPreset) -> void:
 		_build_bar.add_preset(preset)
 	else:
 		_build_presets.append(preset)
-		RoadPreset.save_all(_build_presets)
 	HudBuildBus.road_presets_changed.emit(_build_presets)
 
 
 # @AI:BLOCK tags=build.bar,dock
 # @AI:FN <=HudSessionBus.tool_state_changed ; the bar only docks under the build tool
 func _on_build_tool_changed(tool: int) -> void:
-	if tool != Tool.BUILD:
-		if _build_bar != null:
-			_build_bar.visible = false
-		return
-	_ensure_build_bar()
-	if _build_bar == null:
-		return
-	_build_bar.visible = true
-	_build_bar.layout(hud_view_size())
+	if tool == Tool.BUILD:
+		_ensure_build_bar()
+	if _build_card != null:
+		_build_card.set_available(tool == Tool.BUILD)
 
 
 # @AI:FN <=_on_build_tool_changed ; load the scene once, replay the cached intent
@@ -770,11 +814,14 @@ func _ensure_build_bar() -> void:
 		_build_bar = (load(BUILD_BAR_SCENE) as PackedScene).instantiate() as RoadBuildBar
 		_build_bar.preset_seed = _build_presets
 		_stack.add_child(_build_bar)
+	_build_bar.set_active_preset(_active_build_id)
 	_build_bar.set_mode(_bar_mode)
 	if _bar_constraint != null:
 		_build_bar.set_constraints(_bar_constraint)
 	_build_bar.set_preserve_curves(_bar_preserve)
-	_build_bar.visible = false
+	_build_bar.visible = true
+	_build_card = _track_card(HudCard.wrap_strip(_stack, _build_bar, "建造"), HudStyle.CARD_BUILD)
+	_load_card_layout(_build_card)
 
 
 # @AI:BLOCK tags=inspector,lazy
@@ -796,11 +843,11 @@ func _ensure_inspector() -> void:
 	if _prop_card == null:
 		return
 	_collect_inspector_blocks()
-	_bind_tabs()
 	_attach_list(_inspector_blocks)
+	_bind_tabs()
 	_apply_ui_scale_percent(_ui_scale_percent)
 	_load_card_layout(_prop_card)
-	_prop_card.panel.visible = false
+	_prop_card.set_available(false)
 	_replay_pending_surface()
 	_refit_cards()
 
@@ -815,9 +862,8 @@ func _replay_pending_surface() -> void:
 
 # @AI:BLOCK tags=facade,session.slots
 # @AI:FN <=main_ui.gd save/load ; refresh the slot rows
-func reload_saves(select_index: int = -1) -> void:
-	if _main_block != null and _main_block.has_method("reload_saves"):
-		_main_block.call("reload_saves", select_index)
+func set_save_slots(slots: Array[SaveSlot], select_index: int = -1) -> void:
+	_main_block.set_save_slots(slots, select_index)
 
 
 # @AI:FN <=lane page API ; insertion spot picked by the row buttons

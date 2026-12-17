@@ -5,10 +5,8 @@
 [ext_resource type="PackedScene" uid="uid://cml2tbbu42pwl" path="res://scenes/hud/hud_inspector_card.tscn" id="3_inspector_card"]
 [ext_resource type="Script" uid="uid://dnfjw646an2tj" path="res://scripts/hud/widget/radial_menu.gd" id="4_radial"]
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/status_panel.tscn" id="5_status"]
-[ext_resource type="PackedScene" path="res://scenes/hud/pages/perf_readout.tscn" id="6_perf"]
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/marking_popup.tscn" id="8_popup"]
-[ext_resource type="Script" uid="uid://bskvcqh8yglth" path="res://scripts/hud/widget/hide_button.gd" id="9_hide"]
-[ext_resource type="Script" uid="uid://cqgyiyyrkqwib" path="res://scripts/hud/widget/eyedropper_button.gd" id="10_eyedropper"]
+[ext_resource type="PackedScene" path="res://scenes/hud/build_readout.tscn" id="11_build_readout"]
 
 [node name="HUD" type="CanvasLayer" unique_id=1403964470]
 script = ExtResource("1_hud")
@@ -54,10 +52,6 @@ offset_bottom = 0.0
 unique_name_in_owner = true
 layout_mode = 0
 
-[node name="PerfReadout" parent="HUDRoot/HUDStack" unique_id=1235271462 instance=ExtResource("6_perf")]
-unique_name_in_owner = true
-layout_mode = 0
-
 [node name="BuildBar" parent="HUDRoot/HUDStack" unique_id=1564116540 instance_placeholder="res://scenes/hud/hud_build_bar.tscn"]
 visible = false
 layout_mode = 0
@@ -66,30 +60,8 @@ layout_mode = 0
 unique_name_in_owner = true
 layout_mode = 0
 
-[node name="HideButton" type="Button" parent="HUDRoot" unique_id=1586445142]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(76, 30)
-layout_mode = 0
-offset_left = 18.0
-offset_top = 18.0
-offset_right = 94.0
-offset_bottom = 48.0
-tooltip_text = "隐藏界面 (Tab)"
-focus_mode = 0
-theme_type_variation = &"GhostButton"
-text = "隐藏"
-script = ExtResource("9_hide")
-
-[node name="EyedropperButton" type="Button" parent="HUDRoot" unique_id=1264923827]
-unique_name_in_owner = true
-layout_mode = 0
-offset_left = 24.0
-offset_top = 1008.0
-offset_right = 72.0
-offset_bottom = 1056.0
-tooltip_text = "吸管 · 吸取道路参数
-吸取后自动进入建造模式"
-script = ExtResource("10_eyedropper")
+[node name="BuildReadout" parent="HUDRoot/HUDStack" instance=ExtResource("11_build_readout")]
+layout_mode = 1
 
 [node name="RadialMenu" type="Control" parent="HUDRoot" unique_id=82262907]
 unique_name_in_owner = true

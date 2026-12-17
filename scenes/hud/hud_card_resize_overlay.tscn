@@ -1,0 +1,20 @@
+[gd_scene format=3]
+
+[node name="ResizeOverlay" type="Control"]
+mouse_filter = 2
+
+[node name="ResizeGrip" type="Label" parent="."]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -17.0
+offset_top = -17.0
+mouse_filter = 0
+mouse_default_cursor_shape = 12
+tooltip_text = "拖动调整大小"
+theme_override_font_sizes/font_size = 12
+text = "◢"
+horizontal_alignment = 2

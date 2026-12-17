@@ -51,7 +51,7 @@ static func snap_node(graph: RoadGraph, point: Vector3, pick_radius: float, enab
 		return -1
 	var best := -1
 	var best_distance := pick_radius
-	for nid in graph.nodes:
+	for nid in graph.spatial_nodes(point, point, pick_radius):
 		# @AI:WHY height gate: a node on a far deck must not capture the cursor
 		if absf(graph.get_node_height(int(nid)) - target_height) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
 			continue

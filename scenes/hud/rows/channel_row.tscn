@@ -1,6 +1,7 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" path="res://scripts/hud/row/channel_row.gd" id="1_row"]
+[ext_resource type="Script" path="res://scripts/hud/widget/drag_number.gd" id="2_number"]
 
 [node name="ChannelRow" type="HBoxContainer"]
 theme_override_constants/separation = 8
@@ -20,35 +21,23 @@ theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
 theme_override_font_sizes/font_size = 13
 clip_text = true
 
-[node name="Lane" type="SpinBox" parent="."]
+[node name="Lane" type="LineEdit" parent="."]
 unique_name_in_owner = true
 layout_mode = 2
 custom_minimum_size = Vector2(84, 0)
 tooltip_text = "渠化车道宽 3~6 m"
-min_value = 3.0
-max_value = 6.0
-step = 0.25
-value = 3.0
-suffix = "m"
+script = ExtResource("2_number")
 
-[node name="Taper" type="SpinBox" parent="."]
+[node name="Taper" type="LineEdit" parent="."]
 unique_name_in_owner = true
 layout_mode = 2
 custom_minimum_size = Vector2(84, 0)
 tooltip_text = "渐变段长 5~40 m"
-min_value = 5.0
-max_value = 40.0
-step = 0.25
-value = 5.0
-suffix = "m"
+script = ExtResource("2_number")
 
-[node name="Island" type="SpinBox" parent="."]
+[node name="Island" type="LineEdit" parent="."]
 unique_name_in_owner = true
 layout_mode = 2
 custom_minimum_size = Vector2(84, 0)
 tooltip_text = "导流岛宽 0.5~2 m"
-min_value = 0.5
-max_value = 2.0
-step = 0.25
-value = 0.5
-suffix = "m"
+script = ExtResource("2_number")

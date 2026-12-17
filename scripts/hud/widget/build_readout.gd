@@ -1,0 +1,80 @@
+extends Control
+
+# HUD-only projected coordinates. Guides never intercept 3D mouse input.
+const SNAP := Color("5edceb")
+const NORMAL := Color("ff942e")
+const WARNING := Color("ffca53")
+const ERROR := Color("ff6158")
+
+@onready var _text: Label = $Caption
+@onready var _style: StyleBoxFlat = _text.get_theme_stylebox(&"normal")
+var _target := Vector2.INF
+var _lines := PackedVector2Array()
+var _color := NORMAL
+var edit_key: Callable
+
+
+func _input(event: InputEvent) -> void:
+	if not event is InputEventKey or not event.pressed or event.echo:
+		return
+	# Tab must reach the dimensional editor before Godot's focus navigation.
+	if event.keycode in [KEY_TAB, KEY_ESCAPE] and edit_key.is_valid() and edit_key.call(event):
+		get_viewport().set_input_as_handled()
+
+
+func display(caption: String, color: Color, target: Vector2, guides: PackedVector2Array) -> void:
+	show()
+	_lines = guides
+	_target = target
+	_color = color
+	if _text.text != caption:
+		_text.text = caption
+		_text.reset_size()
+	if _style.border_color != color:
+		_style.border_color = color
+	_text.position = _caption_position(get_local_mouse_position())
+	queue_redraw()
+
+
+func _caption_position(mouse: Vector2) -> Vector2:
+	var pad := Vector2.ONE * 8
+	var limit := (size - _text.size - pad).max(pad)
+	var gap := Vector2(24, 20)
+	var preferred := (mouse + gap).clamp(pad, limit)
+	var obstacles: Array[Rect2] = []
+	for child in get_parent().get_children():
+		if child is PanelContainer and child.visible:
+			obstacles.append(child.get_rect().grow(4))
+	for offset in [gap, Vector2(-_text.size.x - gap.x, gap.y),
+			Vector2(gap.x, -_text.size.y - gap.y), -_text.size - gap]:
+		var pos := (mouse + Vector2(offset)).clamp(pad, limit)
+		for obstacle in obstacles:
+			if Rect2(pos, _text.size).intersects(obstacle):
+				# Slide past the closest edge of the top/bottom strip or side panel.
+				if obstacle.size.x > obstacle.size.y:
+					pos.y = obstacle.end.y if obstacle.get_center().y < size.y / 2 else obstacle.position.y - _text.size.y
+				else:
+					pos.x = obstacle.end.x if obstacle.get_center().x < size.x / 2 else obstacle.position.x - _text.size.x
+				pos = pos.clamp(pad, limit)
+		var rect := Rect2(pos, _text.size)
+		if rect.grow(6).has_point(mouse) or (_target.is_finite() and rect.grow(8).has_point(_target)):
+			continue
+		var clear := true
+		for obstacle in obstacles:
+			if rect.intersects(obstacle):
+				clear = false
+				break
+		if clear:
+			return pos
+	return preferred
+
+
+func _draw() -> void:
+	for i in range(0, _lines.size(), 2):
+		var a := _lines[i]
+		var b := _lines[i + 1]
+		if a.is_finite() and b.is_finite() and a.distance_to(b) > 1.0:
+			draw_dashed_line(a, b, Color(SNAP, 0.80), 1.5, 9)
+	if _target.is_finite():
+		draw_circle(_target, 7.0, _color, false, 2.0, true)
+		draw_circle(_target, 2.5, _color)

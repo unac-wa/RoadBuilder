@@ -1,0 +1,48 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/widget/save_confirm_button.gd" id="1_confirm"]
+
+[node name="SaveConfirmButton" type="HBoxContainer"]
+theme_override_constants/separation = 5
+script = ExtResource("1_confirm")
+
+[node name="Action" type="Button" parent="."]
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Countdown" type="Label" parent="."]
+visible = false
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 0.6, 0.2, 1)
+theme_override_font_sizes/font_size = 16
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Choice" type="HBoxContainer" parent="."]
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 5
+alignment = 1
+
+[node name="Yes" type="Button" parent="Choice"]
+custom_minimum_size = Vector2(32, 0)
+layout_mode = 2
+tooltip_text = "确认"
+theme_type_variation = &"DangerButton"
+text = "√"
+
+[node name="No" type="Button" parent="Choice"]
+custom_minimum_size = Vector2(32, 0)
+layout_mode = 2
+tooltip_text = "取消"
+theme_type_variation = &"DangerButton"
+text = "×"
+
+[connection signal="pressed" from="Action" to="." method="_on_action_pressed"]
+[connection signal="pressed" from="Choice/Yes" to="." method="_on_yes_pressed"]
+[connection signal="pressed" from="Choice/No" to="." method="abort"]

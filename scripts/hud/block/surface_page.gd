@@ -9,6 +9,8 @@ extends HudBlock
 # @AI:WHY width mirror: the lane page shows the lane total against the road width, it needs the
 # current value even when the push came from set_values rather than from the lock delta path
 
+const MixedRoadFields := preload("res://scripts/hud/model/mixed_road_fields.gd")
+
 # @AI:VAR scene chrome: the road section header, body and fold arrow are built by the .tscn
 @onready var _road_header: HBoxContainer = %RoadHeader
 @onready var _road_body: VBoxContainer = %RoadBody
@@ -33,6 +35,7 @@ extends HudBlock
 
 # @AI:VAR width lock is a view preference: locked keeps the width field read-only
 var _lane_width_locked := false
+var _fields: Dictionary[StringName, DragNumber] = {}
 
 
 # @AI:BLOCK tags=hud.surface,build,wiring
@@ -49,6 +52,7 @@ func build() -> void:
 	HudSurfaceBus.road_width_state_changed.connect(_on_road_width_state)
 	HudSurfaceBus.curve_reset_enabled_changed.connect(_on_curve_reset_enabled)
 	HudSurfaceBus.width_lock_state_changed.connect(_on_width_lock_state)
+	HudSurfaceBus.mixed_fields_changed.connect(_on_mixed_fields)
 
 
 # @AI:FN <=build ; chain icon colours + one toggle for the road width lock
@@ -92,15 +96,44 @@ func _build_fields() -> void:
 	_ramp_b_field.value_changed.connect(_on_ramp_b_changed)
 	HudStyle.bind_number_field(_lane_offset_field, HudStyle.LANE_OFFSET_MIN, HudStyle.LANE_OFFSET_MAX, HudStyle.LANE_OFFSET_STEP, 0.0, 2, true, false)
 	_lane_offset_field.value_changed.connect(_on_lane_offset_changed)
+	_fields = {
+		&"width": _width_field,
+		&"sidewalk_left": _sidewalk_left_field,
+		&"sidewalk_right": _sidewalk_right_field,
+		&"height_a": _height_a_field,
+		&"height_b": _height_b_field,
+		&"ramp_a": _ramp_a_field,
+		&"ramp_b": _ramp_b_field,
+		&"lane_offset": _lane_offset_field,
+		&"stop_solid": _stop_solid_field,
+	}
+	for key in _fields:
+		_fields[key].preview_changed.connect(_preview.bind(key))
+		_fields[key].preview_ended.connect(HudLaneBus.preview_ended.emit)
+
+
+func _preview(value: float, field: StringName) -> void:
+	HudLaneBus.preview_requested.emit(field, -1, value)
+
+
+func _on_mixed_fields(fields: MixedRoadFields) -> void:
+	_width_field.set_mixed(fields.width)
+	_sidewalk_left_field.set_mixed(fields.sidewalk_left)
+	_sidewalk_right_field.set_mixed(fields.sidewalk_right)
+	_stop_solid_field.set_mixed(fields.stop_solid)
+	_height_a_field.set_mixed(fields.height_a)
+	_height_b_field.set_mixed(fields.height_b)
+	_ramp_a_field.set_mixed(fields.ramp_a)
+	_ramp_b_field.set_mixed(fields.ramp_b)
+	_lane_offset_field.set_mixed(fields.lane_offset)
 
 
 # @AI:BLOCK tags=hud.surface,edit
-# @AI:FN <=width field ; emit gated, then mirror the value so the lane total follows the drag
+# Only the application's accepted width can update the shared readout.
 func _on_width_changed(value: float) -> void:
 	if _is_syncing:
 		return
 	HudSurfaceBus.width_changed.emit(value)
-	HudSurfaceBus.road_width_state_changed.emit(value)
 
 
 # @AI:FN <=left sidewalk field ; emit gated, the field already shows the value

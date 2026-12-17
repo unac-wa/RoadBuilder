@@ -42,9 +42,13 @@ class FakeEdge extends RefCounted:
 class FakeGraph extends RefCounted:
 	var edges: Dictionary[int, FakeEdge] = {}
 	var adjacency: Dictionary[int, PackedInt32Array] = {}
+	var designs: Dictionary[int, JunctionDesign] = {}
 
 	func incident_edges(node_id: int) -> PackedInt32Array:
 		return adjacency.get(node_id, PackedInt32Array())
+
+	func get_junction_design(node_id: int) -> JunctionDesign:
+		return designs.get(node_id)
 
 
 # @AI:INNER junction fixture: one group with one arm per member, the rep is members[0]
@@ -102,6 +106,7 @@ func _initialize() -> void:
 	_test_group_ports()
 	_test_speed_limit()
 	_test_next_lane()
+	_test_reversed_manual_target()
 	_test_neighbors()
 	_test_follow_clamp()
 	_test_incremental()
@@ -187,6 +192,28 @@ func _test_next_lane() -> void:
 	_assert(lanes.next_of(LaneGraph.encode(2, slot)) == -1, "next: the last edge is a dead end")
 	# @AI:WHY no band: the paint layer only draws a stop line when the end has three or more arms
 	_assert(lanes.stop_line_of(lane_id) < 0.0, "stop line: a degree 2 node carries none")
+
+
+func _test_reversed_manual_target() -> void:
+	var design := JunctionDesign.new()
+	design.add_guide_override(1, 2, 2, 3)
+	_graph.designs[2] = design
+	var curves := Callable(self, "_curve_for")
+	var source := LaneGraph.encode(1, 2)
+	var target := LaneGraph.encode(2, 3)
+	var fallback := LaneGraph.encode(2, 2)
+	var lanes := LaneGraph.build(_graph, curves)
+	_assert(lanes.next_of(source) == target and lanes.manual_next_of(source), "manual: a departing target overrides the straight lane")
+
+	_graph.edges[2].lane_group.lanes[3].forward = true
+	var dirty := {"all": false, "edges": PackedInt32Array([2]), "nodes": PackedInt32Array()}
+	_assert(LaneGraphBuild.step(lanes, _graph, curves, dirty), "manual: reversing the target patches the table in place")
+	_assert(lanes.next_of(source) == fallback and not lanes.manual_next_of(source), "manual: patch ignores a target reversed toward the junction")
+	var fresh := LaneGraph.build(_graph, curves)
+	_assert(fresh.next_of(source) == fallback and not fresh.manual_next_of(source), "manual: full build ignores a target reversed toward the junction")
+
+	_graph.edges[2].lane_group.lanes[3].forward = false
+	_graph.designs.erase(2)
 
 
 # @AI:FN <=_initialize ; side neighbours stay inside one direction, the boundary style gates them

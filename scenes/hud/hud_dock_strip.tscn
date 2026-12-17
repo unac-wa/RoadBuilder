@@ -1,0 +1,18 @@
+[gd_scene format=3 uid="uid://dd6u2k0comlcg"]
+
+[node name="DockStrip" type="PanelContainer" unique_id=1563433385]
+
+[node name="Body" type="HBoxContainer" parent="." unique_id=467332580]
+layout_mode = 2
+
+[node name="Header" type="HBoxContainer" parent="Body" unique_id=143104636]
+layout_mode = 2
+
+[node name="CollapseButton" type="Button" parent="Body/Header" unique_id=867649856]
+layout_mode = 2
+theme_type_variation = &"GhostButton"
+
+[node name="Scroll" type="ScrollContainer" parent="Body" unique_id=1995487569]
+layout_mode = 2
+size_flags_horizontal = 3
+follow_focus = true

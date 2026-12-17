@@ -32,19 +32,19 @@ func _init() -> void:
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	custom_minimum_size = Vector2(BUTTON_SIZE, BUTTON_SIZE)
 	size = Vector2(BUTTON_SIZE, BUTTON_SIZE)
-	add_theme_font_size_override("font_size", FONT_SIZE)
+	add_theme_font_size_override(&"font_size", FONT_SIZE)
 	# @AI:WHY every state colour: a toggle keeps the pressed look while the tool is armed
-	add_theme_color_override("font_color", COLOR_GLYPH)
-	add_theme_color_override("font_hover_color", COLOR_GLYPH)
-	add_theme_color_override("font_pressed_color", COLOR_GLYPH_ACTIVE)
-	add_theme_color_override("font_hover_pressed_color", COLOR_GLYPH_ACTIVE)
-	add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.9))
-	add_theme_constant_override("outline_size", 4)
-	add_theme_stylebox_override("normal", _round_style(COLOR_FACE, COLOR_BORDER))
-	add_theme_stylebox_override("hover", _round_style(COLOR_FACE_HOVER, COLOR_BORDER))
-	add_theme_stylebox_override("pressed", _round_style(COLOR_FACE_ACTIVE, COLOR_BORDER_ACTIVE))
-	add_theme_stylebox_override("hover_pressed", _round_style(COLOR_FACE_ACTIVE, COLOR_BORDER_ACTIVE))
-	add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	add_theme_color_override(&"font_color", COLOR_GLYPH)
+	add_theme_color_override(&"font_hover_color", COLOR_GLYPH)
+	add_theme_color_override(&"font_pressed_color", COLOR_GLYPH_ACTIVE)
+	add_theme_color_override(&"font_hover_pressed_color", COLOR_GLYPH_ACTIVE)
+	add_theme_color_override(&"font_outline_color", Color(0.0, 0.0, 0.0, 0.9))
+	add_theme_constant_override(&"outline_size", 4)
+	add_theme_stylebox_override(&"normal", _round_style(COLOR_FACE, COLOR_BORDER))
+	add_theme_stylebox_override(&"hover", _round_style(COLOR_FACE_HOVER, COLOR_BORDER))
+	add_theme_stylebox_override(&"pressed", _round_style(COLOR_FACE_ACTIVE, COLOR_BORDER_ACTIVE))
+	add_theme_stylebox_override(&"hover_pressed", _round_style(COLOR_FACE_ACTIVE, COLOR_BORDER_ACTIVE))
+	add_theme_stylebox_override(&"focus", StyleBoxEmpty.new())
 
 
 # @AI:FN <=hud.gd:_update_hud_scale ; anchor the round entry to the design bottom left

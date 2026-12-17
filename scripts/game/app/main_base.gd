@@ -142,6 +142,13 @@ var _chain_pending_point := Vector3.ZERO
 var _selected_node := -1
 var _selected_edge := -1
 var _selected_lane := -1
+var _lane_active := false
+var _lock_width := false
+var _insert_position := RoadHUD.InsertPos.BELOW
+var _auto_pause := false
+var _handles_visible := true
+var _batch := preload("res://scripts/game/app/road_selection.gd").new()
+var _road_overlay := preload("res://scripts/game/app/gizmo/road_edit_overlay.gd").new()
 # @AI:VAR drag mirror: the setter keeps builder.set_dragging in step with every input branch
 # @AI:WHY setter instead of call sites: main.gd clears this from four unrelated handlers
 var _dragging: bool = false:
@@ -168,10 +175,11 @@ var _line_color: int = RoadEdge.MarkingColor.AUTO
 var _drag_grab := Vector3.ZERO
 
 # @AI:VAR junction drag state: _drag_member = physical node picked for a whole junction drag
-# @AI:VAR _dragging_member = member sphere being dragged, _member_grab keeps it under the cursor
+# @AI:VAR _dragging_member = junction member button being dragged, _member_grab keeps the node under the cursor
 var _drag_member := -1
 var _dragging_member := -1
 var _member_grab := Vector3.ZERO
+var _shape_history_open := false
 
 # @AI:VAR press pixel + threshold: a click that selects a node must not nudge it
 var _press_px := Vector2.ZERO
@@ -212,7 +220,7 @@ func _setup_ground() -> void:
 	# @AI:VAR ground plane is scene authored; only its tiling material is built here
 	var ground_mat := ProceduralTextures.ground_material()
 	# @AI:WHY tile_uv_scale: one texture tile per GROUND_TILE_METRES keeps the asphalt scale independent of the plane span
-	ground_mat.set_shader_parameter("tile_uv_scale", GROUND_SIZE / ProceduralTextures.GROUND_TILE_METRES)
+	ground_mat.set_shader_parameter(&"tile_uv_scale", GROUND_SIZE / ProceduralTextures.GROUND_TILE_METRES)
 	$Ground.material_override = ground_mat
 
 
@@ -279,6 +287,9 @@ func _push_default_params() -> void:
 
 # @AI:FN <=_on_clear_requested, right-click/Esc cancel, delete paths ; drop all selection
 func _clear_selection() -> void:
+	_batch.ids.clear()
+	_lane_active = false
+	_road_overlay.clear()
 	_selected_node = -1
 	_selected_edge = -1
 	_selected_lane = -1
@@ -314,6 +325,11 @@ func _begin_edit() -> void:
 # @AI:FN <=every graph write in parts 2..7 ; tag names the undo step
 func _end_edit(tag: String) -> void:
 	_history.commit(graph, tag)
+	_sync_history_buttons()
+
+
+func _cancel_active_shape_edit() -> void:
+	pass
 
 
 # @AI:BLOCK tags=handlers,lane,marking
@@ -331,6 +347,7 @@ func _on_marking_hovered(slot: int) -> void:
 
 # @AI:FN <=hud.lane_selected ; HUD already shows the lane; only cache index here
 func _on_lane_selected(index: int) -> void:
+	_lane_active = true
 	_selected_lane = index
 	_sync_lane_highlight()
 
@@ -338,67 +355,109 @@ func _on_lane_selected(index: int) -> void:
 # @AI:FN <=lane select/add/remove/reverse/clear ; persistent 3D band follows the HUD lane
 func _sync_lane_highlight() -> void:
 	if builder != null:
-		builder.set_selected_lane(_selected_lane)
+		builder.set_selected_lane(_selected_lane if _lane_active else -1)
 
 
 # @AI:FN <=hud.lane_forward_changed -> RoadGraph.set_lane_forward
 func _on_lane_forward_changed(index: int, forward: bool) -> void:
-	_begin_edit()
-	if _selected_edge == -1:
-		_end_edit("lane.forward")
+	if not _lanes_compatible(index):
 		return
-	graph.set_lane_forward(_selected_edge, index, forward)
+	_begin_edit()
+	for id in _batch.targets(_selected_edge):
+		graph.set_lane_forward(id, index, forward)
 	_end_edit("lane.forward")
+	_push_lanes()
 
 
 # @AI:FN <=hud.lane_width_changed -> RoadGraph.set_lane_width ; locked width follows delta
 func _on_lane_width_changed(index: int, width: float) -> void:
-	_begin_edit()
-	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
-		Log.warn("lane width ignored: no selected edge", "main_base", "_on_lane_width_changed")
-		_end_edit("lane.width")
-		return
-	var edge := graph.edges[_selected_edge]
-	if index < 0 or index >= edge.lane_group.lanes.size():
-		Log.warn("lane width ignored: edge=%d index=%d out of range" % [_selected_edge, index], "main_base", "_on_lane_width_changed")
-		_end_edit("lane.width")
-		return
-	var previous := edge.lane_group.lanes[index].width
-	graph.set_lane_width(_selected_edge, index, width)
-	_apply_lane_width_delta(edge, width - previous)
-	_end_edit("lane.width")
+	_edit_lane_shape(index, -1, width)
 
 
-# @AI:FN <=hud.lane_kind_changed -> RoadGraph.set_lane_kind ; drives tint layers
 func _on_lane_kind_changed(index: int, kind: int) -> void:
-	_begin_edit()
-	if _selected_edge == -1:
-		_end_edit("lane.kind")
+	_edit_lane_shape(index, kind, NAN)
+
+
+func _edit_lane_shape(index: int, kind: int, width: float) -> void:
+	if not graph.edges.has(_selected_edge):
 		return
-	graph.set_lane_kind(_selected_edge, index, kind)
-	_end_edit("lane.kind")
+	if not _lanes_compatible(index):
+		return
+	var ids := _batch.targets(_selected_edge)
+	_begin_edit()
+	for id in ids:
+		var lane := graph.edges[id].lane_group.lanes[index]
+		var next_kind := lane.kind if kind < 0 else kind
+		var next_width := lane.width if is_nan(width) else width
+		graph.edit_lane_shape(id, index, next_kind, next_width, _lock_width)
+	_end_edit("lane.shape")
+	_push_lanes()
+
+
+func _lanes_compatible(index: int) -> bool:
+	if not graph.edges.has(_selected_edge) or index < 0:
+		return false
+	for id in _batch.targets(_selected_edge):
+		if not graph.edges.has(id) or index >= graph.edges[id].lane_group.lane_count():
+			hud.set_info("所选路段的车道数量不同，缺少第 %d 条车道" % (index + 1))
+			_push_lanes()
+			return false
+	return true
+
+
+func _push_lanes() -> void:
+	if graph.edges.has(_selected_edge):
+		var edge := graph.edges[_selected_edge]
+		hud.set_lanes(edge.lane_group.copy(), _selected_lane)
+		hud.set_road_width(edge.width)
+		HudSurfaceBus.mixed_fields_changed.emit(_batch.mixed_fields(graph, _selected_edge))
+
+
+func _reorder_lane(source: int, target: int) -> void:
+	if not graph.edges.has(_selected_edge) or source == target:
+		return
+	var count := graph.edges[_selected_edge].lane_group.lane_count()
+	if mini(source, target) < 0 or maxi(source, target) >= count:
+		return
+	for id in _batch.targets(_selected_edge):
+		if graph.edges[id].lane_group.lane_count() != count:
+			hud.set_info("车道数量不同，无法同时调整排列")
+			_push_lanes()
+			return
+	_begin_edit()
+	for id in _batch.targets(_selected_edge):
+		graph.reorder_lane(id, source, target)
+	_end_edit("lane.order")
+	_on_lane_selected(target)
+	_push_lanes()
+
+
+func _open_lane_markings(index: int) -> void:
+	_on_lane_selected(index)
+	hud.open_section(RoadHUD.Tab.MARKINGS)
 
 
 # @AI:FN <=hud.lane_setback_changed -> RoadGraph.set_lane_setback ; manual stop-line retreat
 func _on_lane_setback_changed(index: int, value: float) -> void:
-	_begin_edit()
-	if _selected_edge == -1:
-		_end_edit("lane.setback")
+	if not _lanes_compatible(index):
 		return
-	graph.set_lane_setback(_selected_edge, index, value)
-	_end_edit("lane.setback")
+	_begin_edit()
+	for id in _batch.targets(_selected_edge):
+		graph.set_lane_setback(id, index, value)
+	_end_edit("edit.setback")
 
 
 # @AI:FN <=hud.lane_arrow_changed -> RoadGraph.set_lane_arrow ; guidance arrow shape
 func _on_lane_arrow_changed(index: int, arrow: int) -> void:
-	_begin_edit()
-	if _selected_edge == -1:
-		_end_edit("lane.arrow")
+	if not _lanes_compatible(index):
 		return
-	graph.set_lane_arrow(_selected_edge, index, arrow)
+	_begin_edit()
+	var seeds: Array[Vector2i] = []
+	for id in _batch.targets(_selected_edge):
+		graph.set_lane_arrow(id, index, arrow)
+		seeds.append(Vector2i(id, index))
+	_propagate_guide_arrows_upstream(seeds)
 	_end_edit("lane.arrow")
-	# @AI:WHY upstream lanes inherit the arrow: a manual edit must walk back over every deg-2 transition
-	_propagate_guide_arrows_upstream([Vector2i(_selected_edge, index)])
 
 
 # @AI:BLOCK tags=guide.propagation,lane.arrow,transition
@@ -447,12 +506,12 @@ func _refresh_guide_lane_arrow(_nid: int, _in_edge: int, _in_lane: int) -> void:
 
 # @AI:FN <=hud.lane_arrow_size_changed -> RoadGraph.set_lane_arrow_size ; manual size class
 func _on_lane_arrow_size_changed(index: int, size: int) -> void:
-	_begin_edit()
-	if _selected_edge == -1:
-		_end_edit("lane.arrow.size")
+	if not _lanes_compatible(index):
 		return
-	graph.set_lane_arrow_size(_selected_edge, index, size)
-	_end_edit("lane.arrow.size")
+	_begin_edit()
+	for id in _batch.targets(_selected_edge):
+		graph.set_lane_arrow_size(id, index, size)
+	_end_edit("edit.arrow_size")
 
 
 # @AI:FN <=hud.lane_group_reverse_requested -> RoadGraph.reverse_lane_group ; mirror the stack
@@ -462,7 +521,8 @@ func _on_lane_group_reverse_requested() -> void:
 	if _selected_edge == -1:
 		_end_edit("lane.reverse")
 		return
-	graph.reverse_lane_group(_selected_edge)
+	for id in _batch.targets(_selected_edge):
+		graph.reverse_lane_group(id)
 	if graph.edges.has(_selected_edge):
 		var edge := graph.edges[_selected_edge]
 		var group := edge.lane_group
@@ -472,11 +532,11 @@ func _on_lane_group_reverse_requested() -> void:
 		elif _selected_lane >= 0:
 			# @AI:WHY mirrored index: the selected lane moved to the opposite end of the stack
 			_selected_lane = count - 1 - mini(_selected_lane, count - 1)
-		hud.set_lanes(group, _selected_lane)
+		hud.set_lanes(group.copy(), _selected_lane)
 		_sync_lane_highlight()
 		hud.set_bike_setbacks(edge.bike_setback_left, edge.bike_setback_right)
 		# @AI:WHY re-mirrored maps: the slot rows must show the paint that moved with its lane
-		hud.set_markings(edge.marking_forms, edge.marking_patterns, edge.marking_colors, count, graph.junction_degree(edge.a) >= 3, graph.junction_degree(edge.b) >= 3)
+		hud.set_markings(edge.marking_forms.duplicate(), edge.marking_patterns.duplicate(), edge.marking_colors.duplicate(), count, graph.junction_degree(edge.a) >= 3, graph.junction_degree(edge.b) >= 3)
 	_end_edit("lane.reverse")
 
 
@@ -492,12 +552,12 @@ func _on_bike_setback_changed(left: bool, value: float) -> void:
 
 # @AI:FN <=hud.lane_speed_changed -> RoadGraph.set_lane_speed ; 0 = no limit
 func _on_lane_speed_changed(index: int, speed: int) -> void:
-	_begin_edit()
-	if _selected_edge == -1:
-		_end_edit("lane.speed")
+	if not _lanes_compatible(index):
 		return
-	graph.set_lane_speed(_selected_edge, index, speed)
-	_end_edit("lane.speed")
+	_begin_edit()
+	for id in _batch.targets(_selected_edge):
+		graph.set_lane_speed(id, index, speed)
+	_end_edit("edit.speed")
 
 
 # @AI:FN <=hud.lane_speeds_changed -> RoadGraph.set_lane_speeds ; whole group mode
@@ -506,36 +566,35 @@ func _on_lane_speeds_changed(speeds: PackedInt32Array) -> void:
 	if _selected_edge == -1:
 		_end_edit("lane.speeds")
 		return
-	graph.set_lane_speeds(_selected_edge, speeds)
+	for id in _batch.targets(_selected_edge):
+		var limits := speeds.duplicate()
+		limits.resize(graph.edges[id].lane_group.lane_count())
+		if not speeds.is_empty() and limits.size() != speeds.size():
+			limits.fill(speeds[0])
+		graph.set_lane_speeds(id, limits)
 	_end_edit("lane.speeds")
 
 
 # @AI:FN <=hud.lane_offset_changed -> RoadGraph.set_lane_offset
 func _on_lane_offset_changed(value: float) -> void:
-	_begin_edit()
-	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
-		_end_edit("lane.offset")
+	if not graph.edges.has(_selected_edge):
 		return
-	graph.set_lane_offset(_selected_edge, value)
-	_end_edit("lane.offset")
+	_begin_edit()
+	for id in _batch.targets(_selected_edge):
+		graph.set_lane_offset(id, value)
+	_end_edit("edit.offset")
+	hud.set_lane_offset(value)
+	HudSurfaceBus.mixed_fields_changed.emit(_batch.mixed_fields(graph, _selected_edge))
 
-
-# @AI:FN <=lane add/remove/width/preset ; sum of lane widths, feeds the locked delta
-func _lane_total_width(edge: RoadEdge) -> float:
-	var total := 0.0
-	for lane in edge.lane_group.lanes:
-		total += lane.width
-	return total
 
 
 # @AI:FN <=lane ops ; locked road width follows the lane delta exactly
 # @AI:WHY additive: margins outside the lanes must survive every lane edit
-func _apply_lane_width_delta(edge: RoadEdge, delta: float) -> void:
-	if not hud.is_lane_width_locked() or is_zero_approx(delta):
+func _apply_lane_width_delta(edge_id: int, edge: RoadEdge, delta: float) -> void:
+	if not _lock_width or is_zero_approx(delta):
 		return
 	Log.debug("locked road width follows lane delta=%.3f edge_width=%.3f" % [delta, edge.width], "main_base", "_apply_lane_width_delta")
-	graph.set_edge_param(_selected_edge, RoadEdge.Param.WIDTH, edge.width + delta)
-	hud.set_road_width(edge.width)
+	graph.set_edge_param(edge_id, RoadEdge.Param.WIDTH, edge.width + delta)
 
 
 # @AI:FN <=hud.marking_form_changed -> RoadGraph.set_marking_form
@@ -544,7 +603,11 @@ func _on_marking_form_changed(slot: int, form: int) -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		_end_edit("marking.form")
 		return
-	graph.set_marking_form(_selected_edge, slot, form)
+	if slot > 0 and not _lanes_compatible(slot):
+		_history.cancel()
+		return
+	for id in _batch.targets(_selected_edge):
+		graph.set_marking_form(id, slot, form)
 	_end_edit("marking.form")
 
 
@@ -554,7 +617,11 @@ func _on_marking_pattern_changed(slot: int, pattern: int) -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		_end_edit("marking.pattern")
 		return
-	graph.set_marking_pattern(_selected_edge, slot, pattern)
+	if slot > 0 and not _lanes_compatible(slot):
+		_history.cancel()
+		return
+	for id in _batch.targets(_selected_edge):
+		graph.set_marking_pattern(id, slot, pattern)
 	_end_edit("marking.pattern")
 
 
@@ -564,7 +631,11 @@ func _on_marking_color_changed(slot: int, color: int) -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		_end_edit("marking.color")
 		return
-	graph.set_marking_color(_selected_edge, slot, color)
+	if slot > 0 and not _lanes_compatible(slot):
+		_history.cancel()
+		return
+	for id in _batch.targets(_selected_edge):
+		graph.set_marking_color(id, slot, color)
 	_end_edit("marking.color")
 
 
@@ -700,6 +771,9 @@ func _sync_builder_dragging() -> void:
 		return
 	var active := _dragging or _drag_started or _dragging_handle != HandleId.NONE or _dragging_arm.is_active()
 	builder.set_dragging(active)
+	var geometry_active := _tool == RoadHUD.Tool.SELECT and (
+		_dragging or _dragging_member != -1 or _dragging_handle != HandleId.NONE or _dragging_arm.is_active())
+	builder.set_geometry_dragging(geometry_active)
 
 
 # @AI:BLOCK tags=input,ray,snap
@@ -749,23 +823,42 @@ func _constraint_origin() -> Vector3:
 
 # @AI:FN <=_preview_origin, _settle_build_point ; chain anchor node, else the pending split point
 func _chain_origin() -> Vector3:
+	if _draft_start.is_finite():
+		return _draft_start
 	return BuildSnap.chain_origin(graph, _chain_anchor, _chain_pending_edge, _chain_pending_point)
 
 
 # @AI:BLOCK tags=build.mode,constraint,transition,preview,replace
 # @AI:FN <=main.gd click and _process preview ; one node scan shared by the ghost and the landing
 func _resolve_build_point(point: Vector3) -> Vector3:
-	return _settle_build_point(point, _snap_target(point, _build_height_b))
+	var origin := _constraint_origin()
+	var height := _draft_end_height() if origin.is_finite() else _build_height_a
+	_build_snap_id = -1
+	if _dimensions.active < 0:
+		_build_snap_id = _snap_target(point, height)
+	if _build_snap_id >= 0:
+		return graph.nodes[_build_snap_id]
+	var destination := _settle_build_point(point, _build_snap_id)
+	if _dimensions.active >= 0 or not destination.is_equal_approx(_snap_point(point)):
+		_build_snap_id = _snap_target(destination, height)
+		if _build_snap_id >= 0:
+			return graph.nodes[_build_snap_id]
+	return destination
 
 
 # @AI:FN <=_resolve_build_point, main.gd:_process preview ; align / angle / spacing locks around the anchor
 # @AI:WHY target is pre-resolved: the preview already snapped, a second O(nodes) scan buys nothing
 # @AI:WHY node snap wins: an existing node is an explicit target, a constraint must not move it
 func _settle_build_point(point: Vector3, target: int) -> Vector3:
-	# @AI:WHY chain origin only: a curve stage must not change what the shift lock measures against
-	return BuildSnap.settle(
-		point, target, _build_constraints, _constraint_origin(), _chain_origin(),
+	var origin := _constraint_origin()
+	var destination := BuildSnap.settle(
+		point, target, _build_constraints, origin, origin,
 		angle_snap_step_deg, angle_snap_min_length, Input.is_key_pressed(KEY_SHIFT))
+	if not origin.is_finite():
+		return destination
+	if _tangent_enabled and _curve_points.size() <= 1 and not _draft_axis.is_zero_approx():
+		destination = origin + _draft_axis * origin.distance_to(destination)
+	return _dimensions.resolve(origin, destination)
 
 
 # @AI:FN <=main_input.gd:_curve_click, _connect_transition ; =>chain_builder.gd:cleanup_junction_ends
@@ -788,8 +881,10 @@ func _resolve_arm_node(arm: Dictionary) -> int:
 func _set_build_preset(preset: RoadPreset) -> void:
 	_build_preset = preset
 	_preset_edge = null
+	hud.set_active_build_preset(preset.id if preset != null else "")
 	if preset == null:
 		return
+	_road_template = null
 	var template := RoadEdge.new(0, 0)
 	preset.write_to(template)
 	_preset_edge = template
@@ -840,20 +935,19 @@ func _update_curve_preview(points: PackedVector3Array, width: float) -> void:
 		inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(inst)
 		_preview_segments.append(inst)
+	var length_total := BuildPreview.horizontal_length(points)
+	var walked := 0.0
 	for i in _preview_segments.size():
 		var inst := _preview_segments[i]
 		if i >= count:
 			inst.visible = false
 			continue
-		var delta := points[i + 1] - points[i]
-		var length := delta.length()
-		if length < PREVIEW_MIN_LENGTH:
-			inst.visible = false
-			continue
-		inst.visible = true
-		inst.position = (points[i] + points[i + 1]) * 0.5 + Vector3(0.0, PREVIEW_LIFT + _build_height_mid(), 0.0)
-		inst.rotation.y = atan2(delta.x, delta.z)
-		inst.scale = Vector3(width * PREVIEW_WIDTH_RATIO, 1.0, length)
+		var start := points[i]
+		var end := points[i + 1]
+		start.y = lerpf(_preview_height_a, _preview_height_b, walked / length_total)
+		walked += RoadGeometry.flat_distance(start, end)
+		end.y = lerpf(_preview_height_a, _preview_height_b, walked / length_total)
+		BuildPreview.place_strip(inst, start, end, width * PREVIEW_WIDTH_RATIO, PREVIEW_LIFT)
 	_preview.visible = false
 
 
@@ -899,11 +993,6 @@ func _build_width() -> float:
 	return _road_template.width if _road_template != null else _road_defaults.width
 
 
-# @AI:FN <=main.gd:_update_preview, main_base.gd:_update_curve_preview ; ghost lift of the coming leg
-func _build_height_mid() -> float:
-	return (_build_height_a + _build_height_b) * 0.5
-
-
 # @AI:FN <=main_input.gd build commit ; a fresh plain node takes the build height, an existing deck stays
 func _apply_build_height(nid: int, height: float) -> void:
 	if nid == -1 or not graph.nodes.has(nid):
@@ -922,3 +1011,85 @@ func _edge_height_allows(edge_id: int, point: Vector3, target_height: float) -> 
 		return true
 	var nearest := CurveUtil.nearest_point_on_polyline_3d(curve.points, point)
 	return absf(nearest.y - target_height) <= RoadGraph.JUNCTION_HEIGHT_THRESHOLD
+
+
+# Placement state shared by input, preview and the tool switch handlers.
+const BuildReadout := preload("res://scripts/hud/widget/build_readout.gd")
+var _readout: BuildReadout
+var _dimensions := preload("res://scripts/game/app/build/build_dimensions.gd").new()
+var _continuous_build := false
+var _tangent_enabled := false
+var _draft_start := Vector3.INF
+var _draft_axis := Vector3.ZERO
+var _build_snap_id := -1
+var _preview_height_a := 0.0
+var _preview_height_b := 0.0
+
+
+func _has_build_draft() -> bool:
+	return _preview_origin().is_finite() or _dimensions.active >= 0
+
+
+func _reset_build_draft() -> void:
+	_dimensions.clear()
+	_draft_start = Vector3.INF
+	_draft_axis = Vector3.ZERO
+	_chain_anchor = -1
+	_chain_pending_edge = -1
+	_transition_first.clear()
+	_curve_points.clear()
+	_build_snap_id = -1
+	_hover_dirty = true
+	if _readout != null:
+		_readout.hide()
+		hud.set_measure("")
+	if _preview != null:
+		_preview.hide()
+	_hide_curve_preview()
+
+
+func _switch_build_mode(mode: int) -> void:
+	var next := clampi(mode, 0, BuildMode.COUNT - 1)
+	if next == _build_mode:
+		return
+	var origin := _preview_origin()
+	var tangent := _draft_axis
+	var node := _chain_anchor
+	var keep_start := _continuous_build and origin.is_finite() and next != BuildMode.Kind.TRANSITION
+	_reset_build_draft()
+	_build_mode = next
+	if keep_start:
+		_stage_start(origin, node, tangent)
+	hud.set_build_mode(next)
+
+
+func _stage_start(point: Vector3, node: int, tangent: Vector3) -> void:
+	_draft_axis = _snap_point(tangent).normalized()
+	if node >= 0 and graph.nodes.has(node) and graph.junction_of(node) < 0:
+		_chain_anchor = node
+	elif not _is_curve_mode():
+		_draft_start = _snap_point(point)
+	if _is_curve_mode():
+		_curve_points.append(_snap_point(point))
+
+
+func _draft_end_height() -> float:
+	return _dimensions.end_height(_draft_start_height(), _build_height_b)
+
+
+func _build_aim_height() -> float:
+	if not _has_build_draft():
+		return _build_height_a
+	return clampf(_draft_end_height(), RoadGraph.HEIGHT_MIN, RoadGraph.HEIGHT_MAX)
+
+
+func _draft_start_height() -> float:
+	if _chain_anchor >= 0 and graph.nodes.has(_chain_anchor):
+		return graph.get_node_height(_chain_anchor)
+	if not _transition_first.is_empty():
+		var node := int(_transition_first.get("node", -1))
+		if node >= 0 and graph.nodes.has(node):
+			return graph.get_node_height(node)
+		var foot: Vector3 = _transition_first["point"]
+		return foot.y
+	return _build_height_a

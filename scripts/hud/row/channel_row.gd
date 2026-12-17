@@ -8,6 +8,6 @@ extends HBoxContainer
 # @AI:VAR row widgets, resolved from the row scene
 @onready var check: CheckBox = %Check
 @onready var title: Label = %Title
-@onready var lane: SpinBox = %Lane
-@onready var taper: SpinBox = %Taper
-@onready var island: SpinBox = %Island
+@onready var lane: DragNumber = %Lane
+@onready var taper: DragNumber = %Taper
+@onready var island: DragNumber = %Island

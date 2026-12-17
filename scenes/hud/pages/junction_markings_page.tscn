@@ -2,7 +2,7 @@
 
 [ext_resource type="Script" path="res://scripts/hud/block/junction_markings.gd" id="1_page"]
 [ext_resource type="Script" path="res://scripts/hud/widget/collapse_arrow.gd" id="2_arrow"]
-[ext_resource type="Script" path="res://scripts/hud/widget/save_confirm_button.gd" id="3_confirm"]
+[ext_resource type="PackedScene" path="res://scenes/hud/save_confirm_button.tscn" id="3_confirm"]
 
 [node name="JunctionMarkingsPage" type="VBoxContainer"]
 script = ExtResource("1_page")
@@ -63,13 +63,15 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 8
 
-[node name="ClearButton" type="HBoxContainer" parent="Section/MarkingBody"]
+[node name="ClearButton" parent="Section/MarkingBody" instance=ExtResource("3_confirm")]
 unique_name_in_owner = true
 visible = false
 custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
 size_flags_horizontal = 3
-script = ExtResource("3_confirm")
+action_text = "清除所有"
+action_tooltip = "清除本节点全部路口/过渡段标线,斑马线不受影响"
+requires_confirmation = true
 
 [node name="CrosswalkSection" type="VBoxContainer" parent="Section/MarkingBody"]
 unique_name_in_owner = true

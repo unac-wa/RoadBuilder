@@ -8,5 +8,5 @@ extends HBoxContainer
 # @AI:VAR row widgets, resolved from the row scene
 @onready var title: Label = %Title
 @onready var kind: OptionButton = %Kind
-@onready var length: SpinBox = %Length
-@onready var offset: SpinBox = %Offset
+@onready var length: DragNumber = %Length
+@onready var offset: DragNumber = %Offset

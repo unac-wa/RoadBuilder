@@ -61,7 +61,14 @@ func _ready() -> void:
 	_eyedropper.registry = PickRegistry.road_defaults()
 	_eyedropper.setup(graph, builder)
 	_setup_markers()
+	add_child(_road_overlay)
+	get_window().focus_exited.connect(_cancel_pointer_gestures)
+	builder.mesh_rebuilt.connect(_sync_road_overlay)
 	_connect_hud()
+	_setup_build_assist()
+	_road_presets = RoadPreset.load_all()
+	_publish_road_presets()
+	hud.set_save_slots(SaveSlot.list_all())
 	graph.changed.connect(_on_graph_changed)
 	# @AI:WHY yield: ground, sky and camera reach the screen one frame before the graph is built,
 	# a black window would otherwise cover the whole boot
@@ -85,6 +92,21 @@ func _ready() -> void:
 func _connect_hud() -> void:
 	for binding in HudSignalRouter.bindings(hud, self):
 		binding.sig.connect(binding.handler)
+	HudBuildBus.road_preset_rename_requested.connect(_rename_road_preset)
+	HudBuildBus.road_preset_delete_requested.connect(_delete_road_preset)
+	HudSessionBus.speed_requested.connect(sim_world.set_speed_scale)
+	HudSessionBus.auto_pause_changed.connect(func(on: bool) -> void: _auto_pause = on)
+	HudSessionBus.handles_changed.connect(_set_handles_visible)
+	HudSessionBus.inspector_tab_selected.connect(_on_inspector_tab_selected)
+	HudLaneBus.lane_insert_position_changed.connect(func(pos: int) -> void: _insert_position = pos)
+	HudSurfaceBus.lane_width_lock_changed.connect(_set_width_lock)
+	HudLaneBus.lane_order_requested.connect(_reorder_lane)
+	HudLaneBus.lane_markings_requested.connect(_open_lane_markings)
+	HudLaneBus.presets_requested.connect(_load_lane_presets)
+	HudLaneBus.preset_save_requested.connect(_save_lane_preset)
+	HudLaneBus.preset_delete_requested.connect(_delete_lane_preset)
+	HudLaneBus.preview_requested.connect(_preview_parameter)
+	HudLaneBus.preview_ended.connect(_end_parameter_preview)
 
 
 # @AI:FN <=engine loop ; probe wrapper: the frame body keeps its early returns
@@ -132,10 +154,13 @@ func _process_frame(_delta: float) -> void:
 		return
 	# @AI:WHY first: autosave keeps ticking even while the cursor is over the HUD
 	_tick_autosave()
+	if _radial_pending and not _radial_shown and Time.get_ticks_msec() - _right_press_time >= 300:
+		_open_context_wheel()
 	# @AI:WHY before the hover gate: the sim clock must keep running while the cursor rests
 	if sim_world != null:
 		var sim_start := Time.get_ticks_usec()
-		sim_world.advance(_delta)
+		if not _auto_pause or not _editing_active():
+			sim_world.advance(_delta)
 		sim_view.sync(_delta)
 		if perf_probe:
 			var sim_usec := Time.get_ticks_usec() - sim_start
@@ -169,6 +194,12 @@ func _process_frame(_delta: float) -> void:
 	var hit := PointHit.miss() if blocked else _aim_point()
 	# @AI:VAR preview start: staged curve head, chain anchor, pending split or the first transition arm
 	_refresh_build_ghost(hit)
+	if _tool == RoadHUD.Tool.SELECT and not blocked:
+		var index := _lane_at(hit.point) if hit.is_hit() and not hud.markings_open() else -1
+		if index != _hover_lane_index:
+			_hover_lane_index = index
+			_on_lane_hovered(index)
+			HudLaneBus.lane_hover_changed.emit(index)
 	if _tool == RoadHUD.Tool.LINE and builder != null and not blocked:
 		# @AI:WHY every frame: the vertex under the cursor must follow the mouse like a handle
 		var anchor: Dictionary = {}
@@ -207,7 +238,7 @@ func _process_frame(_delta: float) -> void:
 # @AI:WHY 建造高度独立于地形: 光标先投到目标标高, 预览与落点才一致
 func _aim_point() -> PointHit:
 	if _tool == RoadHUD.Tool.BUILD:
-		return _ground_point_at(get_viewport().get_mouse_position(), _build_height_b)
+		return _ground_point_at(get_viewport().get_mouse_position(), _build_aim_height())
 	return _mouse_ground_point()
 
 
@@ -230,49 +261,83 @@ func _hover_stale() -> bool:
 # @AI:FN <=_process_frame ; straight or curved build ghost from the staged origin to the cursor
 # @AI:WHY shared: the ghost must update both while the view glides and after it settles
 func _refresh_build_ghost(hit: PointHit) -> void:
-	var preview_from := _preview_origin() if _tool == RoadHUD.Tool.BUILD else Vector3.INF
-	if hit.is_hit() and preview_from.is_finite():
-		var target := _snap_target(hit.point, _build_height_b)
-		# @AI:WHY one resolver: the ghost and the landed click share the same snap and constraints
-		var destination := graph.nodes[target] if target != -1 else _settle_build_point(hit.point, target)
-		var ghost := _build_preview_points(preview_from, destination)
-		if ghost.is_empty():
-			_hide_curve_preview()
-			_update_preview(preview_from, destination)
-		else:
-			# @AI:WHY curved ghost: an arc must not be previewed as a straight box
-			_preview.visible = false
-			_update_curve_preview(ghost, _build_width())
-			# @AI:WHY curve modes measure the chord: the cursor is the running end point
-			_update_measure(preview_from, destination)
-	else:
+	if _tool != RoadHUD.Tool.BUILD or not hit.is_hit():
 		_preview.visible = false
 		_hide_curve_preview()
+		if _readout != null and _readout.visible:
+			_readout.hide()
+			hud.set_measure("")
+		return
+	var origin := _preview_origin()
+	var destination := _resolve_build_point(hit.point)
+	_preview_height_a = _draft_start_height()
+	_preview_height_b = _draft_end_height() if origin.is_finite() else _build_height_a
+	var reason := _build_error(destination)
+	var hint := ""
+	var tint := BuildReadout.NORMAL
+	if _build_snap_id >= 0:
+		hint = "吸附节点 #%d" % _build_snap_id
+		_preview_height_b = graph.get_node_height(_build_snap_id)
+		tint = BuildReadout.SNAP
+	elif auto_junction and builder != null:
+		var edge := builder.pick_edge_at(destination, edge_pick, _preview_height_b)
+		if edge >= 0:
+			hint = "路段 #%d · 落点时检查连接" % edge
+			tint = BuildReadout.WARNING
+	if not reason.is_empty():
+		hint = "禁止建造 · " + reason
+		tint = BuildReadout.ERROR
+	var material := _preview.material_override as ShaderMaterial
+	material.set_shader_parameter(&"base_color", Color(tint, 0.28))
+	material.set_shader_parameter(&"rim_color", Color(tint, 0.9))
+	var caption := _build_step_caption()
+	if not hint.is_empty():
+		caption += "  ·  " + hint
+	if origin.is_finite():
+		var ghost := _build_preview_points(origin, destination)
+		if ghost.is_empty():
+			_hide_curve_preview()
+			_update_preview(origin, destination)
+		else:
+			_update_curve_preview(ghost, _build_width())
+		caption += "\n" + _update_measure(origin, destination, ghost)
+		if _build_mode != BuildMode.Kind.TRANSITION:
+			caption += "\n" + _dimensions.caption()
+	else:
+		_preview.hide()
+		_hide_curve_preview()
 		hud.set_measure("")
+	var camera := camera_rig.get_camera()
+	var end := destination
+	end.y = _preview_height_b
+	var guides := _build_guides(camera, origin, end)
+	var marker := Vector2.INF if camera.is_position_behind(end) else camera.unproject_position(end)
+	_readout.display(caption, tint, marker, guides)
 
 
 # @AI:FN <=_process ; ghost box between chain anchor and cursor/nearest node
 func _update_preview(from: Vector3, to: Vector3) -> void:
-	var delta := to - from
-	var length := delta.length()
-	if length < PREVIEW_MIN_LENGTH:
-		_preview.visible = false
-		hud.set_measure("")
-		return
-	_preview.visible = true
-	_preview.position = (from + to) * 0.5 + Vector3(0.0, PREVIEW_LIFT + _build_height_mid(), 0.0)
-	_preview.rotation.y = atan2(delta.x, delta.z)
-	_preview.scale = Vector3(_build_width() * PREVIEW_WIDTH_RATIO, 1.0, length)
-	_update_measure(from, to)
+	from.y = _preview_height_a
+	to.y = _preview_height_b
+	BuildPreview.place_strip(_preview, from, to, _build_width() * PREVIEW_WIDTH_RATIO, PREVIEW_LIFT)
 
 
 # @AI:FN <=_update_preview ; live length + bearing readout while a leg is previewed
-func _update_measure(from: Vector3, to: Vector3) -> void:
+func _update_measure(from: Vector3, to: Vector3, ghost: PackedVector3Array) -> String:
 	var delta := to - from
-	var length := Vector2(delta.x, delta.z).length()
+	var chord := RoadGeometry.flat_distance(from, to)
+	var length := BuildPreview.horizontal_length(ghost) if ghost.size() > 1 else chord
 	var bearing := fposmod(rad_to_deg(atan2(delta.x, delta.z)), 360.0)
-	var suffix := ("  ·  Shift 吸附 %d°" % int(angle_snap_step_deg)) if Input.is_key_pressed(KEY_SHIFT) else ""
-	hud.set_measure("长度 %.1f m  ·  方位 %.1f°%s" % [length, bearing, suffix])
+	var rise := _preview_height_b - _preview_height_a
+	var grade := "—" if length < RoadGeometry.EPS else "%+.2f%%" % (100.0 * rise / length)
+	var span := "长度 %.2f m" % length
+	if ghost.size() > 1:
+		span = "弧长 ≈ %.2f m   弦长 %.2f m" % [length, chord]
+	var caption := "%s   方位 %.2f°\n高差 %+.2f m   平均坡度 %s" % [span, bearing, rise, grade]
+	if Input.is_key_pressed(KEY_SHIFT):
+		caption += "   Shift %.0f°" % angle_snap_step_deg
+	hud.set_measure("%s · %.2f°" % [span, bearing])
+	return caption
 
 
 # @AI:BLOCK tags=junction.design,guide.line
@@ -353,3 +418,34 @@ func _on_signal_phase_saved(node_id: int, phase_index: int, green: float, yellow
 	_signal_last_node = node_id
 	_signal_last_phases = timings
 	hud.set_signal_plan(node_id, timings)
+
+func _on_inspector_tab_selected(tab: int) -> void:
+	_hover_dirty = true
+	if tab != RoadHUD.Tab.MARKINGS:
+		return
+	_lane_active = false
+	_sync_lane_highlight()
+	_hover_lane_index = -1
+	_on_lane_hovered(-1)
+	HudLaneBus.lane_hover_changed.emit(-1)
+
+
+func _editing_active() -> bool:
+	return _has_build_draft() or _dragging or _dragging_arm.is_active() or _drag_started \
+		or _dragging_handle != HandleId.NONE or _road_overlay.previewing or _road_overlay.dragging() \
+		or not _line_first.is_empty() or not _guide_click_row.is_empty()
+
+
+func _set_width_lock(on: bool) -> void:
+	_lock_width = on
+	_sync_road_overlay()
+
+
+func _preview_parameter(field: StringName, index: int, value: float) -> void:
+	if graph.edges.has(_selected_edge):
+		_road_overlay.preview(builder.get_edge_curve(_selected_edge), graph.edges[_selected_edge], field, index, value, _lock_width)
+
+
+func _end_parameter_preview() -> void:
+	_road_overlay.clear()
+	_sync_road_overlay()

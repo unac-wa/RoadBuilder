@@ -9,17 +9,19 @@ extends RoadBuilderBase
 # @AI:INVARIANT marker nodes and their consts live in marker_factory.gd, never here
 # @AI:INVARIANT the selected node of a junction is the group rep: every row, design and stat reads the rep
 
-# @AI:VAR junction member handles: one sphere per member node while the REP is selected
-# @AI:CONSTRAINT sphere mesh + material are reused from marker_factory.gd, only the grip sizes live here
-const MEMBER_HANDLE_LIFT := 0.6
-const MEMBER_HANDLE_SCALE := 1.25
-const MEMBER_HANDLE_PICK := 0.9
+# @AI:VAR junction member handles: one numbered orange button per member node while the REP is selected
+const MEMBER_HANDLE_LIFT := 1.75
+const MEMBER_HANDLE_PICK_PIXELS := 22.0
+const MEMBER_LAYOUT_MIN_SPACING := 2.6
+const MEMBER_LAYOUT_OFFSET := 4.2
+const MEMBER_LAYOUT_OFFSET_STEP := 2.4
+const MEMBER_LAYOUT_ELEVATION_STEP := 2.2
 
 # @AI:VAR node dots: one batched MultiMeshInstance3D, transforms refilled per sync
 var _node_dot_batch: MultiMeshInstance3D
 
 # @AI:VAR junction member handles: rebuilt with the arm handles, ids run parallel to the spheres
-var _member_handles: Array[MeshInstance3D] = []
+var _member_handles: Array[Node3D] = []
 var _member_handle_ids: PackedInt32Array = PackedInt32Array()
 
 # @AI:VAR lane link edit: armed by the HUD toggle, one sphere per lane endpoint of the node
@@ -64,11 +66,21 @@ func _update_markers() -> void:
 		_node_marker.position = anchor + Vector3(0.0, graph.get_node_height(_selected_node) + NODE_MARKER_LIFT, 0.0)
 	if builder != null:
 		builder.set_selected_edge(_selected_edge if graph.edges.has(_selected_edge) else -1)
+	_sync_road_overlay()
 	_update_curve_markers()
 	_rebuild_arm_handles()
 	_rebuild_member_handles()
 	_rebuild_guide_handles()
 	_sync_node_dots()
+
+
+func _set_handles_visible(on: bool) -> void:
+	_handles_visible = on
+	_hover_dirty = true
+	_sync_road_overlay()
+	_update_curve_markers()
+	_rebuild_arm_handles()
+	_rebuild_member_handles()
 
 
 # @AI:FN <=_update_markers ; every node gets a dot while split, merge or node merge is active
@@ -132,7 +144,7 @@ func _hide_node_dots() -> void:
 # @AI:FN <=_update_markers ; shows 4 Bezier markers only in select mode on a valid edge
 # @AI:WHY every early-out hides all four: stale handles would show for another edge
 func _update_curve_markers() -> void:
-	var show := _tool == RoadHUD.Tool.SELECT and _selected_edge != -1 and graph.edges.has(_selected_edge) and builder != null
+	var show := _handles_visible and _tool == RoadHUD.Tool.SELECT and graph.edges.has(_selected_edge) and builder != null
 	if not show:
 		_hide_curve_markers()
 		return
@@ -149,10 +161,11 @@ func _update_curve_markers() -> void:
 	_ctrl_end_b.position = controls.p3 + Vector3(0.0, height_b + CONTROL_END_LIFT, 0.0)
 	_ctrl_handle_a.position = controls.ctrl_a + Vector3(0.0, height_a + CONTROL_HANDLE_LIFT, 0.0)
 	_ctrl_handle_b.position = controls.ctrl_b + Vector3(0.0, height_b + CONTROL_HANDLE_LIFT, 0.0)
-	_ctrl_end_a.visible = true
-	_ctrl_end_b.visible = true
-	_ctrl_handle_a.visible = true
-	_ctrl_handle_b.visible = true
+	# Endpoint and curve controls are drawn by the screen-space overlay.
+	_ctrl_end_a.visible = false
+	_ctrl_end_b.visible = false
+	_ctrl_handle_a.visible = false
+	_ctrl_handle_b.visible = false
 	_aim_link(_ctrl_link_a, controls.p0, controls.ctrl_a, height_a)
 	_aim_link(_ctrl_link_b, controls.p3, controls.ctrl_b, height_b)
 
@@ -191,7 +204,7 @@ func _rebuild_arm_handles() -> void:
 		handle.free()
 	_arm_handles.clear()
 	_arm_handle_data.clear()
-	if _tool != RoadHUD.Tool.SELECT or _selected_node == -1 or builder == null:
+	if not _handles_visible or _tool != RoadHUD.Tool.SELECT or _selected_node == -1 or builder == null:
 		return
 	if not graph.nodes.has(_selected_node):
 		return
@@ -211,49 +224,104 @@ func _rebuild_arm_handles() -> void:
 
 # @AI:FN <=_update_markers ; one grab sphere per member node while a junction rep is selected
 # @AI:WHY free() not queue_free(): same rule as the arm handles, no one-frame ghost sphere
-# @AI:SYNC main.gd member drag: pick_member_handle -> graph.move_node(member, ...), no drag state here
+# @AI:SYNC main.gd member drag: screen hit -> graph.move_node(member, ...), no drag state here
 func _rebuild_member_handles() -> void:
 	for handle in _member_handles:
 		handle.free()
 	_member_handles.clear()
 	_member_handle_ids.clear()
-	if _tool != RoadHUD.Tool.SELECT or _selected_node == -1 or not graph.nodes.has(_selected_node):
+	if not _handles_visible or _tool != RoadHUD.Tool.SELECT or not graph.nodes.has(_selected_node):
 		return
 	if not graph.is_junction_member(_selected_node):
 		return
 	var members := graph.junction_members(_selected_node)
 	members.sort()
-	for nid in members:
+	var layout := _member_handle_layout(members)
+	for index in members.size():
+		var nid: int = members[index]
 		if not graph.nodes.has(nid):
 			continue
-		var dot := MeshInstance3D.new()
-		dot.name = "MemberHandle"
-		dot.mesh = _guide_dot_mesh
-		dot.material_override = _arm_mat_slide
-		dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		dot.scale = Vector3.ONE * MEMBER_HANDLE_SCALE
-		# @AI:WHY 成员球跟随各自节点高程: 路口成员可能有不同高度
-		dot.position = graph.nodes[nid] + Vector3(0.0, graph.get_node_height(nid) + MEMBER_HANDLE_LIFT, 0.0)
-		add_child(dot)
+		var road_direction := layout[nid] - graph.nodes[nid]
+		road_direction.y = 0.0
+		road_direction = road_direction.normalized()
+		var junction_center := graph.junction_center(_selected_node)
+		junction_center.y += graph.get_node_height(_selected_node) + NODE_MARKER_LIFT + 0.12
+		var dot := _make_member_button("MemberHandle", index, layout[nid], road_direction, junction_center)
 		_member_handles.append(dot)
 		_member_handle_ids.append(nid)
 
 
+func _member_handle_layout(members: PackedInt32Array) -> Dictionary[int, Vector3]:
+	var layout: Dictionary[int, Vector3] = {}
+	if members.is_empty():
+		return layout
+	var center := graph.junction_center(_selected_node)
+	for index in members.size():
+		var member := members[index]
+		if not graph.nodes.has(member):
+			continue
+		var edges := graph.incident_edges(member)
+		edges.sort()
+		var outward := Vector3.ZERO
+		var first_outward := Vector3.ZERO
+		for edge in edges:
+			var other := graph.other_node(edge, member)
+			if graph.nodes.has(other):
+				var direction := graph.nodes[other] - graph.nodes[member]
+				direction.y = 0.0
+				if direction.length_squared() > 0.0001:
+					direction = direction.normalized()
+					if first_outward.is_zero_approx():
+						first_outward = direction
+					outward += direction
+		if outward.length_squared() < 0.0001:
+			outward = first_outward
+		if outward.length_squared() < 0.0001:
+			outward = graph.nodes[member] - center
+			outward.y = 0.0
+		if outward.length_squared() < 0.0001:
+			var angle := TAU * float(index) / float(members.size())
+			outward = Vector3(cos(angle), 0.0, sin(angle))
+		outward = outward.normalized()
+		var offset := MEMBER_LAYOUT_OFFSET
+		var candidate := graph.nodes[member] + outward * offset
+		var ring := 0
+		while _member_handle_too_close(candidate, layout.values()):
+			offset += MEMBER_LAYOUT_OFFSET_STEP
+			ring += 1
+			candidate = graph.nodes[member] + outward * offset
+		candidate.y = graph.get_node_height(member) + MEMBER_HANDLE_LIFT + ring * MEMBER_LAYOUT_ELEVATION_STEP
+		layout[member] = candidate
+	return layout
+
+
+func _member_handle_too_close(candidate: Vector3, existing: Array) -> bool:
+	for point: Vector3 in existing:
+		var separation := candidate - point
+		separation.y = 0.0
+		if separation.length() < MEMBER_LAYOUT_MIN_SPACING:
+			return true
+	return false
+
+
 # @AI:FN <=main.gd member drag press ; member node id near the point, -1 when nothing is grabbed
 # @AI:INVARIANT only the visible grips are pickable: the id list is empty outside select mode
-func pick_member_handle(point: Vector3) -> int:
-	if graph == null:
+func pick_member_handle_at(camera: Camera3D, screen: Vector2) -> int:
+	if camera == null:
 		return -1
 	var best := -1
-	var best_dist := MEMBER_HANDLE_PICK
-	for i in _member_handle_ids.size():
-		var nid := _member_handle_ids[i]
-		if not graph.nodes.has(nid):
+	var best_distance := MEMBER_HANDLE_PICK_PIXELS * MEMBER_HANDLE_PICK_PIXELS
+	for index in _member_handle_ids.size():
+		if index >= _member_handles.size() or not is_instance_valid(_member_handles[index]):
 			continue
-		var dist := RoadGeometry.flat_distance(point, graph.nodes[nid])
-		if dist <= best_dist:
-			best_dist = dist
-			best = nid
+		var handle := _member_handles[index]
+		if camera.is_position_behind(handle.global_position):
+			continue
+		var projected := camera.unproject_position(handle.global_position)
+		var distance := projected.distance_squared_to(screen)
+		if distance <= best_distance:
+			best_distance = distance
+			best = _member_handle_ids[index]
 	return best
 
 
@@ -499,12 +567,18 @@ func _ensure_guide_link() -> MeshInstance3D:
 # @AI:FN <=main.gd:_process ; one gizmo lights up under the cursor, same radii as _select_click
 # @AI:WHY select tool only: no other tool acts on a handle, a highlight would promise a drag
 func _update_gizmo_hover(hit: PointHit, blocked: bool) -> void:
-	if blocked or not hit.is_hit() or _tool != RoadHUD.Tool.SELECT:
+	if not _handles_visible or blocked or not hit.is_hit() or _tool != RoadHUD.Tool.SELECT:
 		_clear_hover_gizmo()
 		return
 	if _dragging_arm.is_active() or _dragging_handle != HandleId.NONE:
 		_clear_hover_gizmo()
 		return
+	var member_id := pick_member_handle_at(camera_rig.get_camera(), get_viewport().get_mouse_position())
+	if member_id >= 0:
+		var member_index := _member_handle_ids.find(member_id)
+		if member_index >= 0 and member_index < _member_handles.size():
+			_set_hover_gizmo(_member_handles[member_index], COLOR_NODE)
+			return
 	var point := hit.point
 	var arm := _try_pick_arm_handle(point)
 	if arm != null:
@@ -512,15 +586,6 @@ func _update_gizmo_hover(hit: PointHit, blocked: bool) -> void:
 		if index != -1:
 			_set_hover_gizmo(_arm_handles[index], COLOR_ARM_SLIDE)
 			return
-	if _selected_edge != -1 and graph.edges.has(_selected_edge) and builder != null:
-		var controls := builder.get_edge_control_points(_selected_edge)
-		if controls != null:
-			if RoadGeometry.flat_distance(point, controls.ctrl_a) < control_handle_pick:
-				_set_hover_gizmo(_ctrl_handle_a, COLOR_HANDLE_A)
-				return
-			if RoadGeometry.flat_distance(point, controls.ctrl_b) < control_handle_pick:
-				_set_hover_gizmo(_ctrl_handle_b, COLOR_HANDLE_B)
-				return
 	_clear_hover_gizmo()
 
 
@@ -559,7 +624,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.set_elevation(graph.get_node_height(edge.a), graph.get_node_height(edge.b), edge.vertical_curve_a, edge.vertical_curve_b)
 		hud.set_prop_context(edge.get_prop_override(), true)
 		hud.set_lane_offset(edge.lane_group.offset)
-		hud.set_markings(edge.marking_forms, edge.marking_patterns, edge.marking_colors, edge.lane_group.lane_count(), graph.junction_degree(edge.a) >= 3, graph.junction_degree(edge.b) >= 3)
+		hud.set_markings(edge.marking_forms.duplicate(), edge.marking_patterns.duplicate(), edge.marking_colors.duplicate(), edge.lane_group.lane_count(), graph.junction_degree(edge.a) >= 3, graph.junction_degree(edge.b) >= 3)
 		hud.set_curve_reset_enabled(true)
 		hud.clear_junction_markings()
 		hud.set_transition_median_pairs([])
@@ -567,7 +632,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 			builder.set_hover_paint(null)
 		if reload_lanes:
 			_selected_lane = edge.lane_group.clamp_index(_selected_lane) if not edge.lane_group.lanes.is_empty() else -1
-			hud.set_lanes(edge.lane_group, _selected_lane)
+			hud.set_lanes(edge.lane_group.copy(), _selected_lane)
 			_sync_lane_highlight()
 			hud.set_bike_setbacks(edge.bike_setback_left, edge.bike_setback_right)
 		hud.set_info("已选中路段 #%d\n起终点距离约 %.1f m,共 %d 条车道" % [
@@ -586,7 +651,8 @@ func _update_info(reload_lanes: bool = true) -> void:
 			hud.clear_lanes()
 			_sync_lane_highlight()
 		hud.set_junction_arms(_build_junction_arms(_selected_node))
-		hud.set_junction_design(graph.get_junction_design(_selected_node))
+		var design := graph.get_junction_design(_selected_node)
+		hud.set_junction_design(design.copy() if design != null else null)
 		hud.set_junction_markings(_build_junction_markings(_selected_node))
 		hud.set_crosswalk_rows(_build_crosswalk_rows(_selected_node))
 		hud.set_transition_median(graph.get_transition_median(_selected_node))
@@ -623,21 +689,19 @@ func _update_info(reload_lanes: bool = true) -> void:
 			var constraint_hint := _build_constraints.hint()
 			if not constraint_hint.is_empty():
 				build_hint += "\n" + constraint_hint
-			# @AI:WHY straight ends after one road: only the staged modes keep a live anchor
 			if _build_mode == BuildMode.Kind.STRAIGHT:
-				build_hint += "\n第 1 击起点,第 2 击终点;每次建成一条道路"
-			else:
-				build_hint += "\n右键或 Esc 取消当前起点"
+				build_hint += "\n点击起点和终点，连续模式会沿用上一段终点"
+			build_hint += "\n右键退一步，Esc 取消当前建造"
 			hud.set_info(build_hint)
 		elif _tool == RoadHUD.Tool.SELECT:
-			hud.set_info("点击节点或路段进行选择,拖动节点形成曲线")
+			hud.set_info("点击路段后再点车道。按住 Shift 或 Ctrl 追加选择或拖动框选")
 		elif _tool == RoadHUD.Tool.SPLIT:
 			hud.set_info("增节点: 点击道路在点击处插入节点")
 		elif _tool == RoadHUD.Tool.LINE:
 			if _replace_active:
 				hud.set_info("道路替换: 点击道路直接替换,或按住左键拖出选框批量替换\n只替换类型与标线,原位置、走向与曲线保持")
 			elif _line_first.is_empty():
-				hud.set_info("设置标线: 点击青色顶点选起点,再点另一个顶点连线\n顶点涵盖过渡段与路口端面,类型与弧度在顶部可选\n悬停标线高亮,点击可快捷改类型\n右键或 Esc 取消")
+				hud.set_info("手动画线: 点击青色顶点选起点,再点另一个顶点连线\n顶点涵盖过渡段与路口端面,类型与弧度在顶部可选\n悬停标线高亮,点击可快捷改类型\n右键或 Esc 取消")
 			else:
 				hud.set_info("已选起点顶点,再点击另一个顶点完成连线\n右键或 Esc 取消")
 		elif _tool == RoadHUD.Tool.MERGE:
@@ -649,12 +713,17 @@ func _update_info(reload_lanes: bool = true) -> void:
 				hud.set_info("吸管: 点击一条道路吸取其全部参数\n吸取后自动进入建造模式,新道路与原道路完全一致")
 		else:
 			hud.set_info("点击节点或路段将其删除")
+	if _tool == RoadHUD.Tool.BUILD and (_selected_edge != -1 or _selected_node != -1):
+		hud.set_info("%s · %s" % [BuildMode.LABELS[_build_mode], BuildMode.TIPS[_build_mode]])
 	# @AI:WHY merge hint wins: the staged node pick must stay readable over the junction panel text
 	if _tool == RoadHUD.Tool.NODE_MERGE:
 		if _node_merge_first == -1:
 			hud.set_info("合并节点: 先后点击两个节点,合并为一个路口\n只登记路口,不改变道路与任何网格")
 		else:
 			hud.set_info("已选节点 #%d,再点击另一个节点\n两个节点将合并为一个统一的路口" % _node_merge_first)
+	if _batch.ids.size() > 1 and _batch.ids.has(_selected_edge):
+		hud.set_info("已选 %d 条道路 · 批量调整路面、纵断面、车道宽度与类型" % _batch.ids.size())
+	HudSurfaceBus.mixed_fields_changed.emit(_batch.mixed_fields(graph, _selected_edge))
 	_refresh_network_stats()
 
 
@@ -839,3 +908,23 @@ func _manual_median_link(nid: int, edge: int, lane: int) -> Vector3i:
 		if int(row[2]) == edge and int(row[3]) == lane:
 			return Vector3i(RoadGraph.MedianLink.PAIR, int(row[0]), int(row[1]))
 	return Vector3i(RoadGraph.MedianLink.AUTO, -1, -1)
+
+func _sync_road_overlay() -> void:
+	if _road_overlay.previewing or builder == null:
+		return
+	if _tool == RoadHUD.Tool.SELECT and graph.edges.has(_selected_edge):
+		if _handles_visible and _batch.ids.size() < 2:
+			_road_overlay.sync(builder.get_edge_curve(_selected_edge), graph.edges[_selected_edge], _lock_width)
+		else:
+			_road_overlay.sync(null, null)
+		_road_overlay.show_batch(_batch.ids, builder)
+	else:
+		_road_overlay.clear()
+
+
+func _lane_at(point: Vector3) -> int:
+	if not graph.edges.has(_selected_edge) or builder == null:
+		return -1
+	if builder.pick_edge_at(point, edge_pick, point.y) != _selected_edge:
+		return -1
+	return _batch.lane_at(point, builder.get_edge_curve(_selected_edge), graph.edges[_selected_edge].lane_group)

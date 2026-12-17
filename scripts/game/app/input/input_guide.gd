@@ -44,10 +44,12 @@ func _guide_pick_click(row: Dictionary) -> void:
 		set_guide_click_source(_guide_click_row)
 		return
 	# @AI:WHY the link table only: lane guidance is no longer painted, the sim reads design.guide_overrides
+	_begin_edit()
 	var created := graph.toggle_junction_guide_override(_selected_node, pair.x, pair.y, pair.z, pair.w)
 	_refresh_guide_lane_arrow(_selected_node, pair.x, pair.y)
 	# @AI:WHY chain refresh: for A -> transition -> B a change on B must walk back to A
 	_propagate_guide_arrows_upstream([Vector2i(pair.x, pair.y)])
+	_end_edit("guide.link")
 	# @AI:WHY keep the source: one entry lane must fan out to many exits
 	set_guide_click_source(_guide_click_row)
 	# @AI:WHY set it before and after: _update_info may rebuild the markers, the highlight must survive that

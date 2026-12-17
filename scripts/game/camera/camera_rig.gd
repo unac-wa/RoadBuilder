@@ -66,13 +66,13 @@ func _process(delta: float) -> void:
 	# @AI:WHY before the panic early-return: an active focus tween must advance every frame
 	_advance_focus(delta)
 	var axis := Vector3.ZERO
-	if Input.is_action_pressed("pan_forward"):
+	if Input.is_action_pressed(&"pan_forward"):
 		axis.z -= 1.0
-	if Input.is_action_pressed("pan_back"):
+	if Input.is_action_pressed(&"pan_back"):
 		axis.z += 1.0
-	if Input.is_action_pressed("pan_left"):
+	if Input.is_action_pressed(&"pan_left"):
 		axis.x -= 1.0
-	if Input.is_action_pressed("pan_right"):
+	if Input.is_action_pressed(&"pan_right"):
 		axis.x += 1.0
 	if axis == Vector3.ZERO:
 		return
@@ -91,7 +91,7 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	# @AI:WHY HUD hover: the wheel belongs to the panel under the cursor, never the camera
 	var hud_hovered := get_viewport().gui_get_hovered_control() != null
-	if event.is_action_pressed("camera_zoom_in"):
+	if event.is_action_pressed(&"camera_zoom_in"):
 		if hud_hovered:
 			return
 		distance = clampf(distance * ZOOM_IN_FACTOR, ZOOM_MIN, ZOOM_MAX)
@@ -101,7 +101,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		# @AI:WHY consume: main.gd must not reprocess the wheel event as a hover invalidation
 		get_viewport().set_input_as_handled()
 		return
-	if event.is_action_pressed("camera_zoom_out"):
+	if event.is_action_pressed(&"camera_zoom_out"):
 		if hud_hovered:
 			return
 		distance = clampf(distance * ZOOM_OUT_FACTOR, ZOOM_MIN, ZOOM_MAX)
@@ -109,11 +109,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		_apply()
 		get_viewport().set_input_as_handled()
 		return
-	if event.is_action_pressed("camera_orbit"):
+	if event.is_action_pressed(&"camera_orbit"):
 		_orbiting = true
 		get_viewport().set_input_as_handled()
 		return
-	if event.is_action_released("camera_orbit"):
+	if event.is_action_released(&"camera_orbit"):
 		_orbiting = false
 		get_viewport().set_input_as_handled()
 		return

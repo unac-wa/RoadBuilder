@@ -3,7 +3,7 @@ extends Node
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=lane_marking_selftest|deps=road_mesh_builder.gd,road_graph.gd,surface_builder.gd|callers=none|risk=3
 #@ai:tags=test,marking,lane.boundary,dash,solid,missing,render
-# @AI:INVARIANT exits 0 only when every configured interior boundary emits paint
+# @AI:INVARIANT each edge with room for markings emits its boundary paint
 # @AI:WHY calls _build_edge_markings directly: the chunked scene mesh loses the edge to slot mapping
 # @AI:FN run: godot --headless --path <project> res://tests/test_lane_marking.tscn
 
@@ -11,17 +11,19 @@ const SETTLE_LIMIT := 900
 
 var _rebuild_pulse := 0
 var _straight_edge := -1
+var _stub_edge := -1
 
 
 # @AI:FN engine entry ; fixture set -> per edge paint count -> assert every interior boundary
 func _ready() -> void:
 	var graph := _make_graph()
+	add_child(graph)
 	var builder := RoadMeshBuilder.new()
 	add_child(builder)
 	builder.mesh_rebuilt.connect(_on_mesh_rebuilt)
 	builder.setup(graph)
 	await _settle()
-	var info: Dictionary = builder._collect_node_info()
+	var info: Dictionary[int, NodeInfo] = builder._collect_node_info()
 	var failures := 0
 	for eid: int in graph.edges:
 		var edge: RoadEdge = graph.edges[eid]
@@ -38,10 +40,16 @@ func _ready() -> void:
 		builder._build_edge_markings(eid, curve, info, white, yellow, orange, bus, bike)
 		var lanes := edge.lane_group.lane_count()
 		var interior := maxi(lanes - 1, 0)
-		var tris := white.vertices().size() / 3 + yellow.vertices().size() / 3
-		var span := curve.drawn_length()
-		var needed := interior * 2
-		var ok := tris >= needed
+		var tris := (white._verts.size() + yellow._verts.size()) / 3
+		var paint_span := builder._ctx.marking_span(curve, edge)
+		var span := paint_span.y - paint_span.x
+		var is_stub := eid == _stub_edge
+		var needed := 0 if is_stub else interior * 2
+		var ok := span >= RoadMeshBuilder.MIN_MARKING_SPAN and tris >= needed
+		if is_stub:
+			ok = (span < RoadMeshBuilder.MIN_MARKING_SPAN
+				and white.is_empty() and yellow.is_empty() and orange.is_empty()
+				and bus.is_empty() and bike.is_empty())
 		if not ok:
 			failures += 1
 		print("edge=%d lanes=%d interior=%d span=%.1f tri=%d needed=%d %s" % [
@@ -54,7 +62,7 @@ func _ready() -> void:
 
 # @AI:FN <=_ready ; straight span clipped to exactly two samples must still emit its dash quads
 # @AI:WHY regression: a straight road converges to one sample span, the dash line vanished there
-func _check_straight_dash(builder: RoadMeshBuilder, info: Dictionary, eid: int) -> int:
+func _check_straight_dash(builder: RoadMeshBuilder, info: Dictionary[int, NodeInfo], eid: int) -> int:
 	var edge: RoadEdge = builder._snap_edge(eid)
 	var curve: CurveSample = builder.get_edge_curve(eid)
 	if edge == null or curve == null:
@@ -71,14 +79,19 @@ func _check_straight_dash(builder: RoadMeshBuilder, info: Dictionary, eid: int) 
 	var clipped := RoadGeometry.clip_curve(curve, window.x, window.y)
 	var dash_white := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
 	builder._draw_offset_line(1.75, window.x, window.y, curve, dash_white, 0.15, true, dash.x, dash.x + dash.y)
-	var edge_tris := white.vertices().size() / 3
-	var dash_tris := dash_white.vertices().size() / 3
-	# @AI:WHY size invariant: a collapsed span keeps one point per input, never a shorter array
+	var edge_tris := white._verts.size() / 3
+	var dash_tris := dash_white._verts.size() / 3
+	# A collapsed span has no valid lateral direction and must not emit paint.
 	var near := PackedVector3Array([curve.points[0], curve.points[0] + Vector3(0.00005, 0.0, 0.0)])
-	var kept := builder._offset_points(near, 1.0, Vector3.ZERO, Vector3.ZERO, curve, 0.0, PackedFloat64Array([0.0, 0.0]))
-	var ok := clipped.size() == 2 and form == RoadEdge.MarkingForm.DASH_2_4 and edge_tris > 0 and dash_tris > 0 and kept.size() == 2
-	print("straight=%d form=%d clip=%d edge_tri=%d dash_tri=%d keep=%d %s" % [
-		eid, form, clipped.size(), edge_tris, dash_tris, kept.size(), "OK" if ok else "MISSING",
+	var offsets := PackedFloat64Array([0.0, 0.0])
+	var shifted := builder._offset_points(near, 1.75, Vector3.ZERO, Vector3.ZERO, curve, window.x, offsets)
+	var collapsed := SurfaceBuilder.new(SurfaceBuilder.MARKING_UV_SCALE)
+	builder._draw_offset_line(1.75, window.x, window.y, curve, collapsed, 0.15, true, dash.x, dash.x + dash.y,
+		near, offsets)
+	var ok := (clipped.size() == 2 and form == RoadEdge.MarkingForm.DASH_2_4
+		and edge_tris > 0 and dash_tris == 2 and shifted.is_empty() and collapsed.is_empty())
+	print("straight=%d form=%d clip=%d edge_tri=%d dash_tri=%d collapsed_points=%d collapsed_empty=%s %s" % [
+		eid, form, clipped.size(), edge_tris, dash_tris, shifted.size(), collapsed.is_empty(), "OK" if ok else "MISSING",
 	])
 	return 0 if ok else 1
 
@@ -142,7 +155,7 @@ func _make_graph() -> RoadGraph:
 	graph.set_lane_width(over, 1, 4.0)
 	graph.set_lane_width(over, 2, 4.0)
 	# @AI:WHY a short stub on a four arm hub: a large trim can eat the whole paint span
-	var stub := graph.add_edge(hub, graph.add_node(Vector3(0.0, 0.0, 9.0)))
+	_stub_edge = graph.add_edge(hub, graph.add_node(Vector3(0.0, 0.0, 9.0)))
 	# @AI:WHY a manual curve: clipped spans start mid segment, not on a sample
 	var bend := graph.add_edge(hub, graph.add_node(Vector3(-60.0, 0.0, -60.0)))
 	graph.set_edge_curve(bend, Vector3(-14.0, 0.0, -6.0), Vector3(14.0, 0.0, -8.0))

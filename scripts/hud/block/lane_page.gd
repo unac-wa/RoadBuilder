@@ -11,6 +11,15 @@ extends HudBlock
 
 # @AI:VAR lane row template: one instance per lane, the pool only hides the spare rows
 const LANE_ROW_SCENE := preload("res://scenes/hud/rows/lane_row.tscn")
+const MixedRoadFields := preload("res://scripts/hud/model/mixed_road_fields.gd")
+const LaneSection := preload("res://scripts/hud/widget/lane_section.gd")
+const VISIBLE_LANE_ROWS := 4
+
+enum SectionAction { MARKINGS, REVERSE, KIND, INSERT, REMOVE }
+
+@onready var _section: LaneSection = %LaneSection
+@onready var _section_menu: PopupMenu = %SectionMenu
+var _sidewalks := Vector2.ZERO
 
 # @AI:VAR scene chrome: section header, collapsible body and the fold arrow
 @onready var _lane_header: HBoxContainer = %LaneHeader
@@ -61,6 +70,7 @@ var _selected_lane := -1
 var _road_width := RoadEdge.DEFAULT_WIDTH
 var _lane_offset := 0.0
 var _lane_width_locked := false
+var _mixed_fields := MixedRoadFields.new()
 
 # @AI:VAR pooled lane rows: set_lanes runs on every refresh, a rebuild may only add or hide rows
 var _lane_row_pool: Array[HBoxContainer] = []
@@ -84,16 +94,90 @@ var _lane_speed_single := false
 func build() -> void:
 	HudStyle.adopt_collapsible(_lane_header, _lane_body, _lane_arrow_control, true)
 	_bind_options()
+	_bind_section()
 	HudLaneBus.lanes_changed.connect(_on_lanes_changed)
 	HudLaneBus.lanes_cleared.connect(_on_lanes_cleared)
 	HudLaneBus.bike_setbacks_changed.connect(_on_bike_setbacks_changed)
 	HudSurfaceBus.road_width_state_changed.connect(_on_road_width_state)
 	HudSurfaceBus.lane_width_lock_changed.connect(_on_width_lock_changed)
+	HudSurfaceBus.width_lock_state_changed.connect(_on_width_lock_changed)
+	HudSurfaceBus.values_changed.connect(_on_surface_values)
 	HudSurfaceBus.lane_offset_changed.connect(_on_lane_offset_changed)
 	HudSurfaceBus.lane_offset_state_changed.connect(_on_lane_offset_changed)
+	HudSurfaceBus.mixed_fields_changed.connect(_on_mixed_fields)
 	_rebuild_lane_buttons()
 	_refresh_lane_controls()
 	_refresh_bike_row()
+
+
+func _bind_section() -> void:
+	_section.selected.connect(_on_lane_button_pressed)
+	_section.hovered.connect(_on_lane_hover)
+	_section.width_previewed.connect(_preview_lane_width)
+	_section.width_ended.connect(_end_lane_preview)
+	_section.width_committed.connect(_on_lane_width_changed)
+	_section.order_requested.connect(HudLaneBus.lane_order_requested.emit)
+	_section.menu_requested.connect(_open_section_menu)
+	HudLaneBus.lane_hover_changed.connect(_section.highlight)
+	_lane_width.preview_changed.connect(_preview_lane_width)
+	_lane_width.preview_ended.connect(_end_lane_preview)
+	_section_menu.add_item("设置标线", SectionAction.MARKINGS)
+	_section_menu.add_item("反转方向", SectionAction.REVERSE)
+	_section_menu.add_item("修改类型", SectionAction.KIND)
+	_section_menu.add_item("插入车道", SectionAction.INSERT)
+	_section_menu.add_item("删除车道", SectionAction.REMOVE)
+	_section_menu.id_pressed.connect(_on_section_action)
+
+
+func _open_section_menu(point: Vector2) -> void:
+	_section_menu.set_item_disabled(SectionAction.REMOVE, _lanes.size() <= LaneGroup.MIN_LANES)
+	_section_menu.popup(Rect2i(Vector2i(point), Vector2i.ZERO))
+
+
+func open_kind_menu() -> void:
+	if _can_edit_lane():
+		_lane_kind.call_deferred("show_popup")
+
+
+func _on_section_action(action: int) -> void:
+	if not _can_edit_lane():
+		return
+	match action:
+		SectionAction.MARKINGS:
+			HudLaneBus.lane_markings_requested.emit(_selected_lane)
+		SectionAction.REVERSE:
+			_lane_dir.select(1 - _lane_dir.selected)
+			_on_lane_dir_selected(_lane_dir.selected)
+		SectionAction.KIND:
+			open_kind_menu()
+		SectionAction.INSERT:
+			HudLaneBus.lane_add_requested.emit()
+		SectionAction.REMOVE:
+			HudLaneBus.lane_remove_requested.emit()
+
+
+func _on_surface_values(_width: float, left: float, right: float) -> void:
+	_sidewalks = Vector2(left, right)
+	_refresh_section()
+
+
+func _refresh_section() -> void:
+	_section.present(_lanes, _selected_lane, _road_width, _lane_offset, _sidewalks)
+
+
+func _preview_lane_width(width: float) -> void:
+	if not _can_edit_lane():
+		return
+	_section.preview_width(width)
+	var delta := width - _lanes[_selected_lane].width
+	_set_total_label(_lane_width_total() + delta, _road_width + delta if _lane_width_locked else _road_width)
+	HudLaneBus.preview_requested.emit(&"lane_width", _selected_lane, width)
+
+
+func _end_lane_preview() -> void:
+	_section.preview_width(-1.0)
+	_set_total_label(_lane_width_total(), _road_width)
+	HudLaneBus.preview_ended.emit()
 
 
 # @AI:FN <=build ; option labels come from Lane, every widget signal is wired here
@@ -139,6 +223,11 @@ func _rebuild_lane_buttons() -> void:
 		_lane_row_pool[i].visible = true
 	for i in range(_lanes.size(), _lane_row_pool.size()):
 		_lane_row_pool[i].visible = false
+	var shown := mini(_lanes.size(), VISIBLE_LANE_ROWS)
+	var height := maxf(shown - 1, 0) * _lane_buttons_box.get_theme_constant(&"separation")
+	for i in shown:
+		height += _lane_row_pool[i].get_combined_minimum_size().y
+	_lane_scroll.custom_minimum_size.y = height
 	_refresh_lane_buttons()
 
 
@@ -188,12 +277,15 @@ func _on_lane_row_remove_pressed(index: int) -> void:
 
 # @AI:FN row format shared by rebuild/refresh: index, dir, width, kind label, speed
 func _lane_text(index: int, lane: Lane) -> String:
-	if Lane.is_median(lane.kind):
-		return "%02d   隔离带   %.2f m   %s" % [index + 1, lane.width, Lane.kind_label(lane.kind)]
+	var width := "混合值" if _mixed_fields.is_lane_width_mixed(index) else "%.2f m" % lane.width
+	var mixed_kind := _mixed_fields.is_lane_kind_mixed(index)
+	var kind := "混合值" if mixed_kind else Lane.kind_label(lane.kind)
+	if Lane.is_median(lane.kind) and not mixed_kind:
+		return "%02d   隔离带   %s   %s" % [index + 1, width, kind]
 	var direction := "正向" if lane.forward else "反向"
 	var speed := _lane_speeds[index] if index < _lane_speeds.size() else 0
 	var speed_text := ("%d km/h" % speed) if speed > 0 else "不限"
-	var text := "%02d   %s   %.2f m   %s   %s" % [index + 1, direction, lane.width, Lane.kind_label(lane.kind), speed_text]
+	var text := "%02d   %s   %s   %s   %s" % [index + 1, direction, width, kind, speed_text]
 	if lane.setback > 0.0:
 		text += "   退 %.2f m" % lane.setback
 	return text
@@ -224,15 +316,19 @@ func _lane_width_total() -> float:
 # @AI:FN warning colour when lane widths exceed the road width, the mesh clamps marks anyway
 func _refresh_lane_total() -> void:
 	_refresh_bike_row()
+	_refresh_section()
+	_set_total_label(_lane_width_total(), _road_width)
+
+
+func _set_total_label(total: float, width: float) -> void:
 	if _lanes.is_empty():
 		_lane_total.text = ""
 		return
-	var total := _lane_width_total()
-	_lane_total.text = "合计 %.2f / %.2f m" % [total, _road_width]
-	if total > _road_width + HudStyle.TOTAL_WARN_MARGIN:
-		_lane_total.add_theme_color_override("font_color", HudStyle.COLOR_TOTAL_WARN)
+	_lane_total.text = "合计 %.2f / %.2f m" % [total, width]
+	if total > width + HudStyle.TOTAL_WARN_MARGIN:
+		_lane_total.add_theme_color_override(&"font_color", HudStyle.COLOR_TOTAL_WARN)
 	else:
-		_lane_total.add_theme_color_override("font_color", HudStyle.COLOR_TOTAL)
+		_lane_total.add_theme_color_override(&"font_color", HudStyle.COLOR_TOTAL)
 
 
 # @AI:FN <=_refresh_lane_total ; side bike lanes = spare space, direction follows outer lane
@@ -259,10 +355,10 @@ func _refresh_bike_row() -> void:
 func _set_bike_side(label: Label, prefix: String, width: float, forward: bool) -> void:
 	if width < BikeLaneCalculator.MIN_BIKE_WIDTH:
 		label.text = "%s 无" % prefix
-		label.add_theme_color_override("font_color", HudStyle.COLOR_MUTED)
+		label.add_theme_color_override(&"font_color", HudStyle.COLOR_MUTED)
 		return
 	label.text = "%s %.2f m %s" % [prefix, width, "正向" if forward else "反向"]
-	label.add_theme_color_override("font_color", HudStyle.COLOR_ROW_LABEL)
+	label.add_theme_color_override(&"font_color", HudStyle.COLOR_ROW_LABEL)
 
 
 # @AI:BLOCK tags=hud.lane,controls
@@ -298,14 +394,39 @@ func _refresh_lane_controls() -> void:
 		_lane_width.clamp_enabled = false
 		_lane_width.set_value(Lane.fit_width(lane.kind, lane.width) if is_median else lane.width)
 		_lane_width.clamp_enabled = true
-		_lane_kind.selected = Lane.clamp_kind(lane.kind)
 		var speed := 0 if is_median else (_lane_speeds[_selected_lane] if _selected_lane < _lane_speeds.size() else 0)
 		_lane_speed.set_value(float(speed))
 		_lane_setback.set_value(lane.setback)
 		_lane_arrow.selected = Lane.clamp_arrow(lane.arrow)
 		_lane_arrow_size.selected = Lane.clamp_arrow_size(lane.arrow_size)
+	_refresh_mixed_fields()
 	_is_syncing = false
 	_refresh_lane_total()
+
+
+func _on_mixed_fields(fields: MixedRoadFields) -> void:
+	if _mixed_fields.lane_widths == fields.lane_widths and _mixed_fields.lane_kinds == fields.lane_kinds:
+		return
+	_mixed_fields = fields
+	_refresh_mixed_fields()
+	_refresh_lane_buttons()
+	_section.set_mixed_fields(fields)
+
+
+func _refresh_mixed_fields() -> void:
+	var has_lane := _selected_lane >= 0 and _selected_lane < _lanes.size()
+	var mixed_width := has_lane and _mixed_fields.is_lane_width_mixed(_selected_lane)
+	_lane_width.set_mixed(mixed_width)
+	var mixed_kind := has_lane and _mixed_fields.is_lane_kind_mixed(_selected_lane)
+	if mixed_kind:
+		if _lane_kind.item_count == Lane.KIND_COUNT:
+			_lane_kind.add_item("混合值")
+			_lane_kind.set_item_disabled(Lane.KIND_COUNT, true)
+		_lane_kind.select(Lane.KIND_COUNT)
+	else:
+		if _lane_kind.item_count > Lane.KIND_COUNT:
+			_lane_kind.remove_item(Lane.KIND_COUNT)
+		_lane_kind.select(Lane.clamp_kind(_lanes[_selected_lane].kind) if has_lane else -1)
 
 
 # @AI:FN -> main_base.gd:_on_lane_selected (selection only; no graph write)
@@ -321,6 +442,7 @@ func _on_lane_button_pressed(index: int) -> void:
 # @AI:FN <=insert position buttons ; only the mode changes, insertion happens on add
 func _on_lane_insert_pos_pressed(pos: int) -> void:
 	_lane_insert_pos = pos
+	HudLaneBus.lane_insert_position_changed.emit(pos)
 
 
 # @AI:FN =>hud.gd:lane_insert_index ; absolute insertion index for the picked mode
@@ -341,6 +463,7 @@ func _on_lane_hover(index: int) -> void:
 	if _hover_lane == index:
 		return
 	_hover_lane = index
+	_section.highlight(index)
 	HudLaneBus.lane_hovered.emit(index)
 
 
@@ -349,6 +472,7 @@ func _on_lane_unhover(index: int) -> void:
 	if _hover_lane != index:
 		return
 	_hover_lane = -1
+	_section.highlight(-1)
 	HudLaneBus.lane_hovered.emit(-1)
 
 
@@ -429,44 +553,17 @@ func _on_lane_dir_selected(index: int) -> void:
 	HudLaneBus.lane_forward_changed.emit(_selected_lane, forward)
 
 
-# @AI:FN -> main_base.gd:_on_lane_width_changed ; mirror updated first so UI stays responsive
-# @AI:WHY clamp here: the graph stores raw metres, so the median legal span is enforced once
+# The application validates type and width in one edit and republishes the accepted group.
 func _on_lane_width_changed(value: float) -> void:
-	if not _can_edit_lane():
-		return
-	var lane := _lanes[_selected_lane]
-	var clamped := value
-	if Lane.is_median(lane.kind):
-		clamped = Lane.fit_width(lane.kind, value)
-		if not is_equal_approx(clamped, value):
-			# @AI:WHY silent write: the field must show the clamped value without a second emit
-			_lane_width.set_value(clamped)
-	lane.width = clamped
-	_refresh_lane_buttons()
-	_refresh_lane_total()
-	HudLaneBus.lane_width_changed.emit(_selected_lane, clamped)
+	if _can_edit_lane():
+		HudLaneBus.lane_width_changed.emit(_selected_lane, value)
 
 
-# @AI:FN -> main_base.gd:_on_lane_kind_changed ; option index == Lane.Kind
-# @AI:WHY fit_width: a rail locks to 0.25 m and green falls back into its legal span
 func _on_lane_kind_selected(index: int) -> void:
-	if not _can_edit_lane():
-		return
-	var kind := Lane.clamp_kind(index)
-	var lane := _lanes[_selected_lane]
-	lane.kind = kind
-	var fitted := Lane.fit_width(kind, lane.width) if Lane.is_median(kind) else clampf(lane.width, HudStyle.LANE_WIDTH_MIN, HudStyle.LANE_WIDTH_MAX)
-	var width_shifted := not is_equal_approx(fitted, lane.width)
-	lane.width = fitted
-	_refresh_lane_buttons()
-	_refresh_lane_controls()
-	HudLaneBus.lane_kind_changed.emit(_selected_lane, kind)
-	# @AI:WHY second emit: turning a wide median into a road lane must not keep its old metres
-	if width_shifted:
-		HudLaneBus.lane_width_changed.emit(_selected_lane, fitted)
+	if _can_edit_lane() and index >= 0 and index < Lane.KIND_COUNT:
+		HudLaneBus.lane_kind_changed.emit(_selected_lane, index)
 
 
-# @AI:FN -> main_base.gd:_on_lane_setback_changed ; manual stop-line retreat of this lane
 func _on_lane_setback_changed(value: float) -> void:
 	if not _can_edit_lane():
 		return

@@ -2,7 +2,7 @@
 
 [ext_resource type="Script" path="res://scripts/hud/block/presets_page.gd" id="1_page"]
 [ext_resource type="Script" path="res://scripts/hud/widget/collapse_arrow.gd" id="2_arrow"]
-[ext_resource type="Script" path="res://scripts/hud/widget/save_confirm_button.gd" id="3_confirm"]
+[ext_resource type="PackedScene" path="res://scenes/hud/save_confirm_button.tscn" id="3_confirm"]
 
 [node name="PresetsPage" type="VBoxContainer"]
 script = ExtResource("1_page")
@@ -56,10 +56,11 @@ layout_mode = 2
 size_flags_horizontal = 3
 placeholder_text = "预设名称"
 
-[node name="PresetSave" type="HBoxContainer" parent="PresetBody/NameRow"]
+[node name="PresetSave" parent="PresetBody/NameRow" instance=ExtResource("3_confirm")]
 unique_name_in_owner = true
 layout_mode = 2
-script = ExtResource("3_confirm")
+action_text = "保存"
+action_tooltip = "保存为新预设\n选中已有预设时变为覆盖"
 
 [node name="ListRow" type="HBoxContainer" parent="PresetBody"]
 layout_mode = 2
@@ -78,7 +79,9 @@ custom_minimum_size = Vector2(64, 0)
 layout_mode = 2
 text = "应用"
 
-[node name="PresetDelete" type="HBoxContainer" parent="PresetBody/ListRow"]
+[node name="PresetDelete" parent="PresetBody/ListRow" instance=ExtResource("3_confirm")]
 unique_name_in_owner = true
 layout_mode = 2
-script = ExtResource("3_confirm")
+action_text = "删除"
+action_tooltip = "删除选中预设"
+requires_confirmation = true

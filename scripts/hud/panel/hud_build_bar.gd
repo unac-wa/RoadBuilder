@@ -15,7 +15,6 @@ signal preset_selected(preset_id: String)  # @AI:SIG emit=_on_card_pressed ; con
 signal preset_save_requested  # @AI:SIG emit=_on_save_pressed ; connect=_wire_bus
 signal preserve_curves_toggled(on: bool)  # @AI:SIG emit=_on_preserve_toggled ; connect=_wire_bus
 signal build_height_changed(at_b: bool, value: float)  # @AI:SIG emit=_on_height_a_changed,_on_height_b_changed ; connect=_wire_bus
-signal presets_changed  # @AI:SIG emit=_on_rename_confirmed,_on_delete_confirmed ; connect=_wire_bus
 
 const BAR_WIDTH_RATIO := 0.64
 const BAR_WIDTH_MIN := 520.0
@@ -73,8 +72,6 @@ func _ready() -> void:
 	_configure_height_fields()
 	_mode_buttons.assign([%ModeStraight, %ModeArc, %ModeComplex, %ModeTransition])
 	_constraint_buttons.assign([%ChkVertical, %ChkHorizontal, %ChkAngle, %ChkDistance])
-	if preset_seed.is_empty():
-		preset_seed.assign(RoadPreset.load_all())
 	_presets = preset_seed
 	_wire_rows()
 	_wire_bus()
@@ -84,6 +81,9 @@ func _ready() -> void:
 
 # @AI:FN <=_ready ; every row intent leaves for the build bus, the shell stays out of it
 func _wire_bus() -> void:
+	%Continuous.toggled.connect(HudBuildBus.continuous_toggled.emit)
+	%Tangent.toggled.connect(HudBuildBus.tangent_toggled.emit)
+	HudBuildBus.heights_updated.connect(set_build_heights)
 	mode_changed.connect(func(mode: int) -> void: HudBuildBus.build_mode_changed.emit(mode))
 	constraint_toggled.connect(_forward_constraint_toggled)
 	constraint_value_changed.connect(func(kind: int, value: float) -> void: HudBuildBus.build_constraint_value_changed.emit(kind, value))
@@ -91,7 +91,6 @@ func _wire_bus() -> void:
 	preset_save_requested.connect(func() -> void: HudBuildBus.road_preset_save_requested.emit())
 	preserve_curves_toggled.connect(func(on: bool) -> void: HudBuildBus.preserve_curves_toggled.emit(on))
 	build_height_changed.connect(func(at_b: bool, value: float) -> void: HudBuildBus.build_height_changed.emit(at_b, value))
-	presets_changed.connect(func() -> void: HudBuildBus.road_presets_changed.emit(_presets))
 
 
 # @AI:FN <=_wire_bus, constraint switch ; forward the switch and refit the taller bar
@@ -133,8 +132,6 @@ func _wire_rows() -> void:
 	_zero_a_button.pressed.connect(func() -> void: _height_a_field.set_value(0.0, true))
 	_zero_b_button.pressed.connect(func() -> void: _height_b_field.set_value(0.0, true))
 	_rename_button.pressed.connect(_on_rename_pressed)
-	_delete_button.set_action("删除", true)
-	_delete_button.set_action_tooltip("删除选中的道路类型")
 	_delete_button.set_enabled(false)
 	_delete_button.confirmed.connect(_on_delete_confirmed)
 	_rename_cancel.pressed.connect(func() -> void: _rename_popup.hide())
@@ -203,12 +200,17 @@ func add_preset(preset: RoadPreset) -> void:
 	if preset == null:
 		return
 	_presets.append(preset)
-	RoadPreset.save_all(_presets)
 	_fill_categories()
 	_refresh_cards()
 
 
 # @AI:FN <=hud.gd:_ensure_build_bar ; adopt the shell rows when the placeholder was already live
+func set_active_preset(id: String) -> void:
+	if id != _selected_id:
+		_selected_id = id
+		_refresh_cards()
+
+
 func adopt_presets(presets: Array[RoadPreset]) -> void:
 	preset_seed = presets
 	_presets = presets
@@ -246,8 +248,8 @@ func set_preserve_curves(on: bool) -> void:
 func set_build_heights(height_a: float, height_b: float) -> void:
 	if _height_a_field == null:
 		return
-	_height_a_field.set_value(height_a)
-	_height_b_field.set_value(height_b)
+	_height_a_field.set_value(height_a, false, false)
+	_height_b_field.set_value(height_b, false, false)
 
 
 # @AI:FN <=hud.gd:_layout_floats ; bar width follows the viewport
@@ -257,6 +259,8 @@ func fit_width(view_width: float) -> void:
 
 # @AI:FN <=hud.gd:_layout_floats ; keep the bar centred above the status pill
 func layout(view: Vector2) -> void:
+	if get_parent() is ScrollContainer:
+		return
 	fit_width(view.x)
 	size = get_combined_minimum_size()
 	position = Vector2(
@@ -332,30 +336,23 @@ func _on_rename_pressed() -> void:
 	_rename_edit.select_all()
 
 
-# @AI:FN <=rename ok, rename enter ; trim, persist, rebuild cards
+# @AI:FN <=rename ok, rename enter ; forward the new name for the selected preset
 func _on_rename_confirmed() -> void:
 	var picked := _find_preset(_selected_id)
 	var new_name := _rename_edit.text.strip_edges()
 	_rename_popup.hide()
 	if picked == null or new_name.is_empty() or new_name == picked.name:
 		return
-	picked.name = new_name
-	RoadPreset.save_all(_presets)
-	_refresh_cards()
-	presets_changed.emit()
+	HudBuildBus.road_preset_rename_requested.emit(picked.id, new_name)
 
 
-# @AI:FN <=delete confirmed ; erase the picked card, persist, rebuild
+# @AI:FN <=delete confirmed ; clear the selection and forward the preset id
 func _on_delete_confirmed() -> void:
 	var picked := _find_preset(_selected_id)
 	if picked == null:
 		return
-	_presets.erase(picked)
 	_selected_id = ""
-	RoadPreset.save_all(_presets)
-	_fill_categories()
-	_refresh_cards()
-	presets_changed.emit()
+	HudBuildBus.road_preset_delete_requested.emit(picked.id)
 
 
 # @AI:FN <=bar.gui_input ; wheel never reaches the camera, a blank press commits field text

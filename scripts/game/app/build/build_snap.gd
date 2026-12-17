@@ -22,7 +22,7 @@ static func chain_origin(graph: RoadGraph, anchor: int, pending_edge: int, pendi
 # @AI:WHY locked passed in: the caller owns the shift-key query, this solver stays pure
 static func settle(point: Vector3, target: int, constraint: BuildConstraint, origin: Vector3, lock_origin: Vector3, step_deg: float, min_length: float, locked: bool) -> Vector3:
 	var snapped := GroundProbe.snap_point(point)
-	if target != -1 or constraint.hint().is_empty():
+	if target != -1:
 		return snapped
 	if not origin.is_finite():
 		return snapped

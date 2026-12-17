@@ -32,8 +32,6 @@ shadow_color = Color(0, 0, 0, 0.5)
 shadow_size = 12
 shadow_offset = Vector2(0, 4)
 
-[sub_resource type="ButtonGroup" id="ButtonGroup_tabs"]
-
 [node name="InspectorCard" type="PanelContainer" unique_id=542143472]
 custom_minimum_size = Vector2(460, 0)
 offset_left = 490.0
@@ -90,74 +88,55 @@ theme_override_constants/separation = 10
 [node name="TabRow" type="HBoxContainer" parent="Body/Scroll/Content" unique_id=105292586]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_constants/separation = 4
+theme_override_constants/separation = 6
 script = ExtResource("13_tab")
 
 [node name="SurfaceTab" type="Button" parent="Body/Scroll/Content/TabRow" unique_id=474328208]
-custom_minimum_size = Vector2(0, 30)
+custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
 size_flags_horizontal = 3
 focus_mode = 0
 theme_type_variation = &"TabButton"
-theme_override_font_sizes/font_size = 13
-toggle_mode = true
-button_pressed = true
-button_group = SubResource("ButtonGroup_tabs")
 text = "路面"
 
 [node name="MarkingsTab" type="Button" parent="Body/Scroll/Content/TabRow" unique_id=2095320318]
-custom_minimum_size = Vector2(0, 30)
+custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
 size_flags_horizontal = 3
 focus_mode = 0
 theme_type_variation = &"TabButton"
-theme_override_font_sizes/font_size = 13
-toggle_mode = true
-button_group = SubResource("ButtonGroup_tabs")
 text = "标线"
 
 [node name="PropsTab" type="Button" parent="Body/Scroll/Content/TabRow" unique_id=10737625]
-custom_minimum_size = Vector2(0, 30)
+custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
 size_flags_horizontal = 3
 focus_mode = 0
 theme_type_variation = &"TabButton"
-theme_override_font_sizes/font_size = 13
-toggle_mode = true
-button_group = SubResource("ButtonGroup_tabs")
-text = "摆件"
+text = "附属设施"
 
 [node name="PresetsTab" type="Button" parent="Body/Scroll/Content/TabRow" unique_id=1710260636]
-custom_minimum_size = Vector2(0, 30)
+custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
 size_flags_horizontal = 3
 focus_mode = 0
 theme_type_variation = &"TabButton"
-theme_override_font_sizes/font_size = 13
-toggle_mode = true
-button_group = SubResource("ButtonGroup_tabs")
 text = "预设"
 
 [node name="JunctionTab" type="Button" parent="Body/Scroll/Content/TabRow" unique_id=1550485951]
-custom_minimum_size = Vector2(0, 30)
+custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
 size_flags_horizontal = 3
 focus_mode = 0
 theme_type_variation = &"TabButton"
-theme_override_font_sizes/font_size = 13
-toggle_mode = true
-button_group = SubResource("ButtonGroup_tabs")
 text = "交口"
 
 [node name="SignalTab" type="Button" parent="Body/Scroll/Content/TabRow" unique_id=13238483]
-custom_minimum_size = Vector2(0, 30)
+custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
 size_flags_horizontal = 3
 focus_mode = 0
 theme_type_variation = &"TabButton"
-theme_override_font_sizes/font_size = 13
-toggle_mode = true
-button_group = SubResource("ButtonGroup_tabs")
 text = "红绿灯"
 
 [node name="SurfacePage" type="VBoxContainer" parent="Body/Scroll/Content" unique_id=486340890]
@@ -184,7 +163,7 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
-text = "路面参数"
+text = "基础属性"
 
 [node name="RoadSpacer" type="Control" parent="Body/Scroll/Content/SurfacePage/RoadHeader" unique_id=810137985]
 layout_mode = 2
@@ -276,137 +255,225 @@ theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
 text = "m"
 
-[node name="StopSolidRow" type="HBoxContainer" parent="Body/Scroll/Content/SurfacePage/RoadBody" unique_id=1041683098]
-layout_mode = 2
-theme_override_constants/separation = 10
-
-[node name="StopSolidTitle" type="Label" parent="Body/Scroll/Content/SurfacePage/RoadBody/StopSolidRow" unique_id=1606599908]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
-theme_override_font_sizes/font_size = 16
-text = "停止线前实线长度"
-
-[node name="StopSolidField" type="LineEdit" parent="Body/Scroll/Content/SurfacePage/RoadBody/StopSolidRow" unique_id=358898268]
+[node name="LanePage" parent="Body/Scroll/Content" unique_id=842457213 instance=ExtResource("5_lane")]
 unique_name_in_owner = true
 layout_mode = 2
-script = ExtResource("1_number")
 
-[node name="StopSolidUnit" type="Label" parent="Body/Scroll/Content/SurfacePage/RoadBody/StopSolidRow" unique_id=116422310]
+[node name="ElevationPage" type="VBoxContainer" parent="Body/Scroll/Content" unique_id=667582788]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
-theme_override_font_sizes/font_size = 13
-text = "m"
 
-[node name="HeightRow" type="HBoxContainer" parent="Body/Scroll/Content/SurfacePage/RoadBody" unique_id=697222094]
+[node name="ElevationHeader" type="HBoxContainer" parent="Body/Scroll/Content/ElevationPage" unique_id=1975080998]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_override_constants/separation = 6
+
+[node name="ElevationAccentBar" type="ColorRect" parent="Body/Scroll/Content/ElevationPage/ElevationHeader" unique_id=1272163261]
+custom_minimum_size = Vector2(3, 12)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(0.945, 0.49, 0.125, 1)
+
+[node name="ElevationTitle" type="Label" parent="Body/Scroll/Content/ElevationPage/ElevationHeader" unique_id=85623277]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
+theme_override_font_sizes/font_size = 14
+text = "曲线与纵断面"
+
+[node name="ElevationSpacer" type="Control" parent="Body/Scroll/Content/ElevationPage/ElevationHeader" unique_id=1794798990]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="ElevationArrow" type="Control" parent="Body/Scroll/Content/ElevationPage/ElevationHeader" unique_id=158126998]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+script = ExtResource("3_arrow")
+
+[node name="ElevationBody" type="VBoxContainer" parent="Body/Scroll/Content/ElevationPage" unique_id=367671806]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="HeightRow" type="HBoxContainer" parent="Body/Scroll/Content/ElevationPage/ElevationBody" unique_id=697222094]
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="HeightTitle" type="Label" parent="Body/Scroll/Content/SurfacePage/RoadBody/HeightRow" unique_id=517217756]
+[node name="HeightTitle" type="Label" parent="Body/Scroll/Content/ElevationPage/ElevationBody/HeightRow" unique_id=517217756]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
 theme_override_font_sizes/font_size = 16
 text = "节点高程"
 
-[node name="HeightATag" type="Label" parent="Body/Scroll/Content/SurfacePage/RoadBody/HeightRow" unique_id=1105628919]
+[node name="HeightATag" type="Label" parent="Body/Scroll/Content/ElevationPage/ElevationBody/HeightRow" unique_id=1105628919]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
 text = "起"
 
-[node name="HeightAField" type="LineEdit" parent="Body/Scroll/Content/SurfacePage/RoadBody/HeightRow" unique_id=386233836]
+[node name="HeightAField" type="LineEdit" parent="Body/Scroll/Content/ElevationPage/ElevationBody/HeightRow" unique_id=386233836]
 unique_name_in_owner = true
 layout_mode = 2
 script = ExtResource("1_number")
 
-[node name="HeightBTag" type="Label" parent="Body/Scroll/Content/SurfacePage/RoadBody/HeightRow" unique_id=1373860816]
+[node name="HeightBTag" type="Label" parent="Body/Scroll/Content/ElevationPage/ElevationBody/HeightRow" unique_id=1373860816]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
 text = "终"
 
-[node name="HeightBField" type="LineEdit" parent="Body/Scroll/Content/SurfacePage/RoadBody/HeightRow" unique_id=1671008189]
+[node name="HeightBField" type="LineEdit" parent="Body/Scroll/Content/ElevationPage/ElevationBody/HeightRow" unique_id=1671008189]
 unique_name_in_owner = true
 layout_mode = 2
 script = ExtResource("1_number")
 
-[node name="HeightUnit" type="Label" parent="Body/Scroll/Content/SurfacePage/RoadBody/HeightRow" unique_id=417675613]
+[node name="HeightUnit" type="Label" parent="Body/Scroll/Content/ElevationPage/ElevationBody/HeightRow" unique_id=417675613]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
 text = "m"
 
-[node name="RampRow" type="HBoxContainer" parent="Body/Scroll/Content/SurfacePage/RoadBody" unique_id=993420403]
+[node name="RampRow" type="HBoxContainer" parent="Body/Scroll/Content/ElevationPage/ElevationBody" unique_id=993420403]
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="RampTitle" type="Label" parent="Body/Scroll/Content/SurfacePage/RoadBody/RampRow" unique_id=898628699]
+[node name="RampTitle" type="Label" parent="Body/Scroll/Content/ElevationPage/ElevationBody/RampRow" unique_id=898628699]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
 theme_override_font_sizes/font_size = 16
 text = "过渡段长度"
 
-[node name="RampATag" type="Label" parent="Body/Scroll/Content/SurfacePage/RoadBody/RampRow" unique_id=671977138]
+[node name="RampATag" type="Label" parent="Body/Scroll/Content/ElevationPage/ElevationBody/RampRow" unique_id=671977138]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
 text = "起"
 
-[node name="RampAField" type="LineEdit" parent="Body/Scroll/Content/SurfacePage/RoadBody/RampRow" unique_id=1785475043]
+[node name="RampAField" type="LineEdit" parent="Body/Scroll/Content/ElevationPage/ElevationBody/RampRow" unique_id=1785475043]
 unique_name_in_owner = true
 layout_mode = 2
 script = ExtResource("1_number")
 
-[node name="RampBTag" type="Label" parent="Body/Scroll/Content/SurfacePage/RoadBody/RampRow" unique_id=128848313]
+[node name="RampBTag" type="Label" parent="Body/Scroll/Content/ElevationPage/ElevationBody/RampRow" unique_id=128848313]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
 text = "终"
 
-[node name="RampBField" type="LineEdit" parent="Body/Scroll/Content/SurfacePage/RoadBody/RampRow" unique_id=243561328]
+[node name="RampBField" type="LineEdit" parent="Body/Scroll/Content/ElevationPage/ElevationBody/RampRow" unique_id=243561328]
 unique_name_in_owner = true
 layout_mode = 2
 script = ExtResource("1_number")
 
-[node name="RampUnit" type="Label" parent="Body/Scroll/Content/SurfacePage/RoadBody/RampRow" unique_id=904135946]
+[node name="RampUnit" type="Label" parent="Body/Scroll/Content/ElevationPage/ElevationBody/RampRow" unique_id=904135946]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
 text = "m"
 
-[node name="LaneOffsetRow" type="HBoxContainer" parent="Body/Scroll/Content/SurfacePage/RoadBody" unique_id=2066040014]
-layout_mode = 2
-theme_override_constants/separation = 10
-
-[node name="LaneOffsetTitle" type="Label" parent="Body/Scroll/Content/SurfacePage/RoadBody/LaneOffsetRow" unique_id=1258759230]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
-theme_override_font_sizes/font_size = 16
-text = "车道组偏移"
-
-[node name="LaneOffsetField" type="LineEdit" parent="Body/Scroll/Content/SurfacePage/RoadBody/LaneOffsetRow" unique_id=897988493]
-unique_name_in_owner = true
-layout_mode = 2
-script = ExtResource("1_number")
-
-[node name="LaneOffsetUnit" type="Label" parent="Body/Scroll/Content/SurfacePage/RoadBody/LaneOffsetRow" unique_id=1286495053]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
-theme_override_font_sizes/font_size = 13
-text = "m"
-
-[node name="CurveReset" type="Button" parent="Body/Scroll/Content/SurfacePage/RoadBody" unique_id=713583311]
+[node name="CurveReset" type="Button" parent="Body/Scroll/Content/ElevationPage/ElevationBody" unique_id=713583311]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 32)
 layout_mode = 2
 disabled = true
 text = "重置曲线为平滑"
 
-[node name="LanePage" parent="Body/Scroll/Content/SurfacePage" unique_id=842457213 instance=ExtResource("5_lane")]
+[node name="AdvancedPage" type="VBoxContainer" parent="Body/Scroll/Content" unique_id=1611530310]
+layout_mode = 2
+
+[node name="AdvancedHeader" type="HBoxContainer" parent="Body/Scroll/Content/AdvancedPage" unique_id=1584536629]
 unique_name_in_owner = true
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_override_constants/separation = 6
+
+[node name="AdvancedAccentBar" type="ColorRect" parent="Body/Scroll/Content/AdvancedPage/AdvancedHeader" unique_id=1277741989]
+custom_minimum_size = Vector2(3, 12)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(0.945, 0.49, 0.125, 1)
+
+[node name="AdvancedTitle" type="Label" parent="Body/Scroll/Content/AdvancedPage/AdvancedHeader" unique_id=350653159]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
+theme_override_font_sizes/font_size = 14
+text = "高级参数"
+
+[node name="AdvancedSpacer" type="Control" parent="Body/Scroll/Content/AdvancedPage/AdvancedHeader" unique_id=304452232]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="AdvancedArrow" type="Control" parent="Body/Scroll/Content/AdvancedPage/AdvancedHeader" unique_id=633803439]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+script = ExtResource("3_arrow")
+
+[node name="AdvancedBody" type="VBoxContainer" parent="Body/Scroll/Content/AdvancedPage" unique_id=2132573127]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="LaneOffsetRow" type="HBoxContainer" parent="Body/Scroll/Content/AdvancedPage/AdvancedBody" unique_id=2066040014]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="LaneOffsetTitle" type="Label" parent="Body/Scroll/Content/AdvancedPage/AdvancedBody/LaneOffsetRow" unique_id=1258759230]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 16
+text = "车道组偏移"
+
+[node name="LaneOffsetField" type="LineEdit" parent="Body/Scroll/Content/AdvancedPage/AdvancedBody/LaneOffsetRow" unique_id=897988493]
+unique_name_in_owner = true
+layout_mode = 2
+script = ExtResource("1_number")
+
+[node name="LaneOffsetUnit" type="Label" parent="Body/Scroll/Content/AdvancedPage/AdvancedBody/LaneOffsetRow" unique_id=1286495053]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
+theme_override_font_sizes/font_size = 13
+text = "m"
+
+[node name="StopSolidRow" type="HBoxContainer" parent="Body/Scroll/Content/AdvancedPage/AdvancedBody" unique_id=1041683098]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="StopSolidTitle" type="Label" parent="Body/Scroll/Content/AdvancedPage/AdvancedBody/StopSolidRow" unique_id=1606599908]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 16
+text = "停止线前实线长度"
+
+[node name="StopSolidField" type="LineEdit" parent="Body/Scroll/Content/AdvancedPage/AdvancedBody/StopSolidRow" unique_id=358898268]
+unique_name_in_owner = true
+layout_mode = 2
+script = ExtResource("1_number")
+
+[node name="StopSolidUnit" type="Label" parent="Body/Scroll/Content/AdvancedPage/AdvancedBody/StopSolidRow" unique_id=116422310]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
+theme_override_font_sizes/font_size = 13
+text = "m"
+
+[node name="JunctionPage" parent="Body/Scroll/Content" unique_id=1157405548 instance=ExtResource("10_junction")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="SignalPage" parent="Body/Scroll/Content" unique_id=1154478668 instance=ExtResource("11_signal")]
+unique_name_in_owner = true
+visible = false
 layout_mode = 2
 
 [node name="MarkingsPage" type="VBoxContainer" parent="Body/Scroll/Content" unique_id=1588500621]
@@ -429,16 +496,6 @@ visible = false
 layout_mode = 2
 
 [node name="PresetsPage" parent="Body/Scroll/Content" unique_id=1500371594 instance=ExtResource("8_presets")]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-
-[node name="JunctionPage" parent="Body/Scroll/Content" unique_id=1157405548 instance=ExtResource("10_junction")]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-
-[node name="SignalPage" parent="Body/Scroll/Content" unique_id=1154478668 instance=ExtResource("11_signal")]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2

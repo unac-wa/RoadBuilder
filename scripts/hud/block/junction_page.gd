@@ -67,15 +67,15 @@ var _design_edges: PackedInt32Array = []
 # @AI:VAR right-turn channelization rows: one int-keyed row per incident edge
 var _channel_rows: Dictionary[int, ChannelRowItem] = {}
 var _channel_checks: Dictionary[int, CheckBox] = {}
-var _channel_lane_rows: Dictionary[int, SpinBox] = {}
-var _channel_taper_rows: Dictionary[int, SpinBox] = {}
-var _channel_island_rows: Dictionary[int, SpinBox] = {}
+var _channel_lane_rows: Dictionary[int, DragNumber] = {}
+var _channel_taper_rows: Dictionary[int, DragNumber] = {}
+var _channel_island_rows: Dictionary[int, DragNumber] = {}
 
 # @AI:VAR wait area rows: one int-keyed row per incident edge
 var _wait_rows: Dictionary[int, WaitRowItem] = {}
 var _wait_options: Dictionary[int, OptionButton] = {}
-var _wait_length_rows: Dictionary[int, SpinBox] = {}
-var _wait_offset_rows: Dictionary[int, SpinBox] = {}
+var _wait_length_rows: Dictionary[int, DragNumber] = {}
+var _wait_offset_rows: Dictionary[int, DragNumber] = {}
 
 
 # @AI:BLOCK tags=build,page,arm,detail,junction.design,collapse
@@ -110,7 +110,7 @@ func _listen() -> void:
 
 # @AI:BLOCK tags=junction.arm,api
 # @AI:FN <=HudJunctionBus.junction_arms_changed ; rebuild rows only when the edge set changed
-# @AI:INVARIANT unchanged edge set updates values in place to keep spinbox focus
+# @AI:INVARIANT unchanged edge set updates values in place to keep field focus
 func set_junction_arms(arms: Array) -> void:
 	var ids: PackedInt32Array = []
 	for item in arms:
@@ -131,8 +131,8 @@ func set_junction_arms(arms: Array) -> void:
 				continue
 			var row: JunctionArmRow = _arm_rows.get(arm.edge_id)
 			if row != null:
-				row.lateral.value = arm.lateral
-				row.slide.value = arm.slide
+				row.lateral.set_value(arm.lateral)
+				row.slide.set_value(arm.slide)
 	else:
 		_clear_arm_rows()
 		# @AI:WHY default all arms checked: every end face is editable right after selecting a junction
@@ -294,22 +294,22 @@ func _fill_design_controls(ids: PackedInt32Array, design: JunctionDesign) -> voi
 		var check := _channel_checks.get(edge_id) as CheckBox
 		if check != null:
 			check.set_pressed_no_signal(channel.x > 0.5)
-		_set_spin(_channel_lane_rows, edge_id, channel.y if channel.y > 0.0 else JunctionDesign.CHANNEL_LANE_MIN)
-		_set_spin(_channel_taper_rows, edge_id, channel.z)
-		_set_spin(_channel_island_rows, edge_id, channel.w if channel.w > 0.0 else JunctionDesign.ISLAND_WIDTH_MIN)
+		_set_number(_channel_lane_rows, edge_id, channel.y if channel.y > 0.0 else JunctionDesign.CHANNEL_LANE_MIN)
+		_set_number(_channel_taper_rows, edge_id, channel.z)
+		_set_number(_channel_island_rows, edge_id, channel.w if channel.w > 0.0 else JunctionDesign.ISLAND_WIDTH_MIN)
 		var wait: Vector3 = design.wait_areas.get(edge_id, Vector3.ZERO)
 		var option := _wait_options.get(edge_id) as OptionButton
 		if option != null:
 			option.select(clampi(int(wait.x), 0, DESIGN_WAIT_LABELS.size() - 1))
-		_set_spin(_wait_length_rows, edge_id, wait.y)
-		_set_spin(_wait_offset_rows, edge_id, wait.z)
+		_set_number(_wait_length_rows, edge_id, wait.y)
+		_set_number(_wait_offset_rows, edge_id, wait.z)
 
 
 # @AI:FN <=_fill_design_controls ; one row field, untouched when the row is gone
-func _set_spin(rows: Dictionary[int, SpinBox], edge_id: int, value: float) -> void:
-	var spin := rows.get(edge_id) as SpinBox
-	if spin != null:
-		spin.value = value
+func _set_number(rows: Dictionary[int, DragNumber], edge_id: int, value: float) -> void:
+	var field := rows.get(edge_id) as DragNumber
+	if field != null:
+		field.set_value(value)
 
 
 # @AI:FN <=set_junction_design, clear_junction_design ; free every per-arm row
@@ -335,6 +335,15 @@ func _rebuild_design_rows() -> void:
 		_make_wait_row(edge_id)
 
 
+func _configure_number(field: DragNumber, minimum: float, maximum: float) -> void:
+	var width := field.custom_minimum_size.x
+	var description := field.tooltip_text
+	field.snap_to_step = true
+	HudStyle.bind_number_field(field, minimum, maximum, 0.25, minimum, 2)
+	field.custom_minimum_size.x = width
+	field.tooltip_text = description + "\n" + field.tooltip_text
+
+
 # @AI:FN <=_rebuild_design_rows ; 启用 + 道路标签 + 渠化车道宽 + 渐变长 + 导流岛宽
 func _make_channel_row(edge_id: int) -> void:
 	var row := CHANNEL_ROW_SCENE.instantiate() as ChannelRowItem
@@ -342,9 +351,12 @@ func _make_channel_row(edge_id: int) -> void:
 	row.title.text = "道路 #%d" % edge_id
 	row.check.tooltip_text = "启用道路 #%d 的右转渠化" % edge_id
 	row.check.toggled.connect(_on_channel_toggled.bind(edge_id))
-	row.lane.value_changed.connect(_on_channel_spin.bind(edge_id))
-	row.taper.value_changed.connect(_on_channel_spin.bind(edge_id))
-	row.island.value_changed.connect(_on_channel_spin.bind(edge_id))
+	_configure_number(row.lane, JunctionDesign.CHANNEL_LANE_MIN, JunctionDesign.CHANNEL_LANE_MAX)
+	row.lane.value_changed.connect(_on_channel_number.bind(edge_id))
+	_configure_number(row.taper, JunctionDesign.TAPER_MIN, JunctionDesign.TAPER_MAX)
+	row.taper.value_changed.connect(_on_channel_number.bind(edge_id))
+	_configure_number(row.island, JunctionDesign.ISLAND_WIDTH_MIN, JunctionDesign.ISLAND_WIDTH_MAX)
+	row.island.value_changed.connect(_on_channel_number.bind(edge_id))
 	_channel_rows[edge_id] = row
 	_channel_checks[edge_id] = row.check
 	_channel_lane_rows[edge_id] = row.lane
@@ -360,8 +372,10 @@ func _make_wait_row(edge_id: int) -> void:
 	for text in DESIGN_WAIT_LABELS:
 		row.kind.add_item(text)
 	row.kind.item_selected.connect(_on_wait_kind_selected.bind(edge_id))
-	row.length.value_changed.connect(_on_wait_spin.bind(edge_id))
-	row.offset.value_changed.connect(_on_wait_spin.bind(edge_id))
+	_configure_number(row.length, JunctionDesign.WAIT_LENGTH_MIN, JunctionDesign.WAIT_LENGTH_MAX)
+	row.length.value_changed.connect(_on_wait_number.bind(edge_id))
+	_configure_number(row.offset, JunctionDesign.WAIT_OFFSET_MIN, JunctionDesign.WAIT_OFFSET_MAX)
+	row.offset.value_changed.connect(_on_wait_number.bind(edge_id))
 	_wait_rows[edge_id] = row
 	_wait_options[edge_id] = row.kind
 	_wait_length_rows[edge_id] = row.length
@@ -375,12 +389,14 @@ func _make_arm_row(arm: JunctionArm) -> JunctionArmRow:
 	_junction_arms_box.add_child(row)
 	row.title.text = arm.label
 	row.check.button_pressed = _arm_checked.has(arm.edge_id)
-	row.lateral.value = arm.lateral
-	row.slide.value = arm.slide
+	_configure_number(row.lateral, -7.0, 7.0)
+	row.lateral.set_value(arm.lateral)
+	_configure_number(row.slide, 0.0, 12.0)
+	row.slide.set_value(arm.slide)
 	row.at_b = arm.at_b
 	row.check.toggled.connect(_on_arm_toggled.bind(arm.edge_id))
-	row.lateral.value_changed.connect(_on_arm_spin.bind(arm.edge_id))
-	row.slide.value_changed.connect(_on_arm_spin.bind(arm.edge_id))
+	row.lateral.value_changed.connect(_on_arm_number.bind(arm.edge_id))
+	row.slide.value_changed.connect(_on_arm_number.bind(arm.edge_id))
 	return row
 
 
@@ -414,13 +430,13 @@ func _on_arm_toggled(on: bool, edge_id: int) -> void:
 	HudJunctionBus.junction_arm_selection_changed.emit(_arm_checked.duplicate())
 
 
-# @AI:FN <=arm SpinBox value_changed ; emits the row pair so main writes one edge end
-func _on_arm_spin(_value: float, edge_id: int) -> void:
+# @AI:FN <=arm DragNumber value_changed ; emits the row pair so main writes one edge end
+func _on_arm_number(_value: float, edge_id: int) -> void:
 	if _is_syncing or not _arm_rows.has(edge_id):
 		return
 	var row: JunctionArmRow = _arm_rows[edge_id]
 	# @AI:SIG emit=HudJunctionBus.junction_arm_offset_changed ; connect=main.gd:_connect_hud
-	HudJunctionBus.junction_arm_offset_changed.emit(edge_id, row.at_b, row.lateral.value, row.slide.value)
+	HudJunctionBus.junction_arm_offset_changed.emit(edge_id, row.at_b, row.lateral.get_value(), row.slide.get_value())
 
 
 # @AI:FN <=crosswalk checkbox ; gated emit
@@ -492,26 +508,26 @@ func _on_channel_toggled(_on: bool, edge_id: int) -> void:
 	_emit_channel(edge_id)
 
 
-# @AI:FN <=channel spinboxes ; gated emit through the row snapshot
-func _on_channel_spin(_value: float, edge_id: int) -> void:
+# @AI:FN <=channel numeric fields ; gated emit through the row snapshot
+func _on_channel_number(_value: float, edge_id: int) -> void:
 	_emit_channel(edge_id)
 
 
-# @AI:FN <=_on_channel_toggled, _on_channel_spin ; clamped on the UI side before the emit
+# @AI:FN <=_on_channel_toggled, _on_channel_number ; clamped on the UI side before the emit
 func _emit_channel(edge_id: int) -> void:
 	if _is_syncing:
 		return
 	var check := _channel_checks.get(edge_id) as CheckBox
-	var lane := _channel_lane_rows.get(edge_id) as SpinBox
-	var taper := _channel_taper_rows.get(edge_id) as SpinBox
-	var island := _channel_island_rows.get(edge_id) as SpinBox
+	var lane := _channel_lane_rows.get(edge_id) as DragNumber
+	var taper := _channel_taper_rows.get(edge_id) as DragNumber
+	var island := _channel_island_rows.get(edge_id) as DragNumber
 	if check == null or lane == null or taper == null or island == null:
 		return
 	# @AI:SIG emit=HudJunctionBus.junction_channel_changed ; connect=main.gd:_connect_hud
 	HudJunctionBus.junction_channel_changed.emit(edge_id, check.button_pressed,
-		JunctionDesign.clamp_lane_width(lane.value),
-		JunctionDesign.clamp_taper(taper.value),
-		JunctionDesign.clamp_island_width(island.value))
+		JunctionDesign.clamp_lane_width(lane.get_value()),
+		JunctionDesign.clamp_taper(taper.get_value()),
+		JunctionDesign.clamp_island_width(island.get_value()))
 
 
 # @AI:FN <=wait kind dropdown ; gated emit through the row snapshot
@@ -519,21 +535,21 @@ func _on_wait_kind_selected(_index: int, edge_id: int) -> void:
 	_emit_wait(edge_id)
 
 
-# @AI:FN <=wait spinboxes ; gated emit through the row snapshot
-func _on_wait_spin(_value: float, edge_id: int) -> void:
+# @AI:FN <=wait numeric fields ; gated emit through the row snapshot
+func _on_wait_number(_value: float, edge_id: int) -> void:
 	_emit_wait(edge_id)
 
 
-# @AI:FN <=_on_wait_kind_selected, _on_wait_spin ; clamped on the UI side before the emit
+# @AI:FN <=_on_wait_kind_selected, _on_wait_number ; clamped on the UI side before the emit
 func _emit_wait(edge_id: int) -> void:
 	if _is_syncing:
 		return
 	var option := _wait_options.get(edge_id) as OptionButton
-	var length := _wait_length_rows.get(edge_id) as SpinBox
-	var offset := _wait_offset_rows.get(edge_id) as SpinBox
+	var length := _wait_length_rows.get(edge_id) as DragNumber
+	var offset := _wait_offset_rows.get(edge_id) as DragNumber
 	if option == null or length == null or offset == null:
 		return
 	# @AI:SIG emit=HudJunctionBus.junction_wait_changed ; connect=main.gd:_connect_hud
 	HudJunctionBus.junction_wait_changed.emit(edge_id, JunctionDesign.clamp_wait_kind(option.selected),
-		JunctionDesign.clamp_wait_length(length.value),
-		JunctionDesign.clamp_wait_offset(offset.value))
+		JunctionDesign.clamp_wait_length(length.get_value()),
+		JunctionDesign.clamp_wait_offset(offset.get_value()))

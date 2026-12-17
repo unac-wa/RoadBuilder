@@ -1,10 +1,8 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene format=3 uid="uid://i8dcppb2g871"]
 
-[ext_resource type="Script" path="res://scripts/hud/panel/hud_build_bar.gd" id="1_bar"]
-[ext_resource type="Script" path="res://scripts/hud/widget/drag_number.gd" id="2_drag"]
-[ext_resource type="Script" path="res://scripts/hud/widget/save_confirm_button.gd" id="3_confirm"]
-
-[sub_resource type="ButtonGroup" id="ButtonGroup_mode"]
+[ext_resource type="Script" uid="uid://cn1fsct2wcuyo" path="res://scripts/hud/panel/hud_build_bar.gd" id="1_bar"]
+[ext_resource type="Script" uid="uid://bkjbykpt5br85" path="res://scripts/hud/widget/drag_number.gd" id="2_drag"]
+[ext_resource type="PackedScene" path="res://scenes/hud/save_confirm_button.tscn" id="3_confirm"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
 content_margin_left = 16.0
@@ -13,9 +11,6 @@ content_margin_right = 16.0
 content_margin_bottom = 8.0
 bg_color = Color(0.07, 0.07, 0.078, 0.94)
 border_width_left = 3
-border_width_top = 0
-border_width_right = 0
-border_width_bottom = 0
 border_color = Color(0.945, 0.49, 0.125, 1)
 corner_radius_top_left = 8
 corner_radius_top_right = 8
@@ -25,156 +20,162 @@ shadow_color = Color(0, 0, 0, 0.45)
 shadow_size = 12
 shadow_offset = Vector2(0, 4)
 
-[node name="BuildBar" type="PanelContainer"]
+[sub_resource type="ButtonGroup" id="ButtonGroup_mode"]
+
+[node name="BuildBar" type="PanelContainer" unique_id=810989066]
 custom_minimum_size = Vector2(520, 0)
-mouse_filter = 0
 theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
 script = ExtResource("1_bar")
 
-[node name="Box" type="VBoxContainer" parent="."]
+[node name="Box" type="VBoxContainer" parent="." unique_id=2138190028]
 layout_mode = 2
-mouse_filter = 1
 theme_override_constants/separation = 6
 
-[node name="ModeRow" type="HBoxContainer" parent="Box"]
+[node name="ModeRow" type="HBoxContainer" parent="Box" unique_id=978962859]
 layout_mode = 2
-mouse_filter = 1
 theme_override_constants/separation = 6
 
-[node name="ModeTitle" type="Label" parent="Box/ModeRow"]
+[node name="ModeTitle" type="Label" parent="Box/ModeRow" unique_id=800208851]
 layout_mode = 2
-size_flags_vertical = 4
 theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
 text = "建造模式"
 
-[node name="ModeStraight" type="Button" parent="Box/ModeRow"]
+[node name="ModeStraight" type="Button" parent="Box/ModeRow" unique_id=48242935]
 unique_name_in_owner = true
 layout_mode = 2
-focus_mode = 0
 tooltip_text = "两次点击成一条直路"
+focus_mode = 0
 toggle_mode = true
 button_pressed = true
 button_group = SubResource("ButtonGroup_mode")
 text = "直线"
 
-[node name="ModeArc" type="Button" parent="Box/ModeRow"]
+[node name="ModeArc" type="Button" parent="Box/ModeRow" unique_id=1722898582]
 unique_name_in_owner = true
 layout_mode = 2
-focus_mode = 0
 tooltip_text = "三次点击: 起点、二阶控制点、终点,生成二阶贝塞尔曲线"
+focus_mode = 0
 toggle_mode = true
 button_group = SubResource("ButtonGroup_mode")
 text = "标准曲线"
 
-[node name="ModeComplex" type="Button" parent="Box/ModeRow"]
+[node name="ModeComplex" type="Button" parent="Box/ModeRow" unique_id=227240194]
 unique_name_in_owner = true
 layout_mode = 2
-focus_mode = 0
 tooltip_text = "四次点击: 起点、两个三阶控制点、终点,生成三阶贝塞尔曲线"
+focus_mode = 0
 toggle_mode = true
 button_group = SubResource("ButtonGroup_mode")
 text = "复杂曲线"
 
-[node name="ModeTransition" type="Button" parent="Box/ModeRow"]
+[node name="ModeTransition" type="Button" parent="Box/ModeRow" unique_id=1449660826]
 unique_name_in_owner = true
 layout_mode = 2
-focus_mode = 0
 tooltip_text = "先后点击两条道路的端点,按 G2 条件生成 C 型或 S 型过渡曲线"
+focus_mode = 0
 toggle_mode = true
 button_group = SubResource("ButtonGroup_mode")
 text = "过渡曲线"
 
-[node name="ModeSpacer" type="Control" parent="Box/ModeRow"]
+[node name="ModeSpacer" type="Control" parent="Box/ModeRow" unique_id=55196413]
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="PreserveCheck" type="CheckButton" parent="Box/ModeRow"]
+[node name="Continuous" type="CheckButton" parent="Box/ModeRow" unique_id=443746604]
 unique_name_in_owner = true
 layout_mode = 2
+tooltip_text = "沿上一段终点继续绘制直线或曲线，右键结束"
 focus_mode = 0
-tooltip_text = "新建道路不改动现有道路的曲线走向\n路口只按原曲线精确切分"
+text = "连续建造"
+
+[node name="Tangent" type="CheckButton" parent="Box/ModeRow" unique_id=1317675679]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "沿上一段道路的末端切线放置下一段直线或首个控制点"
+focus_mode = 0
+text = "延续切线"
+
+[node name="PreserveCheck" type="CheckButton" parent="Box/ModeRow" unique_id=1518388053]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "新建道路不改动现有道路的曲线走向
+路口只按原曲线精确切分"
+focus_mode = 0
 button_pressed = true
 text = "曲线保护"
 
-[node name="HeightRow" type="HBoxContainer" parent="Box"]
+[node name="HeightRow" type="HBoxContainer" parent="Box" unique_id=128429485]
 layout_mode = 2
-mouse_filter = 1
 theme_override_constants/separation = 6
 
-[node name="HeightTitle" type="Label" parent="Box/HeightRow"]
+[node name="HeightTitle" type="Label" parent="Box/HeightRow" unique_id=440041825]
 layout_mode = 2
-size_flags_vertical = 4
 theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
 text = "建造高度"
 
-[node name="HeightA" type="LineEdit" parent="Box/HeightRow"]
+[node name="HeightA" type="LineEdit" parent="Box/HeightRow" unique_id=1715305168]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(86, 0)
 layout_mode = 2
 tooltip_text = "起点高度: 左键拖动调整, 单击输入, 自动对齐 0.25 米"
 script = ExtResource("2_drag")
 
-[node name="HeightAZero" type="Button" parent="Box/HeightRow"]
+[node name="HeightAZero" type="Button" parent="Box/HeightRow" unique_id=155526104]
 unique_name_in_owner = true
 layout_mode = 2
-focus_mode = 0
 tooltip_text = "起点高度归零"
+focus_mode = 0
 text = "0"
 
-[node name="HeightB" type="LineEdit" parent="Box/HeightRow"]
+[node name="HeightB" type="LineEdit" parent="Box/HeightRow" unique_id=1084463714]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(86, 0)
 layout_mode = 2
 tooltip_text = "终点高度: 左键拖动调整, 单击输入, 自动对齐 0.25 米"
 script = ExtResource("2_drag")
 
-[node name="HeightBZero" type="Button" parent="Box/HeightRow"]
+[node name="HeightBZero" type="Button" parent="Box/HeightRow" unique_id=564973719]
 unique_name_in_owner = true
 layout_mode = 2
-focus_mode = 0
 tooltip_text = "终点高度归零"
+focus_mode = 0
 text = "0"
 
-[node name="ConstraintRow" type="HBoxContainer" parent="Box"]
+[node name="ConstraintRow" type="HBoxContainer" parent="Box" unique_id=826358387]
 layout_mode = 2
-mouse_filter = 1
 theme_override_constants/separation = 6
 
-[node name="ChkVertical" type="CheckButton" parent="Box/ConstraintRow"]
+[node name="ChkVertical" type="CheckButton" parent="Box/ConstraintRow" unique_id=670279538]
 unique_name_in_owner = true
 layout_mode = 2
-focus_mode = 0
 tooltip_text = "目标点与起点保持同一 X,只能上下移动"
-disabled = true
+focus_mode = 0
 text = "垂直对齐"
 
-[node name="ChkHorizontal" type="CheckButton" parent="Box/ConstraintRow"]
+[node name="ChkHorizontal" type="CheckButton" parent="Box/ConstraintRow" unique_id=572260475]
 unique_name_in_owner = true
 layout_mode = 2
-focus_mode = 0
 tooltip_text = "目标点与起点保持同一 Z,只能左右移动"
-disabled = true
+focus_mode = 0
 text = "水平对齐"
 
-[node name="ChkAngle" type="CheckButton" parent="Box/ConstraintRow"]
+[node name="ChkAngle" type="CheckButton" parent="Box/ConstraintRow" unique_id=12537725]
 unique_name_in_owner = true
 layout_mode = 2
-focus_mode = 0
 tooltip_text = "锁定从起点出射的方位角,拖多远都不改方向"
-disabled = true
+focus_mode = 0
 text = "固定角度"
 
-[node name="ChkDistance" type="CheckButton" parent="Box/ConstraintRow"]
+[node name="ChkDistance" type="CheckButton" parent="Box/ConstraintRow" unique_id=2034585591]
 unique_name_in_owner = true
 layout_mode = 2
-focus_mode = 0
 tooltip_text = "锁定与起点的直线距离,只改方向不改长度"
-disabled = true
+focus_mode = 0
 text = "固定间距"
 
-[node name="AngleField" type="SpinBox" parent="Box/ConstraintRow"]
+[node name="AngleField" type="SpinBox" parent="Box/ConstraintRow" unique_id=1906268588]
 unique_name_in_owner = true
 visible = false
 custom_minimum_size = Vector2(74, 0)
@@ -183,7 +184,7 @@ tooltip_text = "固定角度: 从起点出射的方位角"
 max_value = 360.0
 value = 30.0
 
-[node name="DistanceField" type="SpinBox" parent="Box/ConstraintRow"]
+[node name="DistanceField" type="SpinBox" parent="Box/ConstraintRow" unique_id=239399020]
 unique_name_in_owner = true
 visible = false
 custom_minimum_size = Vector2(74, 0)
@@ -194,95 +195,96 @@ max_value = 2000.0
 step = 5.0
 value = 60.0
 
-[node name="FilterRow" type="HBoxContainer" parent="Box"]
+[node name="FilterRow" type="HBoxContainer" parent="Box" unique_id=1201704508]
 layout_mode = 2
-mouse_filter = 1
 theme_override_constants/separation = 6
 
-[node name="Search" type="LineEdit" parent="Box/FilterRow"]
+[node name="Search" type="LineEdit" parent="Box/FilterRow" unique_id=2080507190]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 placeholder_text = "搜索道路类型"
 clear_button_enabled = true
 
-[node name="CategoryOption" type="OptionButton" parent="Box/FilterRow"]
+[node name="CategoryOption" type="OptionButton" parent="Box/FilterRow" unique_id=1381980212]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(120, 0)
 layout_mode = 2
 
-[node name="SaveButton" type="Button" parent="Box/FilterRow"]
+[node name="SaveButton" type="Button" parent="Box/FilterRow" unique_id=1205522629]
 unique_name_in_owner = true
 layout_mode = 2
 tooltip_text = "把当前参数或选中道路保存成一张常用道路卡片"
 text = "保存当前"
 
-[node name="RenameButton" type="Button" parent="Box/FilterRow"]
+[node name="RenameButton" type="Button" parent="Box/FilterRow" unique_id=1041600576]
 unique_name_in_owner = true
 layout_mode = 2
 tooltip_text = "重命名选中的道路类型"
 text = "重命名"
 
-[node name="DeleteButton" type="HBoxContainer" parent="Box/FilterRow"]
+[node name="DeleteButton" parent="Box/FilterRow" unique_id=597878224 instance=ExtResource("3_confirm")]
 unique_name_in_owner = true
 layout_mode = 2
-script = ExtResource("3_confirm")
+action_text = "删除"
+action_tooltip = "删除选中的道路类型"
+requires_confirmation = true
 
-[node name="SumLabel" type="Label" parent="Box/FilterRow"]
+[node name="SumLabel" type="Label" parent="Box/FilterRow" unique_id=180325058]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_vertical = 4
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
 
-[node name="CardScroll" type="ScrollContainer" parent="Box"]
+[node name="CardScroll" type="ScrollContainer" parent="Box" unique_id=1156574982]
 custom_minimum_size = Vector2(0, 108)
 layout_mode = 2
 size_flags_horizontal = 3
 horizontal_scroll_mode = 0
 
-[node name="CardFlow" type="HFlowContainer" parent="Box/CardScroll"]
+[node name="CardFlow" type="HFlowContainer" parent="Box/CardScroll" unique_id=59826171]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/h_separation = 6
 theme_override_constants/v_separation = 6
 
-[node name="RenamePopup" type="PopupPanel" parent="."]
+[node name="RenamePopup" type="PopupPanel" parent="." unique_id=1541198161]
 unique_name_in_owner = true
 title = "重命名道路类型"
 
-[node name="RenameBox" type="VBoxContainer" parent="RenamePopup"]
+[node name="RenameBox" type="VBoxContainer" parent="RenamePopup" unique_id=552174707]
+anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 10.0
-offset_top = 10.0
-offset_right = -10.0
-offset_bottom = -10.0
+offset_left = 4.0
+offset_top = 4.0
+offset_right = 96.0
+offset_bottom = 96.0
 grow_horizontal = 2
 grow_vertical = 2
 theme_override_constants/separation = 8
 
-[node name="RenameTitle" type="Label" parent="RenamePopup/RenameBox"]
+[node name="RenameTitle" type="Label" parent="RenamePopup/RenameBox" unique_id=858189348]
 layout_mode = 2
 text = "重命名道路类型"
 
-[node name="RenameEdit" type="LineEdit" parent="RenamePopup/RenameBox"]
+[node name="RenameEdit" type="LineEdit" parent="RenamePopup/RenameBox" unique_id=858187418]
 unique_name_in_owner = true
 layout_mode = 2
 placeholder_text = "道路类型名称"
 
-[node name="RenameButtons" type="HBoxContainer" parent="RenamePopup/RenameBox"]
+[node name="RenameButtons" type="HBoxContainer" parent="RenamePopup/RenameBox" unique_id=1407183840]
 layout_mode = 2
-alignment = 2
 theme_override_constants/separation = 6
+alignment = 2
 
-[node name="RenameCancel" type="Button" parent="RenamePopup/RenameBox/RenameButtons"]
+[node name="RenameCancel" type="Button" parent="RenamePopup/RenameBox/RenameButtons" unique_id=1139903370]
 unique_name_in_owner = true
 layout_mode = 2
 text = "取消"
 
-[node name="RenameOk" type="Button" parent="RenamePopup/RenameBox/RenameButtons"]
+[node name="RenameOk" type="Button" parent="RenamePopup/RenameBox/RenameButtons" unique_id=861964594]
 unique_name_in_owner = true
 layout_mode = 2
 text = "确定"

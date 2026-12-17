@@ -59,6 +59,8 @@ const DEFAULT_MEDIAN_WIDTH := 1.5
 const SETBACK_MAX := 15.0
 # @AI:VAR median width limits: a rail is always RAIL_WIDTH wide, green spans MIN..MAX
 # @AI:INVARIANT HUD field, lane.from_row and RoadGraph.set_lane_kind share these three values
+const ROAD_WIDTH_MIN := 2.0
+const ROAD_WIDTH_MAX := 5.0
 const MEDIAN_WIDTH_MIN := 0.25
 const MEDIAN_WIDTH_MAX := 20.0
 const RAIL_WIDTH := 0.25
@@ -124,6 +126,12 @@ static func width_range(kind_id: int) -> Vector2:
 
 # @AI:FN <=HUD lane width handler, Lane.from_row, RoadGraph.set_lane_kind ; clamp to width_range
 # @AI:WHY one clamp site for HUD, graph and loader: the three must never disagree
+static func edit_width(kind_id: int, value: float) -> float:
+	if is_median(kind_id):
+		return fit_width(kind_id, value)
+	return clampf(value, ROAD_WIDTH_MIN, ROAD_WIDTH_MAX)
+
+
 static func fit_width(kind_id: int, width: float) -> float:
 	var limits := width_range(kind_id)
 	return clampf(width, limits.x, limits.y)

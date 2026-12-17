@@ -283,19 +283,20 @@ static func _link_next_lane(t: LaneGraph, graph, lane_id: int) -> void:
 		t.next_lane[lane_id] = target
 
 
-# @AI:FN <=_link_next_lane ; lane of the stored guide pair of this entry lane, -1 when the user drew none
+# @AI:FN <=_link_next_lane ; lane of a stored guide pair that departs from the source lane's exit, else -1
 # @AI:WHY design on the key: designs are stored on the junction rep, which is exactly the port key
 static func _manual_next(t: LaneGraph, graph, lane_id: int) -> int:
 	if graph == null or not graph.has_method("get_junction_design"):
 		return -1
-	var design = graph.get_junction_design(t.exit_node[lane_id])
+	var exit_key := t.exit_node[lane_id]
+	var design = graph.get_junction_design(exit_key)
 	if design == null:
 		return -1
 	for row in design.guide_overrides:
 		if int(row.x) != t.edge_id_of[lane_id] or int(row.y) != t.slot_of[lane_id]:
 			continue
 		var target := LaneGraph.encode(int(row.z), int(row.w))
-		if t.is_valid(target):
+		if t.is_valid(target) and t.entry_node[target] == exit_key:
 			return target
 	return -1
 

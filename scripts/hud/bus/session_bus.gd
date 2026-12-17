@@ -1,5 +1,7 @@
 
 extends Node
+
+signal inspector_tab_selected(tab: int)
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_session_bus|deps=none|callers=hud.gd,main_card_block.gd,status_panel.gd,main.gd|risk=2
 #@ai:tags=hud,bus,signal,tool,session,history,layout,status,measure,stats
@@ -8,6 +10,9 @@ extends Node
 # @AI:WHY session scope: tool buttons, history, save slots and layout are one workflow
 
 # @AI:VAR UI intent: emitted by blocks, consumed by main.gd through HudSignalRouter
+signal speed_requested(scale: float)
+signal auto_pause_changed(on: bool)
+signal handles_changed(on: bool)
 signal tool_changed(tool: int)  # @AI:SIG emit=main_card_block.gd ; connect=main.gd:_connect_hud
 signal undo_requested  # @AI:SIG emit=main_card_block.gd ; connect=main.gd:_connect_hud
 signal redo_requested  # @AI:SIG emit=main_card_block.gd ; connect=main.gd:_connect_hud

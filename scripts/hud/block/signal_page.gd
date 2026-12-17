@@ -248,10 +248,10 @@ func _fill_monitor_row(row: SignalMonitorRowItem, entry: Dictionary) -> void:
 		row.status.text = status_text
 	if row.title_color != title_color:
 		row.title_color = title_color
-		row.title.add_theme_color_override("font_color", title_color)
+		row.title.add_theme_color_override(&"font_color", title_color)
 	if row.status_color != status_color:
 		row.status_color = status_color
-		row.status.add_theme_color_override("font_color", status_color)
+		row.status.add_theme_color_override(&"font_color", status_color)
 
 
 # @AI:FN <=_on_monitor_changed ; one row scene instance: node title on the left, lamp state on the right

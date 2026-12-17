@@ -21,13 +21,6 @@ func build() -> void:
 
 # @AI:FN <=HudSessionBus.perf_changed ; one line, never reflows while the numbers grow
 func _on_perf(fps: int, vehicles: int) -> void:
-	_label.text = "FPS %d   车辆 %d" % [fps, vehicles]
-	layout(hud.hud_view_size())
-
-
-# @AI:FN <=hud.gd:_layout_floats ; pinned to the top right corner
-func layout(view: Vector2) -> void:
-	size = get_combined_minimum_size()
-	position = Vector2(
-		view.x - size.x - HudStyle.STACK_OFFSET.x,
-		HudStyle.STACK_OFFSET.y)
+	var value := "车辆 %d    %d FPS" % [vehicles, fps]
+	if _label.text != value:
+		_label.text = value

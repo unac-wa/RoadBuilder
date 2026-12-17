@@ -32,7 +32,7 @@ func _ready() -> void:
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	theme_type_variation = &"GhostButton"
 	# @AI:WHY empty styles: only the drawn lock may change, never the button background or border
-	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
+	for state in [&"normal", &"hover", &"pressed", &"hover_pressed", &"disabled", &"focus"]:
 		add_theme_stylebox_override(state, StyleBoxEmpty.new())
 	toggled.connect(_on_toggled)
 	resized.connect(queue_redraw)

@@ -8,8 +8,9 @@ extends MarkingPopup
 # @AI:INVARIANT presentation and paint popup live in parts 3-4; this part only wires HUD edits to graph writes
 # @AI:HAZARD every handler here assumes the selection ids were validated by _on_graph_changed
 
-# @AI:VAR preset lookup cache: id -> card, rebuilt lazily and dropped when a card is added
-var _preset_by_id: Dictionary[String, RoadPreset] = {}
+# The application owns persisted presets. Controls receive detached copies.
+var _road_presets: Array[RoadPreset] = []
+var _batch_refresh_pending := false
 
 
 # @AI:BLOCK tags=autosave,timer,dirty
@@ -48,7 +49,7 @@ func _write_autosave() -> void:
 	var now := Time.get_datetime_dict_from_system()
 	_autosave_stamp = "%02d:%02d" % [int(now["hour"]), int(now["minute"])]
 	Log.info("autosave ok slot=%d nodes=%d edges=%d" % [autosave_slot, graph.nodes.size(), graph.edges.size()], "main_ui", "_write_autosave")
-	hud.reload_saves()
+	hud.set_save_slots(SaveSlot.list_all())
 	_refresh_network_stats()
 
 
@@ -74,8 +75,7 @@ func _on_lights_toggled(on: bool) -> void:
 
 
 # @AI:FN <=hud.prop_settings_changed ; every props edit becomes one undo step on the selected edge or node
-func _on_prop_settings_changed() -> void:
-	var settings := hud.get_prop_edge_settings()
+func _on_prop_settings_changed(settings: SidewalkPropSettings) -> void:
 	# @AI:BOUNDARY a missing draft must not reach the graph: null would clear the override
 	if settings == null:
 		return
@@ -146,8 +146,8 @@ func _on_junction_arm_selection_changed(edges: PackedInt32Array) -> void:
 # @AI:FN <=hud.clear_requested ; resets all selection + graph (ids restart at 1)
 func _on_clear_requested() -> void:
 	Log.info("clear requested nodes=%d edges=%d" % [graph.nodes.size(), graph.edges.size()], "main_ui", "_on_clear_requested")
-	_chain_anchor = -1
-	_chain_pending_edge = -1
+	_cancel_active_shape_edit()
+	_cancel_chain()
 	_dragging = false
 	_dragging_handle = HandleId.NONE
 	_clear_selection()
@@ -171,6 +171,9 @@ func _on_clear_requested() -> void:
 # @AI:WHY selection may outlive its entity when remove_node cascades edges or clear runs
 func _on_graph_changed() -> void:
 	_hover_dirty = true
+	for i in range(_batch.ids.size() - 1, -1, -1):
+		if not graph.edges.has(_batch.ids[i]):
+			_batch.ids.remove_at(i)
 	Log.debug("graph changed nodes=%d edges=%d" % [graph.nodes.size(), graph.edges.size()], "main_ui", "_on_graph_changed")
 	if _selected_node != -1 and not graph.nodes.has(_selected_node):
 		_selected_node = -1
@@ -206,6 +209,18 @@ func _on_graph_changed() -> void:
 	# @AI:WHY every topology edit restarts the autosave idle timer
 	_has_unsaved = true
 	_dirty_at_msec = Time.get_ticks_msec()
+	if _batch.ids.size() > 1:
+		# One inspector edit can emit changed once for every road.
+		if not _batch_refresh_pending:
+			_batch_refresh_pending = true
+			_refresh_batch_view.call_deferred()
+		return
+	_update_markers()
+	_refresh_network_stats()
+
+
+func _refresh_batch_view() -> void:
+	_batch_refresh_pending = false
 	_update_markers()
 	_refresh_network_stats()
 
@@ -213,24 +228,12 @@ func _on_graph_changed() -> void:
 # @AI:BLOCK tags=build.mode,constraint,preset,replace,chain.cancel
 # @AI:FN <=main_ui handlers, main_input.gd ; drops the chain and any pending split preview
 func _cancel_chain() -> void:
-	_chain_anchor = -1
-	_chain_pending_edge = -1
-	_transition_first = {}
-	_curve_points.clear()
-	_preview.visible = false
-	_hide_curve_preview()
-	# @AI:WHY the capture anchor owns no arm yet: cancelling must not leave it inside the group
-	graph.drop_bare_members()
+	_reset_build_draft()
 
 
-# @AI:FN <=hud.build_mode_changed ; switching mode drops the pending transition pick
 func _on_build_mode_changed(mode: int) -> void:
-	_build_mode = clampi(mode, 0, BuildMode.COUNT - 1)
-	_hover_dirty = true
-	_transition_first = {}
-	_cancel_chain()
+	_switch_build_mode(mode)
 	_update_info()
-	hud.set_info("建造模式: %s\n%s" % [BuildMode.LABELS[_build_mode], BuildMode.TIPS[_build_mode]])
 
 
 # @AI:FN <=hud.build_constraint_toggled ; live toggle, the next preview already honours it
@@ -282,13 +285,11 @@ func _on_road_preset_selected(preset_id: String) -> void:
 	hud.set_info("已选用 %s · %s\n左键放置同参数道路" % [preset.name, preset.summary()])
 
 
-# @AI:FN <=_on_road_preset_selected, _on_replace_preset_selected ; id lookup over a lazy cache
-# @AI:WHY cache: the bar list is stable between card edits, a rescan per dropdown pick is wasted work
 func _find_preset(preset_id: String) -> RoadPreset:
-	if _preset_by_id.is_empty():
-		for preset in hud.build_presets():
-			_preset_by_id[preset.id] = preset
-	return _preset_by_id.get(preset_id, null)
+	for preset in _road_presets:
+		if preset.id == preset_id:
+			return preset
+	return null
 
 
 # @AI:FN <=hud.road_preset_save_requested ; current selection or defaults become a card
@@ -297,11 +298,14 @@ func _on_road_preset_save_requested() -> void:
 	var preset: RoadPreset
 	if _selected_edge != -1 and graph.edges.has(_selected_edge):
 		preset = RoadPreset.from_edge(graph.edges[_selected_edge], stamp, RoadPreset.CATEGORY_CUSTOM)
+	elif _preset_edge != null or _road_template != null:
+		var current := _preset_edge if _preset_edge != null else _road_template
+		preset = RoadPreset.from_edge(current, stamp, RoadPreset.CATEGORY_CUSTOM)
 	else:
 		preset = RoadPreset.from_defaults(_road_defaults, null, stamp, RoadPreset.CATEGORY_CUSTOM)
-	hud.add_build_preset(preset)
-	# @AI:WHY invalidate: the new card must be visible to the next dropdown pick
-	_preset_by_id.clear()
+	_road_presets.append(preset)
+	RoadPreset.save_all(_road_presets)
+	_publish_road_presets()
 	_set_build_preset(preset)
 	hud.set_info("已保存预设 %s,并设为当前道路类型" % preset.name)
 
@@ -314,7 +318,7 @@ func _on_replace_mode_toggled(on: bool) -> void:
 	hud.close_marking_popup()
 	# @AI:WHY seed the first card: arming the mode must not require a dropdown pick first
 	if on and _replace_preset == null:
-		var presets := hud.build_presets()
+		var presets := _road_presets
 		if not presets.is_empty():
 			_replace_preset = presets[0]
 	if builder != null:
@@ -371,12 +375,12 @@ func _on_junction_wait_changed(edge: int, kind: int, length: float, offset: floa
 
 # @AI:FN <=hud.lane_add_requested ; inserts a lane, the selection follows the returned index
 func _on_lane_add_requested() -> void:
-	_apply_lane_op("lane.add", Callable(graph, "add_lane"), hud.lane_insert_index())
+	_apply_lane_op("lane.add", Callable(graph, "add_lane"), _insert_at())
 
 
 # @AI:FN <=hud.median_add_requested ; inserts a median at the chosen position
 func _on_median_add_requested() -> void:
-	_apply_lane_op("median.add", Callable(graph, "add_median"), hud.lane_insert_index())
+	_apply_lane_op("median.add", Callable(graph, "add_median"), _insert_at())
 
 
 # @AI:FN <=hud.lane_remove_requested ; graph clamps the selection when the last lane goes
@@ -388,31 +392,35 @@ func _on_lane_remove_requested() -> void:
 # @AI:WHY shared body: the three edits differ only in the graph verb and the insert index
 # @AI:INVARIANT one transaction per edit: the width delta lands in the same undo step
 func _apply_lane_op(tag: String, op: Callable, index: int) -> void:
-	_begin_edit()
-	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
-		_end_edit(tag)
+	if not graph.edges.has(_selected_edge):
 		return
-	var edge := graph.edges[_selected_edge]
-	var before := _lane_total_width(edge)
-	_selected_lane = int(op.call(_selected_edge, index))
-	hud.set_lanes(edge.lane_group, _selected_lane)
-	_sync_lane_highlight()
-	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
+	var ids := _batch.targets(_selected_edge)
+	var count := graph.edges[_selected_edge].lane_group.lane_count()
+	for id in ids:
+		if graph.edges[id].lane_group.lane_count() != count:
+			hud.set_info("所选路段的车道数量不同，无法同时增删")
+			return
+	_begin_edit()
+	for id in ids:
+		var edge := graph.edges[id]
+		var before := edge.lane_group.total_width()
+		_selected_lane = int(op.call(id, index))
+		_apply_lane_width_delta(id, edge, edge.lane_group.total_width() - before)
 	_end_edit(tag)
-	_update_info(false)
+	_update_info()
 
 
 # @AI:FN <=hud.lane_preset_apply_requested ; bulk replace lanes + marking overrides
 func _on_lane_preset_apply_requested(preset: LanePreset) -> void:
-	_begin_edit()
-	if _selected_edge == -1 or not graph.edges.has(_selected_edge) or preset == null:
-		_end_edit("lane.preset")
+	if not graph.edges.has(_selected_edge) or preset == null:
 		return
-	var edge := graph.edges[_selected_edge]
-	var before := _lane_total_width(edge)
-	graph.apply_lane_preset(_selected_edge, preset)
-	_selected_lane = 0 if not edge.lane_group.lanes.is_empty() else -1
-	_apply_lane_width_delta(edge, _lane_total_width(edge) - before)
+	_begin_edit()
+	for id in _batch.targets(_selected_edge):
+		var edge := graph.edges[id]
+		var before := edge.lane_group.total_width()
+		graph.apply_lane_preset(id, preset)
+		_apply_lane_width_delta(id, edge, edge.lane_group.total_width() - before)
+	_selected_lane = 0
 	_end_edit("lane.preset")
 	_update_info()
 
@@ -420,15 +428,22 @@ func _on_lane_preset_apply_requested(preset: LanePreset) -> void:
 # @AI:FN <=hud.gd width/sidewalk/stop_solid signals (bind RoadEdge.Param) ; edge-scoped
 # @AI:WHY falls back to _road_defaults: width slider doubles as "next new road" parameter
 func _on_setting_changed(value: float, param: int) -> void:
+	if not is_finite(value) or (param == RoadEdge.Param.WIDTH and value <= 0.0):
+		_update_info(false)
+		hud.set_info("尺寸无效，路宽必须大于零")
+		return
 	_begin_edit()
 	if _selected_edge != -1 and graph.edges.has(_selected_edge):
-		graph.set_edge_param(_selected_edge, param, value)
+		for id in _batch.targets(_selected_edge):
+			graph.set_edge_param(id, param, value)
+	elif _preset_edge != null:
+		_preset_edge.set_param(param, value)
 	elif _road_template != null:
 		_road_template.set_param(param, value)
 	else:
 		_road_defaults.set_param(param, value)
 	if param == RoadEdge.Param.WIDTH:
-		hud.set_road_width(value)
+		hud.set_road_width(graph.edges[_selected_edge].width if graph.edges.has(_selected_edge) else value)
 	# @AI:WHY per-param tag: two different sliders must never collapse into one undo step
 	_end_edit("setting.%d" % param)
 	_update_info(false)
@@ -439,8 +454,9 @@ func _on_node_height_changed(at_b: bool, value: float) -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		return
 	_begin_edit()
-	var edge := graph.edges[_selected_edge]
-	graph.set_node_height(edge.b if at_b else edge.a, value)
+	for id in _batch.targets(_selected_edge):
+		var edge := graph.edges[id]
+		graph.set_node_height(edge.b if at_b else edge.a, value)
 	_end_edit("node.height")
 	_update_info(false)
 
@@ -466,11 +482,11 @@ func _on_save_requested(slot_index: int, slot_name: String) -> void:
 	var snapshot := _capture_snapshot()
 	if not SaveSlot.write(index, saved_name, snapshot):
 		Log.error("save failed slot=%d name=%s" % [index, saved_name], "", "main_ui", "_on_save_requested")
-		hud.reload_saves(index)
+		hud.set_save_slots(SaveSlot.list_all(), index)
 		hud.set_info("保存失败,请检查日志")
 		return
 	Log.info("save ok slot=%d name=%s nodes=%d edges=%d" % [index, saved_name, graph.nodes.size(), graph.edges.size()], "main_ui", "_on_save_requested")
-	hud.reload_saves(index)
+	hud.set_save_slots(SaveSlot.list_all(), index)
 	_has_unsaved = false
 	hud.set_info("已保存到档位 %d · %s" % [index, saved_name])
 	_refresh_network_stats()
@@ -499,7 +515,7 @@ func _on_load_requested(slot_index: int) -> void:
 	if snapshot == null:
 		Log.error("load failed slot=%d: missing or corrupt snapshot" % slot_index, "", "main_ui", "_on_load_requested")
 		hud.set_info("档位 %d 没有可读取的存档" % slot_index)
-		hud.reload_saves()
+		hud.set_save_slots(SaveSlot.list_all())
 		return
 	_reset_before_load()
 	snapshot.apply_to(graph, _road_defaults, camera_rig)
@@ -525,14 +541,14 @@ func _on_slot_delete_requested(slot_index: int) -> void:
 		hud.set_info("删除档位 %d 失败" % slot_index)
 		return
 	Log.info("delete slot ok slot=%d" % slot_index, "main_ui", "_on_slot_delete_requested")
-	hud.reload_saves()
+	hud.set_save_slots(SaveSlot.list_all())
 	hud.set_info("已删除档位 %d" % slot_index)
 
 
 # @AI:FN <=_on_load_requested ; drop chain/drag/selection so stale ids never touch restored data
 func _reset_before_load() -> void:
-	_chain_anchor = -1
-	_chain_pending_edge = -1
+	_cancel_active_shape_edit()
+	_cancel_chain()
 	_dragging = false
 	_dragging_handle = HandleId.NONE
 	_dragging_arm.clear()
@@ -555,3 +571,74 @@ func _reset_before_load() -> void:
 		builder.set_hover_anchor({})
 		builder.set_hover_paint(null)
 		builder.set_pending_anchor({})
+
+func _insert_at() -> int:
+	if not graph.edges.has(_selected_edge):
+		return -1
+	var count := graph.edges[_selected_edge].lane_group.lane_count()
+	match _insert_position:
+		RoadHUD.InsertPos.HEAD:
+			return 0
+		RoadHUD.InsertPos.ABOVE:
+			return clampi(_selected_lane, 0, count)
+		RoadHUD.InsertPos.TAIL:
+			return count
+	return clampi(_selected_lane + 1, 0, count)
+
+
+func _load_lane_presets() -> void:
+	HudLaneBus.presets_changed.emit(LanePreset.load_all(), -1)
+
+
+func _save_lane_preset(index: int, preset_name: String) -> void:
+	if not graph.edges.has(_selected_edge) or preset_name.strip_edges().is_empty():
+		hud.set_info("请先选中路段并填写预设名称")
+		return
+	var rows := LanePreset.load_all()
+	var preset := LanePreset.from_edge(graph.edges[_selected_edge], preset_name.strip_edges())
+	if index == -1:
+		index = rows.size()
+		rows.append(preset)
+	elif index >= 0 and index < rows.size():
+		rows[index] = preset
+	else:
+		return
+	LanePreset.save_all(rows)
+	HudLaneBus.presets_changed.emit(rows, index)
+
+
+func _delete_lane_preset(index: int) -> void:
+	var rows := LanePreset.load_all()
+	if index < 0 or index >= rows.size():
+		return
+	rows.remove_at(index)
+	LanePreset.save_all(rows)
+	HudLaneBus.presets_changed.emit(rows, mini(index, rows.size() - 1))
+
+func _publish_road_presets() -> void:
+	var rows: Array[RoadPreset] = []
+	for preset in _road_presets:
+		rows.append(RoadPreset.from_dict(preset.to_dict()))
+	hud.set_build_presets(rows)
+
+
+func _rename_road_preset(id: String, title: String) -> void:
+	var preset := _find_preset(id)
+	if preset == null or title.strip_edges().is_empty():
+		return
+	preset.name = title.strip_edges()
+	RoadPreset.save_all(_road_presets)
+	_publish_road_presets()
+
+
+func _delete_road_preset(id: String) -> void:
+	var preset := _find_preset(id)
+	if preset == null:
+		return
+	_road_presets.erase(preset)
+	if _build_preset == preset:
+		_set_build_preset(null)
+	if _replace_preset == preset:
+		_replace_preset = _road_presets.front() if not _road_presets.is_empty() else null
+	RoadPreset.save_all(_road_presets)
+	_publish_road_presets()

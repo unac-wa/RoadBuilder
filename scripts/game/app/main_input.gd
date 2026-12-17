@@ -7,13 +7,30 @@ extends RoadBuilderInputTopology
 #@ai:chain=input/input_guide.gd,input/input_paint.gd,input/input_select.gd,input/input_delete.gd,input/input_build.gd,input/input_topology.gd,main_input.gd
 #@ai:tags=input,tool.fsm,input.radial,junction.drag,member.drag,guide.edit,guide.edit.radial,guide.line,lane.arrow,split,merge,cross,line.tool,delete,eyedropper,curve.build,transition,replace,measure,focus,build.height,height.gate,tool.hud.sync
 # @AI:INVARIANT full interaction invariants + pick radii live in main_base.gd (part 2)
-# @AI:INVARIANT one click = one history transaction: _unhandled_input opens it before the tool dispatch
+# @AI:INVARIANT selection is read-only until drag release, guide links commit on click
 # @AI:INVARIANT arm gizmo drag outranks member drag, member drag outranks node drag
 # @AI:HAZARD every handler assumes the selection ids were validated by graph.changed
 
 
 # @AI:FN <=hud_base.gd:tool_changed ; clears chain/drag/handle state on any tool switch
+var _right_press_time := 0
+var _hover_lane_index := -1
+var _wheel_point := Vector3.INF
+var _wheel_edge := -1
+var _wheel_node := -1
+
+
 func _on_tool_changed(tool: int) -> void:
+	if tool == _tool:
+		hud.set_tool(tool)
+		return
+	if _shape_drag_active():
+		_finish_shape_drag(false)
+	_cancel_chain()
+	_batch.cancel_box()
+	_batch.ids.clear()
+	_road_overlay.clear()
+	_lane_active = false
 	Log.info("tool switch -> %s" % _tool_name(tool), "main", "_on_tool_changed")
 	# @AI:WHY single writer: toolbar buttons emit the intent, only this handler mirrors the HUD state
 	hud.set_tool(tool)
@@ -147,12 +164,32 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
+				_press_px = mb.position
+				if _tool == RoadHUD.Tool.SELECT and not _guide_edit and not (mb.shift_pressed or mb.ctrl_pressed) and graph.edges.has(_selected_edge):
+					var camera := camera_rig.get_camera()
+					var node_handle := _road_overlay.node_handle_at(camera, mb.position)
+					if node_handle >= 0:
+						var selected_road := graph.edges[_selected_edge]
+						var node_id := selected_road.a if node_handle == 0 else selected_road.b
+						_select_click(graph.nodes[node_id])
+						_hover_dirty = true
+						return
+					var curve_handle := _road_overlay.curve_handle_at(camera, mb.position)
+					if curve_handle >= 0 and _begin_curve_handle_drag(curve_handle):
+						return
+					if _road_overlay.begin(camera, mb.position, graph.edges[_selected_edge], graph):
+						return
 				# @AI:WHY 建造落点用建造高度: 新节点的高程由建造栏决定, 光标必须投在同一层
-				var aim_height := _build_height_b if _tool == RoadHUD.Tool.BUILD else NAN
+				var aim_height := _build_aim_height() if _tool == RoadHUD.Tool.BUILD else NAN
 				var hit := _ground_point_at(mb.position, aim_height)
 				if not hit.is_hit():
 					return
-				_press_px = mb.position
+				if _tool == RoadHUD.Tool.SELECT and (mb.shift_pressed or mb.ctrl_pressed) and not _guide_edit:
+					_begin_batch_pick(mb.position, hit.point)
+					return
+				if _tool == RoadHUD.Tool.SELECT:
+					_select_click(hit.point)
+					return
 				# @AI:WHY remember the press corner: replace mode turns a drag into a box pick
 				if _tool == RoadHUD.Tool.LINE and _replace_active:
 					_replace_rect_from = _snap_point(hit.point)
@@ -162,15 +199,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				# @AI:WHY after the surgery: a node just turned into a junction must not keep a straight pipe
 				graph.seed_pending_transition_guides()
 			else:
-				# @AI:WHY guide click state dies before the drag state resets: release no longer commits a wire
-				_dragging = false
-				_dragging_handle = HandleId.NONE
-				_dragging_arm.clear()
-				_drag_grab = Vector3.ZERO
-				_drag_member = -1
-				_dragging_member = -1
-				_member_grab = Vector3.ZERO
-				_drag_started = false
+				if _shape_drag_active():
+					_preview_shape(mb.position)
+					_finish_shape_drag(true)
+					return
+				if _tool == RoadHUD.Tool.SELECT:
+					return
 				# @AI:WHY box pick runs before the commit: the whole drag lands in one undo step
 				if _replace_rect_from.is_finite():
 					var box_from := _replace_rect_from
@@ -188,30 +222,21 @@ func _unhandled_input(event: InputEvent) -> void:
 				_refresh_network_stats()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			if mb.pressed:
-				# @AI:WHY pending: a right click that never travels keeps its old cancel behaviour
+				_right_press_time = Time.get_ticks_msec()
 				_radial_anchor = mb.position
 				_radial_pending = true
 				_radial_shown = false
-			else:
-				# @AI:WHY gate on press: a right release whose press belonged to the HUD is ignored
-				if _radial_pending:
-					_release_right_click(mb.position)
 	elif event is InputEventMouseMotion:
 		var motion := event as InputEventMouseMotion
 		# @AI:WHY radial gate first: a right drag owns the motion until the button is released
 		if _radial_pending:
 			if not _radial_shown and motion.position.distance_to(_radial_anchor) > radial_open_threshold_px:
-				_radial_shown = true
-				hud.radial_open(_radial_anchor)
+				_open_context_wheel()
 			if _radial_shown:
 				hud.radial_move(motion.position)
 			return
-		# @AI:VAR arm gizmo drag first: it outranks node drag while a junction is selected
-		if _dragging_arm.is_active():
-			# @AI:WHY 锁定手臂高度: 拖动中重新探测会让滑移在高低层之间跳
-			var arm_hit := _ground_point_at(motion.position, _dragging_arm.anchor.y)
-			if arm_hit.is_hit():
-				_apply_arm_drag(arm_hit.point)
+		if _shape_drag_active():
+			_preview_shape(motion.position)
 			return
 		# @AI:WHY lane link click owns the motion: only the yellow hint curve follows, no node drag
 		if not _guide_click_row.is_empty():
@@ -219,106 +244,45 @@ func _unhandled_input(event: InputEvent) -> void:
 			if guide_hit.is_hit():
 				set_guide_hover_point(guide_hit.point)
 			return
-		# @AI:VAR handle drag branch: emits set_edge_curve, returns before node drag
-		if _dragging_handle != HandleId.NONE and _selected_edge != -1 and graph.edges.has(_selected_edge):
-			var controls := builder.get_edge_control_points(_selected_edge)
-			if controls != null and not controls.points.is_empty():
-				var last := controls.points.size() - 1
-				# @AI:WHY 控制柄贴着自己那一端的路面: 拖动平面必须跟着这一端的高度
-				var handle_height := controls.points[0].y if _dragging_handle == HandleId.A else controls.points[last].y
-				var hit := _ground_point_at(motion.position, handle_height)
-				if hit.is_hit():
-					var offset_a := controls.ctrl_a - controls.p0
-					var offset_b := controls.ctrl_b - controls.p3
-					# @AI:WHY seed both handles from auto curve on first drag
-					if _dragging_handle == HandleId.A:
-						offset_a = hit.point - controls.p0
-					else:
-						offset_b = hit.point - controls.p3
-					graph.set_edge_curve(_selected_edge, offset_a, offset_b)
-			return
-		# @AI:VAR member sphere drag: one arm of the selected junction follows the cursor
-		# @AI:WHY before the node drag: the rep drag translates the whole group, a member drag never does
-		if _dragging_member != -1 and _tool == RoadHUD.Tool.SELECT:
-			if not _drag_started:
-				if motion.position.distance_to(_press_px) < drag_threshold_px:
-					return
-				_drag_started = true
-			var member_hit := _ground_point_at(motion.position, graph.get_node_height(_dragging_member))
-			if member_hit.is_hit():
-				graph.move_node(_dragging_member, _snap_point(member_hit.point + _member_grab))
-			return
-		if _dragging and _selected_node != -1 and _tool == RoadHUD.Tool.SELECT:
-			# @AI:WHY threshold: press-release selects; only a real drag moves the node
-			if not _drag_started:
-				if motion.position.distance_to(_press_px) < drag_threshold_px:
-					return
-				_drag_started = true
-			# @AI:WHY 锁定被拖节点高度: 悬空节点拖动时不能用地面平面判断
-			var hit := _ground_point_at(motion.position, graph.get_node_height(_drag_member))
-			if hit.is_hit():
-				# @AI:WHY junction: one delta for every member keeps the grouped shape rigid
-				if graph.junction_of(_selected_node) >= 0 and graph.nodes.has(_drag_member):
-					var target := _snap_point(hit.point + _drag_grab)
-					var delta := target - graph.nodes[_drag_member]
-					if not delta.is_zero_approx():
-						graph.move_junction(graph.junction_of(_selected_node), delta)
-					return
-				# @AI:WHY grab offset: the click point, not the node centre, must stay under the cursor
-				graph.move_node(_selected_node, _snap_point(hit.point + _drag_grab))
 	elif event is InputEventKey:
 		var key := event as InputEventKey
 		if not key.pressed or key.echo:
 			return
+		if _build_key(key):
+			get_viewport().set_input_as_handled()
+			return
 		# @AI:WHY before tool keys: focus must work in every tool without a mode switch
-		if event.is_action_pressed("focus_selected"):
+		if event.is_action_pressed(&"focus_selected"):
 			_focus_selected()
 			return
-		if event.is_action_pressed("focus_network"):
+		if event.is_action_pressed(&"focus_network"):
 			_focus_network()
 			return
 		# @AI:WHY first: undo/redo must win over tool shortcuts sharing the same keys
 		# @AI:WHY exact_match: a ctrl-only undo action would otherwise also match the ctrl+shift redo chord
-		if event.is_action_pressed("edit_redo", false, true):
+		if event.is_action_pressed(&"edit_redo", false, true):
 			_history_redo()
 			return
-		if event.is_action_pressed("edit_undo", false, true):
+		if event.is_action_pressed(&"edit_undo", false, true):
 			_history_undo()
 			return
-		if event.is_action_pressed("cancel"):
-			# @AI:WHY wheel first: Esc aborts the pick without touching chain or selection
-			if _radial_shown:
-				_radial_shown = false
-				_radial_pending = false
-				hud.radial_close()
-				return
-			# @AI:WHY before the popup: a half drawn guide wire is the most recent state to drop
-			_cancel_guide_click()
-			# @AI:WHY Esc first closes the paint popup, a second press clears the selection
-			if _popup_mark != null:
-				_popup_mark = null
-				hud.close_marking_popup()
-				hud.highlight_marking_row(0)
-				hud.highlight_junction_marking_row("")
-			_cancel_chain()
-			_clear_selection()
-			_update_markers()
-			_update_info()
-		elif event.is_action_pressed("delete_selected"):
+		if event.is_action_pressed(&"cancel"):
+			_cancel_step(false)
+		elif event.is_action_pressed(&"delete_selected"):
 			_delete_selection()
-		elif event.is_action_pressed("tool_build"):
+		elif event.is_action_pressed(&"tool_build"):
 			_set_tool(RoadHUD.Tool.BUILD)
-		elif event.is_action_pressed("tool_select"):
+		elif event.is_action_pressed(&"tool_select"):
 			_set_tool(RoadHUD.Tool.SELECT)
-		elif event.is_action_pressed("tool_delete"):
+		elif event.is_action_pressed(&"tool_delete"):
 			_set_tool(RoadHUD.Tool.DELETE)
-		elif event.is_action_pressed("tool_split"):
+		elif event.is_action_pressed(&"tool_split"):
 			_set_tool(RoadHUD.Tool.SPLIT)
-		elif event.is_action_pressed("tool_node_merge"):
+		elif event.is_action_pressed(&"tool_node_merge"):
 			_set_tool(RoadHUD.Tool.NODE_MERGE)
-		elif event.is_action_pressed("tool_line"):
+		elif event.is_action_pressed(&"tool_line"):
 			_set_tool(RoadHUD.Tool.LINE)
-		elif event.is_action_pressed("tool_merge"):
+		elif event.is_action_pressed(&"tool_merge"):
 			_set_tool(RoadHUD.Tool.MERGE)
 
 
@@ -349,49 +313,224 @@ func _handle_left_click(point: Vector3) -> void:
 	_settle_junction_groups()
 
 
-# @AI:BLOCK tags=input,radial.wheel
-# @AI:FN <=_unhandled_input right release ; a shown wheel runs its slot, else the old cancel
-func _release_right_click(point: Vector2) -> void:
-	var shown := _radial_shown
-	_radial_pending = false
-	_radial_shown = false
-	# @AI:WHY first: a right click always drops a half drawn guide wire, wheel or not
-	var had_guide_source := not _guide_click_row.is_empty()
-	_cancel_guide_click()
-	# @AI:WHY drop only the dot pick: a right click must not clear the junction panel or the inspector
-	if had_guide_source and not shown:
-		return
-	if shown:
-		# @AI:WHY replay the release point: the wheel FSM only answers to the last cursor sample
-		hud.radial_move(point)
-		var action := hud.radial_action()
+func _cancel_pointer_gestures() -> void:
+	if _shape_drag_active():
+		_finish_shape_drag(false)
+	_finish_parameter_drag(false)
+	_batch.cancel_box()
+	if _radial_pending:
+		_radial_pending = false
+		_radial_shown = false
 		hud.radial_close()
-		_apply_radial_action(action)
+
+
+# A gesture that began on the road must also finish over a docked panel.
+func _input(event: InputEvent) -> void:
+	if _shape_drag_active():
+		if event is InputEventKey and event.pressed and (event.is_action_pressed(&"edit_undo") or event.is_action_pressed(&"edit_redo") or event.is_action_pressed(&"delete_selected")):
+			_finish_shape_drag(false)
+			return
+		if event.is_action_pressed(&"cancel"):
+			_finish_shape_drag(false)
+			get_viewport().set_input_as_handled()
+			return
+		if event is InputEventMouseMotion or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed):
+			_unhandled_input(event)
+			get_viewport().set_input_as_handled()
+			return
+	if _radial_pending and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+		_release_right_click(event.position)
+		get_viewport().set_input_as_handled()
 		return
-	# @AI:WHY right-click first ends chain, second clears selection (two-stage cancel)
-	if _chain_anchor != -1 or _chain_pending_edge != -1:
-		_cancel_chain()
+	if not _batch.box_start.is_finite() and not _road_overlay.dragging():
+		return
+	if event.is_action_pressed(&"cancel"):
+		_batch.cancel_box()
+		_finish_parameter_drag(false)
+	elif event is InputEventMouseMotion:
+		if _batch.box_start.is_finite():
+			_batch.update_box(event.position)
+		else:
+			_road_overlay.move(event.position)
+			_road_overlay.preview(builder.get_edge_curve(_selected_edge), graph.edges[_selected_edge],
+				_road_overlay.field(), -1, _road_overlay.value, _lock_width)
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		if _batch.box_start.is_finite():
+			_selected_edge = _batch.finish_box(graph, builder, camera_rig.get_camera(), event.position)
+			_show_batch()
+		else:
+			_road_overlay.move(event.position)
+			_finish_parameter_drag(true)
+	get_viewport().set_input_as_handled()
+
+
+func _finish_parameter_drag(commit: bool) -> void:
+	if not _road_overlay.dragging():
+		return
+	var key := _road_overlay.field()
+	var value := _road_overlay.value
+	var changed := _road_overlay.changed_value()
+	_road_overlay.clear()
+	if commit and changed:
+		if key == &"width":
+			_on_setting_changed(value, RoadEdge.Param.WIDTH)
+		else:
+			_on_node_height_changed(key == &"height_b", value)
+	_sync_road_overlay()
+
+
+func _begin_batch_pick(screen: Vector2, point: Vector3) -> void:
+	var id := builder.pick_edge_at(point, edge_pick, point.y)
+	if id == -1:
+		if _selected_edge >= 0 and not _batch.ids.has(_selected_edge):
+			_batch.ids.append(_selected_edge)
+		_batch.begin_box(hud, screen)
+		return
+	_selected_edge = _batch.add(_selected_edge, id)
+	_show_batch()
+
+
+func _show_batch() -> void:
+	_selected_node = -1
+	_lane_active = false
+	_selected_lane = 0
+	if _batch.ids.size() < 2:
+		_batch.ids.clear()
+	_update_markers()
+	_update_info()
+
+
+func _cancel_step(single_step: bool) -> void:
+	if _radial_shown or _radial_pending:
+		_radial_pending = false
+		_radial_shown = false
+		hud.radial_close()
+		return
+	if _shape_drag_active():
+		_finish_shape_drag(false)
+	elif not _guide_click_row.is_empty():
+		_cancel_guide_click()
+	elif _popup_mark != null:
+		_popup_mark = null
+		hud.close_marking_popup()
+		hud.highlight_marking_row(0)
+		hud.highlight_junction_marking_row("")
+	elif _has_build_draft():
+		if not single_step or not _back_build_step():
+			_cancel_chain()
+	elif not _line_first.is_empty():
+		_line_first = {}
+		builder.set_pending_anchor({})
+	elif _node_merge_first != -1:
+		_node_merge_first = -1
+	elif _guide_edit:
+		set_guide_edit(false)
+		hud.set_junction_guide_edit(false)
+	elif _lane_active:
+		_lane_active = false
+		_sync_lane_highlight()
 	else:
 		_clear_selection()
+	_update_markers()
+	_update_info()
+
+
+func _open_context_wheel() -> void:
+	_radial_shown = true
+	_wheel_edge = -1
+	_wheel_node = -1
+	var hit := _ground_point_at(_radial_anchor)
+	var mode := RoadHUD.SelectionMode.NONE
+	if hit.is_hit():
+		_wheel_point = hit.point
+		_wheel_node = graph.nearest_node(hit.point, node_pick)
+		if _wheel_node != -1:
+			mode = RoadHUD.SelectionMode.JUNCTION
+		else:
+			_wheel_edge = builder.pick_edge_at(hit.point, edge_pick, hit.point.y)
+			if _wheel_edge != -1:
+				mode = RoadHUD.SelectionMode.ROAD
+	hud.radial_menu.configure(mode, _lane_active and _wheel_edge == _selected_edge)
+	hud.radial_open(_radial_anchor)
+
+
+func _release_right_click(point: Vector2) -> void:
+	_radial_pending = false
+	if not _radial_shown:
+		_cancel_step(true)
+		return
+	_radial_shown = false
+	if point.distance_to(_radial_anchor) < drag_threshold_px:
+		hud.radial_close()
+		return
+	hud.radial_move(point)
+	var action := hud.radial_action()
+	var confirmed := action != RoadRadialMenu.Action.NONE
+	hud.radial_close(confirmed)
+	if confirmed:
+		_apply_radial_action(action)
+
+
+func _apply_radial_action(action: int) -> void:
+	if graph.edges.has(_wheel_edge) or graph.nodes.has(_wheel_node):
+		var keep_lane := _lane_active and _wheel_edge == _selected_edge
+		var lane := _selected_lane
+		_set_tool(RoadHUD.Tool.SELECT)
+		_clear_selection()
+		if graph.nodes.has(_wheel_node):
+			_selected_node = graph.junction_rep(_wheel_node)
+		else:
+			_selected_edge = _wheel_edge
+			_lane_active = keep_lane
+			_selected_lane = lane if keep_lane else 0
 		_update_markers()
 		_update_info()
-
-
-# @AI:FN <=_release_right_click ; LINE from level 0, SPLIT/MERGE from the node group ring
-func _apply_radial_action(action: int) -> void:
 	match action:
+		RoadRadialMenu.Action.MARKINGS:
+			hud.open_section(RoadHUD.Tab.MARKINGS)
 		RoadRadialMenu.Action.LINE:
 			_set_tool(RoadHUD.Tool.LINE)
+			if _replace_active:
+				_on_replace_mode_toggled(false)
+				hud.set_replace_mode(false)
 		RoadRadialMenu.Action.SPLIT:
 			_set_tool(RoadHUD.Tool.SPLIT)
 		RoadRadialMenu.Action.MERGE:
 			_set_tool(RoadHUD.Tool.MERGE)
 		RoadRadialMenu.Action.GUIDE:
 			_toggle_guide_edit()
-			return
-		_:
-			return
-	Log.info("radial action %d -> %s" % [action, _tool_name(_tool)], "main", "_apply_radial_action")
+		RoadRadialMenu.Action.LANES:
+			hud.open_section(RoadHUD.Tab.LANES)
+		RoadRadialMenu.Action.KIND:
+			hud.open_lane_kind()
+		RoadRadialMenu.Action.ELEVATION:
+			hud.open_section(RoadHUD.Tab.ELEVATION)
+		RoadRadialMenu.Action.SIGNALS:
+			hud.open_section(RoadHUD.Tab.SIGNAL)
+		RoadRadialMenu.Action.SHAPE:
+			hud.open_section(RoadHUD.Tab.JUNCTION)
+		RoadRadialMenu.Action.REPLACE:
+			_set_tool(RoadHUD.Tool.LINE)
+			_on_replace_mode_toggled(true)
+			hud.set_replace_mode(true)
+		RoadRadialMenu.Action.COPY:
+			_eyedropper_click(_wheel_point)
+		RoadRadialMenu.Action.DELETE:
+			_delete_selection()
+		RoadRadialMenu.Action.DIRECTION:
+			if graph.edges.has(_selected_edge) and _selected_lane >= 0:
+				var current := graph.edges[_selected_edge].lane_group.lanes[_selected_lane]
+				_on_lane_forward_changed(_selected_lane, not current.forward)
+		RoadRadialMenu.Action.INSERT:
+			_on_lane_add_requested()
+		RoadRadialMenu.Action.REMOVE:
+			_on_lane_remove_requested()
+		RoadRadialMenu.Action.BUILD:
+			_set_tool(RoadHUD.Tool.BUILD)
+		RoadRadialMenu.Action.SELECT:
+			_set_tool(RoadHUD.Tool.SELECT)
+		RoadRadialMenu.Action.PICK:
+			_set_tool(RoadHUD.Tool.EYEDROPPER)
 
 
 # @AI:FN <=_apply_radial_action radial GUIDE ; arm or drop the lane link edit of the selected junction
@@ -421,6 +560,7 @@ func _eyedropper_click(point: Vector3) -> void:
 	if not _eyedropper.pick_at(point):
 		hud.set_info("吸管: 此处没有可吸取的物体\n点击一条道路吸收它的全部参数")
 		return
+	_set_build_preset(null)
 	_road_template = _eyedropper.road_template()
 	Log.info("eyedropper picked: %s" % _eyedropper.snapshot_label(), "main", "_eyedropper_click")
 	_selected_node = -1

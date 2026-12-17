@@ -62,8 +62,6 @@ func build() -> void:
 	HudStyle.adopt_collapsible(_header, _body, _arrow, true)
 	# @AI:WHY per arm slots: junction paint is stored on each connected edge, like road paint
 	HudStyle.adopt_collapsible(_crosswalk_header, _crosswalk_body, _crosswalk_arrow, true)
-	_clear.set_action("清除所有", true)
-	_clear.set_action_tooltip("清除本节点全部路口/过渡段标线,斑马线不受影响")
 	_clear.confirmed.connect(func() -> void: hud.HudJunctionBus.junction_markings_clear_requested.emit())
 	HudJunctionBus.junction_markings_changed.connect(_on_markings_changed)
 	HudJunctionBus.junction_markings_cleared.connect(_on_markings_cleared)

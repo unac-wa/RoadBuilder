@@ -56,4 +56,4 @@ func layout(view: Vector2) -> void:
 	if not visible:
 		return
 	size = get_combined_minimum_size()
-	position = Vector2((view.x - size.x) * 0.5, HudStyle.STACK_OFFSET.y)
+	position = Vector2((view.x - size.x) * 0.5, HudCard.SIDE_TOP)

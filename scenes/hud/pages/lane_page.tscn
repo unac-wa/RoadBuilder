@@ -4,6 +4,7 @@
 [ext_resource type="Script" path="res://scripts/hud/widget/collapse_arrow.gd" id="2_arrow"]
 [ext_resource type="Script" path="res://scripts/hud/widget/drag_number.gd" id="3_number"]
 [ext_resource type="Script" path="res://scripts/hud/widget/lock_button.gd" id="4_lock"]
+[ext_resource type="Script" path="res://scripts/hud/widget/lane_section.gd" id="5_section"]
 
 [sub_resource type="ButtonGroup" id="ButtonGroup_insert"]
 
@@ -30,7 +31,7 @@ size_flags_horizontal = 3
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
-text = "车道设置"
+text = "车道横断面"
 
 [node name="LaneTotal" type="Label" parent="LaneHeader"]
 unique_name_in_owner = true
@@ -53,6 +54,15 @@ tint = Color(0.52, 0.52, 0.55, 1)
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
+
+[node name="LaneSection" type="Control" parent="LaneBody"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 69)
+script = ExtResource("5_section")
+
+[node name="SectionMenu" type="PopupMenu" parent="LaneBody/LaneSection"]
+unique_name_in_owner = true
 
 [node name="BikeRow" type="HBoxContainer" parent="LaneBody"]
 layout_mode = 2
@@ -153,7 +163,6 @@ text = "选择一条路段以编辑车道"
 
 [node name="LaneScroll" type="ScrollContainer" parent="LaneBody"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 140)
 layout_mode = 2
 horizontal_scroll_mode = 0
 

@@ -14,8 +14,8 @@ const PANEL_COLUMN_GAP := 12.0
 const DRAG_KEEP_VISIBLE := Vector2(80.0, 40.0)
 const PANEL_WIDTH := 460.0
 const CARD_SEPARATION := 10
-const CARD_MARGIN := 16
-const CARD_RADIUS := 8
+const CARD_MARGIN := 12
+const CARD_RADIUS := 6
 const CARD_BORDER_WIDTH := 1
 const CARD_CLICK_SLOP := 4.0
 const COLOR_CARD_BG := Color(0.09, 0.09, 0.098, 0.95)
@@ -23,17 +23,17 @@ const COLOR_CARD_BORDER := Color(0.28, 0.28, 0.3, 0.9)
 const COLOR_CARD_SHADOW := Color(0.0, 0.0, 0.0, 0.5)
 const COLOR_TITLE := Color(0.95, 0.95, 0.95)
 const COLOR_SUBTITLE := Color(0.95, 0.55, 0.18)
-const COLOR_BODY := Color(0.8, 0.8, 0.82)
-const COLOR_MUTED := Color(0.52, 0.52, 0.55, 1.0)
+const COLOR_BODY := UITheme.COLOR_TEXT
+const COLOR_MUTED := UITheme.COLOR_TEXT_DIM
 const COLOR_VALUE := Color(1.0, 0.64, 0.25)
 const COLOR_ROW_LABEL := Color(0.88, 0.88, 0.9)
 const COLOR_TOTAL := Color(0.74, 0.74, 0.76)
 const COLOR_TOTAL_WARN := Color(1.0, 0.38, 0.3)
-const COLOR_HINT := Color(0.46, 0.46, 0.5)
+const COLOR_HINT := UITheme.COLOR_TEXT_DIM
 const COLOR_ROW_ACTIVE := Color(1.0, 0.6, 0.2)
 const COLOR_ROW_ACTIVE_TINT := Color(1.0, 0.85, 0.72)
-const COLOR_ACCENT := Color(0.945, 0.49, 0.125)
-const COLOR_ACCENT_HOVER := Color(1.0, 0.62, 0.26)
+const COLOR_ACCENT := UITheme.COLOR_ACCENT
+const COLOR_ACCENT_HOVER := UITheme.COLOR_ACCENT_HOVER
 const COLOR_LOCK := Color(0.52, 0.52, 0.55, 1.0)
 const COLOR_LOCK_ACTIVE := Color(0.626, 0.626, 0.654, 1.0)
 
@@ -117,7 +117,7 @@ const HUD_SCALE_MAX := 3.0
 const UI_SCALE_OPTIONS: Array[float] = [50.0, 75.0, 90.0, 100.0, 110.0, 125.0, 150.0, 200.0]
 const UI_SCALE_PERCENT_DEFAULT := 100.0
 const LAYOUT_DISPLAY_SECTION := "display"
-const HUD_TOP_INSET := 42.0
+const HUD_TOP_INSET := 62.0
 const HIDE_BUTTON_SIZE := Vector2(76.0, 30.0)
 const HIDE_STRIP_SIZE := Vector2(30.0, 108.0)
 const HIDE_STRIP_POSITION := Vector2(0.0, 220.0)
@@ -138,6 +138,8 @@ const BUILD_BAR_BOTTOM := 58.0
 const LAYOUT_PATH := "user://ui_layout.cfg"
 const CARD_MAIN := "main"
 const CARD_ROAD := "road"
+const CARD_TOP := "session"
+const CARD_BUILD := "build"
 
 # @AI:VAR inspector tab bar
 const TAB_HEIGHT := 30.0
@@ -189,7 +191,7 @@ const LANE_DIRECTION_REVERSE := 1
 # @AI:FN <=blocks ; accent bar + title row shared by every section
 static func section_header(title: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
+	row.add_theme_constant_override(&"separation", 6)
 	row.add_child(HudUiFactory.accent_bar(12.0, COLOR_ACCENT))
 	row.add_child(HudUiFactory.label(title, FONT_SECTION, COLOR_SUBTITLE))
 	return row
@@ -223,10 +225,11 @@ static func collapsible_section(parent: Control, title: String, extra: Label = n
 	header.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	parent.add_child(header)
 	var body := VBoxContainer.new()
-	body.add_theme_constant_override("separation", LANE_ROW_SEPARATION)
+	body.add_theme_constant_override(&"separation", LANE_ROW_SEPARATION)
 	body.visible = expanded
 	parent.add_child(body)
 	arrow.set_expanded(expanded)
+	body.set_meta("fold_arrow", arrow)
 	header.gui_input.connect(_toggle_collapsible.bind(body, arrow))
 	return body
 
@@ -243,6 +246,7 @@ static func _toggle_collapsible(event: InputEvent, body: VBoxContainer, arrow: C
 
 # @AI:FN <=surface page ; adopt a section header + body pair built by the .tscn
 static func adopt_collapsible(header: HBoxContainer, body: VBoxContainer, arrow: CollapseArrow, expanded := true) -> VBoxContainer:
+	body.set_meta("fold_arrow", arrow)
 	header.gui_input.connect(_toggle_collapsible.bind(body, arrow))
 	body.visible = expanded
 	arrow.set_expanded(expanded)
@@ -286,7 +290,7 @@ static func bind_number_field(field: DragNumber, min_v: float, max_v: float, ste
 # @AI:FN <=blocks ; label + drag-number field + unit, replaces the old slider row
 static func number_row(parent: Control, title: String, min_v: float, max_v: float, step_v: float, value: float, decimals: int, show_plus := false, clamp_range := true) -> DragNumber:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", CARD_SEPARATION)
+	row.add_theme_constant_override(&"separation", CARD_SEPARATION)
 	parent.add_child(row)
 	var title_label := HudUiFactory.label(title, FONT_ROW, COLOR_ROW_LABEL)
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
