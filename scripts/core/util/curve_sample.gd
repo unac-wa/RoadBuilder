@@ -30,6 +30,7 @@ var ctrl_b := Vector3.ZERO
 var start_dir := Vector3.ZERO
 var end_dir := Vector3.ZERO
 var manual := false
+var sweep_degraded := false
 
 # @AI:VAR face data: half road width, junction trims, face offsets
 var half_width := 0.0
@@ -85,6 +86,11 @@ func _build_laterals() -> PackedVector3Array:
 	if count < 2:
 		return PackedVector3Array()
 	var tangents := CurveUtil.calc_tangents(points)
+	if manual and params.size() == count:
+		for i in range(1, count - 1):
+			var derivative := p0.bezier_derivative(ctrl_a, ctrl_b, p3, params[i])
+			if not derivative.is_zero_approx():
+				tangents[i] = derivative
 	tangents[0] = start_dir
 	tangents[count - 1] = end_dir
 	for i in count:

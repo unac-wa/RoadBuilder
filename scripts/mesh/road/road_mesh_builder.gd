@@ -23,10 +23,6 @@ const MARK_Y := MeshContext.MARK_Y
 const HULL_LIFT := MeshContext.HULL_LIFT
 const BAND_BOTTOM := MeshContext.BAND_BOTTOM
 const UP := MeshContext.UP
-const EDGE_JITTER_STRIDE := MeshContext.EDGE_JITTER_STRIDE
-const EDGE_JITTER_MOD := MeshContext.EDGE_JITTER_MOD
-const EDGE_JITTER_STEP := MeshContext.EDGE_JITTER_STEP
-const ASPHALT_END_OVERLAY := MeshContext.ASPHALT_END_OVERLAY
 const MIN_EDGE_LENGTH := MeshContext.MIN_EDGE_LENGTH
 const TRIM_MAX_RATIO := MeshContext.TRIM_MAX_RATIO
 const MIN_MID_SEGMENT := MeshContext.MIN_MID_SEGMENT
@@ -163,6 +159,7 @@ var validate_parts := false
 # @AI:SIGNAL mesh_rebuilt ; emitted once per finished job, after every upload and the guide rows
 # @AI:CONNECT road_area_builder.gd:_on_mesh_rebuilt, sidewalk_prop_builder.gd:_on_mesh_rebuilt, tests/test_mesh_hash.gd
 signal mesh_rebuilt
+signal mesh_rebuild_rejected(reason: String)
 
 
 # @AI:VAR data parts: single owner is the context, external callers read them through here
@@ -223,6 +220,8 @@ func setup(g: RoadGraph) -> void:
 	_node_paint.marks = _marks
 	if not _pipeline.rebuild_finished.is_connected(_on_rebuild_finished):
 		_pipeline.rebuild_finished.connect(_on_rebuild_finished)
+	if not _pipeline.rebuild_rejected.is_connected(mesh_rebuild_rejected.emit):
+		_pipeline.rebuild_rejected.connect(mesh_rebuild_rejected.emit)
 	publisher.setup(_ctx.parts, _ctx.sector_index)
 	planner.setup(get_viewport(), publisher, _ctx.sector_index)
 	_ctx.info_cache.info.clear()
@@ -346,17 +345,17 @@ func set_selected_edge(eid: int) -> void:
 # @AI:FN <=road_topology.gd:split_edge ; cached sample of the last rebuild
 # @AI:WHY fallback only runs for half edges created mid-surgery: cache is stale until flush
 func get_edge_curve(eid: int) -> CurveSample:
-	if _ctx.edge_curves.has(eid):
-		return _ctx.edge_curves[eid]
 	var edge: RoadEdge = _ctx.graph.edges.get(eid) if _ctx.graph != null else null
 	if edge == null:
 		return null
+	if _ctx.edge_curves.has(eid):
+		return _ctx.edge_curves[eid]
 	var info: Dictionary[int, NodeInfo] = {}
 	info[edge.a] = _query_entry(edge.a)
 	info[edge.b] = _query_entry(edge.b)
 	if info[edge.a] == null or info[edge.b] == null:
 		return null
-	return _node_paint.sample_edge(eid, info)
+	return _sample_live_edge(eid, info)
 
 
 # @AI:FN <=get_edge_curve, get_edge_control_points, get_arm_face, get_transition_seams ; one cached node entry
@@ -371,6 +370,20 @@ func _query_entry(nid: int) -> NodeInfo:
 	if _ctx.graph == null or not _ctx.graph.nodes.has(nid):
 		return null
 	return NodeInfo.new(_ctx.graph.nodes[nid], _ctx.graph.get_node_height(nid))
+
+
+func _sample_live_edge(eid: int, info: Dictionary[int, NodeInfo]) -> CurveSample:
+	if _ctx.snap == null:
+		return _node_paint.sample_edge(eid, info)
+	# A split or preview can query a new edge while the worker still reads an older graph.
+	var live := MeshContext.new()
+	live.graph = _ctx.graph
+	live.info_cache = _ctx.info_cache
+	live.node_tangent_override = _ctx.node_tangent_override
+	live.seam_band_nodes = _ctx.seam_band_nodes
+	var sampler := MeshNodePaint.new()
+	sampler.ctx = live
+	return sampler.sample_edge(eid, info)
 
 
 # @AI:FN <=road_area_builder._mark_dirty ; scope of the last finished job, read only
@@ -415,6 +428,10 @@ func rebuild() -> void:
 	if _ctx.graph == null or _asphalt == null:
 		return
 	_pipeline.rebuild()
+
+
+func pending_connection_error() -> String:
+	return MeshPipeline.pending_connection_error(_ctx.graph)
 
 
 # @AI:FN engine loop ; drives the staged rebuild, one budget slice per frame
@@ -533,7 +550,11 @@ func get_edge_control_points(eid: int) -> CurveSample:
 	info[edge.b] = _query_entry(edge.b)
 	if info[edge.a] == null or info[edge.b] == null:
 		return null
-	return _node_paint.sample_edge(eid, info)
+	var curve := _sample_live_edge(eid, info)
+	if curve != null and curve.sweep_degraded:
+		curve.ctrl_a = curve.p0 + edge.ctrl_a
+		curve.ctrl_b = curve.p3 + edge.ctrl_b
+	return curve
 
 
 # @AI:FN <=selection_presenter.gd:_build_junction_arms, _rebuild_arm_handles ; arm face frame for gizmos

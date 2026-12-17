@@ -17,7 +17,6 @@ extends RefCounted
 # @AI:INVARIANT stop lines are segment paint: one quad per approach lane, curb to partition
 # @AI:INVARIANT hull/trim and sweep share one resolved outward dir per node end
 # @AI:INVARIANT layer meshes are written by rebuild, the selection/highlight setters and the compose drain; graph.changed defers rebuild
-# @AI:HAZARD per-edge y jitter must stay below HULL_LIFT, else junction seams reappear
 
 # @AI:VAR layer heights stack top->bottom; keep MARK_Y > TINT_Y > ROAD_Y > ground
 # @AI:SYNC geometry/mesh_ribbon.gd:MARK_Y ; the value is defined there only
@@ -30,12 +29,8 @@ const BAND_BOTTOM := 0.001
 const UP := Vector3.UP
 
 # @AI:VAR deterministic per-edge jitter: breaks coplanar z-fighting between straight arms
-const EDGE_JITTER_STRIDE := 13
-const EDGE_JITTER_MOD := 7
-const EDGE_JITTER_STEP := 0.0005
 
 # @AI:VAR curve sampling: overlay hides trim mismatch; sagitta driven, no fixed step
-const ASPHALT_END_OVERLAY := 1.2
 const MIN_EDGE_LENGTH := 0.1
 const TRIM_MAX_RATIO := 0.45
 # @AI:VAR shortest asphalt kept between the two end faces of one edge

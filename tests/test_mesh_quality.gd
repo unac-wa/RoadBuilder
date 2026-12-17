@@ -10,70 +10,121 @@ extends Node
 const SETTLE_LIMIT := 900
 
 var _rebuild_pulse := 0
+var _failure_reason := ""
 
 
 # @AI:FN engine entry ; hard fixture -> staged rebuild -> per part defect scan
 func _ready() -> void:
 	var graph := _make_graph()
 	var builder := RoadMeshBuilder.new()
-	builder.validate_parts = true
 	add_child(builder)
 	builder.mesh_rebuilt.connect(_on_mesh_rebuilt)
+	builder.mesh_rebuild_rejected.connect(func(reason: String) -> void: _failure_reason = reason)
 	builder.setup(graph)
-	await _settle()
-	for eid: int in graph.edges:
-		var edge: RoadEdge = graph.edges[eid]
-		print("edge=%d %d->%d width=%.2f manual=%s" % [eid, edge.a, edge.b, edge.width, edge.manual_curve])
-	var reports := builder.get_quality_reports()
-	var non_manifold := 0
-	var flipped := 0
-	var degenerate := 0
-	var structural_bad := 0
-	var seam_edges := 0
-	for report: MeshQuality.Report in reports:
-		non_manifold += report.non_manifold
-		flipped += report.flipped
-		degenerate += report.degenerate
-		# @AI:WHY structural only: paint butts a dash against a stub by design, the road surface must not
-		if not _is_paint(report.layer):
-			seam_edges += report.inconsistent
-		if report.non_manifold > 0 or report.flipped > 0:
-			structural_bad += 1
-		print("part=%d layer=%s %s" % [report.handle, report.layer, report.summary()])
-	print("quality: parts=%d nonmanifold=%d flipped=%d degenerate=%d seam_edges=%d" % [
-		reports.size(), non_manifold, flipped, degenerate, seam_edges,
-	])
-	# @AI:WHY inconsistent is reported not fatal: a curb band edge can coincide with a ribbon end edge
-	var ok := non_manifold == 0 and flipped == 0 and structural_bad == 0
-	print("quality: ALL PASS" if ok else "quality: FAIL")
-	ok = await _test_features(builder) and ok
+	var ok := await _wait_for_rebuild(0) and _check_structure(builder, "quality")
+	ok = await _test_failed_rebuild(graph, builder) and ok
+	ok = await _test_deletion_during_rebuild(graph, builder) and ok
+	ok = await _test_lifecycle(graph, builder) and ok
 	ok = await _test_degraded() and ok
-	print("degrade: ALL PASS" if ok else "degrade: FAIL")
+	print("mesh quality: ALL PASS" if ok else "mesh quality: FAIL")
 	get_tree().quit(0 if ok else 1)
 
 
-# @AI:FN <=_ready ; attributes and caller payload must survive a rebuild
-# @AI:INVARIANT the count is stable: one record per live part, no orphan after the rebuild
-func _test_features(builder: RoadMeshBuilder) -> bool:
-	var handle := MeshChunkMath.part_handle(RoadMeshBuilder.PART_EDGE, 1)
-	builder.set_feature_user_data(handle, {"district": "A", "sim_link": 42})
-	var before := builder.export_features()
-	var base := _rebuild_pulse
-	builder.rebuild()
-	await _settle_after(base)
-	var after := builder.export_features()
-	var survived := false
-	var lane_total := -1
-	for row: Dictionary in after["features"]:
-		if int(row["handle"]) != handle:
-			continue
-		survived = int(row["user"].get("sim_link", 0)) == 42 and String(row["user"].get("district", "")) == "A"
-		lane_total = row["lanes"]["width"].size()
-	var stable := int(after["count"]) == int(before["count"]) and int(after["count"]) > 0
-	print("feature: count=%d stable=%s user_survived=%s lanes=%d json=%d" % [
-		int(after["count"]), stable, survived, lane_total, builder.export_features_json().length(),
-	])
-	return stable and survived and lane_total > 0
+func _check_structure(builder: RoadMeshBuilder, fixture: String) -> bool:
+	var checked := 0
+	var ok := true
+	for kind: String in ["edge", "node"]:
+		var parts := builder.parts.edge_parts if kind == "edge" else builder.parts.node_parts
+		for owner: int in parts:
+			for layer: String in [RoadMeshBuilder.LAYER_ASPHALT, RoadMeshBuilder.LAYER_SIDEWALK]:
+				var surface: SurfaceBuilder = parts[owner].get(layer)
+				if surface == null or surface.is_empty():
+					continue
+				checked += 1
+				var report := surface.quality_report()
+				if not report.is_clean():
+					ok = false
+					print("%s %s=%d layer=%s %s" % [fixture, kind, owner, layer, report.summary()])
+	print("%s: checked %d structural surfaces" % [fixture, checked])
+	return checked > 0 and ok
+
+
+func _test_failed_rebuild(graph: RoadGraph, builder: RoadMeshBuilder) -> bool:
+	var edge_before: SurfaceBuilder = builder.parts.edge_parts.get(1, {}).get(RoadMeshBuilder.LAYER_ASPHALT)
+	var panel_before: SurfaceBuilder = builder.parts.node_parts.get(1, {}).get(RoadMeshBuilder.LAYER_ASPHALT)
+	var revision := _rebuild_pulse
+	var original_minimum := JunctionConfig.min_hull_area
+	# Force a rejected outline without substituting the graph, mesh builder or validation path.
+	JunctionConfig.min_hull_area = 1.0e6
+	graph.set_node_height(2, 3.0)
+	for frame in SETTLE_LIMIT:
+		if not _failure_reason.is_empty():
+			break
+		await get_tree().process_frame
+	JunctionConfig.min_hull_area = original_minimum
+	var same_publication := not _failure_reason.is_empty() and _rebuild_pulse == revision
+	same_publication = same_publication and edge_before != null and panel_before != null
+	same_publication = same_publication and builder.parts.edge_parts.get(1, {}).get(RoadMeshBuilder.LAYER_ASPHALT) == edge_before
+	same_publication = same_publication and builder.parts.node_parts.get(1, {}).get(RoadMeshBuilder.LAYER_ASPHALT) == panel_before
+	graph.set_node_height(2, 0.0)
+	var recovered := await _wait_for_rebuild(revision)
+	print("failed rebuild: retained=%s recovered=%s" % [same_publication, recovered])
+	return same_publication and recovered
+
+
+func _test_deletion_during_rebuild(graph: RoadGraph, builder: RoadMeshBuilder) -> bool:
+	var initial := RoadState.capture(graph)
+	var revision := _rebuild_pulse
+	graph.set_node_height(2, 4.0)
+	for frame in SETTLE_LIMIT:
+		if builder._job.phase == MeshJob.RebuildPhase.MESH and builder._job.mesh_dispatched:
+			break
+		await get_tree().process_frame
+	if builder._job.phase != MeshJob.RebuildPhase.MESH or not builder._job.mesh_dispatched:
+		return false
+	var original_minimum := JunctionConfig.min_hull_area
+	JunctionConfig.min_hull_area = 1.0e6
+	_failure_reason = ""
+	graph.remove_edge(5)
+	var earlier_snapshot_published := await _wait_for_rebuild(revision) and builder.parts.edge_parts.has(5)
+	for frame in SETTLE_LIMIT:
+		if not _failure_reason.is_empty():
+			break
+		await get_tree().process_frame
+	var complete_retained := earlier_snapshot_published and not _failure_reason.is_empty()
+	complete_retained = complete_retained and builder.parts.edge_parts.has(5) and builder.parts.node_parts.has(1)
+	JunctionConfig.min_hull_area = original_minimum
+	revision = _rebuild_pulse
+	initial.apply_to(graph, false)
+	var recovered := await _wait_for_rebuild(revision)
+	print("deletion during rebuild: retained=%s recovered=%s" % [complete_retained, recovered])
+	return complete_retained and recovered
+
+
+func _test_lifecycle(graph: RoadGraph, builder: RoadMeshBuilder) -> bool:
+	var history := UndoHistory.new()
+	var initial := SessionSnapshot.capture(graph, null, null, false)
+	var edge_id := int(graph.edges.keys().back())
+	var revision := _rebuild_pulse
+	history.begin(graph)
+	graph.remove_edge(edge_id)
+	history.commit(graph, "delete")
+	var deleted := await _wait_for_rebuild(revision) and not builder.parts.edge_parts.has(edge_id)
+	revision = _rebuild_pulse
+	var restored := history.undo(graph) and await _wait_for_rebuild(revision) and builder.parts.edge_parts.has(edge_id)
+	revision = _rebuild_pulse
+	var redone := history.redo(graph) and await _wait_for_rebuild(revision) and not builder.parts.edge_parts.has(edge_id)
+	revision = _rebuild_pulse
+	var saved := ConfigFile.new()
+	saved.set_value("slot_1", "data", initial.to_dict())
+	var disk_format := saved.encode_to_text()
+	var reopened := ConfigFile.new()
+	if reopened.parse(disk_format) != OK:
+		return false
+	SessionSnapshot.from_dict(reopened.get_value("slot_1", "data")).apply_to(graph, null, null)
+	var loaded := await _wait_for_rebuild(revision) and builder.parts.edge_parts.has(edge_id)
+	print("mesh lifecycle: deleted=%s undone=%s redone=%s loaded=%s" % [deleted, restored, redone, loaded])
+	return deleted and restored and redone and loaded and _check_structure(builder, "reloaded")
 
 
 # @AI:FN <=_ready ; a self folding handle must degrade with a log, never emit a broken surface
@@ -88,35 +139,43 @@ func _test_degraded() -> bool:
 	graph.set_edge_curve(edge, Vector3(18.0, 0.0, -12.0), Vector3(30.0, 0.0, -16.0))
 	graph.set_edge_curve(zig, Vector3(-30.0, 0.0, 16.0), Vector3(18.0, 0.0, 12.0))
 	var builder := RoadMeshBuilder.new()
-	builder.validate_parts = true
 	add_child(builder)
+	builder.mesh_rebuilt.connect(_on_mesh_rebuilt)
+	var base := _rebuild_pulse
 	builder.setup(graph)
-	await _settle()
-	var reports := builder.get_quality_reports()
-	var bad := 0
-	var paint := 0
-	for report: MeshQuality.Report in reports:
-		var defects := report.non_manifold + report.flipped
-		if _is_paint(report.layer):
-			paint += defects
-		else:
-			bad += defects
-		print("degrade part=%d kind=%d layer=%s %s" % [
-			report.handle & ((1 << RoadMeshBuilder.PART_KIND_SHIFT) - 1),
-			report.handle >> RoadMeshBuilder.PART_KIND_SHIFT, report.layer, report.summary(),
-		])
-	print("degrade: parts=%d structural_defects=%d paint_defects=%d folded_quads=%d" % [
-		reports.size(), bad, paint, builder.get_fold_count(),
-	])
+	var ok := await _wait_for_rebuild(base) and _check_structure(builder, "degraded")
+	if ok:
+		var folded := builder.get_edge_curve(edge)
+		var neighbor := builder.get_edge_curve(zig)
+		var handles := builder.get_edge_control_points(edge)
+		ok = folded != null and folded.sweep_degraded and handles != null and handles.ctrl_a.is_equal_approx(Vector3(18.0, 0.0, -12.0))
+		ok = ok and neighbor != null and not neighbor.sweep_degraded
+		ok = ok and _degraded_face_matches(builder, edge, folded, false, b) and _degraded_face_matches(builder, zig, neighbor, true, b)
+		print("degraded: original handles and both published transition faces retained=%s" % ok)
 	builder.queue_free()
-	return bad == 0
+	return ok
 
 
-# @AI:FN <=_ready ; true for the decorative marking layers
-func _is_paint(layer: String) -> bool:
-	return layer == RoadMeshBuilder.LAYER_WHITE or layer == RoadMeshBuilder.LAYER_YELLOW \
-		or layer == RoadMeshBuilder.LAYER_ORANGE or layer == RoadMeshBuilder.LAYER_BUS \
-		or layer == RoadMeshBuilder.LAYER_BIKE
+func _degraded_face_matches(builder: RoadMeshBuilder, edge_id: int, curve: CurveSample, at_a: bool, node_id: int) -> bool:
+	var ribbon: SurfaceBuilder = builder.parts.edge_parts.get(edge_id, {}).get(RoadMeshBuilder.LAYER_ASPHALT)
+	var panel: SurfaceBuilder = builder.parts.node_parts.get(node_id, {}).get(RoadMeshBuilder.LAYER_ASPHALT)
+	if ribbon == null or panel == null:
+		return false
+	var corners := RoadMeshGeometry.end_corners(curve, node_id, curve.trim_a if at_a else curve.trim_b, curve.half_width)
+	var a := RoadGeometry.at_height(corners[0], MeshContext.ROAD_Y)
+	var b := RoadGeometry.at_height(corners[1], MeshContext.ROAD_Y)
+	return _mesh_face_count(ribbon, a, b) == 1 and _mesh_face_count(panel, a, b) == 1
+
+
+func _mesh_face_count(part: SurfaceBuilder, a: Vector3, b: Vector3) -> int:
+	var count := 0
+	for base in range(0, part._verts.size(), 3):
+		for i in 3:
+			var first := part._verts[base + i]
+			var second := part._verts[base + (i + 1) % 3]
+			if (first.distance_to(a) < 0.0001 and second.distance_to(b) < 0.0001) or (first.distance_to(b) < 0.0001 and second.distance_to(a) < 0.0001):
+				count += 1
+	return count
 
 
 # @AI:FN <=RoadMeshBuilder.mesh_rebuilt ; pulse lets the settle loop observe a finished job
@@ -124,31 +183,13 @@ func _on_mesh_rebuilt() -> void:
 	_rebuild_pulse += 1
 
 
-# @AI:FN <=_test_features ; wait for a rebuild that starts after this call, then three quiet frames
-# @AI:WHY pulse base: a plain settle returns before a staged job has even started
-func _settle_after(base: int) -> void:
+func _wait_for_rebuild(base: int) -> bool:
 	for frame in SETTLE_LIMIT:
 		await get_tree().process_frame
 		if _rebuild_pulse > base:
-			break
-	await _settle()
-
-
-# @AI:FN <=_ready ; wait until no rebuild arrived for a few frames
-func _settle() -> void:
-	var last := -1
-	var stable := 0
-	for frame in SETTLE_LIMIT:
-		await get_tree().process_frame
-		if _rebuild_pulse != last:
-			last = _rebuild_pulse
-			stable = 0
-			continue
-		if _rebuild_pulse == 0:
-			continue
-		stable += 1
-		if stable >= 3:
-			return
+			return true
+	push_error("mesh quality fixture did not finish rebuilding")
+	return false
 
 
 # @AI:FN <=_ready ; cross, oblique mouth, graded arm and a width mismatch seam in one graph

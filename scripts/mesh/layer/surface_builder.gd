@@ -46,6 +46,10 @@ func is_empty() -> bool:
 	return _verts.is_empty()
 
 
+func quality_report() -> MeshQuality.Report:
+	return MeshQuality.analyze(_verts, _normals)
+
+
 # @AI:FN planar uv: XZ projection keeps texture continuous across swept quads
 func _uv(p: Vector3) -> Vector2:
 	return (PointUtil.point_to_xz(p) - uv_origin) * _inv_uv_scale

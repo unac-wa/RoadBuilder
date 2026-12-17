@@ -192,14 +192,53 @@ static func build_loop(node: NodeInfo, corners: PackedVector3Array, split: bool)
 		MeshRibbon.loop_append(loop, elevations, next.c_right)
 		i += step
 	MeshRibbon.close_ring(loop, elevations)
-	if not _loop_valid(loop):
-		Log.warn("group=%d rep=%d members=%d arm=-1 angle=0.0 gap=0.0 reason=hull_fallback" % [node.group, node.group, node.arms.size()], "junction", "build_loop")
+	if not _loop_valid(loop) or not _elevations_valid(loop, elevations):
+		node.degradation_reason = "loop_invalid" if not _loop_valid(loop) else "elevation_invalid"
 		node.corner_inner.clear()
 		node.corner_outer.clear()
 		loop = _fallback_hull(node)
-		elevations = PackedFloat32Array()
+		elevations = _fallback_elevations(node, loop)
+		_fallback_bands(node, loop, elevations)
+		node.geometry_valid = _loop_valid(loop) and _elevations_valid(loop, elevations) and _faces_on_boundary(node, loop, elevations)
+		if not node.geometry_valid:
+			node.degradation_reason = "face_outside_hull" if _loop_valid(loop) else "hull_invalid"
+			loop.clear()
+			elevations.clear()
+		Log.warn("group=%d at=(%.3f,%.3f) arms=%d reason=%s" % [node.group, node.pos.x, node.pos.z, node.arms.size(), node.degradation_reason], "junction", "build_loop")
+	else:
+		node.degradation_reason = ""
+		node.geometry_valid = true
+	if node.geometry_valid:
+		_finish_sidewalk_bands(node)
 	node.hull_y = elevations
 	return loop
+
+
+static func _finish_sidewalk_bands(node: NodeInfo) -> void:
+	for i in range(node.corner_inner.size() - 1, -1, -1):
+		var inner := node.corner_inner[i]
+		var outer := node.corner_outer[i]
+		if inner.size() < 2 or inner.size() != outer.size():
+			continue
+		var polygon := PackedVector2Array()
+		for point in MeshRibbon.sidewalk_outline(inner, outer):
+			polygon.append(PointUtil.point_to_xz(point))
+		if JunctionHull.is_simple(polygon) and not RoadPolygon.triangulate(polygon).is_empty():
+			continue
+		# Keep each road's curb face and taper it before the crossing corner.
+		node.corner_inner.remove_at(i)
+		node.corner_outer.remove_at(i)
+		var fraction := 0.4 if inner.size() == 2 else 0.8
+		for end: int in [0, inner.size() - 1]:
+			if inner[end].distance_to(outer[end]) <= RoadGeometry.EPS:
+				continue
+			var neighbor := 1 if end == 0 else end - 1
+			var tip := inner[end].lerp(inner[neighbor], fraction)
+			node.corner_inner.append(PackedVector3Array([inner[end], tip]))
+			node.corner_outer.append(PackedVector3Array([outer[end], tip]))
+		if node.degradation_reason.is_empty():
+			node.degradation_reason = "sidewalk_corner"
+			Log.warn("group=%d at=(%.3f,%.3f) reason=sidewalk_corner" % [node.group, node.pos.x, node.pos.z], "junction", "build_loop")
 
 
 # @AI:FN <=build_loop, drop_nose_corners ; nose when the face wedge is wide, i.e. a ramp or channelized turn
@@ -207,7 +246,9 @@ static func build_loop(node: NodeInfo, corners: PackedVector3Array, split: bool)
 # @AI:WHY split injected: the panel module holds no graph access
 static func _nose_wanted(node: NodeInfo, arm: ArmInfo, next: ArmInfo, split: bool) -> bool:
 	var wedge := 180.0 - rad_to_deg(arm.dir.angle_to(next.dir))
-	if wedge >= JunctionConfig.large_angle_deg:
+	# @AI:WHY a 120 degree corner in an ordinary skew crossing is still a curb fillet;
+	# @AI:WHY an unsplit nose is reserved for very narrow ramp mouths
+	if wedge >= maxf(JunctionConfig.large_angle_deg, 135.0):
 		return true
 	return node.junction and wedge >= NOSE_SPLIT_WEDGE_DEG and split
 
@@ -249,9 +290,24 @@ static func _append_nose_band(node: NodeInfo, arm: ArmInfo, next: ArmInfo, tip: 
 static func _loop_valid(loop: PackedVector2Array) -> bool:
 	if loop.size() < 3:
 		return false
+	for point in loop:
+		if not is_finite(point.x) or not is_finite(point.y):
+			return false
 	if RoadGeometry.signed_area(loop) < JunctionConfig.min_hull_area:
 		return false
-	return JunctionHull.is_simple(loop)
+	if not JunctionHull.is_simple(loop):
+		return false
+	return not RoadPolygon.triangulate(loop).is_empty()
+
+
+# @AI:FN <=build_loop ; heights must cover every outline vertex without NaN or INF
+static func _elevations_valid(loop: PackedVector2Array, elevations: PackedFloat32Array) -> bool:
+	if elevations.size() != loop.size():
+		return false
+	for height in elevations:
+		if not is_finite(height):
+			return false
+	return true
 
 
 # @AI:FN <=build_loop ; convex hull of every arm face, the outer bound of the panel
@@ -263,6 +319,155 @@ static func _fallback_hull(node: NodeInfo) -> PackedVector2Array:
 	for i in faces.size():
 		flat[i] = Vector2(faces[i].x, faces[i].z)
 	return JunctionHull.convex_hull(flat)
+
+
+# @AI:FN <=build_loop ; keep face endpoints that the convex hull would discard as collinear
+# @AI:FN <=build_loop ; every retained end face must form a segment in the planar panel boundary
+static func _faces_on_boundary(node: NodeInfo, loop: PackedVector2Array, elevations: PackedFloat32Array) -> bool:
+	for arm in node.arms:
+		if arm.absorbed:
+			continue
+		if not _face_path_matches(loop, elevations, arm.c_right, arm.c_left, 1):
+			if not _face_path_matches(loop, elevations, arm.c_right, arm.c_left, -1):
+				return false
+	return true
+
+
+# @AI:FN <=_faces_on_boundary ; endpoints alone are insufficient: every intervening boundary point must follow this face
+static func _face_path_matches(loop: PackedVector2Array, elevations: PackedFloat32Array, from: Vector3, to: Vector3, step: int) -> bool:
+	var start := _face_vertex(loop, elevations, from)
+	var finish := _face_vertex(loop, elevations, to)
+	if start == -1 or finish == -1 or start == finish:
+		return false
+	var span := Vector2(to.x - from.x, to.z - from.z)
+	var length_sq := span.length_squared()
+	if length_sq <= 1e-8:
+		return false
+	if posmod(start + step, loop.size()) != finish:
+		return false
+	var t_start := (loop[start] - Vector2(from.x, from.z)).dot(span) / length_sq
+	var t_finish := (loop[finish] - Vector2(from.x, from.z)).dot(span) / length_sq
+	return (
+		loop[start].distance_to(Vector2(from.x, from.z)) <= 0.001
+		and loop[finish].distance_to(Vector2(to.x, to.z)) <= 0.001
+		and t_start >= -0.001 and t_start <= 0.001
+		and t_finish >= 0.999 and t_finish <= 1.001
+		and absf(elevations[start] - from.y) <= 0.001
+		and absf(elevations[finish] - to.y) <= 0.001
+	)
+
+
+# @AI:FN <=_face_path_matches ; first exact position and elevation index of an endpoint
+static func _face_vertex(loop: PackedVector2Array, elevations: PackedFloat32Array, face: Vector3) -> int:
+	for i in loop.size():
+		if loop[i].distance_to(Vector2(face.x, face.z)) <= 0.001 and absf(elevations[i] - face.y) <= 0.001:
+			return i
+	return -1
+
+
+# @AI:FN <=build_loop ; restore the graded end-face heights after the planar hull reorders vertices
+static func _fallback_elevations(node: NodeInfo, loop: PackedVector2Array) -> PackedFloat32Array:
+	var result := PackedFloat32Array()
+	for point in loop:
+		var best_distance := INF
+		var best_height := node.elev
+		for arm in node.arms:
+			if arm.absorbed:
+				continue
+			var a := Vector2(arm.c_right.x, arm.c_right.z)
+			var b := Vector2(arm.c_left.x, arm.c_left.z)
+			var span := b - a
+			var t := clampf((point - a).dot(span) / maxf(span.length_squared(), 1e-8), 0.0, 1.0)
+			var distance := point.distance_to(a.lerp(b, t))
+			if distance < best_distance:
+				best_distance = distance
+				best_height = lerpf(arm.c_right.y, arm.c_left.y, t)
+		result.append(best_height)
+	return result
+
+
+# @AI:FN <=build_loop ; retain a continuous curb band when the rounded loop falls back to its hull
+static func _fallback_bands(node: NodeInfo, loop: PackedVector2Array, elevations: PackedFloat32Array) -> void:
+	if loop.size() < 3 or elevations.size() != loop.size():
+		return
+	var face_edges := PackedByteArray()
+	face_edges.resize(loop.size())
+	var first_face_edge := -1
+	for i in loop.size():
+		var next := (i + 1) % loop.size()
+		for arm in node.arms:
+			if arm.absorbed:
+				continue
+			if _point_on_face(loop[i], elevations[i], arm.c_right, arm.c_left) and _point_on_face(loop[next], elevations[next], arm.c_right, arm.c_left):
+				face_edges[i] = 1
+				first_face_edge = i if first_face_edge == -1 else first_face_edge
+				break
+	if first_face_edge == -1:
+		return
+	var inner := PackedVector3Array()
+	var outer := PackedVector3Array()
+	for offset in loop.size():
+		var edge := (first_face_edge + 1 + offset) % loop.size()
+		if face_edges[edge] != 0:
+			_append_fallback_band(node, inner, outer)
+			inner.clear()
+			outer.clear()
+			continue
+		var a_index := edge
+		var b_index := (edge + 1) % loop.size()
+		if inner.is_empty():
+			inner.append(Vector3(loop[a_index].x, elevations[a_index], loop[a_index].y))
+			outer.append(_fallback_outer(node, loop, elevations, a_index))
+		inner.append(Vector3(loop[b_index].x, elevations[b_index], loop[b_index].y))
+		outer.append(_fallback_outer(node, loop, elevations, b_index))
+	_append_fallback_band(node, inner, outer)
+
+
+# @AI:FN <=_fallback_bands ; append only a curb strip between face ends, never across a road mouth
+static func _append_fallback_band(node: NodeInfo, inner: PackedVector3Array, outer: PackedVector3Array) -> void:
+	if inner.size() >= 2 and outer.size() == inner.size():
+		node.corner_inner.append(inner.duplicate())
+		node.corner_outer.append(outer.duplicate())
+
+
+# @AI:FN <=_fallback_bands ; outward offset at one corner ring vertex with the nearest arm's walk width
+static func _fallback_outer(node: NodeInfo, loop: PackedVector2Array, elevations: PackedFloat32Array, index: int) -> Vector3:
+	var point := Vector3(loop[index].x, elevations[index], loop[index].y)
+	for arm in node.arms:
+		if arm.absorbed:
+			continue
+		var lateral := RoadGeometry.lateral(arm.dir)
+		if point.distance_to(arm.c_left) <= 0.001:
+			return arm.c_left + lateral * maxf(arm.sidewalk_left, 0.0)
+		if point.distance_to(arm.c_right) <= 0.001:
+			return arm.c_right - lateral * maxf(arm.sidewalk_right, 0.0)
+	var previous := (loop[index] - loop[(index - 1 + loop.size()) % loop.size()]).normalized()
+	var following := (loop[(index + 1) % loop.size()] - loop[index]).normalized()
+	var outward := Vector2(previous.y, -previous.x) + Vector2(following.y, -following.x)
+	if outward.length_squared() < 1e-8:
+		outward = Vector2(following.y, -following.x)
+	outward = outward.normalized()
+	var width := 0.0
+	var nearest := INF
+	for arm in node.arms:
+		if arm.absorbed:
+			continue
+		var face_center := Vector2((arm.c_left.x + arm.c_right.x) * 0.5, (arm.c_left.z + arm.c_right.z) * 0.5)
+		var distance := loop[index].distance_to(face_center)
+		if distance < nearest:
+			nearest = distance
+			var left := RoadGeometry.lateral(arm.dir)
+			var side_dot := Vector3(outward.x, 0.0, outward.y).dot(left)
+			width = arm.sidewalk_left if side_dot >= 0.0 else arm.sidewalk_right
+	return point + Vector3(outward.x, 0.0, outward.y) * maxf(width, 0.0)
+
+
+# @AI:FN <=_fallback_bands ; a complete polygon edge belongs to a road face only with matching linear height
+static func _point_on_face(point: Vector2, height: float, from: Vector3, to: Vector3) -> bool:
+	var a := Vector2(from.x, from.z)
+	var b := Vector2(to.x, to.z)
+	var t := Geometry2DUtil.closest_param_on_segment(point, a, b)
+	return point.distance_to(a.lerp(b, t)) <= 0.001 and absf(height - lerpf(from.y, to.y, t)) <= 0.001
 
 
 # @AI:FN <=build_loop ; straight-through pair: the chord between faces IS the curb line
@@ -305,6 +510,7 @@ static func _append_corner_curve(loop: PackedVector2Array, elevations: PackedFlo
 	var points := JunctionCornerCurve.sample_cubic(controls, CORNER_ARC_STEPS)
 	var outer := PackedVector3Array()
 	if has_band:
+		var band_sane := false
 		for index in JunctionCornerCurve.BAND_RETRY_SCALES.size():
 			var scale: float = JunctionCornerCurve.BAND_RETRY_SCALES[index]
 			if index > 0:
@@ -312,7 +518,10 @@ static func _append_corner_curve(loop: PackedVector2Array, elevations: PackedFlo
 				points = JunctionCornerCurve.sample_cubic(controls, CORNER_ARC_STEPS)
 			outer = JunctionCornerCurve.band_outer(points, controls, arm.dir, next.dir, sw_a, sw_b)
 			if RoadFillet.is_band_sane(points, outer):
+				band_sane = true
 				break
+		if not band_sane:
+			outer = _corner_band_chord(points, arm, next, sw_a, sw_b)
 	for step in range(1, points.size()):
 		MeshRibbon.loop_append(loop, elevations, points[step])
 	if has_band:
@@ -320,6 +529,23 @@ static func _append_corner_curve(loop: PackedVector2Array, elevations: PackedFlo
 		node.corner_outer.append(outer)
 	if JunctionConfig.debug_on():
 		Log.debug("group=%d rep=%d members=%d arm=edge:%d angle=%.1f gap=%.2f reason=corner_cubic" % [node.group, node.group, node.arms.size(), arm.edge_id, rad_to_deg(arm.dir.angle_to(next.dir)), absf(points[int(points.size() * 0.5)].distance_to(arm.c_left.lerp(next.c_right, 0.5)))], "junction", "_append_corner_curve")
+
+
+static func _corner_band_chord(points: PackedVector3Array, arm: ArmInfo, next: ArmInfo, width_a: float, width_b: float) -> PackedVector3Array:
+	var result := PackedVector3Array()
+	if points.size() < 2:
+		return result
+	var start := points[0] + RoadGeometry.lateral(arm.dir) * width_a
+	var finish := points[points.size() - 1] - RoadGeometry.lateral(next.dir) * width_b
+	var lengths := PackedFloat32Array()
+	lengths.resize(points.size())
+	for i in range(1, points.size()):
+		lengths[i] = lengths[i - 1] + points[i - 1].distance_to(points[i])
+	var total := lengths[points.size() - 1]
+	for i in points.size():
+		var fraction := lengths[i] / total if total > RoadGeometry.EPS else float(i) / float(points.size() - 1)
+		result.append(start.lerp(finish, fraction))
+	return result
 
 
 # @AI:FN <=build_loop ; apex must sit outside both end faces, else the fillet inverts

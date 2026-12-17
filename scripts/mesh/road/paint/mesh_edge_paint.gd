@@ -14,10 +14,6 @@ const CURB_HEIGHT := MeshContext.CURB_HEIGHT
 const TINT_Y := MeshContext.TINT_Y
 const MARK_Y := MeshContext.MARK_Y
 const UP := MeshContext.UP
-const EDGE_JITTER_STRIDE := MeshContext.EDGE_JITTER_STRIDE
-const EDGE_JITTER_MOD := MeshContext.EDGE_JITTER_MOD
-const EDGE_JITTER_STEP := MeshContext.EDGE_JITTER_STEP
-const ASPHALT_END_OVERLAY := MeshContext.ASPHALT_END_OVERLAY
 const MIN_SIDEWALK := MeshContext.MIN_SIDEWALK
 const MIN_SIDEWALK_SPAN := MeshContext.MIN_SIDEWALK_SPAN
 const SELECTION_INSET := MeshContext.SELECTION_INSET
@@ -79,25 +75,16 @@ class SweepSpan:
 
 
 # @AI:FN <=rebuild per edge ; one span table, asphalt ribbon +/-hw, then left/right sidewalks
-# @AI:INVARIANT asphalt sweeps [trim-1.2, total-trim+1.2]; sidewalks sweep exact trims
+# @AI:INVARIANT asphalt and sidewalks meet their connecting patches at the exact trim
 # @AI:WHY sidewalk walls only at outer edges + dead ends: junction corners get patches
-func _build_edge_surface(eid: int, curve: CurveSample, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder) -> void:
+func build_edge_surface(eid: int, curve: CurveSample, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder) -> void:
 	var edge := ctx.snap_edge(eid)
 	if edge == null:
 		return
 	var half_width := curve.half_width
-	var jitter := float((eid * EDGE_JITTER_STRIDE) % EDGE_JITTER_MOD) * EDGE_JITTER_STEP
-	var road_y := ROAD_Y + jitter
-	#@!begin critical (reason=asphalt_overlap_hides_junction_seam)
-	# @AI:WHY ramp port: the patch abuts the face exactly, a 1.2 m extension would z-fight the grid strip
-	var overlay_a := 0.0 if ctx.is_ramp_node(curve.a) else ASPHALT_END_OVERLAY
-	var overlay_b := 0.0 if ctx.is_ramp_node(curve.b) else ASPHALT_END_OVERLAY
-	var trim_a := maxf(0.0, curve.trim_a - overlay_a)
-	var trim_b := maxf(0.0, curve.trim_b - overlay_b)
-	var span := _build_sweep_span(curve, trim_a, curve.total - trim_b)
+	var span := _build_sweep_span(curve, curve.trim_a, curve.total - curve.trim_b)
 	if span.points.size() >= 2:
-		_build_asphalt_ribbon(span, half_width, road_y, asphalt)
-	#@!end critical
+		_build_asphalt_ribbon(span, half_width, ROAD_Y, asphalt)
 	# @AI:WHY both sidewalks empty => skip wall work entirely (lane-only visual)
 	if edge.sidewalk_left <= MIN_SIDEWALK and edge.sidewalk_right <= MIN_SIDEWALK:
 		return
@@ -105,7 +92,14 @@ func _build_edge_surface(eid: int, curve: CurveSample, asphalt: SurfaceBuilder, 
 	_build_sidewalk_side(curve, span, sidewalk, -1.0, edge.sidewalk_right)
 
 
-# @AI:FN <=_build_edge_surface ; one clip + lateral + offset pass, reused by both sidewalks
+func _set_sweep_end(span: SweepSpan, curve: CurveSample, index: int, station: float) -> void:
+	span.points[index] = RoadGeometry.point_at_station(curve, station)
+	span.laterals[index] = RoadMeshGeometry.face_lateral(curve, station)
+	span.stations[index] = station
+	span.offsets[index] = curve.offset_at(station)
+
+
+# @AI:FN <=build_edge_surface ; one clip + lateral + offset pass, reused by both sidewalks
 # @AI:WHY one table per edge: the sidewalks only inset their ends, so their middle samples match
 func _build_sweep_span(curve: CurveSample, from_s: float, to_s: float) -> SweepSpan:
 	var span := SweepSpan.new()
@@ -119,9 +113,11 @@ func _build_sweep_span(curve: CurveSample, from_s: float, to_s: float) -> SweepS
 	var s := from_s
 	for i in count:
 		if i > 0:
-			s += span.points[i - 1].distance_to(span.points[i])
+			s += RoadGeometry.flat_distance(span.points[i - 1], span.points[i])
 		span.stations[i] = s
 		span.offsets[i] = curve.offset_at(s)
+	_set_sweep_end(span, curve, 0, from_s)
+	_set_sweep_end(span, curve, count - 1, to_s)
 	return span
 
 
@@ -141,16 +137,14 @@ func _slice_sweep(curve: CurveSample, span: SweepSpan, from_s: float, to_s: floa
 		slice.stations.append(station)
 		slice.offsets.append(span.offsets[i])
 	slice.append_cut(curve, RoadGeometry.point_at_station(curve, to_s), _station_lateral(curve, to_s), to_s)
-	_refine_cut_laterals(slice)
+	if not curve.manual:
+		_refine_cut_laterals(slice)
 	return slice
 
 
 # @AI:FN <=_slice_sweep ; lateral at an interpolated cut, mirrors build_laterals end frames
 func _station_lateral(curve: CurveSample, s: float) -> Vector3:
-	var dir := RoadCurveFrames.dir_at(curve, s)
-	if dir.length() < RoadGeometry.MIN_LENGTH:
-		dir = Vector3.FORWARD
-	return RoadGeometry.lateral(dir).normalized()
+	return RoadMeshGeometry.face_lateral(curve, s)
 
 
 # @AI:FN <=_slice_sweep ; rebuild the ring beside each cut, its neighbour is the moved cut point
@@ -171,7 +165,7 @@ func _chord_lateral(from: Vector3, to: Vector3) -> Vector3:
 	return RoadGeometry.lateral(dir.normalized()).normalized()
 
 
-# @AI:FN <=_build_edge_surface ; one two-corner ring per sample, shared by neighbouring quads
+# @AI:FN <=build_edge_surface ; one two-corner ring per sample, shared by neighbouring quads
 # @AI:WHY ring cache: segment i's end ring is segment i+1's start ring, so each corner is built once
 func _build_asphalt_ribbon(span: SweepSpan, half_width: float, road_y: float, asphalt: SurfaceBuilder) -> void:
 	var count := span.points.size()
@@ -189,7 +183,7 @@ func _build_asphalt_ribbon(span: SweepSpan, half_width: float, road_y: float, as
 		asphalt.add_quad(left_ring[i], left_ring[i + 1], right_ring[i + 1], right_ring[i], UP)
 
 
-# @AI:FN <=_build_edge_surface twice (left/right) ; one sidewalk ribbon + walls + caps
+# @AI:FN <=build_edge_surface twice (left/right) ; one sidewalk ribbon + walls + caps
 # @AI:WHY inset per side: corner patch owns the pocket square, ribbon starts past it
 func _build_sidewalk_side(curve: CurveSample, span: SweepSpan, sidewalk: SurfaceBuilder, sign: float, sw_width: float) -> void:
 	if sw_width <= MIN_SIDEWALK:
@@ -1009,7 +1003,7 @@ func build_edge(job: MeshPaintJob, eid: int, curve: CurveSample, paint_only: boo
 	if paint_only:
 		_build_edge_markings(eid, curve, job.info, job.layer(LAYER_WHITE, SurfaceBuilder.MARKING_UV_SCALE), job.layer(LAYER_YELLOW, SurfaceBuilder.MARKING_UV_SCALE), job.layer(LAYER_ORANGE, SurfaceBuilder.MARKING_UV_SCALE), job.layer(LAYER_BUS, SurfaceBuilder.ASPHALT_UV_SCALE), job.layer(LAYER_BIKE, SurfaceBuilder.ASPHALT_UV_SCALE))
 		return
-	_build_edge_surface(eid, curve, job.layer(LAYER_ASPHALT, SurfaceBuilder.ASPHALT_UV_SCALE), job.layer(LAYER_SIDEWALK, SurfaceBuilder.SIDEWALK_UV_SCALE))
+	build_edge_surface(eid, curve, job.layer(LAYER_ASPHALT, SurfaceBuilder.ASPHALT_UV_SCALE), job.layer(LAYER_SIDEWALK, SurfaceBuilder.SIDEWALK_UV_SCALE))
 	# @AI:WHY sidewalk uv scale: joined medians must match the edge strip builders
 	var edge: RoadEdge = ctx.snap_edge(eid)
 	if edge != null:

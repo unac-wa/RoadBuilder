@@ -21,6 +21,8 @@ const MAX_SINGLE_TRIM := 16.0
 const MAX_BRANCH_TRIM := 12.0
 const GORE_PARALLEL_EPS := 0.0001
 const GORE_FALLBACK_STEPS := 16
+const PORT_SEARCH_STEPS := 24
+const MIN_PORT_GAP := 0.15
 
 # @AI:VAR reasons logged once per rep + reason so a broken ramp never spams the log
 static var _warned: Dictionary[String, bool] = {}
@@ -46,6 +48,8 @@ class Port extends RefCounted:
 # @AI:VAR identity and validation
 var valid := false
 var reason := ""
+var surface: RampSurface
+var linear_fallback := false
 var rep := -1
 var branch_member := -1
 var kind := 0
@@ -114,15 +118,45 @@ static func build(ctx: MeshContext, p_rep: int, node: NodeInfo, curves: Dictiona
 	var plan := RampPlan.new()
 	plan.rep = p_rep
 	if not plan._populate(ctx, node, curves):
+		node.geometry_valid = false
+		node.degradation_reason = plan.reason
 		_warn_once(p_rep, plan.reason)
 		return null
 	plan.valid = true
+	plan.surface = RampSurface.build(plan)
+	if not plan.surface.valid:
+		var preferred_failure := plan.surface.reason
+		plan.linear_fallback = true
+		for fraction in [0.4, 0.25, 0.6]:
+			plan._place_fallback_gore(fraction)
+			plan.surface = RampSurface.build(plan)
+			if plan.surface.valid:
+				break
+		if not plan.surface.valid:
+			node.geometry_valid = false
+			node.degradation_reason = plan.surface.reason
+			_warn_once(p_rep, plan.surface.reason)
+			return null
+		plan.reason = "linear_fallback_%s" % preferred_failure
+	elif plan.gore_degraded and plan.reason.is_empty():
+		plan.reason = "gore_fallback"
+	node.degradation_reason = plan.reason
+	if not plan.reason.is_empty():
+		_warn_once(p_rep, plan.reason)
 	return plan
 
 
 # @AI:FN <=build, get_trim ; port trim of one arm edge including its slide
 func trim_for(edge_id: int) -> float:
 	return trims.get(edge_id, 0.0)
+
+
+func _place_fallback_gore(fraction: float) -> void:
+	var base := (trunk_double_cols[-1] + branch_double_cols[0]) * 0.5
+	gore_fraction = fraction
+	gore_tip = base.lerp(seam_end, fraction)
+	gore_height = gore_tip.y
+	gore_degraded = true
 
 
 # @AI:FN <=build ; parse arms, build ports, lane mapping, gore and validate
@@ -244,18 +278,41 @@ func _populate(ctx: MeshContext, node: NodeInfo, curves: Dictionary[int, CurveSa
 	if double_port == null or single_port == null or branch_port == null:
 		reason = "port"
 		return false
+	var branch_side := lat_main * float(side)
+	if _port_gap(double_port, branch_port, branch_side) < MIN_PORT_GAP:
+		var max_double := _port_budget(ctx, curve_double, double_end)
+		var max_branch := _port_budget(ctx, curve_br, branch_node_end)
+		var separated := false
+		for i in range(1, PORT_SEARCH_STEPS + 1):
+			var progress := float(i) / float(PORT_SEARCH_STEPS)
+			var branch_trim := lerpf(trim_branch_final, max_branch, progress)
+			var next_branch := _make_port(branch_edge, edge_br, curve_br, branch_node_end, branch_trim)
+			if next_branch == null:
+				continue
+			var station := (next_branch.center - split_pos).dot(double_out_dir) + slide_dbl
+			var double_trim := clampf(station, trim_double_final, max_double)
+			var next_double := _make_port(double_edge, double_edge_row, curve_double, double_end, double_trim)
+			if next_double != null and _port_gap(next_double, next_branch, branch_side) >= MIN_PORT_GAP:
+				double_port = next_double
+				branch_port = next_branch
+				separated = true
+				break
+		if not separated:
+			reason = "port_overlap"
+			return false
+		reason = "port_separation"
 	port_double = double_port
 	port_single = single_port
 	port_branch = branch_port
-	trims[double_edge] = trim_double_final
-	trims[single_edge] = trim_single_final
-	trims[branch_edge] = trim_branch_final
+	trims[double_edge] = double_port.trim
+	trims[single_edge] = single_port.trim
+	trims[branch_edge] = branch_port.trim
 	h_double = double_port.center.y
 	h_single = single_port.center.y
 	h_branch = branch_port.center.y
-	grade_double = _port_grade(curve_double, double_end, trim_double_final)
-	grade_single = _port_grade(curve_single, single_end, trim_single_final)
-	grade_branch = _port_grade(curve_br, branch_node_end, trim_branch_final)
+	grade_double = double_port.grade
+	grade_single = single_port.grade
+	grade_branch = branch_port.grade
 	axis_double_to_single = RoadGeometry.flat_normalized(single_port.center - double_port.center)
 	if axis_double_to_single.length() < RoadGeometry.EPS:
 		reason = "port_distance"
@@ -266,6 +323,21 @@ func _populate(ctx: MeshContext, node: NodeInfo, curves: Dictionary[int, CurveSa
 	if not _map_lanes(edge_up if kind == JunctionGroup.Kind.MERGE else edge_down, edge_br, single_edge_row, double_port, single_port, branch_port, lat_main):
 		return false
 	return _build_gore(double_port, single_port, branch_port, lat_main, edge_br)
+
+
+func _port_budget(ctx: MeshContext, curve: CurveSample, connected_end: int) -> float:
+	var far_end := curve.b if connected_end == curve.a else curve.a
+	if ctx.is_ramp_node(far_end):
+		return curve.total * 0.45
+	return curve.total - MeshContext.MIN_MID_SEGMENT
+
+
+func _port_gap(main_port: Port, branch_port: Port, branch_side: Vector3) -> float:
+	var main_lateral := main_port.lateral if main_port.lateral.dot(branch_side) > 0.0 else -main_port.lateral
+	var branch_lateral := branch_port.lateral if branch_port.lateral.dot(main_lateral) > 0.0 else -branch_port.lateral
+	var main_inner := main_port.center + main_port.lateral * main_port.face_offset + main_lateral * main_port.half_width
+	var branch_inner := branch_port.center + branch_port.lateral * branch_port.face_offset - branch_lateral * branch_port.half_width
+	return (branch_inner - main_inner).dot(main_lateral)
 
 
 # @AI:FN <=_populate ; gate a trim candidate: geometric distance and slid distance both leave a drawable edge
@@ -310,8 +382,9 @@ func _make_port(edge_id: int, edge: RoadEdge, curve: CurveSample, end_nid: int, 
 		travel = RoadGeometry.flat_normalized(curve.end_dir)
 	if travel.length() < RoadGeometry.EPS:
 		travel = RoadGeometry.flat_normalized(curve.start_dir)
-	port.lateral = RoadGeometry.lateral(travel).normalized()
-	port.face_offset = curve.offset_at(station)
+	port.lateral = RoadMeshGeometry.face_lateral(curve, station)
+	# COLLECT samples the arm before its port trim is applied.
+	port.face_offset = edge.get_offset(not at_a)
 	port.half_width = maxf(edge.width * 0.5, 0.1)
 	port.sidewalk_plus = maxf(edge.sidewalk_left, 0.0)
 	port.sidewalk_minus = maxf(edge.sidewalk_right, 0.0)

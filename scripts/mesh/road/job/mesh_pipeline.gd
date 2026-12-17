@@ -26,6 +26,7 @@ var selection: MeshLayer
 
 # @AI:SIGNAL rebuilt: re-emitted by the facade as mesh_rebuilt
 signal rebuild_finished
+signal rebuild_rejected(reason: String)
 # @AI:VAR job budget aliases: values are defined in context/mesh_job.gd only
 const REBUILD_BUDGET_USEC := MeshJob.REBUILD_BUDGET_USEC
 const PERF_SPIKE := MeshJob.PERF_SPIKE
@@ -35,6 +36,10 @@ const REBUILD_SLOW_MS := MeshJob.REBUILD_SLOW_MS
 const DRAG_REBUILD_INTERVAL_USEC := 16667
 var _last_drag_rebuild_usec := 0
 var _geometry_dragging := false
+var _rebuild_on_next_change := false
+var _previous_info: Dictionary[int, NodeInfo] = {}
+var _previous_tangents: Dictionary[int, Dictionary] = {}
+var _previous_seams: Dictionary[int, bool] = {}
 
 # @AI:FN <=set_selected_edge, _finish_rebuild ; rebuild the selection layer alone
 func flush_selection() -> void:
@@ -144,31 +149,28 @@ func _begin_rebuild() -> void:
 	planner.dirty_all_cells = false
 	job.start_ms = Time.get_ticks_msec()
 	var dirty := ctx.graph.take_dirty()
-	job.all = bool(dirty["all"]) or not ctx.parts.ready
+	var deleted := ctx.graph.take_deleted()
+	job.deleted_edges = PackedInt32Array()
+	job.deleted_nodes = PackedInt32Array()
+	for eid: int in deleted["edges"]:
+		if not ctx.graph.edges.has(eid):
+			job.deleted_edges.append(eid)
+	for nid: int in deleted["nodes"]:
+		if not ctx.graph.nodes.has(nid):
+			job.deleted_nodes.append(nid)
+	job.all = bool(dirty["all"]) or not ctx.parts.ready or _rebuild_on_next_change
+	_rebuild_on_next_change = false
 	job.edges = PackedInt32Array()
 	job.nodes = PackedInt32Array()
 	job.paint = PackedInt32Array()
 	job.face_nodes = PackedInt32Array()
 	job.decal = bool(dirty.get("decal", false))
 	job.decal_edges = dirty["decal_edges"]
-	# @AI:WHY before any scope work: the delete queue owns the old coverage of the dropped parts
-	ctx.deleted_edges.clear()
-	job.dropped_parts = _consume_deleted()
 	if job.all:
 		# @AI:WHY escalation: an unscoped or incomplete cache would leave stale geometry
 		if not ctx.parts.ready and not bool(dirty["all"]):
 			Log.debug("mesh rebuild escalated: part cache not ready", "road_mesh_builder", "_begin_rebuild")
-		ctx.parts.edge_parts.clear()
-		ctx.parts.node_parts.clear()
-		ctx.parts.crosswalk_parts.clear()
-		ctx.paint_anchors.clear()
-		ctx.transition_paints.clear()
-		ctx.crosswalk_paints.clear()
-		# @AI:WHY clear: guide rows append per member task, a full pass must not stack the old rows
-		ctx.info_cache.guide_points.clear()
-		clear_sector_index()
 		_collect_all_scope()
-		publisher.mark_dirty_mask(LAYER_MASK_ALL)
 	else:
 		_merge_dirty_scope(dirty)
 		# @AI:WHY skip the overlap: a geometry task already rebuilds every layer of that edge
@@ -179,9 +181,6 @@ func _begin_rebuild() -> void:
 	# @AI:WHY scoped only: a decal or paint job leaves the bands, the node info and the spatial hash intact
 	var geometry_scope := job.all or not job.edges.is_empty() or not job.nodes.is_empty() or not job.face_nodes.is_empty()
 	if geometry_scope:
-		# @AI:WHY all only: scoped jobs rewrite their own band entries in _finish_rebuild, untouched stay cached
-		if job.all:
-			node_paint.node_prop_band_map.clear()
 		ctx.info_cache.dirty = true
 	job.custom = job.all or _custom_links_touched()
 	Log.debug("mesh rebuild begin edges=%d nodes=%d all=%s" % [job.edges.size(), job.nodes.size(), str(job.all)], "road_mesh_builder", "_begin_rebuild")
@@ -285,20 +284,13 @@ func _collect_paint_nodes() -> void:
 # @AI:FN <=_begin_rebuild, _finish_rebuild ; evict the caches of every id the graph recorded as deleted
 # @AI:INVARIANT a recorded id that exists again is skipped: undo restore must keep its geometry
 # @AI:WHY returns the dropped part count: the caller decides whether a follow-up upload is needed
-func _consume_deleted() -> int:
-	var deleted := ctx.graph.take_deleted()
+func _publish_deletions() -> int:
 	var dropped := 0
-	for eid in deleted["edges"]:
-		var id := int(eid)
-		if ctx.graph.edges.has(id):
-			continue
+	for id in job.deleted_edges:
 		ctx.deleted_edges[id] = true
 		if _drop_edge_cache(id):
 			dropped += 1
-	for nid in deleted["nodes"]:
-		var id := int(nid)
-		if ctx.graph.nodes.has(id):
-			continue
+	for id in job.deleted_nodes:
 		# @AI:WHY here not in _drop_node_cache: a scope drop runs after the collect, it would erase a live entry
 		ctx.info_cache.info.erase(id)
 		ctx.node_tangent_override.erase(id)
@@ -399,13 +391,12 @@ func _step_rebuild() -> void:
 	while job.phase != MeshJob.RebuildPhase.IDLE:
 		match job.phase:
 			MeshJob.RebuildPhase.COLLECT:
-				_seed_member_info()
 				# @AI:WHY guard: an empty geometry scope made collect_node_info clear the cache and rebuild every node
 				if job.all or not job.edges.is_empty() or not job.nodes.is_empty() or not job.face_nodes.is_empty():
-					job.info = node_paint.collect_node_info()
+					if not _collect_valid_geometry():
+						return
 				else:
 					job.info = ctx.info_cache.info
-				_prepare_scope()
 				_freeze_snapshot()
 				job.cursor = 0
 				job.phase = MeshJob.RebuildPhase.MESH
@@ -415,7 +406,15 @@ func _step_rebuild() -> void:
 					dispatch.dispatch_mesh()
 					job.mesh_dispatched = true
 					return
-				if not dispatch.harvest_mesh(deadline):
+				if not dispatch.collect_mesh(deadline):
+					return
+				if not job.geometry_error.is_empty():
+					_reject_rebuild(job.geometry_error)
+					return
+				_begin_publication()
+				job.phase = MeshJob.RebuildPhase.PUBLISH
+			MeshJob.RebuildPhase.PUBLISH:
+				if not dispatch.publish_mesh(deadline):
 					return
 				job.mesh_dispatched = false
 				job.cursor = 0
@@ -463,12 +462,122 @@ func _step_rebuild() -> void:
 			return
 
 
+func _collect_valid_geometry() -> bool:
+	_previous_info = ctx.info_cache.info.duplicate()
+	_previous_tangents = ctx.node_tangent_override.duplicate()
+	_previous_seams = ctx.seam_band_nodes.duplicate()
+	_seed_member_info()
+	job.info = node_paint.collect_node_info()
+	return true
+
+
+func _reject_rebuild(error: String) -> void:
+	Log.warn("保留原路面。" + error, "road_mesh_builder", "_reject_rebuild")
+	ctx.snap = null
+	ctx.info_cache.info = _previous_info
+	ctx.node_tangent_override = _previous_tangents
+	ctx.seam_band_nodes = _previous_seams
+	ctx.info_cache.edge_geo.clear()
+	_previous_info = {}
+	_previous_tangents = {}
+	_previous_seams = {}
+	job.clear_scope()
+	job.phase = MeshJob.RebuildPhase.IDLE
+	_rebuild_on_next_change = true
+	rebuild_rejected.emit(error)
+	if job.restart_pending:
+		job.restart_pending = false
+		_schedule_rebuild(false)
+
+
+static func pending_connection_error(graph: RoadGraph) -> String:
+	if graph == null:
+		return ""
+	# Build confirmation derives the same scoped faces without reading or editing a running job.
+	var check := MeshPipeline.new()
+	check.ctx = MeshContext.new()
+	check.ctx.graph = graph
+	check.job = MeshJob.new()
+	check.job.phase = MeshJob.RebuildPhase.COLLECT
+	check.node_paint = MeshNodePaint.new()
+	check.node_paint.ctx = check.ctx
+	check.node_paint.job = check.job
+	check._merge_dirty_scope(graph.pending_geometry())
+	if check.job.edges.is_empty() and check.job.nodes.is_empty() and check.job.face_nodes.is_empty():
+		return ""
+	check._seed_member_info()
+	check.job.info = check.node_paint.collect_node_info()
+	var error := _connection_error(graph, check.job.info)
+	if not error.is_empty():
+		return error
+	check._freeze_snapshot()
+	return check._check_pending_surfaces()
+
+
+func _check_pending_surfaces() -> String:
+	marks = MeshMarks.new()
+	marks.ctx = ctx
+	edge_paint = MeshEdgePaint.new()
+	edge_paint.ctx = ctx
+	marks.edge_paint = edge_paint
+	node_paint.marks = marks
+	var paint := MeshPaintJob.new()
+	paint.setup(ctx, job.info, PaintSink.new())
+	for nid in job.info:
+		if not job.info[nid].is_junction():
+			continue
+		node_paint.build_node(paint, nid)
+		var error := MeshDispatch.structural_surface_error("节点 #%d 的连接" % nid, paint.take_parts())
+		if not error.is_empty():
+			return error
+		paint.layers.clear()
+	for eid in job.edges:
+		var curve := node_paint.sample_edge(eid, job.info, false)
+		if curve == null or not MeshDispatch.edge_feeds_connection(ctx, curve):
+			continue
+		var asphalt := SurfaceBuilder.new()
+		var sidewalk := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
+		edge_paint.build_edge_surface(eid, curve, asphalt, sidewalk)
+		var error := MeshDispatch.structural_surface_error("路段 #%d" % eid, {
+			MeshContext.LAYER_ASPHALT: asphalt, MeshContext.LAYER_SIDEWALK: sidewalk,
+		})
+		if not error.is_empty():
+			return error
+	return ""
+
+
+static func _connection_error(graph: RoadGraph, info: Dictionary[int, NodeInfo]) -> String:
+	for nid in info:
+		var node := info[nid]
+		if graph.nodes.has(nid) and not node.geometry_valid:
+			return "节点 #%d 的连接无法闭合（%s）" % [nid, node.degradation_reason]
+	return ""
+
+
+func _begin_publication() -> void:
+	_previous_info = {}
+	_previous_tangents = {}
+	_previous_seams = {}
+	ctx.deleted_edges.clear()
+	job.dropped_parts = _publish_deletions()
+	if job.all:
+		ctx.parts.edge_parts.clear()
+		ctx.parts.node_parts.clear()
+		ctx.parts.crosswalk_parts.clear()
+		ctx.edge_curves.clear()
+		ctx.paint_anchors.clear()
+		ctx.transition_paints.clear()
+		ctx.crosswalk_paints.clear()
+		ctx.info_cache.guide_points.clear()
+		node_paint.node_prop_band_map.clear()
+		clear_sector_index()
+		publisher.mark_dirty_mask(LAYER_MASK_ALL)
+	_prepare_scope()
+
+
 # @AI:FN <=_step_rebuild ; consume the mid-job deletions, then queue the pass that arrived mid-job
 # @AI:INVARIANT deleted nodes and edges leave no cached geometry or pick record behind
 func _finish_rebuild() -> void:
-	# @AI:WHY mid job deletions: the parts dropped here cleared their chunks, only a next job uploads that
-	var late_drops := _consume_deleted()
-	job.dropped_parts += late_drops
 	# @AI:WHY grid ops run once per job: subdivision must not thrash between frames
 	if not ctx.sector_index.grid.plan(SectorGrid.MAX_OPS_PER_JOB).is_empty():
 		planner.force_refresh()
@@ -495,10 +604,6 @@ func _finish_rebuild() -> void:
 	if job.all:
 		ctx.parts.ready = true
 		planner.force_refresh()
-	# @AI:WHY keep the set: a part dropped here left its chunks dirty, the follow-up job uploads them
-	# @AI:INVARIANT the follow-up may be scoped: unindex_part set both the layer gate and the chunk mask
-	if late_drops > 0:
-		job.restart_pending = true
 	if not job.restart_pending:
 		publisher.reset_dirty()
 	planner.dirty_all_cells = false
@@ -583,57 +688,53 @@ func _scope_layers() -> int:
 # @AI:FN <=COLLECT ; immutable job view: workers read it while the user keeps editing the live ctx.graph
 # @AI:WHY copy the scope edges: a lane edit mutates the live RoadEdge a worker would otherwise read
 func _freeze_snapshot() -> void:
-	var frozen := MeshSnapshot.new(ctx.graph)
+	var frozen := MeshSnapshot.new()
 	frozen.info = job.info
 	frozen.nodes = ctx.graph.nodes.duplicate()
 	frozen.node_heights = ctx.graph.node_heights.duplicate()
 	for eid in job.edges:
-		var edge: RoadEdge = ctx.graph.edges.get(eid)
-		if edge != null:
-			frozen.edges[eid] = edge.copy()
+		_freeze_edge(frozen, eid)
 	# @AI:WHY frozen too: the paint task samples the curve on a worker thread
 	for eid in job.paint:
-		if frozen.edges.has(eid):
-			continue
-		var paint_edge: RoadEdge = ctx.graph.edges.get(eid)
-		if paint_edge != null:
-			frozen.edges[eid] = paint_edge.copy()
+		_freeze_edge(frozen, eid)
+	if job.decal:
+		for eid in _arrow_decal_scope():
+			_freeze_edge(frozen, eid)
 	for nid in job.nodes:
-		if not ctx.graph.nodes.has(nid):
-			continue
-		frozen.incident[nid] = ctx.graph.incident_edges(nid)
-		frozen.freeze_transition(ctx.graph, nid)
-		frozen.freeze_design(ctx.graph, nid)
-		frozen.freeze_junction(ctx.graph, nid)
-		frozen.freeze_crosswalk_switch(ctx.graph, nid)
+		_freeze_node(frozen, nid)
+		_freeze_arm_edges(frozen, job.info.get(nid))
 	# @AI:WHY face nodes need the same frozen view: the seam pairing reads every arm
 	for nid in job.face_nodes:
-		if frozen.incident.has(nid) or not ctx.graph.nodes.has(nid):
-			continue
-		frozen.incident[nid] = ctx.graph.incident_edges(nid)
-		frozen.freeze_transition(ctx.graph, nid)
-		frozen.freeze_design(ctx.graph, nid)
-		frozen.freeze_junction(ctx.graph, nid)
-		frozen.freeze_crosswalk_switch(ctx.graph, nid)
-	# @AI:WHY arm edges: the zebra worker samples arm curves and edge ends from the frozen view
-	for nid in job.nodes:
+		_freeze_node(frozen, nid)
 		_freeze_arm_edges(frozen, job.info.get(nid))
-	for nid in job.face_nodes:
-		_freeze_arm_edges(frozen, job.info.get(nid))
-	# @AI:WHY edge ends: sample_edge reads snap_degree and snap_incident of both ends on the worker
-	for eid in frozen.edges:
-		var frozen_edge: RoadEdge = frozen.edges[eid]
-		var ends := PackedInt32Array([frozen_edge.a, frozen_edge.b])
-		for end_nid in ends:
-			if frozen.incident.has(end_nid) or not ctx.graph.nodes.has(end_nid):
-				continue
-			frozen.incident[end_nid] = ctx.graph.incident_edges(end_nid)
-			frozen.freeze_transition(ctx.graph, end_nid)
-			frozen.freeze_design(ctx.graph, end_nid)
-			frozen.freeze_junction(ctx.graph, end_nid)
-			frozen.freeze_crosswalk_switch(ctx.graph, end_nid)
+	# Freeze the neighbouring edge a degree-two endpoint uses to match grade and tangents.
+	for edge: RoadEdge in frozen.edges.values():
+		for nid: int in [edge.a, edge.b]:
+			_freeze_node(frozen, nid)
+			var incident := frozen.incident_edges(nid)
+			if incident.size() == 2:
+				for adjacent in incident:
+					_freeze_edge(frozen, adjacent)
 	ctx.snap = frozen
 	_freeze_scope_curves(frozen)
+
+
+func _freeze_node(frozen: MeshSnapshot, nid: int) -> void:
+	if frozen.incident.has(nid) or not ctx.graph.nodes.has(nid):
+		return
+	frozen.incident[nid] = ctx.graph.incident_edges(nid)
+	frozen.freeze_transition(ctx.graph, nid)
+	frozen.freeze_design(ctx.graph, nid)
+	frozen.freeze_junction(ctx.graph, nid)
+	frozen.freeze_crosswalk_switch(ctx.graph, nid)
+
+
+func _freeze_edge(frozen: MeshSnapshot, eid: int) -> void:
+	if frozen.edges.has(eid):
+		return
+	var edge: RoadEdge = ctx.graph.edges.get(eid)
+	if edge != null:
+		frozen.edges[eid] = edge.copy()
 
 
 # @AI:FN <=_freeze_snapshot ; copy each direct arm edge of one scope node once
@@ -641,12 +742,7 @@ func _freeze_arm_edges(frozen: MeshSnapshot, node: NodeInfo) -> void:
 	if node == null:
 		return
 	for arm in node.arms:
-		var eid := arm.edge_id
-		if frozen.edges.has(eid):
-			continue
-		var edge: RoadEdge = ctx.graph.edges.get(eid)
-		if edge != null:
-			frozen.edges[eid] = edge.copy()
+		_freeze_edge(frozen, arm.edge_id)
 
 
 # @AI:FN <=_freeze_snapshot ; main thread: sample the arm curves with the same info and frozen graph as edge workers

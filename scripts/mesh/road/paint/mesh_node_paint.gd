@@ -231,7 +231,7 @@ func _raw_outward(nid: int, eid: int) -> Vector3:
 # @AI:FN <=_sample_edge auto-curve lengths ; degree-2 scaled by neighbour span, clamped
 func _handle_length(nid: int, eid: int, chord_len: float) -> float:
 	# @AI:WHY banded and endpoint nodes size the handle locally: a neighbour move must not reshape this curve
-	if ctx.snap_degree(nid) != DEGREE_PASS_THROUGH or ctx.seam_band_nodes.has(nid):
+	if ctx.snap_incident(nid).size() != DEGREE_PASS_THROUGH or ctx.seam_band_nodes.has(nid):
 		return chord_len / HANDLE_LENGTH_DIVISOR
 	var other_edge := -1
 	for inc in ctx.snap_incident(nid):
@@ -276,32 +276,39 @@ func sample_edge(eid: int, info: Dictionary[int, NodeInfo], use_cache := true) -
 	else:
 		c1 = a_pos + start_out * _handle_length(a_id, eid, length)
 		c2 = b_pos + end_out * _handle_length(b_id, eid, length)
-	# @AI:WHY end_dir = b - c2 (incoming direction): sweep needs the travel-side lateral
-	# @AI:WHY resolved via _outward: node reload must steer manual curves too
-	var start_dir := start_out
-	var end_dir := -end_out
-	if start_dir.length() < RoadGeometry.EPS:
-		start_dir = chord.normalized()
-	else:
-		start_dir = start_dir.normalized()
-	if end_dir.length() < RoadGeometry.EPS:
-		end_dir = chord.normalized()
-	else:
-		end_dir = end_dir.normalized()
+	var required_radius := 0.0
+	if edge.manual_curve:
+		required_radius = edge.width * 0.5 + maxf(edge.sidewalk_left, edge.sidewalk_right) + maxf(absf(edge.offset_a), absf(edge.offset_b))
 	# @AI:WHY cache hit: the cubic inputs are identical, so the polyline cannot differ
 	var geo: MeshNodeInfoCache.CurveGeo = null
 	if use_cache:
 		geo = ctx.info_cache.edge_geo.get(eid)
-	if geo == null or not geo.matches_planar(a_pos, c1, c2, b_pos):
+	if geo == null or not geo.matches_planar(a_pos, c1, c2, b_pos, required_radius):
 		# @AI:WHY sagitta driven: a 1m connector no longer pays 8 steps, a long bend keeps its arc
 		# @AI:WHY endpoint band comes from sample_cubic: junction trim walks samples from the face
 		var sampled := RoadSampler.sample_cubic(a_pos, c1, c2, b_pos, CURVE_SAGITTA)
+		var effective_a := c1
+		var effective_b := c2
+		if required_radius > 0.0 and not _manual_sweep_valid(a_pos, c1, c2, b_pos, sampled, required_radius):
+			var straight_a := a_pos.lerp(b_pos, 1.0 / 3.0)
+			var straight_b := a_pos.lerp(b_pos, 2.0 / 3.0)
+			for weight in [0.5, 0.25, 0.0]:
+				effective_a = straight_a.lerp(c1, weight)
+				effective_b = straight_b.lerp(c2, weight)
+				sampled = RoadSampler.sample_cubic(a_pos, effective_a, effective_b, b_pos, CURVE_SAGITTA)
+				if _manual_sweep_valid(a_pos, effective_a, effective_b, b_pos, sampled, required_radius):
+					break
+			if use_cache:
+				Log.warn("edge=%d reason=curve_sweep_fold" % eid, "road_mesh_builder", "sample_edge")
 		var samples := sampled.points
 		geo = MeshNodeInfoCache.CurveGeo.new()
 		geo.p0 = a_pos
 		geo.ctrl_a = c1
 		geo.ctrl_b = c2
 		geo.p3 = b_pos
+		geo.sweep_radius = required_radius
+		geo.effective_a = effective_a
+		geo.effective_b = effective_b
 		geo.planar = samples
 		# @AI:WHY cached with the polyline: both derive from the same planar cubic
 		geo.params = sampled.params
@@ -332,10 +339,13 @@ func sample_edge(eid: int, info: Dictionary[int, NodeInfo], use_cache := true) -
 	curve.b = b_id
 	curve.p0 = a_pos
 	curve.p3 = b_pos
-	curve.ctrl_a = c1
-	curve.ctrl_b = c2
-	curve.start_dir = start_dir
-	curve.end_dir = end_dir
+	curve.ctrl_a = geo.effective_a
+	curve.ctrl_b = geo.effective_b
+	curve.sweep_degraded = geo.effective_a != c1 or geo.effective_b != c2
+	var start_dir := geo.effective_a - a_pos if curve.sweep_degraded else start_out
+	var end_dir := b_pos - geo.effective_b if curve.sweep_degraded else -end_out
+	curve.start_dir = start_dir.normalized() if start_dir.length() >= RoadGeometry.EPS else chord.normalized()
+	curve.end_dir = end_dir.normalized() if end_dir.length() >= RoadGeometry.EPS else chord.normalized()
 	curve.manual = edge.manual_curve
 	curve.half_width = edge.width * 0.5
 	curve.points = geo.points
@@ -359,12 +369,27 @@ func sample_edge(eid: int, info: Dictionary[int, NodeInfo], use_cache := true) -
 	return curve
 
 
+static func _manual_sweep_valid(a: Vector3, c1: Vector3, c2: Vector3, b: Vector3, sampled: SampledCubic, required_radius: float) -> bool:
+	var points := sampled.points
+	if RoadSampler.min_radius(points) < required_radius or RoadSampler.has_cusp(a, c1, c2, b) or RoadPolygon.polyline_self_intersects(points):
+		return false
+	var lateral := RoadGeometry.lateral(RoadGeometry.flat_normalized(c1 - a))
+	for i in range(points.size() - 1):
+		var next_lateral := RoadGeometry.lateral(RoadGeometry.flat_normalized(a.bezier_derivative(c1, c2, b, sampled.params[i + 1])))
+		var step := points[i + 1] - points[i]
+		var offset_delta := (next_lateral - lateral) * required_radius
+		if step.length_squared() <= absf(step.dot(offset_delta)):
+			return false
+		lateral = next_lateral
+	return true
+
+
 # @AI:FN <=_sample_edge ; outward slope at one end, blended toward 0 by the ease length
 # @AI:WHY deg-2 shares the through grade: both incident edges compute the same value, no kink
 # @AI:INVARIANT vertical_curve / span = 1 makes the road leave the node perfectly level
 func _end_grade(eid: int, edge: RoadEdge, nid: int, at_b: bool, span: float) -> float:
 	var grade := 0.0
-	if ctx.snap_degree(nid) == DEGREE_PASS_THROUGH:
+	if ctx.snap_incident(nid).size() == DEGREE_PASS_THROUGH:
 		var far := ctx.snap_other(eid, nid)
 		var neighbour := -1
 		for inc in ctx.snap_incident(nid):
@@ -418,6 +443,10 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 	var raw_trim: Dictionary[int, Vector2] = {}
 	for nid in scope:
 		var node: NodeInfo = info[nid]
+		for arm in node.arms:
+			var curve: CurveSample = curves.get(arm.edge_id)
+			if curve != null and curve.sweep_degraded:
+				arm.dir = curve.start_dir if arm.at_a else -curve.end_dir
 		node.arms.sort_custom(RoadMeshGeometry.arm_angle_less)
 		# @AI:VAR deg-2 mismatch splits the vertex: both faces + a transition band
 		if node.arms.size() == DEGREE_PASS_THROUGH:
@@ -425,7 +454,7 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 		var corners: PackedVector3Array = []
 		if node.ramp:
 			# @AI:WHY ramp: plan owns port trims and the patch grid; hull corners and clip are bypassed
-			# @AI:INVARIANT plan is null on bad geometry: raw_trim stays 0 = fallback, no patch and no trims
+			# @AI:INVARIANT a rejected plan leaves its reason on node and owns no trims
 			node.ramp_plan = RampPlan.build(ctx, nid, node, curves)
 			if node.ramp_plan != null:
 				for arm in node.arms:
@@ -797,10 +826,8 @@ func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asph
 				marks.cache_junction_anchors(nid, node, sink)
 			_build_junction_design(nid, node, asphalt, sidewalk, white, yellow, sink)
 		return
-	#@!begin critical (reason=hull_y_must_beat_arm_jitter)
 	# @AI:INVARIANT one triangulate call covers asphalt + fillets: no sub-patch seams
-	MeshRibbon.fill_loop(node.hull, ROAD_Y + HULL_LIFT + node.elev, asphalt, _hull_lift(node))
-	#@!end critical
+	MeshRibbon.fill_loop(node.hull, ROAD_Y + node.elev, asphalt, _hull_lift(node))
 	_build_corner_bands(node, sidewalk)
 	marks.cache_junction_anchors(nid, node, sink)
 	# @AI:WHY last: design paint sits above the hull, corner bands and pick caches
@@ -852,10 +879,9 @@ func _hull_lift(node: NodeInfo) -> PackedFloat32Array:
 	var result := PackedFloat32Array()
 	if node.hull_y.size() != node.hull.size():
 		return result
-	var lift := ROAD_Y + HULL_LIFT
 	result.resize(node.hull_y.size())
 	for i in node.hull_y.size():
-		result[i] = node.hull_y[i] + lift
+		result[i] = node.hull_y[i] + ROAD_Y
 	return result
 
 
@@ -868,9 +894,29 @@ func _build_corner_bands(node: NodeInfo, sidewalk: SurfaceBuilder) -> void:
 		var count := inner.size()
 		if count < 2 or outer.size() != count:
 			continue
-		for i in range(count - 1):
-			# @AI:WHY solid bottom: a dead-end corner band is a closed curb block
-			_loft_curb_segment(node.pos, sidewalk, inner[i], inner[i + 1], outer[i], outer[i + 1], true)
+		_build_corner_band(sidewalk, inner, outer)
+
+
+func _build_corner_band(sidewalk: SurfaceBuilder, inner: PackedVector3Array, outer: PackedVector3Array) -> void:
+	var outline := MeshRibbon.sidewalk_outline(inner, outer)
+	var polygon := PackedVector2Array()
+	for point in outline:
+		polygon.append(PointUtil.point_to_xz(point))
+	var indices := RoadPolygon.triangulate(polygon)
+	for i in range(0, indices.size(), 3):
+		var a := outline[indices[i]]
+		var b := outline[indices[i + 1]]
+		var c := outline[indices[i + 2]]
+		sidewalk.add_tri(RoadGeometry.at_height(a, CURB_HEIGHT), RoadGeometry.at_height(b, CURB_HEIGHT), RoadGeometry.at_height(c, CURB_HEIGHT), UP)
+		sidewalk.add_tri(RoadGeometry.at_height(a, BAND_BOTTOM), RoadGeometry.at_height(b, BAND_BOTTOM), RoadGeometry.at_height(c, BAND_BOTTOM), Vector3.DOWN)
+	var winding := signf(RoadPolygon.signed_area(polygon))
+	for i in range(inner.size() - 1):
+		var inner_dir := RoadGeometry.flat_normalized(inner[i + 1] - inner[i])
+		var outer_dir := RoadGeometry.flat_normalized(outer[i + 1] - outer[i])
+		if not inner_dir.is_zero_approx():
+			sidewalk.add_wall(inner[i], inner[i + 1], CURB_HEIGHT, RoadGeometry.lateral(inner_dir) * -winding)
+		if not outer_dir.is_zero_approx():
+			sidewalk.add_wall(outer[i], outer[i + 1], CURB_HEIGHT, RoadGeometry.lateral(outer_dir) * winding)
 
 
 
@@ -895,7 +941,7 @@ func _build_transition(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewa
 	var segments := clampi(int(ceil(node.transition_length / TRANSITION_STEP_LENGTH)), 4, 64)
 	var left_points := _transition_curve_points(start_left.inner, end_left.inner, start_dir, end_dir, segments)
 	var right_points := _transition_curve_points(start_right.inner, end_right.inner, start_dir, end_dir, segments)
-	var y := ROAD_Y + HULL_LIFT
+	var y := ROAD_Y
 	for i in segments:
 		asphalt.add_quad(
 			RoadGeometry.at_height(left_points[i], y), RoadGeometry.at_height(left_points[i + 1], y),
@@ -916,12 +962,11 @@ func _build_transition(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewa
 func _transition_band(pos: Vector3, sidewalk: SurfaceBuilder, inner: PackedVector3Array, outer: PackedVector3Array) -> void:
 	var count := mini(inner.size(), outer.size())
 	for i in range(count - 1):
-		_loft_curb_segment(pos, sidewalk, inner[i], inner[i + 1], outer[i], outer[i + 1], false)
+		_loft_curb_segment(pos, sidewalk, inner[i], inner[i + 1], outer[i], outer[i + 1])
 
 
-# @AI:FN <=_build_corner_bands, _transition_band ; one curb segment: top band, walls, optional solid bottom
-# @AI:INVARIANT vertex order top -> bottom -> inner wall -> outer wall: winding must not change
-func _loft_curb_segment(pos: Vector3, sidewalk: SurfaceBuilder, p0: Vector3, p1: Vector3, q0: Vector3, q1: Vector3, solid_bottom: bool) -> void:
+# @AI:FN <=_transition_band ; one curb segment: top band and walls
+func _loft_curb_segment(pos: Vector3, sidewalk: SurfaceBuilder, p0: Vector3, p1: Vector3, q0: Vector3, q1: Vector3) -> void:
 	var inner_span := p0.distance_to(p1)
 	var outer_span := q0.distance_to(q1)
 	if inner_span < MIN_CAP_LENGTH and outer_span < MIN_CAP_LENGTH:
@@ -929,10 +974,6 @@ func _loft_curb_segment(pos: Vector3, sidewalk: SurfaceBuilder, p0: Vector3, p1:
 	sidewalk.add_quad(
 		RoadGeometry.at_height(p0, CURB_HEIGHT), RoadGeometry.at_height(p1, CURB_HEIGHT),
 		RoadGeometry.at_height(q1, CURB_HEIGHT), RoadGeometry.at_height(q0, CURB_HEIGHT), UP)
-	if solid_bottom:
-		sidewalk.add_quad(
-			RoadGeometry.at_height(p0, BAND_BOTTOM), RoadGeometry.at_height(q0, BAND_BOTTOM),
-			RoadGeometry.at_height(q1, BAND_BOTTOM), RoadGeometry.at_height(p1, BAND_BOTTOM), Vector3.DOWN)
 	if inner_span > MIN_CAP_LENGTH:
 		sidewalk.add_wall(
 			RoadGeometry.at_height(p0, 0.0), RoadGeometry.at_height(p1, 0.0),
@@ -1206,7 +1247,7 @@ func _build_channelization(node: NodeInfo, design: JunctionDesign, asphalt: Surf
 			for i in range(steps):
 				if JunctionDesignRules.rail_gap(band_pts, island_pts, i) < CHANNEL_MIN_ISLAND:
 					continue
-				_loft_curb_segment(node.pos, sidewalk, band_pts[i], band_pts[i + 1], island_pts[i], island_pts[i + 1], false)
+				_loft_curb_segment(node.pos, sidewalk, band_pts[i], band_pts[i + 1], island_pts[i], island_pts[i + 1])
 		# @AI:WHY island rail: with no island the band inner edge is the visible border
 		MeshRibbon.draw_solid_polyline(white, island_pts, LINE_WIDTH, MARK_Y)
 

@@ -6,7 +6,6 @@ extends RefCounted
 #@ai:tags=mesh,snapshot,thread,read.only,job.scope,curve,junction.design,junction.group,member.degree,merged.degree,junction.switch,crosswalk
 # @AI:INVARIANT frozen by the main thread in _begin_rebuild, read by every worker, never written after
 # @AI:INVARIANT nodes table is complete; edges, curves, incident and transition overrides cover the job scope and its arm edges only
-# @AI:HAZARD an out-of-scope edge falls back to the live RoadEdge: the main thread must not edit it mid-job
 # @AI:WHY copy the scope: workers then read immutable lane data while the user keeps dragging
 
 var info: Dictionary[int, NodeInfo] = {}
@@ -41,29 +40,15 @@ var _junction_of: Dictionary[int, int] = {}
 # @AI:VAR hull arm count per rep: frozen on the main thread so a worker never walks the members
 var panel_degrees: Dictionary[int, int] = {}
 
-var _live: RoadGraph = null
-
-
-# @AI:FN <=road_mesh_builder._freeze_snapshot
-func _init(live: RoadGraph = null) -> void:
-	_live = live
-
-
 # @AI:BLOCK tags=read,edge,node,adjacency
-# @AI:FN <=road_mesh_base._snap_edge ; scoped copy first, live fallback for untouched ids
+# @AI:FN <=road_mesh_base._snap_edge ; read the frozen copy
 func edge(eid: int) -> RoadEdge:
-	if edges.has(eid):
-		return edges[eid]
-	if _live == null:
-		return null
-	return _live.edges.get(eid)
+	return edges.get(eid)
 
 
 # @AI:FN <=road_mesh_base._snap_has_edge
 func has_edge(eid: int) -> bool:
-	if edges.has(eid):
-		return true
-	return _live != null and _live.edges.has(eid)
+	return edges.has(eid)
 
 
 # @AI:FN <=road_mesh_base._snap_curve ; null means the edge is absent or shorter than the curve minimum
@@ -71,71 +56,34 @@ func curve(eid: int) -> CurveSample:
 	return curves.get(eid, null)
 
 
-# @AI:FN <=road_mesh_base._snap_node ; node positions are copied whole, so this never falls back
+# @AI:FN <=road_mesh_base._snap_node ; node positions are copied whole
 func node(nid: int) -> Vector3:
-	if nodes.has(nid):
-		return nodes[nid]
-	if _live == null:
-		return Vector3.ZERO
-	return _live.nodes.get(nid, Vector3.ZERO)
+	return nodes.get(nid, Vector3.ZERO)
 
 
 # @AI:FN <=road_mesh_base._snap_height
 func height(nid: int) -> float:
-	if node_heights.has(nid):
-		return node_heights[nid]
-	if _live == null:
-		return 0.0
-	return _live.get_node_height(nid)
+	return node_heights.get(nid, 0.0)
 
 
 # @AI:FN <=road_mesh_base._snap_degree
 # @AI:WHY a panel member reports the whole hull: one arm must not read as a dead end
-# @AI:WHY live group fallback: a decal or paint job freezes no junction row, so a member would
-#        count only its own two edges, read as a dead end and move its arrow onto the zebra
 func degree(nid: int) -> int:
 	var group_row := junction(nid)
-	if group_row == null and _live != null:
-		group_row = _live.junction_group(_live.junction_of(nid))
 	if group_row != null and (group_row.panel_members.has(nid) or group_row.ramp):
-		var cached: int = panel_degrees.get(group_row.rep, -1)
-		return cached if cached >= 0 else _panel_degree(group_row)
-	if incident.has(nid):
-		return incident[nid].size()
-	if _live == null:
-		return 0
-	return _live.degree(nid)
-
-
-# @AI:FN <=degree ; distinct roads leaving the hull ring, merged self members excluded
-# @AI:WHY ramp: all members report the whole 3-arm connection so edges draw no dead-end cap
-func _panel_degree(group_row: JunctionGroup) -> int:
-	var seen := PackedInt32Array()
-	var source := group_row.members if group_row.ramp else group_row.panel_members
-	for member in source:
-		for eid in incident_edges(member):
-			if not seen.has(eid):
-				seen.append(eid)
-	return seen.size()
+		return panel_degrees[group_row.rep]
+	return incident_edges(nid).size()
 
 
 # @AI:FN <=road_mesh_base._snap_incident
 func incident_edges(nid: int) -> PackedInt32Array:
-	if incident.has(nid):
-		return incident[nid]
-	if _live == null:
-		return PackedInt32Array()
-	return _live.incident_edges(nid)
+	return incident.get(nid, PackedInt32Array())
 
 
 # @AI:FN <=road_mesh_base._snap_other ; endpoint mirror read from the frozen edge
 func other_node(eid: int, nid: int) -> int:
 	var edge_row := edge(eid)
-	if edge_row != null:
-		return edge_row.other_node(nid)
-	if _live == null:
-		return -1
-	return _live.other_node(eid, nid)
+	return edge_row.other_node(nid) if edge_row != null else -1
 
 
 # @AI:BLOCK tags=read,transition.override

@@ -124,7 +124,6 @@ static func offset_polyline(points: PackedVector3Array, offset: float) -> Packed
 
 # @AI:BLOCK tags=loop,ring,fillet,cap,seam
 # @AI:FN <=junction/paint/mesh_node_paint.gd:_build_intersection_surface ; CCW ring -> triangle soup at y
-# @AI:HAZARD fallback: self-intersecting loop(large offsets) degrades to a convex hull
 # @AI:VAR elevations: per-vertex absolute y, same length as ring; empty = flat at y
 static func fill_loop(ring: PackedVector2Array, y: float, builder: SurfaceBuilder, elevations := PackedFloat32Array()) -> void:
 	if ring.size() < 3:
@@ -135,12 +134,7 @@ static func fill_loop(ring: PackedVector2Array, y: float, builder: SurfaceBuilde
 		poly.reverse()
 		if not ys.is_empty():
 			ys.reverse()
-	var tri := MeshUtil.triangulate(poly)
-	if bool(tri["hull"]):
-		# @AI:WHY dropped: the hull reorders vertices, so the elevation track no longer matches
-		ys = PackedFloat32Array()
-	poly = tri["polygon"]
-	var indices: PackedInt32Array = tri["indices"]
+	var indices := RoadPolygon.triangulate(poly)
 	if indices.is_empty():
 		return
 	for i in range(0, indices.size(), 3):
@@ -151,6 +145,14 @@ static func fill_loop(ring: PackedVector2Array, y: float, builder: SurfaceBuilde
 		var yb := ys[indices[i + 1]] if not ys.is_empty() else y
 		var yc := ys[indices[i + 2]] if not ys.is_empty() else y
 		builder.add_tri(Vector3(a.x, ya, a.y), Vector3(b.x, yb, b.y), Vector3(c.x, yc, c.y), Vector3.UP)
+
+
+static func sidewalk_outline(inner: PackedVector3Array, outer: PackedVector3Array) -> PackedVector3Array:
+	var outline := inner.duplicate()
+	for i in range(outer.size() - 1, -1, -1):
+		if outer[i].distance_to(inner[i]) > RoadGeometry.EPS:
+			outline.append(outer[i])
+	return outline
 
 
 # @AI:FN <=junction/paint/mesh_node_paint.gd:_loft_curb_segment ; picks lateral sign so the normal faces away/toward the reference

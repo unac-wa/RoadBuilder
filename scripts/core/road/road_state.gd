@@ -97,8 +97,10 @@ func apply_to(graph: RoadGraph, migrate_legacy := true) -> void:
 	graph.node_prop_overrides = _copy_prop_map(node_props, graph.nodes)
 	graph.node_designs = _copy_design_map(node_designs, graph.nodes)
 	graph.last_curve_edge = last_curve_edge
+	_install_junctions(graph)
 	graph.restore_ids(counters)
-	_install_junctions(graph, migrate_legacy)
+	if migrate_legacy and junctions.is_empty() and JunctionConfig.migration_enabled:
+		graph.migrate_legacy_junctions()
 	graph.reset_spatial_index()
 	# @AI:WHY reset: a load replaces every object, an old delete record must not evict a restored id
 	graph.clear_deleted_queue()
@@ -108,7 +110,7 @@ func apply_to(graph: RoadGraph, migrate_legacy := true) -> void:
 # @AI:FN <=apply_to ; writes the saved groups and their node map back, ids untouched
 # @AI:WHY migration lives here: from_dict is static and has no graph to split the old nodes on
 # @AI:SYNC road_graph.gd:_validate_junctions ; rebuild repairs a member list that outlived its nodes
-func _install_junctions(graph: RoadGraph, migrate_legacy: bool) -> void:
+func _install_junctions(graph: RoadGraph) -> void:
 	graph.junctions.clear()
 	graph.node_junction.clear()
 	for group in junctions:
@@ -118,9 +120,6 @@ func _install_junctions(graph: RoadGraph, migrate_legacy: bool) -> void:
 		graph.junctions[install.id] = install
 		for nid in install.members:
 			graph.node_junction[nid] = install.id
-	# @AI:WHY only a legacy save: a snapshot that carries groups needs no migration
-	if migrate_legacy and junctions.is_empty() and JunctionConfig.migration_enabled:
-		graph.migrate_legacy_junctions()
 
 
 # @AI:FN <=SaveSlot.read ; true when the snapshot carries at least one node

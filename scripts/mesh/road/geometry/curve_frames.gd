@@ -100,6 +100,13 @@ static func segment_dir_at(curve: CurveSample, s: float) -> Vector3:
 	var i := RoadGeometry.station_index(curve.cum, station)
 	if i >= points.size() - 1:
 		i = points.size() - 2
+	if curve.manual and curve.params.size() == points.size():
+		var span := curve.cum[i + 1] - curve.cum[i]
+		var fraction := clampf((station - curve.cum[i]) / span, 0.0, 1.0) if span > RoadGeometry.MIN_LENGTH else 0.0
+		var parameter := RoadGeometry.param_between(curve, i, fraction)
+		var derivative := curve.p0.bezier_derivative(curve.ctrl_a, curve.ctrl_b, curve.p3, parameter)
+		if not derivative.is_zero_approx():
+			return derivative.normalized()
 	var dir := points[i + 1] - points[i]
 	if dir.length() < RoadGeometry.MIN_LENGTH:
 		dir = Vector3.FORWARD
@@ -154,12 +161,16 @@ static func build_laterals(points: PackedVector3Array, curve: CurveSample, from_
 	laterals.resize(point_count)
 	for k in matched:
 		laterals[head + k] = table[run.x + k]
-	laterals[0] = _start_lateral(points, curve, from_s)
-	laterals[point_count - 1] = _end_lateral(points, curve, to_s)
+	if curve.manual:
+		laterals[0] = _face_lateral(dir_at(curve, from_s))
+		laterals[point_count - 1] = _face_lateral(dir_at(curve, to_s))
+	else:
+		laterals[0] = _start_lateral(points, curve, from_s)
+		laterals[point_count - 1] = _end_lateral(points, curve, to_s)
 	# @AI:WHY rings beside a cut: their neighbour is the interpolated end, not a sample
-	if head > 0 and point_count > 2:
+	if not curve.manual and head > 0 and point_count > 2:
 		laterals[1] = _chord_lateral(points[2] - points[0])
-	if head + matched < point_count and point_count > 2:
+	if not curve.manual and head + matched < point_count and point_count > 2:
 		laterals[point_count - 2] = _chord_lateral(points[point_count - 1] - points[point_count - 3])
 	return laterals
 
@@ -167,6 +178,15 @@ static func build_laterals(points: PackedVector3Array, curve: CurveSample, from_
 # @AI:FN <=build_laterals fallback ; tangents over the clipped span, no table reuse
 static func _calc_laterals(points: PackedVector3Array, curve: CurveSample, from_s: float, to_s: float) -> PackedVector3Array:
 	var point_count := points.size()
+	if curve.manual:
+		var laterals := PackedVector3Array()
+		var station := from_s
+		laterals.append(_face_lateral(dir_at(curve, station)))
+		for i in range(1, point_count - 1):
+			station += RoadGeometry.flat_distance(points[i - 1], points[i])
+			laterals.append(_face_lateral(dir_at(curve, station)))
+		laterals.append(_face_lateral(dir_at(curve, to_s)))
+		return laterals
 	var tangents := CurveUtil.calc_tangents(points)
 	if from_s <= END_DIR_TOLERANCE:
 		tangents[0] = curve.start_dir

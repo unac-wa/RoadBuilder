@@ -44,7 +44,7 @@ static func end_corners(curve: CurveSample, nid: int, s: float, half_width: floa
 	var at_a := nid == curve.a
 	var station := s if at_a else curve.total - s
 	var center := RoadGeometry.point_at_station(curve, station)
-	var travel_lat := RoadGeometry.lateral(RoadCurveFrames.dir_at(curve, station))
+	var travel_lat := face_lateral(curve, station)
 	# @AI:WHY shift by travel lateral: offset is +left of travel for both ends
 	if at_a:
 		var move_a := travel_lat * curve.offset_a
@@ -60,7 +60,7 @@ static func sidewalk_start(curve: CurveSample, nid: int, trim: float, half_width
 	var at_a := nid == curve.a
 	var station := trim + inset if at_a else curve.total - trim - inset
 	var center := RoadGeometry.point_at_station(curve, station)
-	var travel_lat := RoadGeometry.lateral(RoadCurveFrames.dir_at(curve, station))
+	var travel_lat := face_lateral(curve, station)
 	# @AI:WHY shift by travel lateral: patch ring corners must equal the shifted ribbon faces
 	if at_a:
 		var move_a := travel_lat * curve.offset_a
@@ -69,6 +69,11 @@ static func sidewalk_start(curve: CurveSample, nid: int, trim: float, half_width
 	var move_b := travel_lat * curve.offset_b
 	var side_b := -travel_lat * sgn
 	return [center + move_b + side_b * half_width, center + move_b + side_b * (half_width + sw)]
+
+
+static func face_lateral(curve: CurveSample, station: float) -> Vector3:
+	var direction := RoadGeometry.flat_normalized(RoadCurveFrames.dir_at(curve, station))
+	return RoadGeometry.lateral(Vector3.FORWARD if direction.is_zero_approx() else direction)
 
 
 # @AI:FN <=_collect_node_info ; unit path tangent at the face, pointing away from the node

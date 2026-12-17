@@ -8,7 +8,7 @@ extends RefCounted
 # @AI:INVARIANT a worker writes its own MeshTask, its own MeshPaintJob and its own target builders only
 # @AI:INVARIANT every geometry task runs on WorkerThreadPool: the main thread never builds geometry inline
 # @AI:INVARIANT worker tasks are observed only after completion; the wait call never blocks on a live task
-# @AI:INVARIANT a result whose edge or node is gone by merge time is dropped: deletion never resurrects geometry
+# @AI:INVARIANT publication uses one snapshot; later topology changes are handled by the next job
 # @AI:HAZARD add_task error: task_id < 0 falls back to _run_mesh_task on the main thread, never to a blocking wait
 
 # @AI:VAR injected context, job record, publisher and the three paint parts
@@ -22,7 +22,9 @@ var marks: MeshMarks
 # @AI:WHY all worker: a new road or junction job is small, and inline geometry is the exact main-thread stall
 func dispatch_mesh() -> void:
 	job.tasks.clear()
+	job.collect_task_cursor = 0
 	job.merge_task_cursor = 0
+	job.geometry_error = ""
 	for batch in MeshChunkMath.split_ids(job.edges, PARALLEL_BATCH_EDGES):
 		var task := MeshTask.new(MeshTask.Kind.EDGE, batch)
 		_dispatch_task(task, "road_mesh_edge")
@@ -50,23 +52,28 @@ func _dispatch_task(task: MeshTask, tag: String) -> void:
 		task.dispatched = true
 
 
-# @AI:FN <=_step_rebuild MESH ; process one bounded task/result/sink operation per budget check
-# @AI:INVARIANT stable task/result cursors ensure every result is merged exactly once
-func harvest_mesh(deadline: int) -> bool:
-	while job.merge_task_cursor < job.tasks.size():
+func collect_mesh(deadline: int) -> bool:
+	while job.collect_task_cursor < job.tasks.size():
 		if Time.get_ticks_usec() >= deadline:
 			return false
-		var task: MeshTask = job.tasks[job.merge_task_cursor]
-		if not task.completed:
-			if task.dispatched and task.task_id >= 0:
-				if not WorkerThreadPool.is_task_completed(task.task_id):
-					return false
-				# @AI:INVARIANT non blocking: the task already completed, this call only reaps its id
-				WorkerThreadPool.wait_for_task_completion(task.task_id)
-			else:
-				# @AI:WHY fallback only: add_task refused, run inline instead of stalling the job
-				_run_mesh_task(task)
-			task.completed = true
+		var task: MeshTask = job.tasks[job.collect_task_cursor]
+		if task.dispatched:
+			if not WorkerThreadPool.is_task_completed(task.task_id):
+				return false
+			WorkerThreadPool.wait_for_task_completion(task.task_id)
+		else:
+			_run_mesh_task(task)
+		if job.geometry_error.is_empty():
+			job.geometry_error = task.geometry_error
+		job.collect_task_cursor += 1
+	return true
+
+
+# @AI:FN <=_step_rebuild PUBLISH ; process one bounded task/result/sink operation per budget check
+# @AI:INVARIANT stable task/result cursors ensure every result is merged exactly once
+func publish_mesh(deadline: int) -> bool:
+	while job.merge_task_cursor < job.tasks.size():
+		var task := job.tasks[job.merge_task_cursor]
 		var result_count := task.edge_results.size() if task.kind == MeshTask.Kind.EDGE else task.node_results.size()
 		while task.merge_cursor < result_count:
 			if Time.get_ticks_usec() >= deadline:
@@ -100,6 +107,8 @@ func _run_mesh_task(task: MeshTask) -> void:
 				continue
 			edge_paint.build_edge(paint, eid, curve, task.paint_only)
 			var edge_row := paint.take_parts()
+			if not task.paint_only and task.geometry_error.is_empty() and edge_feeds_connection(ctx, curve):
+				task.geometry_error = structural_surface_error("路段 #%d" % eid, edge_row)
 			paint.layers.clear()
 			task.edge_results.append({"eid": eid, "curve": curve, "parts": edge_row, "paint_only": task.paint_only})
 		return
@@ -112,6 +121,8 @@ func _run_mesh_task(task: MeshTask) -> void:
 func _build_node(nid: int, task: MeshTask, paint: MeshPaintJob) -> void:
 	var node: NodeInfo = ctx.snap.info.get(nid)
 	if node == null:
+		if task.geometry_error.is_empty():
+			task.geometry_error = "节点 #%d 缺少冻结的连接数据" % nid
 		return
 	node_paint.build_node(paint, nid)
 	var crosswalk_row := {}
@@ -121,11 +132,32 @@ func _build_node(nid: int, task: MeshTask, paint: MeshPaintJob) -> void:
 		zebra.setup(ctx, ctx.snap.info, task.sink)
 		marks.build_crosswalks(nid, node, zebra)
 		crosswalk_row = zebra.take_parts()
-	task.node_results.append({"nid": nid, "parts": paint.take_parts(), "crosswalks": crosswalk_row})
+	var parts := paint.take_parts()
+	if node.is_junction() and task.geometry_error.is_empty():
+		task.geometry_error = structural_surface_error("节点 #%d 的连接" % nid, parts)
+	task.node_results.append({"nid": nid, "parts": parts, "crosswalks": crosswalk_row})
 	paint.layers.clear()
 
 
-# @AI:FN <=harvest_mesh ; main thread only: merge one edge or node result at a time
+static func edge_feeds_connection(context: MeshContext, curve: CurveSample) -> bool:
+	return context.snap_degree(curve.a) >= 3 or context.snap_degree(curve.b) >= 3
+
+
+static func structural_surface_error(owner: String, parts: Dictionary) -> String:
+	var asphalt: SurfaceBuilder = parts.get(MeshContext.LAYER_ASPHALT)
+	if asphalt == null or asphalt.is_empty():
+		return "%s没有路面" % owner
+	for layer: String in MeshContext.UPLOAD_BASE_LAYERS:
+		var surface: SurfaceBuilder = parts.get(layer)
+		if surface == null:
+			continue
+		var report := surface.quality_report()
+		if not report.is_clean():
+			return "%s的 %s 网格未通过校验（%s）" % [owner, layer, report.summary()]
+	return ""
+
+
+# @AI:FN <=publish_mesh ; main thread only: merge one edge or node result at a time
 func _merge_task_result(task: MeshTask, index: int) -> void:
 	if task.kind == MeshTask.Kind.EDGE:
 		_merge_edge_result(task.edge_results[index])
@@ -134,12 +166,9 @@ func _merge_task_result(task: MeshTask, index: int) -> void:
 
 
 # @AI:FN <=_merge_task_result ; curve cache, part cache and the layer mask of one edge result
-# @AI:INVARIANT existence guard: an edge deleted while its task ran is dropped, never re-indexed
 # @AI:WHY full mask: a geometry task rebuilds every layer of that edge, medians included
 func _merge_edge_result(result: Dictionary) -> void:
 	var eid := int(result["eid"])
-	if not ctx.graph.edges.has(eid):
-		return
 	var curve: CurveSample = result["curve"]
 	if curve == null:
 		ctx.edge_curves.erase(eid)
@@ -159,11 +188,8 @@ func _merge_edge_result(result: Dictionary) -> void:
 
 
 # @AI:FN <=_merge_task_result ; hull, zebra and their index records of one node result
-# @AI:INVARIANT existence guard: a node deleted while its task ran is dropped, never re-indexed
 func _merge_node_result(result: Dictionary) -> void:
 	var nid := int(result["nid"])
-	if not ctx.graph.nodes.has(nid):
-		return
 	var node_row: Dictionary = result["parts"]
 	ctx.parts.node_parts[nid] = node_row
 	publisher.index_part(PART_NODE, nid, node_row, LAYER_MASK_ALL)

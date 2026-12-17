@@ -11,7 +11,7 @@ extends RefCounted
 
 # @AI:VAR staged rebuild: input frames only schedule work; each frame spends a fixed budget
 # @AI:VAR MESH dispatches worker batches once and harvests them across frames, never blocks a frame
-enum RebuildPhase { IDLE, COLLECT, MESH, UPLOAD_BASE, CUSTOM, UPLOAD_MARKINGS, DETAIL }
+enum RebuildPhase { IDLE, COLLECT, MESH, PUBLISH, UPLOAD_BASE, CUSTOM, UPLOAD_MARKINGS, DETAIL }
 
 const REBUILD_BUDGET_USEC := 5000
 # @AI:VAR spike probe: one line per frame above the threshold names the broken subsystem
@@ -37,7 +37,9 @@ var last_done_ms := 0
 # @AI:VAR worker batches of the current job; task_id < 0 marks an inline batch
 var tasks: Array[MeshTask] = []
 var mesh_dispatched := false
+var collect_task_cursor := 0
 var merge_task_cursor := 0
+var geometry_error := ""
 
 # @AI:VAR rebuild timing: start of the staged job, drives the slow-rebuild warning
 var start_ms := 0
@@ -59,6 +61,8 @@ var decal_edges: PackedInt32Array = []
 # @AI:VAR cached parts the delete queue evicted in this job, 0 on a job without deletions
 # @AI:WHY counted: a dropped part cleared its chunks, only a follow-up job uploads that cleanup
 var dropped_parts := 0
+var deleted_edges := PackedInt32Array()
+var deleted_nodes := PackedInt32Array()
 var cursor := 0
 var info: Dictionary[int, NodeInfo] = {}
 
@@ -74,7 +78,9 @@ func clear_scope() -> void:
 	cursor = 0
 	tasks.clear()
 	mesh_dispatched = false
+	collect_task_cursor = 0
 	merge_task_cursor = 0
+	geometry_error = ""
 	upload_layers.clear()
 	edges = PackedInt32Array()
 	nodes = PackedInt32Array()

@@ -13,10 +13,12 @@ const MIN_ROWS := 4
 const MAX_ROWS := 64
 const HANDLE_RATIO := 0.4
 const FOLD_DOT := -0.5
+const MIN_TRIANGLE_AREA_XZ := 0.000001
 
 # @AI:VAR source plan and grid shape
 var plan: RampPlan = null
 var valid := false
+var reason := ""
 var rows := 0
 var gore_row := 0
 
@@ -29,6 +31,8 @@ var branch: Array[PackedVector3Array] = []
 var gore_points := PackedVector3Array()
 var gore_polygon := PackedVector2Array()
 var gore_width_max := 0.0
+var asphalt_triangles := PackedVector3Array()
+var _winding := 0.0
 
 
 # @AI:FN <=paint/ramp_paint.gd:build ; solve all rows or return an invalid surface on bad plan data
@@ -38,6 +42,7 @@ static func build(p: RampPlan) -> RampSurface:
 		return surface
 	surface.plan = p
 	surface._solve()
+	surface.plan = null
 	return surface
 
 
@@ -47,6 +52,7 @@ func _solve() -> void:
 	var n_t := p.trunk_lane_count
 	var n_b := p.branch_lane_count
 	if n_t < 1 or n_b < 1:
+		reason = "lane_empty"
 		return
 	rows = clampi(int(ceil(p.patch_length / STEP_LENGTH)), MIN_ROWS, MAX_ROWS)
 	gore_row = clampi(int(round(p.gore_fraction * float(rows))), 1, rows - 1)
@@ -58,6 +64,7 @@ func _solve() -> void:
 	var branch_start_dir := RoadGeometry.flat_normalized(-p.port_branch.outward)
 	var branch_end_dir := trunk_end_dir
 	var axis := p.axis_double_to_single
+	var handle := 0.0 if p.linear_fallback else HANDLE_RATIO
 	var seam_dir := RoadGeometry.flat_normalized(p.seam_end - p.gore_tip)
 	if seam_dir.length() < RoadGeometry.EPS:
 		seam_dir = axis
@@ -66,7 +73,7 @@ func _solve() -> void:
 	seam_pts.resize(rows - gore_row + 1)
 	for i in range(gore_row, rows + 1):
 		var u := float(i - gore_row) / float(maxi(rows - gore_row, 1))
-		var point := _hermite_xz(p.gore_tip, p.seam_end, axis, trunk_end_dir, HANDLE_RATIO, u)
+		var point := _hermite_xz(p.gore_tip, p.seam_end, axis, trunk_end_dir, handle, u)
 		point.y = trunk_y[i]
 		seam_pts[i - gore_row] = point
 	# @AI:VAR pre-gore gore-side boundaries R_u -> G and L_b -> G, meeting exactly at G on gore_row
@@ -78,9 +85,9 @@ func _solve() -> void:
 	var l_b := p.branch_double_cols[0]
 	for i in range(0, gore_row + 1):
 		var u := float(i) / float(maxi(gore_row, 1))
-		var pa := _hermite_xz(r_u, p.gore_tip, trunk_start_dir, axis, HANDLE_RATIO, u)
+		var pa := _hermite_xz(r_u, p.gore_tip, trunk_start_dir, axis, handle, u)
 		pa.y = trunk_y[i]
-		var pb := _hermite_xz(l_b, p.gore_tip, branch_start_dir, seam_dir, HANDLE_RATIO, u)
+		var pb := _hermite_xz(l_b, p.gore_tip, branch_start_dir, seam_dir, handle, u)
 		pb.y = branch_y[i]
 		a_pts[i] = pa
 		b_pts[i] = pb
@@ -92,14 +99,14 @@ func _solve() -> void:
 		var u_row := float(i) / float(rows)
 		var trunk_row := PackedVector3Array()
 		trunk_row.resize(n_t + 1)
-		for j in range(n_t):
-			var pt := _hermite_xz(p.trunk_double_cols[j], p.trunk_single_cols[j], trunk_start_dir, trunk_end_dir, HANDLE_RATIO, u_row)
-			pt.y = trunk_y[i]
-			trunk_row[j] = pt
+		var main_outer := _hermite_xz(p.trunk_double_cols[0], p.trunk_single_cols[0], trunk_start_dir, trunk_end_dir, handle, u_row)
+		main_outer.y = trunk_y[i]
+		trunk_row[0] = main_outer
 		if i <= gore_row:
 			trunk_row[n_t] = a_pts[i]
 		else:
 			trunk_row[n_t] = seam_pts[i - gore_row]
+		_place_lane_columns(trunk_row, p.trunk_double_cols, p.trunk_single_cols, u_row)
 		trunk[i] = trunk_row
 		var branch_row := PackedVector3Array()
 		branch_row.resize(n_b + 1)
@@ -107,18 +114,103 @@ func _solve() -> void:
 			branch_row[0] = b_pts[i]
 		else:
 			branch_row[0] = seam_pts[i - gore_row]
-		for j in range(1, n_b + 1):
-			var pt_b := _hermite_xz(p.branch_double_cols[j], p.branch_single_cols[j], branch_start_dir, branch_end_dir, HANDLE_RATIO, u_row)
-			pt_b.y = branch_y[i]
-			branch_row[j] = pt_b
+		var branch_outer := _hermite_xz(p.branch_double_cols[n_b], p.branch_single_cols[n_b], branch_start_dir, branch_end_dir, handle, u_row)
+		branch_outer.y = branch_y[i]
+		branch_row[n_b] = branch_outer
+		_place_lane_columns(branch_row, p.branch_double_cols, p.branch_single_cols, u_row)
 		branch[i] = branch_row
 	_build_gore_loop(a_pts, b_pts)
 	if not _all_finite():
-		valid = false
-		trunk.clear()
-		branch.clear()
+		reason = "grid_non_finite"
 		return
-	valid = true
+	valid = _tessellate(n_t, n_b)
+
+
+func _place_lane_columns(row: PackedVector3Array, start: PackedVector3Array, end: PackedVector3Array, progress: float) -> void:
+	var start_width := RampPlan.flat_distance(start[0], start[-1])
+	var end_width := RampPlan.flat_distance(end[0], end[-1])
+	for index in range(1, row.size() - 1):
+		var from := RampPlan.flat_distance(start[0], start[index]) / start_width
+		var to := RampPlan.flat_distance(end[0], end[index]) / end_width if end_width >= RampPlan.MIN_WIDTH else from
+		row[index] = row[0].lerp(row[-1], lerpf(from, to, progress))
+
+
+func _tessellate(n_t: int, n_b: int) -> bool:
+	if not JunctionHull.is_simple(gore_polygon):
+		reason = "gore_boundary"
+		return false
+	var outline := PackedVector2Array()
+	for row in trunk:
+		outline.append(PointUtil.point_to_xz(row[0]))
+	for i in range(rows, -1, -1):
+		outline.append(PointUtil.point_to_xz(branch[i][n_b]))
+	outline.append(PointUtil.point_to_xz(branch[0][0]))
+	outline.append(PointUtil.point_to_xz(trunk[0][n_t]))
+	_winding = signf(RoadPolygon.signed_area(outline))
+	if is_zero_approx(_winding) or not JunctionHull.is_simple(outline):
+		reason = "patch_boundary"
+		return false
+	if signf(RoadPolygon.signed_area(gore_polygon)) != _winding:
+		reason = "gore_orientation"
+		return false
+	for i in range(rows - 1):
+		if not _append_quad(trunk[i][0], trunk[i + 1][0], trunk[i + 1][n_t], trunk[i][n_t]):
+			reason = "main_strip"
+			return false
+		if not _append_quad(branch[i][0], branch[i + 1][0], branch[i + 1][n_b], branch[i][n_b]):
+			reason = "branch_strip"
+			return false
+	if not _append_gore_triangles():
+		reason = "gore_triangles"
+		return false
+	# The single face is one edge in the road sweep. The last band retains the
+	# previous row's shared seam vertex and joins both strips to this full edge.
+	var main_corner := trunk[rows][0]
+	var branch_corner := branch[rows][n_b]
+	var seam := trunk[rows - 1][n_t]
+	if not _append_triangle(trunk[rows - 1][0], main_corner, seam) \
+			or not _append_triangle(seam, main_corner, branch_corner) \
+			or not _append_triangle(seam, branch_corner, branch[rows - 1][n_b]):
+		reason = "single_face"
+		return false
+	return true
+
+
+func _append_gore_triangles() -> bool:
+	var indices := RoadPolygon.triangulate(gore_polygon)
+	# Keep each original sample so both strip edges match the gore exactly.
+	if indices.size() != (gore_points.size() - 2) * 3:
+		return false
+	for i in range(0, indices.size(), 3):
+		var a := gore_points[indices[i]]
+		var b := gore_points[indices[i + 1]]
+		var c := gore_points[indices[i + 2]]
+		if not _append_triangle(a, b, c) and not _append_triangle(a, c, b):
+			return false
+	return true
+
+
+func _append_quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> bool:
+	if _triangle_valid(a, b, c) and _triangle_valid(a, c, d):
+		asphalt_triangles.append_array(PackedVector3Array([a, b, c, a, c, d]))
+		return true
+	if _triangle_valid(a, b, d) and _triangle_valid(b, c, d):
+		asphalt_triangles.append_array(PackedVector3Array([a, b, d, b, c, d]))
+		return true
+	return false
+
+
+func _append_triangle(a: Vector3, b: Vector3, c: Vector3) -> bool:
+	if not _triangle_valid(a, b, c):
+		return false
+	asphalt_triangles.append_array(PackedVector3Array([a, b, c]))
+	return true
+
+
+func _triangle_valid(a: Vector3, b: Vector3, c: Vector3) -> bool:
+	var ab := b - a
+	var ac := c - a
+	return _winding * (ab.x * ac.z - ab.z * ac.x) > MIN_TRIANGLE_AREA_XZ
 
 
 # @AI:FN <=_solve ; monotone-limited height series: [trunk rows, branch rows]

@@ -14,6 +14,9 @@ class CurveGeo:
 	var ctrl_a := Vector3.ZERO
 	var ctrl_b := Vector3.ZERO
 	var p3 := Vector3.ZERO
+	var sweep_radius := 0.0
+	var effective_a := Vector3.ZERO
+	var effective_b := Vector3.ZERO
 
 	var h_a := 0.0
 	var h_b := 0.0
@@ -29,8 +32,8 @@ class CurveGeo:
 
 
 	# @AI:FN <=paint/mesh_node_paint.gd:_sample_edge ; identical cubic inputs mean an identical polyline
-	func matches_planar(point_a: Vector3, control_a: Vector3, control_b: Vector3, point_b: Vector3) -> bool:
-		return p0 == point_a and ctrl_a == control_a and ctrl_b == control_b and p3 == point_b
+	func matches_planar(point_a: Vector3, control_a: Vector3, control_b: Vector3, point_b: Vector3, required_radius: float) -> bool:
+		return p0 == point_a and ctrl_a == control_a and ctrl_b == control_b and p3 == point_b and sweep_radius == required_radius
 
 
 # @AI:VAR node info reuse: pick/gizmo paths must not recompute the whole graph per call

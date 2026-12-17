@@ -20,6 +20,12 @@ var hull := PackedVector2Array()
 # @AI:VAR per-vertex absolute elevation of hull; same length, lets a graded junction tilt
 var hull_y: PackedFloat32Array = []
 
+# @AI:VAR panel fallback or rejection reason; empty means the preferred loop was accepted
+var degradation_reason := ""
+
+# @AI:VAR false when the panel has no finite, simple, triangulatable boundary
+var geometry_valid := true
+
 # @AI:VAR corner curb bands: inner points ARE loop arc points; paired by index
 var corner_inner: Array[PackedVector3Array] = []
 var corner_outer: Array[PackedVector3Array] = []

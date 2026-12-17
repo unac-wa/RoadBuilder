@@ -2150,6 +2150,10 @@ func _mark_tangent_scope(eid: int) -> void:
 	_mark_affected_scope(PackedInt32Array([eid]))
 
 
+func pending_geometry() -> Dictionary:
+	return {"edges": _dirty_edges, "nodes": _dirty_nodes, "face_nodes": _dirty_face_nodes}
+
+
 # @AI:FN =>mesh builder:_begin_rebuild ; take-and-clear, one frame of writes merges
 # @AI:SCHEMA dirty: all:bool ; edges:PackedInt32Array ; nodes:PackedInt32Array ; face_nodes:PackedInt32Array ; paint_edges:PackedInt32Array ; decal:bool ; decal_edges:PackedInt32Array
 # @AI:INVARIANT empty scope escalates to all: an unscoped rebuild must never guess

@@ -63,31 +63,13 @@ static func is_simple(loop: PackedVector2Array) -> bool:
 	for i in count:
 		var a0 := loop[i]
 		var a1 := loop[(i + 1) % count]
-		var a_min_x := minf(a0.x, a1.x)
-		var a_max_x := maxf(a0.x, a1.x)
-		var a_min_y := minf(a0.y, a1.y)
-		var a_max_y := maxf(a0.y, a1.y)
-		var ax := a1.x - a0.x
-		var ay := a1.y - a0.y
 		for j in range(i + 1, count):
 			# @AI:WHY shared vertex: adjacent edges always touch, only far pairs may cross
 			if j == (i + 1) % count or (j + 1) % count == i:
 				continue
 			var b0 := loop[j]
 			var b1 := loop[(j + 1) % count]
-			if a_max_x < minf(b0.x, b1.x) or maxf(b0.x, b1.x) < a_min_x:
-				continue
-			if a_max_y < minf(b0.y, b1.y) or maxf(b0.y, b1.y) < a_min_y:
-				continue
-			var d1 := ax * (b0.y - a0.y) - ay * (b0.x - a0.x)
-			var d2 := ax * (b1.y - a0.y) - ay * (b1.x - a0.x)
-			if not (d1 > EPS and d2 < -EPS) and not (d1 < -EPS and d2 > EPS):
-				continue
-			var bx := b1.x - b0.x
-			var by := b1.y - b0.y
-			var d3 := bx * (a0.y - b0.y) - by * (a0.x - b0.x)
-			var d4 := bx * (a1.y - b0.y) - by * (a1.x - b0.x)
-			if (d3 > EPS and d4 < -EPS) or (d3 < -EPS and d4 > EPS):
+			if Geometry2DUtil.segment_intersection(a0, a1, b0, b1, EPS).kind != Geometry2DUtil.SegmentHit.Kind.NONE:
 				return false
 	return true
 
