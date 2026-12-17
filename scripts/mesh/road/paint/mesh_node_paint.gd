@@ -65,7 +65,12 @@ func renders_panel(nid: int) -> bool:
 	if not ctx.graph.is_junction_member(nid):
 		return false
 	var group := ctx.graph.junction_group(ctx.graph.junction_of(nid))
-	return group != null and group.panel_members.has(nid)
+	if group == null:
+		return false
+	# @AI:WHY ramp group: every member renders through the synthetic rep node, no hull panel
+	if group.ramp:
+		return true
+	return group.panel_members.has(nid)
 
 
 # @AI:BLOCK tags=tangent,node
@@ -418,6 +423,20 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 		if node.arms.size() == DEGREE_PASS_THROUGH:
 			node.transition_length = RoadMeshGeometry.transition_length(ctx, nid, node, curves)
 		var corners: PackedVector3Array = []
+		if node.ramp:
+			# @AI:WHY ramp: plan owns port trims and the patch grid; hull corners and clip are bypassed
+			# @AI:INVARIANT plan is null on bad geometry: raw_trim stays 0 = fallback, no patch and no trims
+			node.ramp_plan = RampPlan.build(ctx, nid, node, curves)
+			if node.ramp_plan != null:
+				for arm in node.arms:
+					var plan_trim := node.ramp_plan.trim_for(arm.edge_id)
+					var pair0: Vector2 = raw_trim.get(arm.edge_id, Vector2.ZERO)
+					if arm.at_a:
+						pair0.x = plan_trim
+					else:
+						pair0.y = plan_trim
+					raw_trim[arm.edge_id] = pair0
+			continue
 		if node.is_junction():
 			corners = JunctionPanel.corners(node)
 			var is_split := _junction_split(node)
@@ -450,10 +469,15 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 			raw_trim[arm.edge_id] = pair
 	# @AI:VAR pass 1.4: adaptive setback, a narrow pair retreats before its faces cross
 	for nid in scope:
+		# @AI:WHY ramp ports come from RampPlan, never from adaptive setback
+		if info[nid].ramp:
+			continue
 		JunctionSetback.apply(ctx.graph, info[nid], raw_trim, curves)
 	# @AI:VAR pass 1.5: too-short edge -> junction ends absorb ; clamping alone notched every neighbor
 	for nid in scope:
 		var short_node: NodeInfo = info[nid]
+		if short_node.ramp:
+			continue
 		if not short_node.is_junction():
 			continue
 		for short_arm in short_node.arms:
@@ -476,7 +500,11 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 				continue
 			var pair: Vector2 = raw_trim.get(arm.edge_id, Vector2.ZERO)
 			var trim := pair.x if arm.at_a else pair.y
-			node.trim[arm.edge_id] = minf(trim, curve.total * ratio)
+			# @AI:WHY ramp: plan trims are exact port stations, the junction ratio clamp must not shrink them
+			if node.ramp:
+				node.trim[arm.edge_id] = maxf(trim, 0.0)
+			else:
+				node.trim[arm.edge_id] = minf(trim, curve.total * ratio)
 	for eid in curves:
 		var curve: CurveSample = curves[eid]
 		if curve == null:
@@ -488,6 +516,14 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 		var sum := node_a.get_trim(eid) + node_b.get_trim(eid)
 		var budget := maxf(curve.total - MIN_MID_SEGMENT, 0.0)
 		if sum <= budget + CORNER_MIN_GAP or sum <= 0.0:
+			continue
+		# @AI:WHY ramp port trim is fixed: shrink only the ordinary far end to fit the budget
+		if node_a.ramp or node_b.ramp:
+			var other := node_b if node_a.ramp else node_a
+			var ramp_trim := node_a.get_trim(eid) if node_a.ramp else node_b.get_trim(eid)
+			var allowance := maxf(budget - ramp_trim, 0.0)
+			if other.get_trim(eid) > allowance:
+				other.trim[eid] = allowance
 			continue
 		var scale := budget / sum
 		node_a.trim[eid] = node_a.get_trim(eid) * scale
@@ -540,6 +576,9 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 				arm.set_start_right(start_right[0], start_right[1])
 		# @AI:WHY degree<3 owns no loop: deg-2 mismatch is handled by _build_transition
 		if not node.is_junction():
+			continue
+		# @AI:WHY ramp: synthetic node paints a RampPlan grid, no hull loop
+		if node.ramp:
 			continue
 		node.hull = JunctionPanel.build_loop(node, corners_by_node.get(nid, PackedVector3Array()), _junction_split(node))
 	ctx.info_cache.dirty = false
@@ -609,7 +648,18 @@ func _info_rebuild_nodes(scope: PackedInt32Array) -> void:
 # @AI:WHY has_panel gate: a merge-only group renders every member itself, the mesh must not change
 func _info_group_node(rep: int) -> NodeInfo:
 	var group: JunctionGroup = ctx.graph.junction_group(ctx.graph.junction_of(rep))
-	if group == null or not group.has_panel() or not group.panel_members.has(rep):
+	if group == null:
+		return ctx.info_cache.info[rep]
+	if group.ramp:
+		# @AI:WHY ramp synthetic node: sits on the main split member (rep), arms span both members
+		if not ctx.graph.nodes.has(rep):
+			return ctx.info_cache.info[rep]
+		var ramp_node := NodeInfo.new(ctx.graph.nodes[rep], ctx.graph.get_node_height(rep))
+		ramp_node.group = rep
+		ramp_node.junction = true
+		ramp_node.ramp = true
+		return ramp_node
+	if not group.has_panel() or not group.panel_members.has(rep):
 		return ctx.info_cache.info[rep]
 	var total := 0.0
 	var count := 0
@@ -639,8 +689,12 @@ func _info_rebuild_arms(scope: PackedInt32Array) -> void:
 func _info_ring(nid: int) -> PackedInt32Array:
 	if ctx.graph.is_junction_member(nid) and ctx.graph.junction_rep(nid) == nid:
 		var group := ctx.graph.junction_group(ctx.graph.junction_of(nid))
-		if group != null and group.has_panel() and group.panel_members.has(nid):
-			return group.panel_members
+		if group != null:
+			# @AI:WHY ramp: arms live on both group members and collapse into the synthetic rep
+			if group.ramp:
+				return group.members
+			if group.has_panel() and group.panel_members.has(nid):
+				return group.panel_members
 	return PackedInt32Array([nid])
 
 
@@ -721,6 +775,11 @@ var node_prop_band_map: Dictionary[int, Array] = {}
 # @AI:INVARIANT pickup caches go to sink: a worker must not touch the builder's ctx.paint_anchors
 func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, green: SurfaceBuilder, rail: SurfaceBuilder, sink: PaintSink) -> void:
 	var node: NodeInfo = info[nid]
+	# @AI:WHY ramp: patch replaces hull, corner bands, transition, junction design and anchor caches
+	if node.ramp:
+		if node.ramp_plan != null:
+			RampPaint.build(ctx, node.ramp_plan, asphalt, sidewalk, white, yellow, orange, green, rail, sink)
+		return
 	# @AI:WHY merged rep: 重建 rep 时补齐全部成员端面的顶点与导向端点, 否则成员交互器会随 rep 重浇丢失
 	if _is_merged_rep(nid):
 		_collect_merged_faces(nid, info, sink)
@@ -754,7 +813,7 @@ func _is_merged_rep(nid: int) -> bool:
 	if ctx.snap == null:
 		return false
 	var group_row: JunctionGroup = ctx.snap.junction(nid)
-	if group_row == null or group_row.rep != nid:
+	if group_row == null or group_row.rep != nid or group_row.ramp:
 		return false
 	return group_row.members.size() != group_row.panel_members.size()
 
@@ -764,7 +823,7 @@ func _is_merged_face(nid: int) -> bool:
 	if ctx.snap == null:
 		return false
 	var group_row: JunctionGroup = ctx.snap.junction(nid)
-	return group_row != null and not group_row.panel_members.has(nid)
+	return group_row != null and not group_row.ramp and not group_row.panel_members.has(nid)
 
 
 # @AI:FN <=_build_intersection_surface ; rep task refills every member face pick cache

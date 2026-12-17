@@ -115,7 +115,8 @@ func _build_node(nid: int, task: MeshTask, paint: MeshPaintJob) -> void:
 		return
 	node_paint.build_node(paint, nid)
 	var crosswalk_row := {}
-	if node.is_junction() and ctx.snap_crosswalk(nid):
+	# @AI:WHY ramp: synthetic 3-arm node never carries a zebra or crosswalk
+	if node.is_junction() and not node.ramp and ctx.snap_crosswalk(nid):
 		var zebra := MeshPaintJob.new()
 		zebra.setup(ctx, ctx.snap.info, task.sink)
 		marks.build_crosswalks(nid, node, zebra)

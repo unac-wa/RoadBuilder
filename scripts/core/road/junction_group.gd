@@ -3,16 +3,19 @@ extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=junction_group_model|deps=none|callers=road_graph.gd,road_state.gd|risk=3
-#@ai:tags=junction.group,member,rep,center,panel,legacy,merged,row,save,deep.copy
+#@ai:tags=junction.group,member,rep,center,panel,legacy,merged,row,save,deep.copy,ramp
 # @AI:INVARIANT members are distinct node ids; no road joins two members of one group
 # @AI:INVARIANT panel_members subset of members: they alone build the hull, the rest render themselves
 # @AI:INVARIANT rep is always a member; RoadGraph.prune_junction repairs a stale rep
 # @AI:INVARIANT center is planar(y=0): RoadGraph.refresh_junction recomputes it on member moves
+# @AI:INVARIANT ramp groups stay unwelded with two members and an empty panel_members
 
 # @AI:VAR survival floor: a group below it dissolves back into plain nodes
 const MIN_MEMBERS := 3
 # @AI:VAR merged groups keep two members: the merge tool fuses two independent nodes
 const MERGED_MIN_MEMBERS := 2
+# @AI:VAR ramp groups keep two members: old split node on centreline + branch node on boundary
+const RAMP_MIN_MEMBERS := 2
 
 # @AI:VAR arm shape: INTERSECTION splits both ways, MERGE joins arms, DIVERGE forks them
 enum Kind {
@@ -35,9 +38,14 @@ var merged := false
 # @AI:VAR members that form the mesh hull; empty = merge only, every member renders itself
 var panel_members := PackedInt32Array()
 
+# @AI:VAR true when this group is an edge-triggered ramp port: mesh owns the transition, no hull panel
+var ramp := false
 
-# @AI:FN <=prune_junction, mesh panel gate ; merged groups survive with two members
+
+# @AI:FN <=prune_junction, mesh panel gate ; merged and ramp groups survive with two members
 func survival_floor() -> int:
+	if ramp:
+		return RAMP_MIN_MEMBERS
 	return MERGED_MIN_MEMBERS if merged else MIN_MEMBERS
 
 
@@ -93,13 +101,14 @@ func copy() -> JunctionGroup:
 	result.kind = kind
 	result.legacy = legacy
 	result.merged = merged
+	result.ramp = ramp
 	return result
 
 
 # @AI:FN <=RoadState._junction_rows ; plain Array survives ConfigFile, packed arrays may not
-# @AI:SCHEMA junction.row: [id:int, rep:int, kind:int, members:Array[int], legacy:bool, merged:bool, panel:Array[int]]
+# @AI:SCHEMA junction.row: [id:int, rep:int, kind:int, members:Array[int], legacy:bool, merged:bool, panel:Array[int], ramp:bool]
 func to_row() -> Array:
-	return [id, rep, kind, Array(members), legacy, merged, Array(panel_members)]
+	return [id, rep, kind, Array(members), legacy, merged, Array(panel_members), ramp]
 
 
 # @AI:FN <=RoadState._junction_from ; null for a malformed row or a too small group
@@ -119,6 +128,9 @@ static func from_row(row: Variant) -> JunctionGroup:
 		result.add_member(int(value))
 	if row.size() > 5:
 		result.merged = bool(row[5])
+	# @AI:WHY optional ramp at index 7: old rows default false, ramp row must read it before the floor check
+	if row.size() > 7:
+		result.ramp = bool(row[7])
 	var raw_panel: Variant = row[6] if row.size() > 6 else Array(result.members)
 	if raw_panel is Array or raw_panel is PackedInt32Array:
 		for value in raw_panel:

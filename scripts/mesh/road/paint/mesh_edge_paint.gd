@@ -21,7 +21,6 @@ const ASPHALT_END_OVERLAY := MeshContext.ASPHALT_END_OVERLAY
 const MIN_SIDEWALK := MeshContext.MIN_SIDEWALK
 const MIN_SIDEWALK_SPAN := MeshContext.MIN_SIDEWALK_SPAN
 const SELECTION_INSET := MeshContext.SELECTION_INSET
-const SELECTION_WIDTH_RATIO := MeshContext.SELECTION_WIDTH_RATIO
 const SELECTION_LIFT := MeshContext.SELECTION_LIFT
 const MIN_MARKING_SPAN := MeshContext.MIN_MARKING_SPAN
 const BOUNDARY_HALF_WIDTH := MeshContext.BOUNDARY_HALF_WIDTH
@@ -90,8 +89,11 @@ func _build_edge_surface(eid: int, curve: CurveSample, asphalt: SurfaceBuilder, 
 	var jitter := float((eid * EDGE_JITTER_STRIDE) % EDGE_JITTER_MOD) * EDGE_JITTER_STEP
 	var road_y := ROAD_Y + jitter
 	#@!begin critical (reason=asphalt_overlap_hides_junction_seam)
-	var trim_a := maxf(0.0, curve.trim_a - ASPHALT_END_OVERLAY)
-	var trim_b := maxf(0.0, curve.trim_b - ASPHALT_END_OVERLAY)
+	# @AI:WHY ramp port: the patch abuts the face exactly, a 1.2 m extension would z-fight the grid strip
+	var overlay_a := 0.0 if ctx.is_ramp_node(curve.a) else ASPHALT_END_OVERLAY
+	var overlay_b := 0.0 if ctx.is_ramp_node(curve.b) else ASPHALT_END_OVERLAY
+	var trim_a := maxf(0.0, curve.trim_a - overlay_a)
+	var trim_b := maxf(0.0, curve.trim_b - overlay_b)
 	var span := _build_sweep_span(curve, trim_a, curve.total - trim_b)
 	if span.points.size() >= 2:
 		_build_asphalt_ribbon(span, half_width, road_y, asphalt)
@@ -241,7 +243,7 @@ func build_selection_ribbon(curve: CurveSample, selection: SurfaceBuilder) -> vo
 	var clipped := RoadGeometry.clip_curve(curve, from_s, to_s)
 	if clipped.size() < 2:
 		return
-	var half_width := curve.half_width * SELECTION_WIDTH_RATIO
+	var half_width := curve.half_width
 	var laterals := RoadCurveFrames.build_laterals(clipped, curve, from_s, to_s)
 	var offsets := RoadCurveFrames.point_offsets(clipped, from_s, curve)
 	for i in range(clipped.size() - 1):
@@ -267,8 +269,8 @@ func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, No
 	var edge := ctx.snap_edge(eid)
 	if edge == null:
 		return
-	var a_deg := ctx.snap_degree(curve.a)
-	var b_deg := ctx.snap_degree(curve.b)
+	var a_deg := _paint_degree(curve.a)
+	var b_deg := _paint_degree(curve.b)
 	var span := ctx.marking_span(curve, edge)
 	var s0 := span.x
 	var s1 := span.y
@@ -394,8 +396,8 @@ func _build_stop_lines(curve: CurveSample, paint: EdgePaintContext) -> void:
 		return
 	var color := ctx.slot_color(edge, RoadEdge.SLOT_STOP_LINE, RoadEdge.MarkingColor.WHITE)
 	var painter := paint.builder_for(color)
-	var a_deg := ctx.snap_degree(curve.a)
-	var b_deg := ctx.snap_degree(curve.b)
+	var a_deg := _paint_degree(curve.a)
+	var b_deg := _paint_degree(curve.b)
 	if a_deg < 3 and b_deg < 3:
 		return
 	var lane_group := edge.lane_group
@@ -854,8 +856,8 @@ func _prune_arrow_parts(full: bool, deleted: Dictionary) -> void:
 
 # @AI:FN <=rebuild_arrow_stickers ; one decal group per sticker-backed lane
 func _build_edge_arrow_stickers(eid: int, curve: CurveSample, edge: RoadEdge, builders: Dictionary, paint_needed: Dictionary) -> void:
-	var a_deg := ctx.snap_degree(curve.a)
-	var b_deg := ctx.snap_degree(curve.b)
+	var a_deg := _paint_degree(curve.a)
+	var b_deg := _paint_degree(curve.b)
 	var span := ctx.marking_span(curve, edge)
 	var s0 := span.x
 	var s1 := span.y
@@ -991,6 +993,14 @@ const LAYER_BUS := MeshContext.LAYER_BUS
 const LAYER_BIKE := MeshContext.LAYER_BIKE
 const LAYER_MEDIAN_GREEN := MeshContext.LAYER_MEDIAN_GREEN
 const LAYER_MEDIAN_RAIL := MeshContext.LAYER_MEDIAN_RAIL
+
+# @AI:FN <=_build_edge_markings, _build_stop_lines, _build_edge_arrow_stickers ; ramp ports behave like plain ends
+# @AI:WHY ramp member degree reports 3 for dead-end caps; stop lines and zebra pads must stay off the port
+func _paint_degree(nid: int) -> int:
+	if ctx.is_ramp_node(nid):
+		return 0
+	return ctx.snap_degree(nid)
+
 
 # @AI:FN <=job/mesh_dispatch.gd:_run_mesh_task ; one edge of a task: surface, median and paint rows
 # @AI:INVARIANT writes job.layers and job.sink only: the worker never sees a SectorLayer

@@ -1010,6 +1010,85 @@ func set_edge_tangents(edge_id: int, start_outward: Vector3, end_outward: Vector
 
 
 # @AI:BLOCK tags=lane.crud,speed.limit,preset.apply
+# Apply a type change and the resulting width change in one graph notification.
+func edit_lane_shape(edge_id: int, index: int, kind: int, width: float, locked: bool) -> void:
+	var lane := _lane_at(edge_id, index)
+	if lane == null or not is_finite(width):
+		return
+	kind = Lane.clamp_kind(kind)
+	var fitted := Lane.edit_width(kind, width)
+	var delta := fitted - lane.width
+	if kind == lane.kind and is_zero_approx(delta):
+		return
+	lane.kind = kind
+	lane.width = fitted
+	if locked and not is_zero_approx(delta):
+		set_edge_param(edge_id, RoadEdge.Param.WIDTH, edges[edge_id].width + delta)
+	else:
+		_mark_tangent_scope(edge_id)
+		changed.emit()
+
+
+# Boundary markings stay in their physical slots. Lane-specific references follow the move.
+func reorder_lane(edge_id: int, source: int, target: int) -> void:
+	if source == target or _lane_at(edge_id, source) == null or _lane_at(edge_id, target) == null:
+		return
+	var group := edges[edge_id].lane_group
+	group.speed_limits.resize(group.lane_count())
+	var order := range(group.lane_count())
+	order.remove_at(source)
+	order.insert(target, source)
+	var moved := group.lanes[source]
+	var speed := group.speed_limits[source]
+	group.remove_lane_at(source)
+	group.insert_lane(target, moved, speed)
+	var index_map := PackedInt32Array()
+	index_map.resize(order.size())
+	for i in order.size():
+		index_map[order[i]] = i
+	_remap_lane_references(edge_id, index_map)
+	_mark_tangent_scope(edge_id)
+	changed.emit()
+
+
+# Each old index maps to its new index or to -1 when that lane was removed.
+func _remap_lane_references(edge_id: int, index_map: PackedInt32Array) -> void:
+	for design in node_designs.values():
+		if design == null:
+			continue
+		for i in range(design.guide_overrides.size() - 1, -1, -1):
+			var row: Vector4i = design.guide_overrides[i]
+			if row.x != edge_id and row.z != edge_id:
+				continue
+			if row.x == edge_id:
+				row.y = _remap_lane_index(index_map, row.y)
+			if row.z == edge_id:
+				row.w = _remap_lane_index(index_map, row.w)
+			if row.y < 0 or row.w < 0:
+				design.guide_overrides.remove_at(i)
+			else:
+				design.guide_overrides[i] = row
+	for nid in transition_median_pairs.keys():
+		var pairs := transition_median_pairs[nid]
+		for i in range(pairs.size() - 1, -1, -1):
+			var pair: PackedInt32Array = pairs[i]
+			var removed := false
+			for offset in [0, 2]:
+				if pair[offset] == edge_id:
+					pair[offset + 1] = _remap_lane_index(index_map, pair[offset + 1])
+					removed = removed or pair[offset + 1] < 0
+			if removed:
+				pairs.remove_at(i)
+			else:
+				pairs[i] = pair
+		if pairs.is_empty():
+			transition_median_pairs.erase(nid)
+
+
+static func _remap_lane_index(index_map: PackedInt32Array, index: int) -> int:
+	return index_map[index] if index >= 0 and index < index_map.size() else -1
+
+
 # @AI:FN <=main.gd lane handlers + demo overrides
 func set_lane_width(edge_id: int, lane_index: int, width: float) -> void:
 	var lane := _lane_at(edge_id, lane_index)
@@ -1108,33 +1187,33 @@ func set_lane_kind(edge_id: int, lane_index: int, kind: int) -> void:
 # @AI:FN <=main_ui.gd lane add handler ; insert_at is absolute, -1 appends
 # @AI:WHY inherit direction from neighbour: avoids accidental opposing lane in one half
 func add_lane(edge_id: int, insert_at: int = -1) -> int:
-	var edge := _edge_or_null(edge_id)
-	if edge == null:
-		return -1
-	var group := edge.lane_group
-	var index := group.lanes.size() if insert_at < 0 else clampi(insert_at, 0, group.lanes.size())
-	var forward := true
-	if not group.lanes.is_empty():
-		forward = group.lanes[mini(index, group.lanes.size() - 1)].forward
-	group.insert_lane(index, Lane.new(Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR, forward), 0)
-	mark_edge(edge_id)
-	changed.emit()
-	return index
+	return _insert_lane(edge_id, insert_at, Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR)
 
 
 # @AI:FN <=main_ui.gd median handler ; inserts one median lane at the absolute index
 # @AI:WHY inherit direction from neighbour: a median must not flip one half's flow
 func add_median(edge_id: int, insert_at: int = -1) -> int:
+	return _insert_lane(edge_id, insert_at, Lane.DEFAULT_MEDIAN_WIDTH, Lane.Kind.MEDIAN_GREEN)
+
+
+func _insert_lane(edge_id: int, insert_at: int, width: float, kind: int) -> int:
 	var edge := _edge_or_null(edge_id)
 	if edge == null:
 		return -1
 	var group := edge.lane_group
-	var index := group.lanes.size() if insert_at < 0 else clampi(insert_at, 0, group.lanes.size())
+	var count := group.lane_count()
+	var index := count if insert_at < 0 else clampi(insert_at, 0, count)
 	var forward := true
-	if not group.lanes.is_empty():
-		forward = group.lanes[mini(index, group.lanes.size() - 1)].forward
-	group.insert_lane(index, Lane.new(Lane.DEFAULT_MEDIAN_WIDTH, Lane.Kind.MEDIAN_GREEN, forward), 0)
-	mark_edge(edge_id)
+	if count > 0:
+		forward = group.lanes[mini(index, count - 1)].forward
+	group.speed_limits.resize(count)
+	group.insert_lane(index, Lane.new(width, kind, forward))
+	if index < count:
+		var index_map := PackedInt32Array()
+		for i in count:
+			index_map.append(i if i < index else i + 1)
+		_remap_lane_references(edge_id, index_map)
+	_mark_tangent_scope(edge_id)
 	changed.emit()
 	return index
 
@@ -1148,8 +1227,17 @@ func remove_lane(edge_id: int, lane_index: int) -> int:
 	var group := edge.lane_group
 	if group.lanes.size() <= LaneGroup.MIN_LANES or lane_index < 0 or lane_index >= group.lanes.size():
 		return lane_index
+	var index_map := PackedInt32Array()
+	for i in group.lane_count():
+		if i < lane_index:
+			index_map.append(i)
+		elif i == lane_index:
+			index_map.append(-1)
+		else:
+			index_map.append(i - 1)
 	group.remove_lane_at(lane_index)
-	mark_edge(edge_id)
+	_remap_lane_references(edge_id, index_map)
+	_mark_tangent_scope(edge_id)
 	changed.emit()
 	return clampi(lane_index, 0, group.lanes.size() - 1)
 
@@ -1502,12 +1590,18 @@ func add_junction_member(jid: int, nid: int, as_panel := true) -> bool:
 # @AI:WHY two groups refused: fusing hulls would delete one panel, the merge must stay invisible
 # @AI:WHY height gate: two decks far apart would fold a ramp into a cliff
 # @AI:VAR merged: the group survives with two members, survival_floor drops to MERGED_MIN_MEMBERS
+# @AI:CONSTRAINT ramp groups are refused: their unwelded boundary pair must not gain a third member
 func merge_nodes(first: int, second: int) -> int:
 	if first == second or not nodes.has(first) or not nodes.has(second):
 		Log.warn("node merge rejected: invalid pair %d-%d" % [first, second], "junction", "merge_nodes")
 		return -1
 	var jid_first := junction_of(first)
 	var jid_second := junction_of(second)
+	var group_first := junction_group(jid_first)
+	var group_second := junction_group(jid_second)
+	if (group_first != null and group_first.ramp) or (group_second != null and group_second.ramp):
+		Log.warn("node merge rejected: %d-%d touches a ramp group" % [first, second], "junction", "merge_nodes")
+		return -1
 	if jid_first >= 0 and jid_first == jid_second:
 		Log.warn("node merge rejected: %d-%d already share group %d" % [first, second, jid_first], "junction", "merge_nodes")
 		return -1
@@ -1851,8 +1945,9 @@ func restore_ids(saved: PackedInt32Array) -> void:
 
 # @AI:FN <=road_state.gd:apply_to ; one changed emit after an external bulk write
 func rebuild() -> void:
-	# @AI:WHY reset queue: a restored graph must not explode ids queued before the load
+	# @AI:WHY the queued junction and guide edits belong to the previous graph state
 	_pending_junction_nodes = PackedInt32Array()
+	_pending_guide_nodes = PackedInt32Array()
 	_validate_junctions()
 	_adjacency.invalidate()
 	Log.debug("graph rebuild nodes=%d edges=%d custom=%d groups=%d" % [nodes.size(), edges.size(), custom_markings.size(), junctions.size()], "road_graph", "rebuild")

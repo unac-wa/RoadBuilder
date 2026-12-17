@@ -116,10 +116,13 @@ func junction_pair_from_seam(seam_node: int, jid: int) -> PackedInt32Array:
 # @AI:VAR allow_stub: the pair path has road on both sides, so only the endpoint leg is stub checked
 # @AI:INVARIANT the four rules run in a fixed order: reach, angle, gap, stub
 # @AI:WHY acute angle: two arms are lines, so the sign of the caller direction must not decide the verdict
+# @AI:WHY ramp groups own no hull body: legacy capture must never add legs to them
 func _capture(point: Vector3, jid: int, dir: Vector3, half_width: float, allow_stub: bool) -> Dictionary:
 	var group := graph.junction_group(jid)
 	if group == null:
 		return _capture_miss(point, "group", group, -1, 0.0, 0.0)
+	if group.ramp:
+		return _capture_miss(point, "ramp", group, -1, 0.0, 0.0)
 	var centre := group.center
 	var max_half := _group_arm_half(jid)
 	var outward := _capture_outward(point, centre, dir)

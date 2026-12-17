@@ -156,7 +156,7 @@ func node_hits_on_curve(points: PackedVector3Array, skip_nodes: PackedInt32Array
 func _append_group_curve_hits(a: Vector3, ab: Vector3, span: float, span_squared: float, ahead: float, total: float, skip_nodes: PackedInt32Array, records: Array[Dictionary], height_a := 0.0, height_b := 0.0) -> void:
 	for jid in graph.spatial_groups(a, a + ab, AUTO_WELD_RADIUS):
 		var group: JunctionGroup = graph.junction_group(int(jid))
-		if group == null or skip_nodes.has(group.rep):
+		if group == null or group.ramp or skip_nodes.has(group.rep):
 			continue
 		var ta := (group.center - a).dot(ab) / span_squared
 		if ta <= 0.0 or ta >= 1.0:
@@ -200,7 +200,7 @@ func node_hits_on_leg(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array, heig
 	# @AI:WHY group centres: a leg across an existing junction inherits the group, never a single arm node
 	for jid in graph.spatial_groups(a, b, AUTO_WELD_RADIUS):
 		var group: JunctionGroup = graph.junction_group(int(jid))
-		if group == null or skip_nodes.has(group.rep):
+		if group == null or group.ramp or skip_nodes.has(group.rep):
 			continue
 		var ta := (group.center - a).dot(span) / length_squared
 		if ta <= 0.0 or ta >= 1.0:

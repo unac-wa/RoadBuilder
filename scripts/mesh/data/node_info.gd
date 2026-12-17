@@ -38,6 +38,11 @@ var group := -1
 # @AI:VAR true when this entry is the synthetic panel of a junction group
 var junction := false
 
+# @AI:VAR true when this entry is the synthetic ramp node: planar grid paint instead of hull
+var ramp := false
+# @AI:VAR frozen collect-time ramp plan; null = fallback, no patch and no trims
+var ramp_plan: RampPlan = null
+
 
 # @AI:FN <=road_mesh_builder._collect_node_info
 func _init(p_pos: Vector3, p_elev := 0.0) -> void:
@@ -63,3 +68,8 @@ func get_inset_right(edge_id: int) -> float:
 # @AI:FN <=all callers ; degree<3 nodes never own a panel loop
 func is_junction() -> bool:
 	return arms.size() >= 3
+
+
+# @AI:FN <=paint/mesh_node_paint.gd ; ramp synthetic node uses the ramp patch, not hull paths
+func is_ramp() -> bool:
+	return ramp

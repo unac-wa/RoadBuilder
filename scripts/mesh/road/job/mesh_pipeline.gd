@@ -32,6 +32,9 @@ const PERF_SPIKE := MeshJob.PERF_SPIKE
 const REBUILD_DELAY_MAX := MeshJob.REBUILD_DELAY_MAX
 const REBUILD_CONTINUOUS_MS := MeshJob.REBUILD_CONTINUOUS_MS
 const REBUILD_SLOW_MS := MeshJob.REBUILD_SLOW_MS
+const DRAG_REBUILD_INTERVAL_USEC := 16667
+var _last_drag_rebuild_usec := 0
+var _geometry_dragging := false
 
 # @AI:FN <=set_selected_edge, _finish_rebuild ; rebuild the selection layer alone
 func flush_selection() -> void:
@@ -54,8 +57,14 @@ func rebuild() -> void:
 	_schedule_rebuild(false)
 
 
+func set_geometry_dragging(value: bool) -> void:
+	if value and not _geometry_dragging:
+		_last_drag_rebuild_usec = Time.get_ticks_usec()
+	_geometry_dragging = value
+
+
 # @AI:FN <=rebuild, _on_graph_changed ; idle -> start, busy -> restart once after the job
-# @AI:WHY drag never staggers: one job per frame already coalesces the mouse-move churn
+# @AI:WHY dragging is rate-limited separately so the preview road can follow without rebuilding on every input event
 func _schedule_rebuild(stagger: bool) -> void:
 	if job.phase != MeshJob.RebuildPhase.IDLE:
 		job.restart_pending = true
@@ -63,9 +72,18 @@ func _schedule_rebuild(stagger: bool) -> void:
 	if job.pending_delay >= 0.0:
 		return
 	var delay := 0.0
-	if not ctx.dragging and stagger and Time.get_ticks_msec() - job.last_done_ms > REBUILD_CONTINUOUS_MS:
+	if ctx.dragging or _drag_rebuild_delay_seconds(Time.get_ticks_usec()) > 0.0:
+		delay = _drag_rebuild_delay_seconds(Time.get_ticks_usec())
+	elif stagger and Time.get_ticks_msec() - job.last_done_ms > REBUILD_CONTINUOUS_MS:
 		delay = randf() * REBUILD_DELAY_MAX
 	job.pending_delay = delay
+
+
+func _drag_rebuild_delay_seconds(now_usec: int) -> float:
+	if _last_drag_rebuild_usec <= 0:
+		return 0.0
+	var elapsed := now_usec - _last_drag_rebuild_usec
+	return maxf(0.0, float(DRAG_REBUILD_INTERVAL_USEC - elapsed) / 1000000.0)
 
 
 # @AI:FN <=road_graph.changed (connected in setup) ; marks state only, never builds inline
@@ -97,6 +115,8 @@ func tick(delta: float) -> void:
 	if job.pending_delay > 0.0:
 		return
 	job.pending_delay = -1.0
+	if ctx.dragging:
+		_last_drag_rebuild_usec = Time.get_ticks_usec()
 	_begin_rebuild()
 	# @AI:WHY same frame: starting the job and waiting for the next frame costs a visible step
 	_step_rebuild()

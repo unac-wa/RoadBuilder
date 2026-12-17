@@ -72,7 +72,7 @@ static func capture(graph: RoadGraph) -> RoadState:
 
 
 # @AI:FN <=SessionSnapshot.apply_to ; installs fresh edge copies, then one rebuild
-func apply_to(graph: RoadGraph) -> void:
+func apply_to(graph: RoadGraph, migrate_legacy := true) -> void:
 	if graph == null:
 		return
 	graph.nodes.clear()
@@ -98,7 +98,7 @@ func apply_to(graph: RoadGraph) -> void:
 	graph.node_designs = _copy_design_map(node_designs, graph.nodes)
 	graph.last_curve_edge = last_curve_edge
 	graph.restore_ids(counters)
-	_install_junctions(graph)
+	_install_junctions(graph, migrate_legacy)
 	graph.reset_spatial_index()
 	# @AI:WHY reset: a load replaces every object, an old delete record must not evict a restored id
 	graph.clear_deleted_queue()
@@ -108,7 +108,7 @@ func apply_to(graph: RoadGraph) -> void:
 # @AI:FN <=apply_to ; writes the saved groups and their node map back, ids untouched
 # @AI:WHY migration lives here: from_dict is static and has no graph to split the old nodes on
 # @AI:SYNC road_graph.gd:_validate_junctions ; rebuild repairs a member list that outlived its nodes
-func _install_junctions(graph: RoadGraph) -> void:
+func _install_junctions(graph: RoadGraph, migrate_legacy: bool) -> void:
 	graph.junctions.clear()
 	graph.node_junction.clear()
 	for group in junctions:
@@ -119,7 +119,7 @@ func _install_junctions(graph: RoadGraph) -> void:
 		for nid in install.members:
 			graph.node_junction[nid] = install.id
 	# @AI:WHY only a legacy save: a snapshot that carries groups needs no migration
-	if junctions.is_empty() and JunctionConfig.migration_enabled:
+	if migrate_legacy and junctions.is_empty() and JunctionConfig.migration_enabled:
 		graph.migrate_legacy_junctions()
 
 
@@ -369,7 +369,7 @@ static func _copy_junctions(source: Dictionary[int, JunctionGroup]) -> Array[Jun
 	return result
 
 
-# @AI:FN <=to_dict ; [jid, rep, kind, [members...], legacy, merged, [panel...]] rows that ConfigFile can hold
+# @AI:FN <=to_dict ; [jid, rep, kind, [members...], legacy, merged, [panel...], ramp] rows that ConfigFile can hold
 static func _junction_rows(source: Array[JunctionGroup]) -> Array[Array]:
 	var rows: Array[Array] = []
 	for group in source:

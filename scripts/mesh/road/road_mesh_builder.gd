@@ -40,7 +40,6 @@ const MIN_SIDEWALK := MeshContext.MIN_SIDEWALK
 const MIN_SIDEWALK_SPAN := MeshContext.MIN_SIDEWALK_SPAN
 const END_DIR_TOLERANCE := MeshContext.END_DIR_TOLERANCE
 const SELECTION_INSET := MeshContext.SELECTION_INSET
-const SELECTION_WIDTH_RATIO := MeshContext.SELECTION_WIDTH_RATIO
 const SELECTION_LIFT := MeshContext.SELECTION_LIFT
 const CROSSWALK_PAD := MeshContext.CROSSWALK_PAD
 const DEAD_END_PAD := MeshContext.DEAD_END_PAD
@@ -242,18 +241,18 @@ func setup(g: RoadGraph) -> void:
 	_markings_orange = SectorLayer.new(self, "MarkingsOrange", ProceduralTextures.marking_material(Color(0.95, 0.34, 0.12)))
 	# @AI:WHY rubber feel: bus red is heavily desaturated and matte, bike green keeps the defaults
 	var bus_tint := ProceduralTextures.lane_tint_material(Color(0.24, 0.075, 0.06))
-	bus_tint.set_shader_parameter("tint_saturation", 0.45)
-	bus_tint.set_shader_parameter("tint_roughness", 0.97)
+	bus_tint.set_shader_parameter(&"tint_saturation", 0.45)
+	bus_tint.set_shader_parameter(&"tint_roughness", 0.97)
 	# @AI:WHY higher lum reference: the bus red must stay dark under Forward+ ambient fill
-	bus_tint.set_shader_parameter("tint_luma", 0.24)
+	bus_tint.set_shader_parameter(&"tint_luma", 0.24)
 	# @AI:WHY paint/tint stay shadowless: they float above the asphalt and would cast an offset ghost line
 	_tint_bus = SectorLayer.new(self, "LaneTintBus", bus_tint)
 	_tint_bike = SectorLayer.new(self, "LaneTintBike", ProceduralTextures.lane_tint_material(Color(0.09, 0.21, 0.13)))
 	# @AI:WHY bike green matched to bus red: darker, less saturated, higher lum reference
 	var bike_tint := _tint_bike.material as ShaderMaterial
-	bike_tint.set_shader_parameter("tint_saturation", 0.5)
-	bike_tint.set_shader_parameter("tint_roughness", 0.97)
-	bike_tint.set_shader_parameter("tint_luma", 0.22)
+	bike_tint.set_shader_parameter(&"tint_saturation", 0.5)
+	bike_tint.set_shader_parameter(&"tint_roughness", 0.97)
+	bike_tint.set_shader_parameter(&"tint_luma", 0.22)
 	_median_green = SectorLayer.new(self, "MedianGreen", ProceduralTextures.median_green_material(), true)
 	_median_rail = SectorLayer.new(self, "MedianRail", ProceduralTextures.median_rail_material(), true)
 	publisher.sector_layers = {
@@ -267,7 +266,10 @@ func setup(g: RoadGraph) -> void:
 		LAYER_MEDIAN_GREEN: _median_green,
 		LAYER_MEDIAN_RAIL: _median_rail,
 	}
-	_selection = MeshLayer.new(self, "EdgeSelection", ProceduralTextures.marker_material(Color(1.0, 0.78, 0.2, 0.22)))
+	var selection_material := ProceduralTextures.marker_material(Color(1.0, 0.62, 0.2, 0.03))
+	# Transparent sorting uses the whole mesh's origin, so keep the road tint below the lane tint.
+	selection_material.render_priority = -1
+	_selection = MeshLayer.new(self, "EdgeSelection", selection_material)
 	_highlight = MeshLayer.new(self, "HoverHighlight", ProceduralTextures.marker_material(Color(0.25, 0.9, 1.0, 0.42)))
 	_custom_white = SectorLayer.new(self, "CustomLinesWhite", ProceduralTextures.marking_material(Color(0.72, 0.73, 0.7)))
 	_custom_yellow = SectorLayer.new(self, "CustomLinesYellow", ProceduralTextures.marking_material(Color(0.95, 0.78, 0.18)))
@@ -397,10 +399,15 @@ func pick_edge_at(point: Vector3, max_dist: float, height := NAN) -> int:
 	return _ctx.pick_edge_at(point, max_dist, height)
 
 
-# @AI:FN <=main_base.gd drag mirror ; only records the flag, drag skips the stagger delay
+# @AI:FN <=main_base.gd drag mirror ; drag updates use the geometry pipeline's 60 Hz interval
 # @AI:SYNC main_base.gd:_sync_builder_dragging
 func set_dragging(value: bool) -> void:
 	_ctx.dragging = value
+
+
+# @AI:FN <=main_base.gd:_sync_builder_dragging ; geometry handles use a separate rebuild interval
+func set_geometry_dragging(value: bool) -> void:
+	_pipeline.set_geometry_dragging(value)
 
 
 # @AI:FN <=setters, graph.changed ; schedule the staged rebuild, work starts on a later frame

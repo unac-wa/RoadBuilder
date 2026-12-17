@@ -63,7 +63,7 @@ func junction_at_point(point: Vector3) -> int:
 	var best_d := INF
 	for jid in graph.spatial_groups(point, point, JunctionConfig.capture_margin):
 		var group: JunctionGroup = graph.junction_group(int(jid))
-		if group == null:
+		if group == null or group.ramp:
 			continue
 		var reach := _group_body_reach(int(jid)) + JunctionConfig.capture_margin
 		var distance := RoadGeometry.flat_distance(point, group.center)

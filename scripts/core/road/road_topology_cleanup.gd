@@ -29,6 +29,9 @@ func prune_short_stubs(node_id: int) -> void:
 		# @AI:WHY degree 1 only: a far node with 2+ arms belongs to another junction
 		if graph.degree(far) != 1:
 			continue
+		# @AI:WHY ramp member end: pruning its arm would orphan an unwelded member
+		if graph.is_junction_member(far):
+			continue
 		doomed.append(eid)
 		doomed_far.append(far)
 	# @AI:WHY both halves short means the whole road is short: absorbing it would erase it
@@ -46,6 +49,8 @@ func _can_absorb(far: int, keep: PackedInt32Array) -> bool:
 	if far < 0 or not graph.nodes.has(far):
 		return false
 	if keep.has(far):
+		return false
+	if graph.is_junction_member(far):
 		return false
 	return graph.degree(far) <= 1
 

@@ -65,7 +65,7 @@ var info: Dictionary[int, NodeInfo] = {}
 # @AI:VAR upload gating: marking layers of this job, a job scope list only
 var upload_layers: PackedStringArray = []
 
-# @AI:VAR drag state: input frames schedule the next job at a fixed throttle
+# @AI:VAR drag state: the pipeline limits geometry rebuilds to its configured drag interval
 var dragging := false
 
 

@@ -97,7 +97,7 @@ func degree(nid: int) -> int:
 	var group_row := junction(nid)
 	if group_row == null and _live != null:
 		group_row = _live.junction_group(_live.junction_of(nid))
-	if group_row != null and group_row.panel_members.has(nid):
+	if group_row != null and (group_row.panel_members.has(nid) or group_row.ramp):
 		var cached: int = panel_degrees.get(group_row.rep, -1)
 		return cached if cached >= 0 else _panel_degree(group_row)
 	if incident.has(nid):
@@ -108,9 +108,11 @@ func degree(nid: int) -> int:
 
 
 # @AI:FN <=degree ; distinct roads leaving the hull ring, merged self members excluded
+# @AI:WHY ramp: all members report the whole 3-arm connection so edges draw no dead-end cap
 func _panel_degree(group_row: JunctionGroup) -> int:
 	var seen := PackedInt32Array()
-	for member in group_row.panel_members:
+	var source := group_row.members if group_row.ramp else group_row.panel_members
+	for member in source:
 		for eid in incident_edges(member):
 			if not seen.has(eid):
 				seen.append(eid)
@@ -216,7 +218,13 @@ func freeze_design(src: RoadGraph, nid: int) -> void:
 # @AI:FN <=mesh_pipeline._freeze_snapshot ; one junction crosswalk switch, written under both keys
 # @AI:WHY both keys: a self rendered member reads its own id, a hull panel reads the group rep
 func freeze_crosswalk_switch(src: RoadGraph, nid: int) -> void:
-	var on := src.get_junction_crosswalk(nid)
+	# @AI:WHY ramp: a ramp port never paints a zebra or a crosswalk
+	var ramp := false
+	var jid := src.junction_of(nid)
+	if jid >= 0:
+		var ramp_group: JunctionGroup = src.junction_group(jid)
+		ramp = ramp_group != null and ramp_group.ramp
+	var on := false if ramp else src.get_junction_crosswalk(nid)
 	crosswalk_flags[nid] = on
 	crosswalk_flags[src.junction_rep(nid)] = on
 
@@ -234,8 +242,10 @@ func freeze_junction(src: RoadGraph, nid: int) -> void:
 	for member in live.members:
 		_junction_of[member] = live.rep
 	# @AI:WHY frozen count: a worker stop line test must not read the live group table
+	# @AI:WHY ramp: count every member edge so both members report the full 3-arm connection
 	var arms := PackedInt32Array()
-	for member in live.panel_members:
+	var source := live.members if live.ramp else live.panel_members
+	for member in source:
 		for eid in src.incident_edges(member):
 			if not arms.has(eid):
 				arms.append(eid)

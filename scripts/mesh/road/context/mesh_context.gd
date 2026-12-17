@@ -57,8 +57,8 @@ const END_DIR_TOLERANCE := RoadCurveFrames.END_DIR_TOLERANCE
 
 # @AI:VAR selection overlay sits above paint so it reads over crosswalks
 const SELECTION_INSET := 0.3
-const SELECTION_WIDTH_RATIO := 0.44
 const SELECTION_LIFT := 0.09
+const LANE_HIGHLIGHT_LIFT := 0.35
 
 # @AI:VAR markings: crosswalk pad, dead-end pad, paint widths
 const CROSSWALK_PAD := 3.9
@@ -389,6 +389,21 @@ func snap_degree(nid: int) -> int:
 	return graph.degree(nid)
 
 
+# @AI:FN <=marking_span, paint/mesh_edge_paint.gd:stop and overlay gates ; true when nid belongs to a ramp group
+# @AI:WHY snapshot first: workers must never read live junction tables
+func is_ramp_node(nid: int) -> bool:
+	if snap != null:
+		var row: JunctionGroup = snap.junction(nid)
+		return row != null and row.ramp
+	if graph == null or not graph.nodes.has(nid):
+		return false
+	var jid := graph.junction_of(nid)
+	if jid < 0:
+		return false
+	var group: JunctionGroup = graph.junction_group(jid)
+	return group != null and group.ramp
+
+
 # @AI:FN <=_sample_edge elevation profile, junction panels ; 0 = ground level
 func snap_height(nid: int) -> float:
 	if snap != null:
@@ -547,8 +562,11 @@ func ensure_spatial() -> void:
 # @AI:BLOCK tags=marking.zone,stop.solid,dash.advance
 # @AI:FN <=_build_edge_markings, paint/mesh_marks.gd:_build_marking_highlight ; painted arc-length window
 func marking_span(curve: CurveSample, edge: RoadEdge) -> Vector2:
-	var s0 := curve.trim_a + MeshMarkingRules.marking_pad(snap_degree(curve.a), edge.get_crosswalk_length(edge.b == curve.a))
-	var s1 := curve.total - curve.trim_b - MeshMarkingRules.marking_pad(snap_degree(curve.b), edge.get_crosswalk_length(edge.b == curve.b))
+	# @AI:WHY ramp port: no zebra or stop-line pad, the patch owns the marking continuation at the port
+	var pad_a := 0.0 if is_ramp_node(curve.a) else MeshMarkingRules.marking_pad(snap_degree(curve.a), edge.get_crosswalk_length(edge.b == curve.a))
+	var pad_b := 0.0 if is_ramp_node(curve.b) else MeshMarkingRules.marking_pad(snap_degree(curve.b), edge.get_crosswalk_length(edge.b == curve.b))
+	var s0 := curve.trim_a + pad_a
+	var s1 := curve.total - curve.trim_b - pad_b
 	return Vector2(s0, s1)
 
 
@@ -581,14 +599,9 @@ func seam_has_transition(info: Dictionary[int, NodeInfo], nid: int) -> bool:
 # @AI:BLOCK tags=marking.style,palette,form,slot
 # @AI:FN <=_paint_marking, stop lines, transitions ; colour index -> paint builder
 # @AI:FN <=markings/crosswalk/custom paint ; colour -> shared layer builder
-# @AI:SCHEMA painters: white:SurfaceBuilder ; yellow:SurfaceBuilder ; orange:SurfaceBuilder
-func paint_builder(painters: Dictionary, color: int) -> SurfaceBuilder:
-	match color:
-		RoadEdge.MarkingColor.YELLOW:
-			return painters["yellow"]
-		RoadEdge.MarkingColor.ORANGE:
-			return painters["orange"]
-	return painters["white"]
+# @AI:SCHEMA painters: RoadEdge.MarkingColor -> SurfaceBuilder
+func paint_builder(painters: Dictionary[int, SurfaceBuilder], color: int) -> SurfaceBuilder:
+	return painters.get(color, painters[RoadEdge.MarkingColor.WHITE])
 
 
 # @AI:FN <=_build_edge_markings, _arm_marking_specs, _arm_anchor_specs ; AUTO form/colour/pattern of one boundary

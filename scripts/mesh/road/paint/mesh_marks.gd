@@ -269,7 +269,11 @@ func _build_median_band(left_points: PackedVector3Array, right_points: PackedVec
 # @AI:WHY pair by face fraction: raw offsets belong to two different road widths
 # @AI:HAZARD strict slot pairing alone dropped lines on lane count, offset and width changes
 func build_transition_markings(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, left_points: PackedVector3Array, right_points: PackedVector3Array, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, sink: PaintSink) -> void:
-	var painters := {"white": white, "yellow": yellow, "orange": orange}
+	var painters: Dictionary[int, SurfaceBuilder] = {
+		RoadEdge.MarkingColor.WHITE: white,
+		RoadEdge.MarkingColor.YELLOW: yellow,
+		RoadEdge.MarkingColor.ORANGE: orange,
+	}
 	var start_specs := arm_marking_specs(start_arm, -1.0)
 	var end_specs := arm_marking_specs(end_arm, 1.0)
 	# @AI:WHY cache from slot geometry: vertices must survive a NONE paint
@@ -505,7 +509,7 @@ func _append_anchor_spec(specs: Array[SeamSpec], arm: ArmInfo, band_sign: float,
 # @AI:FN <=_build_transition_markings ; one line gliding from one face fraction to the other
 # @AI:WHY dashed if either side is dashed: the shorter band must not turn paint solid
 # @AI:INVARIANT override AUTO follows both roads; any other form paints this seam alone
-func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_points: PackedVector3Array, from: SeamSpec, to: SeamSpec, painters: Dictionary, override: int, override_color: int, override_pattern: int, sink: PaintSink) -> void:
+func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_points: PackedVector3Array, from: SeamSpec, to: SeamSpec, painters: Dictionary[int, SurfaceBuilder], override: int, override_color: int, override_pattern: int, sink: PaintSink) -> void:
 	# @AI:WHY deleted seam: no paint record, so hover/click cannot revive an invisible line
 	if override == RoadEdge.MarkingForm.NONE:
 		return
@@ -1065,7 +1069,7 @@ func _build_lane_highlight(edge: RoadEdge, curve: CurveSample, index: int, build
 	var lane_end := clampf(cursor + lane_group.lanes[index].width, -half + LANE_TINT_CLAMP, half - LANE_TINT_CLAMP)
 	if lane_end - lane_start < MIN_TINT_WIDTH:
 		return
-	ctx.build_lane_tint(lane_start, lane_end, span.x, span.y, curve, builder, MARK_Y + HIGHLIGHT_LIFT)
+	ctx.build_lane_tint(lane_start, lane_end, span.x, span.y, curve, builder, MeshContext.LANE_HIGHLIGHT_LIFT)
 
 
 # @AI:FN <=rebuild_highlight ; highlight one slot by its painted rows, dashed or not
@@ -1134,11 +1138,18 @@ func _add_anchor_quad(pos: Vector3, builder: SurfaceBuilder, half: float) -> voi
 # @AI:FN <=road_mesh_builder._task_node ; single node scope, worker thread
 # @AI:INVARIANT pickup rows go to sink: the builder cache is written by the main thread only
 func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, sink: PaintSink) -> void:
-	var painters: Dictionary[String, SurfaceBuilder] = {"white": white, "yellow": yellow, "orange": orange}
+	var painters: Dictionary[int, SurfaceBuilder] = {
+		RoadEdge.MarkingColor.WHITE: white,
+		RoadEdge.MarkingColor.YELLOW: yellow,
+		RoadEdge.MarkingColor.ORANGE: orange,
+	}
 	var yv := Vector3(0.0, MARK_Y, 0.0)
 	for nid in info:
 		var node: NodeInfo = info[nid]
 		if not node.is_junction():
+			continue
+		# @AI:WHY ramp: patch owns markings, no zebra across a merge or diverge mouth
+		if node.ramp:
 			continue
 		if not ctx.snap_crosswalk(nid):
 			continue
@@ -1226,7 +1237,7 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 
 
 # @AI:FN <=_build_crosswalks ; explicit form replaces zebra with line rows across the arm
-func _draw_crosswalk_form(center: Vector3, dir: Vector3, lat: Vector3, reach: float, form: int, painters: Dictionary[String, SurfaceBuilder], color: int, yv: Vector3, pattern := RoadEdge.MarkingPattern.AUTO) -> void:
+func _draw_crosswalk_form(center: Vector3, dir: Vector3, lat: Vector3, reach: float, form: int, painters: Dictionary[int, SurfaceBuilder], color: int, yv: Vector3, pattern := RoadEdge.MarkingPattern.AUTO) -> void:
 	for row in MeshMarkingRules.form_rows(form, 0.0, CROSSWALK_LINE_WIDTH, RoadEdge.MarkingForm.SOLID, color, pattern):
 		var painter := ctx.paint_builder(painters, row.color)
 		var shift := row.offset
@@ -1284,7 +1295,7 @@ func _cache_traffic_node(info: Dictionary[int, NodeInfo], nid: int) -> bool:
 func _traffic_specs_for(info: Dictionary[int, NodeInfo], nid: int) -> Array[SignalSpec]:
 	var specs: Array[SignalSpec] = []
 	var node: NodeInfo = info.get(nid)
-	if node == null or not node.is_junction() or not ctx.snap_lights(nid):
+	if node == null or not node.is_junction() or node.ramp or not ctx.snap_lights(nid):
 		return specs
 	for i in node.arms.size():
 		var arm := node.arms[i]
@@ -1357,7 +1368,11 @@ func set_custom_line_curve_ratio(ratio: float) -> void:
 # @AI:INVARIANT ctx.graph.clear reuses node ids: dead links must not rebind to the new network
 func _build_custom_lines(white: Dictionary, yellow: Dictionary, orange: Dictionary) -> void:
 	ctx.custom_paints.clear()
-	var painters: Dictionary[String, Dictionary] = {"white": white, "yellow": yellow, "orange": orange}
+	var painters: Dictionary[int, Dictionary] = {
+		RoadEdge.MarkingColor.WHITE: white,
+		RoadEdge.MarkingColor.YELLOW: yellow,
+		RoadEdge.MarkingColor.ORANGE: orange,
+	}
 	var kept: Array[Dictionary] = []
 	for link in ctx.graph.custom_markings:
 		var a := _resolve_anchor(link["a"])
@@ -1380,7 +1395,7 @@ func _build_custom_lines(white: Dictionary, yellow: Dictionary, orange: Dictiona
 		if color == RoadEdge.MarkingColor.AUTO:
 			color = RoadEdge.MarkingColor.YELLOW if (bool(a["yellow"]) or bool(b["yellow"])) else RoadEdge.MarkingColor.WHITE
 		for row in MeshMarkingRules.form_rows(form, 0.0, CUSTOM_LINE_WIDTH, RoadEdge.MarkingForm.SOLID, color, int(link.get("pattern", RoadEdge.MarkingPattern.AUTO))):
-			var target := _paint_buckets(painters, row.color)
+			var target: Dictionary = painters.get(row.color, white)
 			var row_points := MeshRibbon.offset_polyline(points, row.offset)
 			if row_points.size() < 2:
 				continue
@@ -1391,17 +1406,6 @@ func _build_custom_lines(white: Dictionary, yellow: Dictionary, orange: Dictiona
 	# @AI:WHY silent filter: rebuild is already running, emitting changed would recurse
 	if kept.size() != ctx.graph.custom_markings.size():
 		ctx.graph.custom_markings = kept
-
-
-# @AI:FN <=_build_custom_lines ; colour -> cell bucket map of that colour
-# @AI:SYNC context/mesh_context.gd:_paint_builder ; same colour routing, bucket map instead of a builder
-func _paint_buckets(painters: Dictionary, color: int) -> Dictionary:
-	match color:
-		RoadEdge.MarkingColor.YELLOW:
-			return painters["yellow"]
-		RoadEdge.MarkingColor.ORANGE:
-			return painters["orange"]
-	return painters["white"]
 
 
 # @AI:FN <=_build_custom_lines ; cubic bezier leaving each face along its inward dir

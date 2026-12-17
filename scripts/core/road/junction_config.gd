@@ -2,8 +2,8 @@ class_name JunctionConfig
 extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=junction_config|deps=logger.gd|callers=road_state.gd,road_graph.gd|risk=2
-#@ai:tags=junction.config,threshold,clamp,cfg,tuning,external.params,corner.clip
+#@ai:role=junction_config|deps=logger.gd|callers=road_state.gd,road_graph.gd,ramp_probe.gd,input_build.gd,mesh/road/ramp/ramp_paint.gd|risk=2
+#@ai:tags=junction.config,threshold,clamp,cfg,tuning,external.params,corner.clip,ramp,gore
 # @AI:INVARIANT every numeric value is clamped into RANGES on write
 # @AI:INVARIANT a missing config file keeps the defaults and writes nothing to disk
 # @AI:HAZARD set_value clamps NaN down to the lower bound: never trust a HUD field
@@ -27,6 +27,15 @@ const RANGES: Dictionary[StringName, Vector2] = {
 	&"corner_reach_ratio": Vector2(0.2, 1.0),
 	&"corner_min_bulge": Vector2(0.0, 2.0),
 	&"setback_clearance": Vector2(0.0, 2.0),
+	&"ramp_max_angle_deg": Vector2(5.0, 60.0),
+	&"ramp_mouth_tol": Vector2(0.1, 3.0),
+	&"ramp_band_inside_tol": Vector2(0.0, 1.0),
+	&"ramp_near_center_ratio": Vector2(0.1, 0.9),
+	&"ramp_band_margin": Vector2(0.0, 2.0),
+	&"ramp_tangent_dot_min": Vector2(-1.0, 1.0),
+	&"ramp_gore_min_width": Vector2(0.0, 3.0),
+	&"ramp_gore_line_width": Vector2(0.1, 1.0),
+	&"ramp_gore_line_pitch": Vector2(0.5, 4.0),
 }
 
 # @AI:VAR boolean keys: 1.0 = on, 0.0 = off when reached through set_value/get_value
@@ -46,6 +55,15 @@ static var min_hull_area := 0.5
 static var corner_reach_ratio := 0.85
 static var corner_min_bulge := 0.35
 static var setback_clearance := 0.25
+static var ramp_max_angle_deg := 35.0
+static var ramp_mouth_tol := 1.0
+static var ramp_band_inside_tol := 0.8
+static var ramp_near_center_ratio := 0.5
+static var ramp_band_margin := 0.5
+static var ramp_tangent_dot_min := 0.5
+static var ramp_gore_min_width := 0.5
+static var ramp_gore_line_width := 0.45
+static var ramp_gore_line_pitch := 1.5
 static var migration_enabled := true
 static var debug_log := true
 static var setback_enabled := true
@@ -90,6 +108,15 @@ static func to_dict() -> Dictionary[StringName, Variant]:
 		&"corner_reach_ratio": corner_reach_ratio,
 		&"corner_min_bulge": corner_min_bulge,
 		&"setback_clearance": setback_clearance,
+		&"ramp_max_angle_deg": ramp_max_angle_deg,
+		&"ramp_mouth_tol": ramp_mouth_tol,
+		&"ramp_band_inside_tol": ramp_band_inside_tol,
+		&"ramp_near_center_ratio": ramp_near_center_ratio,
+		&"ramp_band_margin": ramp_band_margin,
+		&"ramp_tangent_dot_min": ramp_tangent_dot_min,
+		&"ramp_gore_min_width": ramp_gore_min_width,
+		&"ramp_gore_line_width": ramp_gore_line_width,
+		&"ramp_gore_line_pitch": ramp_gore_line_pitch,
 		&"migration_enabled": migration_enabled,
 		&"debug_log": debug_log,
 		&"setback_enabled": setback_enabled,
@@ -137,6 +164,24 @@ static func set_value(key: String, value: float) -> void:
 			corner_min_bulge = _clamped(key, value)
 		&"setback_clearance":
 			setback_clearance = _clamped(key, value)
+		&"ramp_max_angle_deg":
+			ramp_max_angle_deg = _clamped(key, value)
+		&"ramp_mouth_tol":
+			ramp_mouth_tol = _clamped(key, value)
+		&"ramp_band_inside_tol":
+			ramp_band_inside_tol = _clamped(key, value)
+		&"ramp_near_center_ratio":
+			ramp_near_center_ratio = _clamped(key, value)
+		&"ramp_band_margin":
+			ramp_band_margin = _clamped(key, value)
+		&"ramp_tangent_dot_min":
+			ramp_tangent_dot_min = _clamped(key, value)
+		&"ramp_gore_min_width":
+			ramp_gore_min_width = _clamped(key, value)
+		&"ramp_gore_line_width":
+			ramp_gore_line_width = _clamped(key, value)
+		&"ramp_gore_line_pitch":
+			ramp_gore_line_pitch = _clamped(key, value)
 		&"migration_enabled":
 			migration_enabled = value >= 0.5
 		&"debug_log":
@@ -176,6 +221,24 @@ static func get_value(key: String) -> float:
 			return corner_min_bulge
 		&"setback_clearance":
 			return setback_clearance
+		&"ramp_max_angle_deg":
+			return ramp_max_angle_deg
+		&"ramp_mouth_tol":
+			return ramp_mouth_tol
+		&"ramp_band_inside_tol":
+			return ramp_band_inside_tol
+		&"ramp_near_center_ratio":
+			return ramp_near_center_ratio
+		&"ramp_band_margin":
+			return ramp_band_margin
+		&"ramp_tangent_dot_min":
+			return ramp_tangent_dot_min
+		&"ramp_gore_min_width":
+			return ramp_gore_min_width
+		&"ramp_gore_line_width":
+			return ramp_gore_line_width
+		&"ramp_gore_line_pitch":
+			return ramp_gore_line_pitch
 		&"migration_enabled":
 			return 1.0 if migration_enabled else 0.0
 		&"debug_log":

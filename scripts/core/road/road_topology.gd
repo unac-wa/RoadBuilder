@@ -2,9 +2,9 @@ class_name RoadTopology
 extends JunctionCapture
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=road_topology_surgery|extends=junction_capture.gd|deps=road_graph.gd,road_edge.gd,curve_sample.gd,point_hit.gd|callers=main.gd,chain_builder.gd,input_build.gd|risk=4
+#@ai:role=road_topology_surgery|extends=junction_capture.gd|deps=road_graph.gd,road_edge.gd,curve_sample.gd,point_hit.gd,ramp_port.gd|callers=main.gd,chain_builder.gd,input_build.gd|risk=4
 #@ai:chain=road_topology_state.gd,road_topology_geom.gd,road_topology_split.gd,road_topology_cleanup.gd,road_topology_crossings.gd,junction_capture.gd,road_topology.gd
-#@ai:tags=topology,join,edge.cross,junction.finish,curve.split
+#@ai:tags=topology,join,edge.cross,junction.finish,curve.split,ramp.port,ramp.attach
 # @AI:INVARIANT a split keeps every painted attribute: the road reads identical through the new node
 # @AI:INVARIANT the new node gets explicit face tangents: deg-2 seams stay smooth, junctions stay square
 # @AI:INVARIANT crossings closer than MIN_SPLIT_OFFSET to a face are rejected: junction trim needs room
@@ -109,6 +109,45 @@ func split_curve_at_targets(edge_id: int, targets: Array[Dictionary]) -> Diction
 	if not pieces.is_empty():
 		tail = pieces[pieces.size() - 1]
 	return {"seams": seams, "tail": tail}
+
+
+# @AI:BLOCK tags=ramp.port,ramp.attach
+# @AI:FN <=input_build.gd:_attach_ramp_endpoint, tests ; split old road at port station and group unwelded ramp members
+# @AI:SYNC input_build.gd:_build_target
+# @AI:SCHEMA ramp_attach: split_node:int ; group:int ; rep:int ; empty on refusal
+# @AI:INVARIANT branch node never welds to split node: they sit a road half width apart
+# @AI:INVARIANT group panel_members stays empty: the mesh layer owns the ramp transition
+# @AI:WHY split first: a refused split leaves the branch node untouched for the legacy path
+func attach_ramp_port(port: RampPort, branch_node: int) -> Dictionary:
+	if port == null or not graph.edges.has(port.main_edge) or not graph.nodes.has(branch_node):
+		Log.warn("ramp attach rejected edge=%d branch=%d reason=missing" % [port.main_edge if port != null else -1, branch_node], "junction", "attach_ramp_port")
+		return {}
+	if graph.is_junction_member(branch_node):
+		Log.warn("ramp attach rejected edge=%d branch=%d reason=member" % [port.main_edge, branch_node], "junction", "attach_ramp_port")
+		return {}
+	var split := split_for_junction(port.main_edge, port.split_point)
+	if split.is_empty():
+		Log.warn("edge=%d station=%.2f angle=%.1f side=%d ramp_kind=%d reason=split_guard" % [port.main_edge, port.split_station, port.angle_deg, port.side, port.ramp_kind], "junction", "attach_ramp_port")
+		return {}
+	var split_node := int(split["node"])
+	if RoadGeometry.flat_distance(graph.nodes[branch_node], port.port_point) > RoadGeometry.EPS:
+		graph.move_node(branch_node, port.port_point)
+	graph.set_node_height(branch_node, port.port_point.y)
+	var kind := JunctionGroup.Kind.DIVERGE if port.ramp_kind == RampPort.Kind.DIVERGE else JunctionGroup.Kind.MERGE
+	var jid := graph.create_junction(PackedInt32Array([split_node, branch_node]), kind, split_node)
+	if jid < 0:
+		Log.warn("ramp attach rejected edge=%d station=%.2f angle=%.1f side=%d ramp_kind=%d reason=group" % [port.main_edge, port.split_station, port.angle_deg, port.side, port.ramp_kind], "junction", "attach_ramp_port")
+		return {}
+	var group := graph.junction_group(jid)
+	if group == null:
+		return {}
+	group.ramp = true
+	group.panel_members = PackedInt32Array()
+	graph.refresh_junction(jid)
+	Log.info("group=%d rep=%d members=%d edge=%d station=%.2f angle=%.1f side=%d ramp_kind=%d reason=attached split=%d branch=%d" % [
+		jid, group.rep, group.member_count(), port.main_edge, port.split_station, port.angle_deg, port.side, port.ramp_kind, split_node, branch_node,
+	], "junction", "attach_ramp_port")
+	return {"split_node": split_node, "group": jid, "rep": group.rep}
 
 
 # @AI:FN <=join_edges ; nearest centreline crossing between two edges
