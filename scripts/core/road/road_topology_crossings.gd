@@ -94,7 +94,7 @@ func _prepare_probe(eid: int, skip_nodes: PackedInt32Array) -> CurveProbe:
 	var probe := CurveProbe.new()
 	probe.edge = eid
 	probe.curve = curve
-	probe.guard = minf(MIN_SPLIT_OFFSET, curve.total * 0.25)
+	probe.guard = minf(MIN_STUB_SPLIT_OFFSET, curve.total * 0.25)
 	var point_count := curve.points.size()
 	probe.stations.resize(point_count)
 	probe.seg_min.resize(point_count - 1)
@@ -258,9 +258,12 @@ func _collect_crossings(eid: int, a: Vector3, b: Vector3, skip_nodes: PackedInt3
 	var curve: CurveSample = _curve_source.call(eid)
 	if curve == null or curve.points.size() < 2:
 		return
-	var guard := minf(MIN_SPLIT_OFFSET, curve.total * 0.25)
 	var leg_length := a.distance_to(b)
-	if leg_length < guard * 2.0:
+	# @AI:WHY a nearby ordinary seam can be dissolved after the crossing, so only
+	# @AI:WHY preserve the smaller split guard required by split_for_junction itself
+	var edge_guard := minf(MIN_STUB_SPLIT_OFFSET, curve.total * 0.25)
+	var leg_guard := minf(MIN_SPLIT_OFFSET, leg_length * 0.25)
+	if leg_length < leg_guard * 2.0:
 		return
 	var point_count := curve.points.size()
 	var s := 0.0
@@ -272,8 +275,8 @@ func _collect_crossings(eid: int, a: Vector3, b: Vector3, skip_nodes: PackedInt3
 		if not hit.is_empty():
 			var ta := float(hit["t"])
 			var s_hit := s + seg_len * float(hit["u"])
-			if s_hit >= guard and s_hit <= curve.total - guard:
-				if ta * leg_length >= guard and (1.0 - ta) * leg_length >= guard:
+			if s_hit >= edge_guard and s_hit <= curve.total - edge_guard:
+				if ta * leg_length >= leg_guard and (1.0 - ta) * leg_length >= leg_guard:
 					var hit_point := p0.lerp(p1, float(hit["u"]))
 					# @AI:WHY a hit inside a junction body is no split: node_hits_on_leg reuses that node
 					if _inside_body(hit_point):

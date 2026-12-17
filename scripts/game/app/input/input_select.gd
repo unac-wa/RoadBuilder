@@ -24,7 +24,6 @@ func _begin_curve_handle_drag(index: int) -> bool:
 	_drag_started = false
 	return true
 
-
 # @AI:FN select tool: member button, arm handle, then node or road
 # @AI:WHY handle radius 2.4m in XZ: forgiving pick without stealing node clicks far away
 func _select_click(point: Vector3) -> void:

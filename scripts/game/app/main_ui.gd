@@ -240,6 +240,7 @@ func _on_build_mode_changed(mode: int) -> void:
 func _on_build_constraint_toggled(kind: int, on: bool) -> void:
 	_hover_dirty = true
 	_build_constraints.set_on(kind, on)
+	hud.set_build_constraints(_build_constraints)
 	var hint := _build_constraints.hint()
 	hud.set_info(hint if not hint.is_empty() else "约束已全部关闭,落点自由")
 

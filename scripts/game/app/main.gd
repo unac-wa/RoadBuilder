@@ -64,6 +64,7 @@ func _ready() -> void:
 	add_child(_road_overlay)
 	get_window().focus_exited.connect(_cancel_pointer_gestures)
 	builder.mesh_rebuilt.connect(_sync_road_overlay)
+	builder.mesh_rebuild_rejected.connect(func(reason: String) -> void: hud.set_info(reason))
 	_connect_hud()
 	_setup_build_assist()
 	_road_presets = RoadPreset.load_all()
@@ -238,7 +239,7 @@ func _process_frame(_delta: float) -> void:
 # @AI:WHY 建造高度独立于地形: 光标先投到目标标高, 预览与落点才一致
 func _aim_point() -> PointHit:
 	if _tool == RoadHUD.Tool.BUILD:
-		return _ground_point_at(get_viewport().get_mouse_position(), _build_aim_height())
+		return _build_hit_at(get_viewport().get_mouse_position())
 	return _mouse_ground_point()
 
 
@@ -269,15 +270,23 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 			hud.set_measure("")
 		return
 	var origin := _preview_origin()
-	var destination := _resolve_build_point(hit.point)
-	_preview_height_a = _draft_start_height()
-	_preview_height_b = _draft_end_height() if origin.is_finite() else _build_height_a
-	var reason := _build_error(destination)
+	var placement := _resolve_build_point(hit.point)
+	if placement.start != null:
+		origin = placement.start.position
+	var destination := _snap_point(placement.position)
+	_preview_height_a = origin.y if placement.start != null else _draft_start_height()
+	_preview_height_b = placement.position.y
+	var reason := _build_error(placement)
 	var hint := ""
 	var tint := BuildReadout.NORMAL
-	if _build_snap_id >= 0:
-		hint = "吸附节点 #%d" % _build_snap_id
-		_preview_height_b = graph.get_node_height(_build_snap_id)
+	if placement.junction >= 0:
+		hint = "吸附交口 #%d" % placement.junction
+		tint = BuildReadout.SNAP
+	elif placement.node >= 0:
+		hint = "吸附节点 #%d" % placement.node
+		tint = BuildReadout.SNAP
+	elif placement.edge >= 0:
+		hint = "吸附路段 #%d" % placement.edge
 		tint = BuildReadout.SNAP
 	elif auto_junction and builder != null:
 		var edge := builder.pick_edge_at(destination, edge_pick, _preview_height_b)
@@ -290,17 +299,20 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 	var material := _preview.material_override as ShaderMaterial
 	material.set_shader_parameter(&"base_color", Color(tint, 0.28))
 	material.set_shader_parameter(&"rim_color", Color(tint, 0.9))
-	var caption := _build_step_caption()
+	var snapped := placement.junction >= 0 or placement.node >= 0 or placement.edge >= 0
+	var caption := _build_step_caption(hit.point, snapped)
 	if not hint.is_empty():
 		caption += "  ·  " + hint
 	if origin.is_finite():
-		var ghost := _build_preview_points(origin, destination)
+		var ghost := _build_preview_points(_snap_point(origin), destination, placement.arm)
 		if ghost.is_empty():
 			_hide_curve_preview()
 			_update_preview(origin, destination)
 		else:
 			_update_curve_preview(ghost, _build_width())
 		caption += "\n" + _update_measure(origin, destination, ghost)
+		if snapped:
+			caption += _snap_adjustment(_constraint_origin(), placement)
 		if _build_mode != BuildMode.Kind.TRANSITION:
 			caption += "\n" + _dimensions.caption()
 	else:
@@ -333,11 +345,30 @@ func _update_measure(from: Vector3, to: Vector3, ghost: PackedVector3Array) -> S
 	var span := "长度 %.2f m" % length
 	if ghost.size() > 1:
 		span = "弧长 ≈ %.2f m   弦长 %.2f m" % [length, chord]
-	var caption := "%s   方位 %.2f°\n高差 %+.2f m   平均坡度 %s" % [span, bearing, rise, grade]
-	if Input.is_key_pressed(KEY_SHIFT):
-		caption += "   Shift %.0f°" % angle_snap_step_deg
+	var caption := "%s   方位 %.2f°\n终点标高 %.2f m   高差 %+.2f m   平均坡度 %s" % [
+		span, bearing, _preview_height_b, rise, grade,
+	]
 	hud.set_measure("%s · %.2f°" % [span, bearing])
 	return caption
+
+
+func _snap_adjustment(origin: Vector3, placement: BuildPlacement) -> String:
+	var requested := placement.requested - origin
+	var snapped := placement.position - origin
+	var requested_length := Vector2(requested.x, requested.z).length()
+	var snapped_length := Vector2(snapped.x, snapped.z).length()
+	var changes := PackedStringArray()
+	var distance := snapped_length - requested_length
+	if absf(distance) >= 0.005:
+		changes.append("距离 %+.2f m" % distance)
+	if requested_length >= RoadGeometry.EPS and snapped_length >= RoadGeometry.EPS:
+		var turn := wrapf(atan2(snapped.x, snapped.z) - atan2(requested.x, requested.z), -PI, PI)
+		if absf(rad_to_deg(turn)) >= 0.005:
+			changes.append("方位 %+.2f°" % rad_to_deg(turn))
+	var height := placement.position.y - placement.requested.y
+	if absf(height) >= 0.005:
+		changes.append("标高 %+.2f m" % height)
+	return "" if changes.is_empty() else "\n吸附调整 · " + "   ".join(changes)
 
 
 # @AI:BLOCK tags=junction.design,guide.line

@@ -53,15 +53,15 @@ class Candidate:
 # @AI:SCHEMA probe_result: ok:bool ; port:RampPort ; reason:String
 # @AI:VAR branch_tangent: branch traffic direction at the endpoint (into port for merge, out for diverge)
 # @AI:VAR skip_nodes: old edges touching these nodes are not candidates
-static func probe_endpoint(graph: RoadGraph, candidate_source: Callable, curve_source: Callable, endpoint: Vector3, branch_tangent: Vector3, branch_height: float, ramp_kind: int = RampPort.Kind.MERGE, branch_width: float = 0.0, skip_nodes: PackedInt32Array = PackedInt32Array()) -> Result:
+static func probe_endpoint(graph: RoadGraph, candidate_source: Callable, curve_source: Callable, endpoint: Vector3, branch_tangent: Vector3, branch_height: float, ramp_kind: int = RampPort.Kind.MERGE, branch_width: float = 0.0, skip_nodes: PackedInt32Array = PackedInt32Array(), report := true) -> Result:
 	var result := Result.new()
 	var tangent := RoadGeometry.flat_normalized(branch_tangent)
 	if not candidate_source.is_valid() or not curve_source.is_valid() or tangent.length() < RoadGeometry.EPS:
-		return _finish_miss(result, &"no_edge", endpoint, ramp_kind)
+		return _finish_miss(result, &"no_edge", endpoint, ramp_kind, report)
 	var margin := maxf(branch_width, 0.0) * 0.5 + JunctionConfig.ramp_band_margin
 	var raw_ids: Variant = candidate_source.call(endpoint, endpoint, margin)
 	if not (raw_ids is Array or raw_ids is PackedInt32Array):
-		return _finish_miss(result, &"no_edge", endpoint, ramp_kind)
+		return _finish_miss(result, &"no_edge", endpoint, ramp_kind, report)
 	var candidates: Array[Candidate] = []
 	var reasons: Dictionary[StringName, bool] = {}
 	for raw_id in raw_ids:
@@ -69,17 +69,18 @@ static func probe_endpoint(graph: RoadGraph, candidate_source: Callable, curve_s
 		if not reason.is_empty():
 			reasons[reason] = true
 	if candidates.is_empty():
-		return _finish_miss(result, _pick_reason(reasons), endpoint, ramp_kind)
+		return _finish_miss(result, _pick_reason(reasons), endpoint, ramp_kind, report)
 	candidates.sort_custom(_candidate_better)
 	var best: Candidate = candidates[0]
 	if candidates.size() > 1 and _ambiguous(best, candidates[1]):
-		return _finish_miss(result, &"ambiguous", endpoint, ramp_kind)
+		return _finish_miss(result, &"ambiguous", endpoint, ramp_kind, report)
 	result.ok = true
 	result.port = best.port
 	result.reason = "ok"
-	Log.info("ramp probe ok edge=%d station=%.2f angle=%.1f side=%d ramp_kind=%d e_edge=%.2f" % [
-		best.edge_id, best.port.split_station, best.port.angle_deg, best.port.side, best.port.ramp_kind, best.edge_distance,
-	], "junction", "probe_endpoint")
+	if report:
+		Log.info("ramp probe ok edge=%d station=%.2f angle=%.1f side=%d ramp_kind=%d e_edge=%.2f" % [
+			best.edge_id, best.port.split_station, best.port.angle_deg, best.port.side, best.port.ramp_kind, best.edge_distance,
+		], "junction", "probe_endpoint")
 	return result
 
 
@@ -272,11 +273,12 @@ static func _pick_reason(reasons: Dictionary[StringName, bool]) -> StringName:
 
 
 # @AI:FN <=probe_endpoint ; log refusal fields and return the failed result
-static func _finish_miss(result: Result, reason: StringName, endpoint: Vector3, ramp_kind: int) -> Result:
+static func _finish_miss(result: Result, reason: StringName, endpoint: Vector3, ramp_kind: int, report: bool) -> Result:
 	result.ok = false
 	result.port = null
 	result.reason = String(reason)
-	Log.info("ramp probe reason=%s edge=-1 station=0.00 angle=0.0 side=0 ramp_kind=%d at=(%.1f, %.1f)" % [
-		reason, ramp_kind, endpoint.x, endpoint.z,
-	], "junction", "probe_endpoint")
+	if report:
+		Log.info("ramp probe reason=%s edge=-1 station=0.00 angle=0.0 side=0 ramp_kind=%d at=(%.1f, %.1f)" % [
+			reason, ramp_kind, endpoint.x, endpoint.z,
+		], "junction", "probe_endpoint")
 	return result

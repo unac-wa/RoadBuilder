@@ -12,6 +12,12 @@ func clear() -> void:
 	fields.fill("")
 
 
+func clear_planar_dimensions() -> void:
+	fields[Field.DISTANCE] = ""
+	fields[Field.ANGLE] = ""
+	active = -1 if fields[Field.RISE].is_empty() else Field.DISTANCE
+
+
 func input(event: InputEventKey) -> bool:
 	if event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
 		return false
@@ -43,17 +49,14 @@ func input(event: InputEventKey) -> bool:
 	return true
 
 
-func resolve(origin: Vector3, point: Vector3) -> Vector3:
-	if active < 0:
-		return point
-	var offset := point - origin
-	var length := offset.length()
-	if fields[Field.DISTANCE].is_valid_float():
-		length = clampf(fields[Field.DISTANCE].to_float(), 0.0, BuildConstraint.DISTANCE_MAX)
-	var bearing := atan2(offset.x, offset.z)
-	if fields[Field.ANGLE].is_valid_float():
-		bearing = deg_to_rad(fields[Field.ANGLE].to_float())
-	return origin + Vector3(sin(bearing), 0.0, cos(bearing)) * length
+func entered_distance() -> float:
+	var value := fields[Field.DISTANCE]
+	return clampf(value.to_float(), 0.0, BuildConstraint.DISTANCE_MAX) if value.is_valid_float() else NAN
+
+
+func entered_bearing() -> float:
+	var value := fields[Field.ANGLE]
+	return value.to_float() if value.is_valid_float() else NAN
 
 
 func has_rise() -> bool:
@@ -70,8 +73,10 @@ func end_height(start: float, fallback: float) -> float:
 	return fallback
 
 
-func error(start: float) -> String:
+func error(height: float, endpoint: bool) -> String:
 	for i in fields.size():
+		if i == Field.RISE and not endpoint:
+			continue
 		if not fields[i].is_empty() and not fields[i].is_valid_float():
 			return "请补全" + LABELS[i]
 	if not fields[Field.DISTANCE].is_empty():
@@ -80,8 +85,7 @@ func error(start: float) -> String:
 			return "距离须大于 0 且不超过 %.0f m" % BuildConstraint.DISTANCE_MAX
 	if fields[Field.ANGLE].to_float() > BuildConstraint.ANGLE_MAX:
 		return "方位须在 0° 到 360° 之间"
-	var height := end_height(start, start)
-	if height < RoadGraph.HEIGHT_MIN or height > RoadGraph.HEIGHT_MAX:
+	if endpoint and (not is_finite(height) or height < RoadGraph.HEIGHT_MIN or height > RoadGraph.HEIGHT_MAX):
 		return "终点标高范围 %.0f 至 %.0f m" % [RoadGraph.HEIGHT_MIN, RoadGraph.HEIGHT_MAX]
 	return ""
 

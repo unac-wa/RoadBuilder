@@ -814,10 +814,10 @@ func _preview_origin() -> Vector3:
 	return _chain_origin()
 
 
-# @AI:FN <=_settle_build_point ; constraint anchor: the last staged curve point, else the chain origin
+# @AI:FN <=_settle_build_point ; control dimensions start at the preceding point, endpoint dimensions at the road start
 func _constraint_origin() -> Vector3:
 	if _is_curve_mode() and not _curve_points.is_empty():
-		return _curve_points[_curve_points.size() - 1]
+		return _curve_points[-1] if _is_curve_control_step() else _curve_points[0]
 	return _chain_origin()
 
 
@@ -829,47 +829,47 @@ func _chain_origin() -> Vector3:
 
 
 # @AI:BLOCK tags=build.mode,constraint,transition,preview,replace
-# @AI:FN <=main.gd click and _process preview ; one node scan shared by the ghost and the landing
-func _resolve_build_point(point: Vector3) -> Vector3:
-	var origin := _constraint_origin()
-	var height := _draft_end_height() if origin.is_finite() else _build_height_a
-	_build_snap_id = -1
-	if _dimensions.active < 0:
-		_build_snap_id = _snap_target(point, height)
-	if _build_snap_id >= 0:
-		return graph.nodes[_build_snap_id]
-	var destination := _settle_build_point(point, _build_snap_id)
-	if _dimensions.active >= 0 or not destination.is_equal_approx(_snap_point(point)):
-		_build_snap_id = _snap_target(destination, height)
-		if _build_snap_id >= 0:
-			return graph.nodes[_build_snap_id]
-	return destination
-
-
 # @AI:FN <=_resolve_build_point, main.gd:_process preview ; align / angle / spacing locks around the anchor
-# @AI:WHY target is pre-resolved: the preview already snapped, a second O(nodes) scan buys nothing
-# @AI:WHY node snap wins: an existing node is an explicit target, a constraint must not move it
-func _settle_build_point(point: Vector3, target: int) -> Vector3:
+# @AI:WHY node snap is resolved separately: a constraint must not move an existing node
+func _settle_build_point(point: Vector3) -> Vector3:
+	return BuildSnap.settle(
+		point, _build_constraints, _constraint_origin(), _build_baseline(),
+		angle_snap_step_deg, angle_snap_min_length, Input.is_key_pressed(KEY_SHIFT),
+		_dimensions.entered_bearing(), _dimensions.entered_distance(), _is_tangent_step())
+
+
+func _build_constraint_caption(point: Vector3, snapped: bool) -> String:
 	var origin := _constraint_origin()
-	var destination := BuildSnap.settle(
-		point, target, _build_constraints, origin, origin,
-		angle_snap_step_deg, angle_snap_min_length, Input.is_key_pressed(KEY_SHIFT))
-	if not origin.is_finite():
-		return destination
-	if _tangent_enabled and _curve_points.size() <= 1 and not _draft_axis.is_zero_approx():
-		destination = origin + _draft_axis * origin.distance_to(destination)
-	return _dimensions.resolve(origin, destination)
+	if not origin.is_finite() or snapped or _build_mode == BuildMode.Kind.TRANSITION:
+		return ""
+	var parts := PackedStringArray()
+	var mode := _build_constraints.direction(_dimensions.entered_bearing(), _is_tangent_step())
+	if mode != BuildConstraint.Direction.FREE:
+		parts.append(BuildConstraint.DIRECTION_LABELS[mode])
+	elif Input.is_key_pressed(KEY_SHIFT) and RoadGeometry.flat_distance(origin, point) >= angle_snap_min_length:
+		parts.append("Shift %.0f°" % angle_snap_step_deg)
+	if not is_nan(_dimensions.entered_distance()):
+		parts.append("数字距离")
+	elif _build_constraints.is_on(BuildConstraint.Kind.FIXED_DISTANCE):
+		parts.append(BuildConstraint.LABELS[BuildConstraint.Kind.FIXED_DISTANCE])
+	return " · ".join(parts)
+
+
+func _build_baseline() -> Vector3:
+	return Vector3.BACK if _draft_axis.is_zero_approx() else _draft_axis
+
+
+func _is_tangent_step() -> bool:
+	return _tangent_enabled and _is_curve_control_step() and _curve_points.size() == 1 and not _draft_axis.is_zero_approx()
+
+
+func _is_curve_control_step() -> bool:
+	return _is_curve_mode() and not _curve_points.is_empty() and _curve_points.size() + 1 < BuildMode.CLICKS[_build_mode]
 
 
 # @AI:FN <=main_input.gd:_curve_click, _connect_transition ; =>chain_builder.gd:cleanup_junction_ends
 func _cleanup_junction_ends(from_node: int, to_node: int) -> PackedInt32Array:
 	return ChainBuilder.cleanup_junction_ends(graph, _topology, from_node, to_node, _build_width() * 0.5)
-
-
-# @AI:SCHEMA build_arm: node:int ; edge:int ; point:Vector3 ; dir:Vector3 ; free:bool
-# @AI:FN <=main_input.gd:_transition_click ; =>arm_pick.gd:pick_road_arm
-func _pick_road_arm(point: Vector3, commit: bool) -> Dictionary:
-	return ArmPick.pick_road_arm(graph, builder, _topology, point, commit, node_pick, edge_pick)
 
 
 # @AI:FN <=main_input.gd:_transition_click ; =>arm_pick.gd:resolve_arm_node
@@ -892,9 +892,13 @@ func _set_build_preset(preset: RoadPreset) -> void:
 
 # @AI:FN <=main.gd:_process ; sampled ghost points of the active mode, empty = straight
 # @AI:WHY the same solvers as the commit: the ghost tail must match the landed curve
-func _build_preview_points(from: Vector3, to: Vector3) -> PackedVector3Array:
+func _build_preview_points(from: Vector3, to: Vector3, arm: Dictionary) -> PackedVector3Array:
 	if _is_curve_mode():
-		return BuildPreview.curve_points(_build_mode, _curve_points, to)
+		var points := _curve_points
+		if not points.is_empty() and points[0] != from:
+			points = points.duplicate()
+			points[0] = from
+		return BuildPreview.curve_points(_build_mode, points, to)
 	if _build_mode == BuildMode.Kind.TRANSITION and not _transition_first.is_empty():
 		var head_dir: Vector3 = _transition_first.get("dir", Vector3.ZERO)
 		var chord := to - from
@@ -904,14 +908,12 @@ func _build_preview_points(from: Vector3, to: Vector3) -> PackedVector3Array:
 		# @AI:WHY read the hovered end: the ghost tail must already use the coming road tangent
 		var tail_dir := -chord
 		var tail_kappa := 0.0
-		if builder != null:
-			var tail := _pick_road_arm(to, false)
-			if not tail.is_empty():
-				tail_dir = tail.get("dir", -chord)
-				tail_kappa = float(tail.get("kappa", 0.0))
-				# @AI:WHY into the connector: a free tail arm may run either way along its road
-				if tail.get("free", false) and tail_dir.dot(chord) > 0.0:
-					tail_dir = -tail_dir
+		if not arm.is_empty():
+			tail_dir = arm.get("dir", -chord)
+			tail_kappa = float(arm.get("kappa", 0.0))
+			# @AI:WHY into the connector: a free tail arm may run either way along its road
+			if arm.get("free", false) and tail_dir.dot(chord) > 0.0:
+				tail_dir = -tail_dir
 		return BuildPreview.transition_points(from, to, head_dir, float(_transition_first.get("kappa", 0.0)), tail_dir, tail_kappa)
 	return PackedVector3Array()
 
@@ -993,15 +995,6 @@ func _build_width() -> float:
 	return _road_template.width if _road_template != null else _road_defaults.width
 
 
-# @AI:FN <=main_input.gd build commit ; a fresh plain node takes the build height, an existing deck stays
-func _apply_build_height(nid: int, height: float) -> void:
-	if nid == -1 or not graph.nodes.has(nid):
-		return
-	if graph.junction_of(nid) >= 0 or graph.degree(nid) > 0:
-		return
-	graph.set_node_height(nid, height)
-
-
 # @AI:FN <=main_input.gd:_build_target, main_input.gd:_attach_fresh_node ; deck height meets the build height
 func _edge_height_allows(edge_id: int, point: Vector3, target_height: float) -> bool:
 	if builder == null or not graph.edges.has(edge_id):
@@ -1014,14 +1007,29 @@ func _edge_height_allows(edge_id: int, point: Vector3, target_height: float) -> 
 
 
 # Placement state shared by input, preview and the tool switch handlers.
+class BuildPlacement:
+	var requested := Vector3.ZERO
+	var position := Vector3.ZERO
+	var node := -1
+	var edge := -1
+	var junction := -1
+	var capture: Dictionary = {}
+	var start: BuildPlacement
+	var ramp: RampPort
+	var ramp_checked := false
+	var arm: Dictionary = {}
+
+
 const BuildReadout := preload("res://scripts/hud/widget/build_readout.gd")
 var _readout: BuildReadout
 var _dimensions := preload("res://scripts/game/app/build/build_dimensions.gd").new()
 var _continuous_build := false
 var _tangent_enabled := false
 var _draft_start := Vector3.INF
+var _draft_start_node := -1
+var _draft_start_junction := -1
+var _draft_start_deck := NAN
 var _draft_axis := Vector3.ZERO
-var _build_snap_id := -1
 var _preview_height_a := 0.0
 var _preview_height_b := 0.0
 
@@ -1033,12 +1041,14 @@ func _has_build_draft() -> bool:
 func _reset_build_draft() -> void:
 	_dimensions.clear()
 	_draft_start = Vector3.INF
+	_draft_start_node = -1
+	_draft_start_junction = -1
+	_draft_start_deck = NAN
 	_draft_axis = Vector3.ZERO
 	_chain_anchor = -1
 	_chain_pending_edge = -1
 	_transition_first.clear()
 	_curve_points.clear()
-	_build_snap_id = -1
 	_hover_dirty = true
 	if _readout != null:
 		_readout.hide()
@@ -1054,17 +1064,26 @@ func _switch_build_mode(mode: int) -> void:
 		return
 	var origin := _preview_origin()
 	var tangent := _draft_axis
-	var node := _chain_anchor
+	var node := _draft_start_node
+	var junction := _draft_start_junction
+	var deck := _draft_start_deck
+	var pending_edge := _chain_pending_edge
+	var pending_point := _chain_pending_point
 	var keep_start := _continuous_build and origin.is_finite() and next != BuildMode.Kind.TRANSITION
 	_reset_build_draft()
 	_build_mode = next
 	if keep_start:
-		_stage_start(origin, node, tangent)
+		_chain_pending_edge = pending_edge
+		_chain_pending_point = pending_point
+		_stage_start(origin, node, tangent, deck, junction)
 	hud.set_build_mode(next)
 
 
-func _stage_start(point: Vector3, node: int, tangent: Vector3) -> void:
+func _stage_start(point: Vector3, node: int, tangent: Vector3, deck := NAN, junction := -1) -> void:
 	_draft_axis = _snap_point(tangent).normalized()
+	_draft_start_node = node
+	_draft_start_junction = graph.junction_of(node) if node >= 0 else junction
+	_draft_start_deck = deck
 	if node >= 0 and graph.nodes.has(node) and graph.junction_of(node) < 0:
 		_chain_anchor = node
 	elif not _is_curve_mode():
@@ -1077,15 +1096,39 @@ func _draft_end_height() -> float:
 	return _dimensions.end_height(_draft_start_height(), _build_height_b)
 
 
-func _build_aim_height() -> float:
-	if not _has_build_draft():
+func _build_step_height() -> float:
+	if not _constraint_origin().is_finite():
 		return _build_height_a
-	return clampf(_draft_end_height(), RoadGraph.HEIGHT_MIN, RoadGraph.HEIGHT_MAX)
+	return _build_height_b if _is_curve_control_step() else _draft_end_height()
+
+
+func _build_aim_height() -> float:
+	var height := _build_step_height()
+	if not is_finite(height) or height < RoadGraph.HEIGHT_MIN or height > RoadGraph.HEIGHT_MAX:
+		return _draft_start_height()
+	return height
+
+
+func _build_hit_at(screen_pos: Vector2) -> PointHit:
+	if _build_mode == BuildMode.Kind.TRANSITION:
+		return _ground_point_at(screen_pos)
+	var origin := _constraint_origin()
+	if origin.is_finite() and _dimensions.is_position_fixed():
+		return PointHit.hit(origin)
+	return _ground_point_at(screen_pos, _build_aim_height())
 
 
 func _draft_start_height() -> float:
 	if _chain_anchor >= 0 and graph.nodes.has(_chain_anchor):
 		return graph.get_node_height(_chain_anchor)
+	if graph.nodes.has(_draft_start_node):
+		var group := graph.junction_group(graph.junction_of(_draft_start_node))
+		return graph.get_node_height(group.rep if group != null else _draft_start_node)
+	var junction := graph.junction_group(_draft_start_junction)
+	if junction != null:
+		return graph.get_node_height(junction.rep)
+	if _chain_pending_edge >= 0 and not is_nan(_draft_start_deck):
+		return _draft_start_deck
 	if not _transition_first.is_empty():
 		var node := int(_transition_first.get("node", -1))
 		if node >= 0 and graph.nodes.has(node):

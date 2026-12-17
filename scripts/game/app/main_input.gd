@@ -180,8 +180,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					if _road_overlay.begin(camera, mb.position, graph.edges[_selected_edge], graph):
 						return
 				# @AI:WHY 建造落点用建造高度: 新节点的高程由建造栏决定, 光标必须投在同一层
-				var aim_height := _build_aim_height() if _tool == RoadHUD.Tool.BUILD else NAN
-				var hit := _ground_point_at(mb.position, aim_height)
+				var hit := _build_hit_at(mb.position) if _tool == RoadHUD.Tool.BUILD else _ground_point_at(mb.position)
 				if not hit.is_hit():
 					return
 				if _tool == RoadHUD.Tool.SELECT and (mb.shift_pressed or mb.ctrl_pressed) and not _guide_edit:
@@ -197,7 +196,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_begin_edit()
 				_handle_left_click(hit.point)
 				# @AI:WHY after the surgery: a node just turned into a junction must not keep a straight pipe
-				graph.seed_pending_transition_guides()
+				if _tool != RoadHUD.Tool.BUILD:
+					graph.seed_pending_transition_guides()
 			else:
 				if _shape_drag_active():
 					_preview_shape(mb.position)
@@ -293,8 +293,8 @@ func _handle_left_click(point: Vector3) -> void:
 	Log.info("left click tool=%s point=(%.1f, %.1f)" % [_tool_name(_tool), point.x, point.z], "main", "_handle_left_click")
 	match _tool:
 		RoadHUD.Tool.BUILD:
-			# @AI:WHY same snap as the preview: what the ghost shows is what gets built
-			_build_click(_resolve_build_point(point))
+			_confirm_build(point)
+			return
 		RoadHUD.Tool.SELECT:
 			_select_click(point)
 		RoadHUD.Tool.DELETE:

@@ -19,8 +19,7 @@ func split_edge(edge_id: int, point: Vector3, reuse_node: int = -1, lock_tangent
 	var t := float(params["t"])
 	var split_point: Vector3 = params["point"]
 	# @AI:WHY curve sample: a split on a ramp must place the new node on the deck, not the ground
-	# @AI:WHY station from t: an adaptive polyline makes t * total a nonsense arclength
-	var elevation := RoadGeometry.point_at_station(curve, RoadGeometry.station_at_param(curve, t)).y
+	var elevation := split_point.y
 	var node_id := reuse_node
 	if node_id == -1:
 		node_id = graph.add_node(split_point, elevation)
@@ -139,3 +138,8 @@ func dissolve_node(node_id: int) -> int:
 # @AI:WHY the resulting sliver is pruned at once: only degenerate halves must be refused
 func split_for_junction(edge_id: int, point: Vector3, reuse_node: int = -1) -> Dictionary:
 	return split_edge(edge_id, point, reuse_node, true, MIN_STUB_SPLIT_OFFSET, true)
+
+
+func junction_split_point(edge_id: int, point: Vector3) -> PointHit:
+	var params := _split_params(edge_id, point, -1, MIN_STUB_SPLIT_OFFSET, true)
+	return PointHit.miss() if params.is_empty() else PointHit.hit(params["point"])

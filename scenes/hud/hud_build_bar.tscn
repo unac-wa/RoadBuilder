@@ -147,19 +147,19 @@ text = "0"
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="ChkVertical" type="CheckButton" parent="Box/ConstraintRow" unique_id=670279538]
+[node name="ChkCollinear" type="CheckButton" parent="Box/ConstraintRow" unique_id=670279538]
 unique_name_in_owner = true
 layout_mode = 2
-tooltip_text = "目标点与起点保持同一 X,只能上下移动"
+tooltip_text = "落点沿穿过起点的建造基准方向双向移动"
+focus_mode = 0
+text = "共线对齐"
+
+[node name="ChkPerpendicular" type="CheckButton" parent="Box/ConstraintRow" unique_id=572260475]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "落点沿穿过起点的建造基准垂线双向移动"
 focus_mode = 0
 text = "垂直对齐"
-
-[node name="ChkHorizontal" type="CheckButton" parent="Box/ConstraintRow" unique_id=572260475]
-unique_name_in_owner = true
-layout_mode = 2
-tooltip_text = "目标点与起点保持同一 Z,只能左右移动"
-focus_mode = 0
-text = "水平对齐"
 
 [node name="ChkAngle" type="CheckButton" parent="Box/ConstraintRow" unique_id=12537725]
 unique_name_in_owner = true

@@ -60,16 +60,229 @@ func _ready() -> void:
 	_check(_editor.graph.edges.size() == 1, "one undo removes only the last segment")
 	_editor._history_undo()
 	_check(_editor.graph.nodes.is_empty(), "undoing both segments leaves no orphan nodes")
+	_test_world_alignment()
+	await _test_rotated_start()
+	await _test_curve_alignment()
+	await _test_curve_interior_alignment()
+	await _test_shared_start()
+	await _test_selected_road_in_overlap()
+	_test_alignment_priority()
 
+	_test_build_elevation()
+	_test_build_curve_elevation()
+	_test_transition_elevation()
+	await _test_rise_from_road_interior()
+	_test_build_elevation_rejections()
+	await _test_junction_capture_preview()
+	await _test_crossing_near_ordinary_node()
+	await _test_curve_ramp_approach()
+	await _test_failed_connections_rollback()
 	print("build interaction: ALL PASS" if _failures == 0 else "build interaction: %d FAILURES" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
 
 
+func _test_world_alignment() -> void:
+	_editor._on_build_mode_changed(BuildMode.Kind.STRAIGHT)
+	var collinear := _editor.hud.find_child("ChkCollinear", true, false) as CheckButton
+	var perpendicular := _editor.hud.find_child("ChkPerpendicular", true, false) as CheckButton
+	_check(collinear.text == "共线对齐" and perpendicular.text == "垂直对齐", "build bar names both alignments from the baseline")
+	collinear.button_pressed = true
+	_place(Vector3.ZERO)
+	_place(Vector3(35.0, 0.0, -50.0))
+	_check(_editor._chain_origin().is_equal_approx(Vector3(0.0, 0.0, -50.0)), "collinear alignment follows world Z backwards on empty ground")
+	perpendicular.button_pressed = true
+	_check(not collinear.button_pressed, "enabling perpendicular alignment switches off collinear alignment")
+	_editor._cancel_step(true)
+	_place(Vector3(100.0, 0.0, 100.0))
+	_place(Vector3(55.0, 0.0, 140.0))
+	_check(_editor._chain_origin().is_equal_approx(Vector3(55.0, 0.0, 100.0)), "perpendicular alignment follows world X backwards on empty ground")
+	perpendicular.button_pressed = false
+	_editor._cancel_step(true)
+	_editor._on_clear_requested()
+
+
+func _test_rotated_start() -> void:
+	HudBuildBus.build_height_changed.emit(false, 0.0)
+	HudBuildBus.build_height_changed.emit(true, 0.0)
+	var from := _editor.graph.add_node(Vector3(-70.0, 0.0, -70.0))
+	var anchor := _editor.graph.add_node(Vector3.ZERO)
+	_editor.graph.add_edge(from, anchor)
+	await _editor.builder.mesh_rebuilt
+	var camera := _editor.camera_rig.get_camera()
+	var original_position := camera.global_position
+	_place(Vector3.ZERO)
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.COLLINEAR, true)
+	var cursor := Vector3(70.0, 0.0, 30.0)
+	var forward := Vector3(50.0, 0.0, 50.0)
+	_check(_straight_preview_end(cursor).is_equal_approx(forward), "collinear preview follows a rotated existing road forwards")
+	_check(_straight_preview_end(-cursor).is_equal_approx(-forward), "collinear preview follows a rotated existing road backwards")
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.PERPENDICULAR, true)
+	var side := Vector3(20.0, 0.0, -20.0)
+	_check(_straight_preview_end(cursor).is_equal_approx(side), "perpendicular preview follows the rotated road's normal")
+	_check(_straight_preview_end(-cursor).is_equal_approx(-side), "perpendicular preview follows the opposite normal")
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.COLLINEAR, true)
+	camera.global_position += Vector3(9.0, 0.0, 12.0)
+	_check(_straight_preview_end(cursor).is_equal_approx(forward), "moving the camera preserves the staged construction baseline")
+	_place(cursor)
+	_check(_editor._chain_origin().is_equal_approx(forward), "mouse placement commits the rotated preview endpoint")
+	camera.global_position = original_position
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.COLLINEAR, false)
+	_editor._cancel_step(true)
+	_editor._on_clear_requested()
+
+
+func _straight_preview_end(point: Vector3) -> Vector3:
+	_editor.call(&"_refresh_build_ghost", PointHit.hit(point))
+	return _strip_end(_editor._preview)
+
+
+func _test_shared_start() -> void:
+	var anchor := _editor.graph.add_node(Vector3.ZERO)
+	var south := _editor.graph.add_node(Vector3(-60.0, 0.0, -60.0))
+	var north := _editor.graph.add_node(Vector3(-60.0, 0.0, 60.0))
+	var first := _editor.graph.add_edge(south, anchor)
+	var selected := _editor.graph.add_edge(north, anchor)
+	_editor.graph.set_edge_curve(first, Vector3(20.0, 0.0, 20.0), Vector3(-20.0, 0.0, -20.0))
+	_editor.graph.set_edge_curve(selected, Vector3(20.0, 0.0, -20.0), Vector3(-20.0, 0.0, 20.0))
+	await _editor.builder.mesh_rebuilt
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.COLLINEAR, true)
+	var cursor := Vector3(70.0, 0.0, -30.0)
+	_place(Vector3.ZERO)
+	_check(_straight_preview_end(cursor).is_equal_approx(Vector3(0.0, 0.0, -30.0)), "a shared start with conflicting tangents falls back to world Z")
+	_editor._cancel_step(true)
+	_editor._selected_edge = selected
+	_place(Vector3.ZERO)
+	_check(_straight_preview_end(cursor).is_equal_approx(Vector3(50.0, 0.0, -50.0)), "the road selected at a shared start supplies the baseline")
+	_editor._cancel_step(true)
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.COLLINEAR, false)
+	_editor._on_clear_requested()
+
+
+func _test_curve_alignment() -> void:
+	var from := _editor.graph.add_node(Vector3(-80.0, 0.0, 0.0))
+	var anchor := _editor.graph.add_node(Vector3.ZERO)
+	var edge := _editor.graph.add_edge(from, anchor)
+	_editor.graph.set_edge_curve(edge, Vector3(30.0, 0.0, 0.0), Vector3(-20.0, 0.0, -20.0))
+	await _editor.builder.mesh_rebuilt
+	_editor._on_build_mode_changed(BuildMode.Kind.ARC)
+	HudBuildBus.tangent_toggled.emit(false)
+	_place(Vector3.ZERO)
+	_place(Vector3(30.0, 0.0, -30.0))
+	var cursor := Vector3(70.0, 0.0, 30.0)
+	var endpoint := Vector3(50.0, 0.0, 50.0)
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.COLLINEAR, true)
+	_check(_curve_preview_end(cursor).is_equal_approx(endpoint), "curve endpoint follows the existing road's tangent through the draft start")
+	_check(_curve_preview_end(-cursor).is_equal_approx(-endpoint), "curve endpoint can follow the tangent backwards")
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.PERPENDICULAR, true)
+	var side := Vector3(20.0, 0.0, -20.0)
+	_check(_curve_preview_end(cursor).is_equal_approx(side), "curve endpoint can follow the existing road's perpendicular")
+	_check(_curve_preview_end(-cursor).is_equal_approx(-side), "curve endpoint can follow the opposite perpendicular")
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.COLLINEAR, true)
+	_place(cursor)
+	_check(_editor._chain_origin().is_equal_approx(endpoint), "the curve commits its aligned preview endpoint")
+	_editor._on_build_mode_changed(BuildMode.Kind.STRAIGHT)
+	var next_cursor := Vector3(50.0, 0.0, 135.0)
+	var next_endpoint := Vector3(70.0, 0.0, 130.0)
+	_check(_straight_preview_end(next_cursor).is_equal_approx(next_endpoint), "continuous placement uses the previous curve's end tangent")
+	_place(next_cursor)
+	_check(_editor._chain_origin().is_equal_approx(next_endpoint), "the next road commits the continuation preview endpoint")
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.COLLINEAR, false)
+	_editor._cancel_step(true)
+	_editor._on_clear_requested()
+
+
+func _curve_preview_end(point: Vector3) -> Vector3:
+	_editor.call(&"_refresh_build_ghost", PointHit.hit(point))
+	for i in range(_editor._preview_segments.size() - 1, -1, -1):
+		var strip := _editor._preview_segments[i]
+		if strip.visible:
+			return _strip_end(strip)
+	return Vector3.INF
+
+
+func _test_curve_interior_alignment() -> void:
+	var from := _editor.graph.add_node(Vector3(-80.0, 0.0, 0.0))
+	var to := _editor.graph.add_node(Vector3.ZERO)
+	var edge := _editor.graph.add_edge(from, to)
+	_editor.graph.set_edge_curve(edge, Vector3(20.0, 0.0, 60.0), Vector3(-20.0, 0.0, 20.0))
+	await _editor.builder.mesh_rebuilt
+	_place(Vector3(-40.0, 0.0, 30.0))
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.COLLINEAR, true)
+	var endpoint := _straight_preview_end(Vector3(20.0, 0.0, 30.0))
+	_check(endpoint.is_equal_approx(Vector3(14.0, 0.0, 12.0)), "a start inside a curve uses the local Bezier derivative, got %s" % endpoint)
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.COLLINEAR, false)
+	_editor._cancel_step(true)
+	_editor._on_clear_requested()
+
+
+func _test_selected_road_in_overlap() -> void:
+	var graph := _editor.graph
+	var east_west := graph.add_edge(graph.add_node(Vector3(-70.0, 0.0, 0.0)), graph.add_node(Vector3(70.0, 0.0, 0.0)))
+	graph.add_edge(graph.add_node(Vector3(0.0, 0.0, -70.0)), graph.add_node(Vector3(0.0, 0.0, 70.0)))
+	await _editor.builder.mesh_rebuilt
+	_editor._selected_edge = east_west
+	_place(Vector3(1.0, 0.0, 4.0))
+	_check(_editor._chain_pending_edge == east_west and _editor._chain_origin().distance_to(Vector3(1.0, 0.0, 0.0)) < 0.01,
+		"overlapping roads use the same selected edge for the alignment and the pending split")
+	_editor._cancel_step(true)
+	_editor._on_clear_requested()
+
+
+func _test_alignment_priority() -> void:
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.COLLINEAR, true)
+	_place(Vector3.ZERO)
+	var cursor := Vector3(30.0, 0.0, 40.0)
+	var caption := _editor._readout.get_node("Caption") as Label
+	_shift(true)
+	_check(_straight_preview_end(cursor).is_equal_approx(Vector3(0.0, 0.0, 40.0)), "Shift leaves the selected alignment in effect")
+	_check(caption.text.contains("共线对齐") and not caption.text.contains("Shift"), "the readout reports the applied alignment while Shift is held")
+	_shift(false)
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.FIXED_DISTANCE, true)
+	HudBuildBus.build_constraint_value_changed.emit(BuildConstraint.Kind.FIXED_DISTANCE, 50.0)
+	_check(_straight_preview_end(cursor).is_equal_approx(Vector3(0.0, 0.0, 50.0)), "fixed distance combines with the selected alignment")
+	for code in [KEY_3, KEY_0]:
+		_send_key(code)
+	_check(_straight_preview_end(cursor).is_equal_approx(Vector3(0.0, 0.0, 30.0)), "entered distance overrides fixed distance")
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.FIXED_ANGLE, true)
+	HudBuildBus.build_constraint_value_changed.emit(BuildConstraint.Kind.FIXED_ANGLE, 90.0)
+	_check(_straight_preview_end(cursor).is_equal_approx(Vector3(30.0, 0.0, 0.0)), "fixed bearing overrides alignment and keeps the entered distance")
+	for code in [KEY_TAB, KEY_1, KEY_8, KEY_0]:
+		_send_key(code)
+	var endpoint := Vector3(0.0, 0.0, -30.0)
+	_check(_straight_preview_end(cursor).is_equal_approx(endpoint), "entered bearing overrides fixed bearing")
+	_check(caption.text.contains("数字方位") and caption.text.contains("数字距离"), "the readout reports the applied numeric values")
+	_send_key(KEY_ENTER)
+	_check(_editor._chain_origin().is_equal_approx(endpoint), "Enter commits the numeric preview endpoint")
+	_editor._cancel_step(true)
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.FIXED_ANGLE, false)
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.FIXED_DISTANCE, false)
+	_place(Vector3(100.0, 0.0, 100.0))
+	for code in [KEY_0, KEY_BACKSPACE, KEY_TAB, KEY_1, KEY_8, KEY_0]:
+		_send_key(code)
+	_check(_straight_preview_end(Vector3(130.0, 0.0, 140.0)).is_equal_approx(Vector3(100.0, 0.0, 50.0)), "an entered bearing keeps the free length while overriding alignment")
+	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.COLLINEAR, false)
+	_editor._cancel_step(true)
+	_editor._on_clear_requested()
+
+
+func _shift(pressed: bool) -> void:
+	var event := InputEventKey.new()
+	event.pressed = pressed
+	event.keycode = KEY_SHIFT
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+func _strip_end(strip: MeshInstance3D) -> Vector3:
+	if not strip.visible:
+		return Vector3.INF
+	var endpoint := strip.position + strip.basis.z * 0.5
+	return Vector3(endpoint.x, 0.0, endpoint.z)
+
+
 func _place(point: Vector3) -> void:
 	_editor._begin_edit()
-	_editor._build_click(_editor._resolve_build_point(point))
-	_editor._settle_junction_groups()
-	_editor.graph.seed_pending_transition_guides()
+	_editor._confirm_build(point)
 	_editor._end_edit("mouse")
 
 
@@ -78,6 +291,358 @@ func _send_key(code: Key) -> void:
 	event.pressed = true
 	event.keycode = code
 	get_viewport().push_input(event, true)
+
+
+func _test_build_elevation() -> void:
+	_editor._on_clear_requested()
+	_editor._on_build_mode_changed(BuildMode.Kind.STRAIGHT)
+	HudBuildBus.tangent_toggled.emit(false)
+	HudBuildBus.continuous_toggled.emit(true)
+	HudBuildBus.build_height_changed.emit(false, 5.0)
+	HudBuildBus.build_height_changed.emit(true, 18.0)
+	var graph := _editor.graph
+	var start := graph.add_node(Vector3.ZERO, 7.0)
+	var lower := graph.add_node(Vector3(41.0, 0.0, 0.0), 13.0)
+	var upper := graph.add_node(Vector3(41.0, 0.0, 0.0), 35.0)
+	_click_build_elevation(Vector3(0.0, 5.0, 0.0))
+	for code in [KEY_4, KEY_0, KEY_TAB, KEY_9, KEY_0, KEY_TAB, KEY_5]:
+		_send_key(code)
+	var text := _build_preview_caption(Vector3(40.0, 12.0, 0.0))
+	_check(text.contains("长度 41.00 m") and text.contains("终点标高 13.00 m"),
+		"preview reports the snapped endpoint and distance on the aimed deck")
+	_check(text.contains("高差 +6.00 m") and text.contains("平均坡度 +14.63%"),
+		"preview uses both snapped elevations for rise and grade")
+	_check(text.contains("距离 +1.00 m") and text.contains("标高 +1.00 m"),
+		"the readout identifies how the snap changed the entered dimensions")
+	_click_build_elevation(Vector3(40.0, 12.0, 0.0))
+	_check(graph.edge_between(start, lower) >= 0 and graph.degree(upper) == 0,
+		"mouse commits the previewed endpoint and leaves the distant deck separate")
+	_check(graph.get_node_height(start) == 7.0 and graph.get_node_height(lower) == 13.0,
+		"a snapped start and endpoint retain their existing elevations")
+	for code in [KEY_5, KEY_0, KEY_TAB, KEY_9, KEY_0, KEY_TAB, KEY_MINUS, KEY_4]:
+		_send_key(code)
+	text = _build_preview_caption(Vector3(91.0, 9.0, 0.0))
+	_check(text.contains("终点标高 9.00 m") and text.contains("高差 -4.00 m")
+		and text.contains("平均坡度 -8.00%"), "a continuous segment measures negative rise from the snapped elevation")
+	_send_key(KEY_ENTER)
+	var descending := graph.nearest_node(Vector3(91.0, 0.0, 0.0), 0.02)
+	_check(descending >= 0 and graph.edge_between(lower, descending) >= 0
+		and graph.get_node_height(descending) == 9.0, "Enter lands the previewed negative-rise segment")
+	text = _build_preview_caption(Vector3(131.0, 18.0, 0.0))
+	_check(text.contains("终点标高 18.00 m") and text.contains("高差 +9.00 m"),
+		"the next segment uses the configured absolute endpoint elevation")
+	_click_build_elevation(Vector3(131.0, 18.0, 0.0))
+	var absolute := graph.nearest_node(Vector3(131.0, 0.0, 0.0), 0.02)
+	_check(absolute >= 0 and graph.edge_between(descending, absolute) >= 0
+		and graph.get_node_height(absolute) == 18.0, "mouse commits the configured absolute endpoint elevation")
+
+
+func _test_build_curve_elevation() -> void:
+	for mode: int in [BuildMode.Kind.ARC, BuildMode.Kind.COMPLEX]:
+		_editor._on_clear_requested()
+		_editor._on_build_mode_changed(mode)
+		HudBuildBus.continuous_toggled.emit(false)
+		HudBuildBus.build_height_changed.emit(false, 8.0)
+		HudBuildBus.build_height_changed.emit(true, 22.0)
+		_click_build_elevation(Vector3(0.0, 8.0, 0.0))
+		for code in [KEY_1, KEY_BACKSPACE, KEY_TAB, KEY_TAB]:
+			_send_key(code)
+		var height := 14.0
+		if mode == BuildMode.Kind.ARC:
+			_send_key(KEY_6)
+		else:
+			_send_key(KEY_MINUS)
+			_send_key(KEY_5)
+			height = 3.0
+		_click_build_elevation(Vector3(30.0, 22.0, 25.0))
+		if mode == BuildMode.Kind.COMPLEX:
+			_click_build_elevation(Vector3(55.0, 22.0, -22.0))
+		var graph := _editor.graph
+		_check(graph.nodes.is_empty() and not _editor._history.can_undo(), "curve controls create no graph or history changes")
+		var destination := Vector3(80.0, height, 0.0)
+		var caption := _build_preview_caption(destination)
+		_check(caption.contains("终点标高 %.2f m" % height), "the curve endpoint preview retains the entered rise")
+		_click_build_elevation(destination)
+		var end := graph.nearest_node(Vector3(80.0, 0.0, 0.0), 0.02)
+		_check(graph.edges.size() == 1 and end >= 0 and graph.get_node_height(end) == height,
+			"a staged curve commits the previewed horizontal endpoint and elevation")
+		_click_build_elevation(Vector3(-60.0, 8.0, 0.0))
+		for code in [KEY_1, KEY_BACKSPACE, KEY_TAB, KEY_TAB, KEY_7, KEY_ESCAPE, KEY_ESCAPE]:
+			_send_key(code)
+		_check(graph.edges.size() == 1 and not _editor._has_build_draft(), "cancel leaves the committed curve untouched")
+		_click_build_elevation(Vector3(-60.0, 8.0, 0.0))
+		_click_build_elevation(Vector3(-80.0, 22.0, 25.0))
+		if mode == BuildMode.Kind.COMPLEX:
+			_click_build_elevation(Vector3(-100.0, 22.0, 20.0))
+		caption = _build_preview_caption(Vector3(-120.0, 22.0, 0.0))
+		_check(caption.contains("终点标高 22.00 m"), "curve confirmation and cancellation preserve the absolute height setting")
+
+
+func _test_transition_elevation() -> void:
+	_editor._on_clear_requested()
+	_editor._on_build_mode_changed(BuildMode.Kind.TRANSITION)
+	HudBuildBus.build_height_changed.emit(false, 33.0)
+	HudBuildBus.build_height_changed.emit(true, 60.0)
+	var graph := _editor.graph
+	var from := graph.add_node(Vector3.ZERO, 8.0)
+	var to := graph.add_node(Vector3(80.0, 0.0, 0.0), 14.0)
+	var lead := graph.add_node(Vector3(-60.0, 0.0, 0.0), 8.0)
+	var exit := graph.add_node(Vector3(140.0, 0.0, 0.0), 14.0)
+	graph.add_edge(lead, from)
+	graph.add_edge(to, exit)
+	_click_build_elevation(Vector3(0.0, 8.0, 0.0))
+	var caption := _build_preview_caption(Vector3(80.0, 14.0, 0.0))
+	_check(caption.contains("终点标高 14.00 m") and caption.contains("高差 +6.00 m"),
+		"a transition previews the selected road elevations regardless of build bar settings")
+	_click_build_elevation(Vector3(80.0, 14.0, 0.0))
+	_check(graph.edge_between(from, to) >= 0 and graph.get_node_height(from) == 8.0
+		and graph.get_node_height(to) == 14.0, "a transition connects the previewed road endpoints at their existing elevations")
+
+
+func _test_rise_from_road_interior() -> void:
+	_editor._on_clear_requested()
+	_editor._on_build_mode_changed(BuildMode.Kind.STRAIGHT)
+	HudBuildBus.build_height_changed.emit(false, 9.0)
+	HudBuildBus.build_height_changed.emit(true, 22.0)
+	var graph := _editor.graph
+	var near := graph.add_node(Vector3(0.0, 0.0, -60.0), 10.0)
+	var far := graph.add_node(Vector3(0.0, 0.0, 60.0), 10.0)
+	var source := graph.add_edge(near, far)
+	for frame in 16:
+		await get_tree().process_frame
+	_click_build_elevation(Vector3(1.0, 9.0, 0.0))
+	_check(graph.edges.has(source) and graph.nodes.size() == 2, "picking a road interior defers splitting until confirmation")
+	for code in [KEY_5, KEY_5, KEY_TAB, KEY_9, KEY_0, KEY_TAB, KEY_6]:
+		_send_key(code)
+	var caption := _build_preview_caption(Vector3(55.0, 16.0, 0.0))
+	_check(caption.contains("终点标高 16.00 m") and caption.contains("高差 +6.00 m"),
+		"rise at a pending road split uses the existing deck elevation")
+	_send_key(KEY_ENTER)
+	var end := graph.nearest_node(Vector3(55.0, 0.0, 0.0), 0.02)
+	_check(end >= 0 and graph.get_node_height(end) == 16.0 and graph.degree(end) == 1,
+		"a rise from a road interior commits the previewed endpoint and preserves the existing deck")
+	await _editor.builder.mesh_rebuilt
+	HudBuildBus.build_height_changed.emit(false, 4.0)
+	HudBuildBus.build_height_changed.emit(true, 9.0)
+	_click_build_elevation(Vector3(55.0, 4.0, 35.0))
+	caption = _build_preview_caption(Vector3(1.0, 9.0, 35.0))
+	_check(caption.contains("长度 55.00 m") and caption.contains("终点标高 10.00 m")
+		and caption.contains("高差 +6.00 m"), "preview resolves an eligible endpoint onto the road interior and deck")
+	_click_build_elevation(Vector3(1.0, 9.0, 35.0))
+	var split := graph.nearest_node(Vector3(0.0, 0.0, 35.0), 0.02)
+	_check(split >= 0 and graph.get_node_height(split) == 10.0, "mouse matches the previewed centerline split and elevation")
+
+
+func _test_build_elevation_rejections() -> void:
+	_editor._on_clear_requested()
+	_editor._on_build_mode_changed(BuildMode.Kind.STRAIGHT)
+	HudBuildBus.build_height_changed.emit(false, 8.0)
+	HudBuildBus.build_height_changed.emit(true, 16.0)
+	_click_build_elevation(Vector3(0.0, 8.0, 0.0))
+	for code in [KEY_4, KEY_0, KEY_TAB, KEY_9, KEY_0, KEY_TAB, KEY_3, KEY_0, KEY_0]:
+		_send_key(code)
+	var caption := _build_preview_caption(Vector3(40.0, 8.0, 0.0))
+	_check(caption.contains("终点标高范围"), "an out-of-range endpoint shows why it cannot be committed")
+	_send_key(KEY_ENTER)
+	_check(_editor.graph.nodes.is_empty() and _editor._has_build_draft() and not _editor._history.can_undo(),
+		"out-of-range confirmation preserves the editable draft and creates no undo entry")
+	_send_key(KEY_ESCAPE)
+	caption = _build_preview_caption(Vector3(0.0, 16.0, 0.0))
+	_check(caption.contains("起点与终点重合"), "an elevation change at zero horizontal distance shows the rejection reason")
+	_click_build_elevation(Vector3(0.0, 16.0, 0.0))
+	_check(_editor.graph.nodes.is_empty() and _editor._has_build_draft() and not _editor._history.can_undo(),
+		"mouse rejects a zero-length road and preserves the staged start")
+	_click_build_elevation(Vector3(40.0, 16.0, 0.0))
+	_check(_editor.graph.edges.size() == 1, "correcting an invalid road can commit the existing draft")
+
+
+func _click_build_elevation(point: Vector3) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.position = _editor.camera_rig.get_camera().unproject_position(point)
+	event.pressed = true
+	_editor._unhandled_input(event)
+	event.pressed = false
+	_editor._unhandled_input(event)
+
+
+func _build_preview_caption(point: Vector3) -> String:
+	_editor.call(&"_refresh_build_ghost", PointHit.hit(point))
+	return (_editor._readout.get_node("Caption") as Label).text
+
+
+func _test_junction_capture_preview() -> void:
+	_editor._on_clear_requested()
+	_editor._on_build_mode_changed(BuildMode.Kind.STRAIGHT)
+	HudBuildBus.continuous_toggled.emit(false)
+	HudBuildBus.build_height_changed.emit(false, 7.0)
+	HudBuildBus.build_height_changed.emit(true, 11.0)
+	var graph := _editor.graph
+	var middle := graph.add_node(Vector3.ZERO, 10.0)
+	for point: Vector3 in [Vector3(0.0, 0.0, 80.0), Vector3(0.0, 0.0, -80.0), Vector3(-80.0, 0.0, 80.0)]:
+		var tip := graph.add_node(point, 10.0)
+		var edge := graph.add_edge(middle, tip)
+		graph.set_edge_param(edge, RoadEdge.Param.WIDTH, 28.0)
+	var junction := graph.explode_junction_node(middle)
+	await _editor.builder.mesh_rebuilt
+	var start := Vector3(60.0, 7.0, 0.0)
+	var end := Vector3(0.0, 11.0, 0.0)
+	HudBuildBus.build_height_changed.emit(false, 11.0)
+	HudBuildBus.build_height_changed.emit(true, 7.0)
+	_click_build_elevation(end)
+	var start_caption := _build_preview_caption(start)
+	_check(start_caption.contains("长度 46.00 m") and start_caption.contains("高差 -3.00 m"),
+		"starting from a junction previews the departing member at the same boundary")
+	_click_build_elevation(start)
+	var departing := graph.nearest_node(Vector3(14.0, 0.0, 0.0), 0.02)
+	_check(departing >= 0 and graph.junction_of(departing) == junction and graph.get_node_height(departing) == 10.0,
+		"the junction departure commits on the previewed boundary and representative elevation")
+	_editor._history_undo()
+	await _editor.builder.mesh_rebuilt
+
+	HudBuildBus.build_height_changed.emit(false, 7.0)
+	HudBuildBus.build_height_changed.emit(true, 11.0)
+	_click_build_elevation(start)
+	var caption := _build_preview_caption(end)
+	_check(caption.contains("长度 46.00 m") and caption.contains("终点标高 10.00 m"),
+		"capture preview uses the junction boundary and representative elevation")
+	_click_build_elevation(end)
+	var member := graph.nearest_node(Vector3(14.0, 0.0, 0.0), 0.02)
+	_check(member >= 0 and graph.junction_of(member) == junction and graph.get_node_height(member) == 10.0,
+		"mouse commits the previewed junction member at the boundary")
+
+	var before := RoadState.capture(graph).to_dict()
+	_click_build_elevation(Vector3(0.0, 7.0, -110.0))
+	caption = _build_preview_caption(end)
+	_check(caption.contains("禁止建造") and caption.contains("角度"), "preview explains a rejected capture angle")
+	_click_build_elevation(end)
+	_check(RoadState.capture(graph).to_dict() == before and _editor._has_build_draft(),
+		"a rejected capture preserves the draft and the existing junction")
+	_send_key(KEY_ESCAPE)
+
+	HudBuildBus.build_height_changed.emit(false, 30.0)
+	HudBuildBus.build_height_changed.emit(true, 30.0)
+	_click_build_elevation(Vector3(60.0, 30.0, 0.0))
+	var elevated_end := Vector3(0.0, 30.0, 0.0)
+	caption = _build_preview_caption(elevated_end)
+	_check(caption.contains("长度 60.00 m") and caption.contains("终点标高 30.00 m"),
+		"the junction does not capture a preview on another deck")
+	_click_build_elevation(elevated_end)
+	var elevated := false
+	for id: int in graph.spatial_nodes(Vector3.ZERO, Vector3.ZERO, 0.02):
+		if graph.get_node_height(id) == 30.0 and graph.junction_of(id) == -1 and graph.degree(id) == 1:
+			elevated = true
+	_check(elevated, "a road centered above the junction remains independent")
+
+
+func _test_crossing_near_ordinary_node() -> void:
+	_editor._cancel_step(true)
+	_editor._on_clear_requested()
+	_editor._on_build_mode_changed(BuildMode.Kind.STRAIGHT)
+	_editor.auto_junction = true
+	_editor.preserve_curves = false
+	HudBuildBus.continuous_toggled.emit(true)
+	HudBuildBus.build_height_changed.emit(false, 0.0)
+	HudBuildBus.build_height_changed.emit(true, 0.0)
+	var graph := _editor.graph
+	var west := graph.add_node(Vector3(-50.0, 0.0, 0.0))
+	var nearby := graph.add_node(Vector3(1.0, 0.0, 0.0))
+	var east := graph.add_node(Vector3(50.0, 0.0, 0.0))
+	graph.add_edge(west, nearby)
+	graph.add_edge(nearby, east)
+	await _editor.builder.mesh_rebuilt
+	var start := RoadBuilderBase.BuildPlacement.new()
+	start.position = Vector3(0.0, 0.0, -50.0)
+	start.requested = start.position
+	_editor._build_click(start)
+	var finish := RoadBuilderBase.BuildPlacement.new()
+	finish.position = Vector3(0.0, 0.0, 50.0)
+	finish.requested = finish.position
+	_editor._build_click(finish)
+	var junction_node := -1
+	for nid in graph.nodes:
+		if graph.nodes[nid].distance_to(Vector3.ZERO) <= 0.01 and graph.degree(nid) >= 3:
+			junction_node = int(nid)
+	_check(junction_node >= 0, "a crossing one metre from an ordinary road node keeps its exact center")
+	_check(not graph.nodes.has(nearby), "the nearby degree two seam is dissolved into the crossing")
+	if junction_node >= 0:
+		_check(graph.degree(junction_node) == 4, "the exact crossing owns both old-road arms and both new-road arms")
+	_check(graph.edges.size() == 4, "dissolving the short seam leaves only the four full junction arms")
+	_editor._cancel_step(true)
+	_editor._on_clear_requested()
+
+
+func _test_curve_ramp_approach() -> void:
+	_editor._on_clear_requested()
+	_editor._on_build_mode_changed(BuildMode.Kind.ARC)
+	_editor.auto_junction = true
+	HudBuildBus.tangent_toggled.emit(false)
+	HudBuildBus.continuous_toggled.emit(false)
+	HudBuildBus.build_height_changed.emit(false, 0.0)
+	HudBuildBus.build_height_changed.emit(true, 0.0)
+	var graph := _editor.graph
+	graph.add_edge(graph.add_node(Vector3.ZERO), graph.add_node(Vector3(125.0, 0.0, 0.0)))
+	await _editor.builder.mesh_rebuilt
+	_place(Vector3(95.0, 0.0, 90.0))
+	_place(Vector3(110.0, 0.0, 20.5))
+	var target := Vector3(60.0, 0.0, 7.0)
+	var preview := _editor._resolve_build_point(target)
+	_check(preview.ramp != null and preview.position.distance_to(target) < 0.01,
+		"the curve's final control point determines the ramp approach preview")
+	var notices: Array[String] = []
+	var record_notice := func(message: String) -> void: notices.append(message)
+	HudSessionBus.info_changed.connect(record_notice)
+	_place(target)
+	HudSessionBus.info_changed.disconnect(record_notice)
+	var ramp_found := false
+	for group: JunctionGroup in graph.junctions.values():
+		if not group.ramp:
+			continue
+		for nid in group.members:
+			if nid != group.rep:
+				var branch_port: Vector3 = graph.nodes[nid]
+				branch_port.y = graph.get_node_height(nid)
+				ramp_found = ramp_found or branch_port.distance_to(preview.position) < 0.01
+	_check(ramp_found, "curve confirmation creates the same ramp port shown in the preview, status %s" % str(notices))
+
+
+func _test_failed_connections_rollback() -> void:
+	_editor._on_clear_requested()
+	_editor._on_build_mode_changed(BuildMode.Kind.STRAIGHT)
+	_editor.auto_junction = true
+	HudBuildBus.tangent_toggled.emit(false)
+	HudBuildBus.continuous_toggled.emit(false)
+	HudBuildBus.build_height_changed.emit(false, 0.0)
+	HudBuildBus.build_height_changed.emit(true, 0.0)
+	var graph := _editor.graph
+	var west := graph.add_node(Vector3.ZERO)
+	var east := graph.add_node(Vector3(100.0, 0.0, 0.0))
+	graph.add_edge(west, east)
+	await _editor.builder.mesh_rebuilt
+	var before := RoadState.capture(graph).to_dict()
+	var notices: Array[String] = []
+	var record_notice := func(message: String) -> void: notices.append(message)
+	HudSessionBus.info_changed.connect(record_notice)
+
+	var original_minimum := JunctionConfig.min_hull_area
+	JunctionConfig.min_hull_area = 1.0e6
+	_place(Vector3(50.0, 0.0, 50.0))
+	_place(Vector3(50.0, 0.0, 0.0))
+	JunctionConfig.min_hull_area = original_minimum
+	_check(RoadState.capture(graph).to_dict() == before, "a rejected intersection restores the original road, nodes and junction groups")
+	_check(not _editor._history.can_undo(), "a rejected intersection creates no undo step")
+	_check(notices.any(func(message: String) -> bool: return message.contains("连接无法闭合")), "a rejected intersection explains the geometry failure")
+
+	notices.clear()
+	var port := Vector3(60.0, 0.0, 7.0)
+	var angle := deg_to_rad(25.0)
+	var branch_start := port + Vector3(cos(angle), 0.0, sin(angle)) * 12.0
+	_place(branch_start)
+	_place(port)
+	_check(RoadState.capture(graph).to_dict() == before, "an unrecoverably short ramp restores the trunk and removes all port records")
+	_check(not _editor._history.can_undo(), "a rejected ramp creates no undo step")
+	_check(notices.any(func(message: String) -> bool: return message.contains("short_branch") or message.contains("没有路面")), "a rejected ramp explains the patch failure")
+	HudSessionBus.info_changed.disconnect(record_notice)
 
 
 func _check(condition: bool, message: String) -> void:

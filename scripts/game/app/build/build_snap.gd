@@ -17,15 +17,11 @@ static func chain_origin(graph: RoadGraph, anchor: int, pending_edge: int, pendi
 
 
 # @AI:FN <=main_base.gd:_settle_build_point ; align / angle / spacing locks around the anchor
-# @AI:WHY target is pre-resolved: the preview already snapped, a second node scan buys nothing
-# @AI:WHY node snap wins: an existing node is an explicit target, a constraint must not move it
 # @AI:WHY locked passed in: the caller owns the shift-key query, this solver stays pure
-static func settle(point: Vector3, target: int, constraint: BuildConstraint, origin: Vector3, lock_origin: Vector3, step_deg: float, min_length: float, locked: bool) -> Vector3:
+static func settle(point: Vector3, constraint: BuildConstraint, origin: Vector3, baseline: Vector3, step_deg: float, min_length: float, locked: bool, entered_bearing: float, entered_distance: float, tangent: bool) -> Vector3:
 	var snapped := GroundProbe.snap_point(point)
-	if target != -1:
-		return snapped
 	if not origin.is_finite():
 		return snapped
-	if locked and lock_origin.is_finite():
-		snapped = GroundProbe.snap_point(GroundProbe.angle_snap(lock_origin, snapped, step_deg, min_length))
-	return constraint.settle(origin, snapped)
+	if locked and constraint.direction(entered_bearing, tangent) == BuildConstraint.Direction.FREE:
+		snapped = GroundProbe.angle_snap(origin, snapped, step_deg, min_length)
+	return constraint.settle(origin, snapped, baseline, entered_bearing, entered_distance, tangent)

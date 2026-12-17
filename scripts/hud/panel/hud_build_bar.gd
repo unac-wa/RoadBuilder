@@ -71,7 +71,7 @@ var _constraint_buttons: Array[CheckButton] = []
 func _ready() -> void:
 	_configure_height_fields()
 	_mode_buttons.assign([%ModeStraight, %ModeArc, %ModeComplex, %ModeTransition])
-	_constraint_buttons.assign([%ChkVertical, %ChkHorizontal, %ChkAngle, %ChkDistance])
+	_constraint_buttons.assign([%ChkCollinear, %ChkPerpendicular, %ChkAngle, %ChkDistance])
 	_presets = preset_seed
 	_wire_rows()
 	_wire_bus()

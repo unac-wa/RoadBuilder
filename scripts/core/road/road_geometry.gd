@@ -134,6 +134,24 @@ static func param_between(curve: CurveSample, i: int, frac: float) -> float:
 	return lerpf(params[i], params[i + 1], frac)
 
 
+static func refine_planar_param(curve: CurveSample, point: Vector3, t: float) -> float:
+	var start_acceleration := (curve.p0 - 2.0 * curve.ctrl_a + curve.ctrl_b) * 6.0
+	var end_acceleration := (curve.ctrl_a - 2.0 * curve.ctrl_b + curve.p3) * 6.0
+	# The sampled segment supplies the starting parameter for the closest point on the cubic.
+	for iteration in 3:
+		var offset := curve.p0.bezier_interpolate(curve.ctrl_a, curve.ctrl_b, curve.p3, t) - point
+		var velocity := curve.p0.bezier_derivative(curve.ctrl_a, curve.ctrl_b, curve.p3, t)
+		var acceleration := start_acceleration.lerp(end_acceleration, t)
+		offset.y = 0.0
+		velocity.y = 0.0
+		acceleration.y = 0.0
+		var curvature := velocity.length_squared() + offset.dot(acceleration)
+		if curvature <= EPS:
+			break
+		t = clampf(t - offset.dot(velocity) / curvature, 0.0, 1.0)
+	return t
+
+
 # @AI:FN <=road_topology._arc_at_param, split_edge elevation ; arclength at bezier t
 # @AI:WHY the inverse of param_between: trims and guards are metres, a t of a sample is not
 # @AI:BOUNDARY a curve without params or cum falls back to the uniform index mapping

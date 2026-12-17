@@ -9,18 +9,19 @@ extends RoadTopologyCrossings
 # @AI:FN <=junction_add_leg_node, junction_add_leg_pair, main_input.gd:_build_target ; capture verdict of one new arm
 # @AI:SCHEMA capture: ok:bool ; point:Vector3 ; node:int (rep on success, -1 on refusal) ; reason:String
 # @AI:INVARIANT a refused capture leaves the graph untouched
-func junction_try_capture(point: Vector3, jid: int, dir: Vector3, half_width: float) -> Dictionary:
-	return _capture(point, jid, dir, half_width, false)
+func junction_try_capture(point: Vector3, jid: int, dir: Vector3, half_width: float, report := true) -> Dictionary:
+	return _capture(point, jid, dir, half_width, false, report)
 
 
 # @AI:FN <=main_input.gd:_build_target, main_input.gd:_attach_fresh_node ; new member node as the leg end, -1 on refusal
 # @AI:INVARIANT a refused capture creates no node: the existing group keeps every member where it was
 func junction_add_leg_node(point: Vector3, jid: int, dir: Vector3, half_width: float) -> int:
-	var capture := _capture(point, jid, dir, half_width, false)
-	if not bool(capture["ok"]):
-		return -1
+	return junction_add_captured_leg(jid, junction_try_capture(point, jid, dir, half_width))
+
+
+func junction_add_captured_leg(jid: int, capture: Dictionary) -> int:
 	var group := graph.junction_group(jid)
-	if group == null:
+	if group == null or not capture.get("ok", false) or group.rep != int(capture["node"]):
 		return -1
 	var nid := graph.add_node(capture["point"], graph.get_node_height(group.rep))
 	if not graph.add_junction_member(jid, nid):
@@ -117,18 +118,18 @@ func junction_pair_from_seam(seam_node: int, jid: int) -> PackedInt32Array:
 # @AI:INVARIANT the four rules run in a fixed order: reach, angle, gap, stub
 # @AI:WHY acute angle: two arms are lines, so the sign of the caller direction must not decide the verdict
 # @AI:WHY ramp groups own no hull body: legacy capture must never add legs to them
-func _capture(point: Vector3, jid: int, dir: Vector3, half_width: float, allow_stub: bool) -> Dictionary:
+func _capture(point: Vector3, jid: int, dir: Vector3, half_width: float, allow_stub: bool, report := true) -> Dictionary:
 	var group := graph.junction_group(jid)
 	if group == null:
-		return _capture_miss(point, "group", group, -1, 0.0, 0.0)
+		return _capture_miss(point, "group", group, -1, 0.0, 0.0, report)
 	if group.ramp:
-		return _capture_miss(point, "ramp", group, -1, 0.0, 0.0)
+		return _capture_miss(point, "ramp", group, -1, 0.0, 0.0, report)
 	var centre := group.center
 	var max_half := _group_arm_half(jid)
 	var outward := _capture_outward(point, centre, dir)
 	var distance := RoadGeometry.flat_distance(point, centre)
 	if distance > max_half + JunctionConfig.capture_margin:
-		return _capture_miss(point, "reach", group, -1, 0.0, distance)
+		return _capture_miss(point, "reach", group, -1, 0.0, distance, report)
 	# @AI:WHY snap to the hull face: a leg starting inside the body has no visible asphalt of its own
 	# @AI:WHY pair path keeps point: its two members must stay on the drawn leg to keep the road straight
 	var seam := point
@@ -152,12 +153,12 @@ func _capture(point: Vector3, jid: int, dir: Vector3, half_width: float, allow_s
 	if gap == INF:
 		gap = distance
 	if angle < JunctionConfig.min_arm_angle_deg:
-		return _capture_miss(point, "angle", group, arm_edge, angle, gap)
+		return _capture_miss(point, "angle", group, arm_edge, angle, gap, report)
 	if gap < (half_width + max_half) * 0.5 + JunctionConfig.min_arm_gap:
-		return _capture_miss(point, "gap", group, arm_edge, angle, gap)
+		return _capture_miss(point, "gap", group, arm_edge, angle, gap, report)
 	# @AI:WHY stub rule: a snap that barely moves the point leaves no leg past the group body
 	if not allow_stub and RoadGeometry.flat_distance(point, seam) < JunctionConfig.short_stub_length:
-		return _capture_miss(point, "stub", group, arm_edge, angle, gap)
+		return _capture_miss(point, "stub", group, arm_edge, angle, gap, report)
 	return {"ok": true, "point": seam, "node": group.rep, "reason": "ok", "angle": angle, "gap": gap}
 
 
@@ -176,11 +177,12 @@ func _capture_outward(point: Vector3, centre: Vector3, dir: Vector3) -> Vector3:
 
 
 # @AI:FN <=_capture ; one warn row in the fixed junction field order, plus the refusal verdict
-func _capture_miss(point: Vector3, reason: String, group: JunctionGroup, arm: int, angle: float, gap: float) -> Dictionary:
-	var jid := group.id if group != null else -1
-	var rep := group.rep if group != null else -1
-	var members := group.member_count() if group != null else 0
-	Log.warn("group=%d rep=%d members=%d arm=edge:%d angle=%.1f gap=%.2f reason=%s" % [jid, rep, members, arm, angle, gap, reason], "junction", "junction_try_capture")
+func _capture_miss(point: Vector3, reason: String, group: JunctionGroup, arm: int, angle: float, gap: float, report := true) -> Dictionary:
+	if report:
+		var jid := group.id if group != null else -1
+		var rep := group.rep if group != null else -1
+		var members := group.member_count() if group != null else 0
+		Log.warn("group=%d rep=%d members=%d arm=edge:%d angle=%.1f gap=%.2f reason=%s" % [jid, rep, members, arm, angle, gap, reason], "junction", "junction_try_capture")
 	return {"ok": false, "point": point, "node": -1, "reason": reason}
 
 

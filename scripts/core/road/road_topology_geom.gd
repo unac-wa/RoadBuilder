@@ -58,12 +58,14 @@ func _arm_outward(node_id: int, edge_id: int) -> Vector3:
 # @AI:FN <=main_input.gd:_build_target, main_input.gd:_attach_fresh_node, chain_builder.gd:create_chain ; nearest group body holding the point
 # @AI:INVARIANT reach counts the widest arm half width: capture_margin is the tolerance ring around it
 # @AI:WHY O(G) is fine: a click runs the capture once, not per frame
-func junction_at_point(point: Vector3) -> int:
+func junction_at_point(point: Vector3, height := NAN) -> int:
 	var best := -1
 	var best_d := INF
 	for jid in graph.spatial_groups(point, point, JunctionConfig.capture_margin):
 		var group: JunctionGroup = graph.junction_group(int(jid))
 		if group == null or group.ramp:
+			continue
+		if is_finite(height) and absf(graph.get_node_height(group.rep) - height) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
 			continue
 		var reach := _group_body_reach(int(jid)) + JunctionConfig.capture_margin
 		var distance := RoadGeometry.flat_distance(point, group.center)
@@ -131,12 +133,15 @@ func _split_params(edge_id: int, point: Vector3, reuse_node: int, guard: float =
 	var drawn := maxf(curve.total - trim_a - trim_b, 0.0)
 	if drawn <= MIN_SEGMENT_LENGTH:
 		return {}
-	var t := _curve_param(curve, point)
+	var t := _curve_param(curve, point, ignore_transition_trim)
+	if ignore_transition_trim:
+		t = RoadGeometry.refine_planar_param(curve, point, t)
 	var split_point := RoadGeometry.bezier_point(curve.p0, curve.ctrl_a, curve.ctrl_b, curve.p3, t)
 	var reach := minf(guard, drawn * 0.25)
 	var s := _arc_at_param(curve, t)
 	if s < trim_a + reach or s > curve.total - trim_b - reach:
 		return {}
+	split_point.y = RoadGeometry.point_at_station(curve, s).y
 	return {"curve": curve, "t": t, "point": split_point}
 
 
@@ -172,7 +177,7 @@ func _is_transition_node(node_id: int) -> bool:
 
 # @AI:FN <=_split_params ; Bezier t of the nearest point on the sampled polyline
 # @AI:WHY params map: samples are NOT uniform in t, so the index fraction alone is wrong
-func _curve_param(curve: CurveSample, point: Vector3) -> float:
+func _curve_param(curve: CurveSample, point: Vector3, planar := false) -> float:
 	var count := curve.points.size()
 	var best_t := 0.0
 	var best_d := INF
@@ -180,9 +185,13 @@ func _curve_param(curve: CurveSample, point: Vector3) -> float:
 		var a := curve.points[i]
 		var b := curve.points[i + 1]
 		var ab := b - a
+		var offset := point - a
+		if planar:
+			ab.y = 0.0
+			offset.y = 0.0
 		var length_squared := maxf(ab.length_squared(), MIN_SEGMENT_LENGTH)
-		var frac := clampf((point - a).dot(ab) / length_squared, 0.0, 1.0)
-		var distance := point.distance_to(a + ab * frac)
+		var frac := clampf(offset.dot(ab) / length_squared, 0.0, 1.0)
+		var distance := (offset - ab * frac).length_squared()
 		if distance < best_d:
 			best_d = distance
 			best_t = RoadGeometry.param_between(curve, i, frac)
@@ -297,6 +306,10 @@ func _inside_body(point: Vector3) -> bool:
 		return true
 	for nid in graph.spatial_nodes(point, point, AUTO_WELD_RADIUS):
 		if graph.is_junction_member(int(nid)):
+			continue
+		# @AI:WHY ordinary seams and dead ends have no junction body to replace a crossing;
+		# @AI:WHY only an actual junction or transition seam may suppress a split here
+		if graph.degree(int(nid)) < 3 and not _is_transition_node(int(nid)):
 			continue
 		if graph.nodes[nid].distance_to(point) <= body_reach(int(nid)):
 			return true

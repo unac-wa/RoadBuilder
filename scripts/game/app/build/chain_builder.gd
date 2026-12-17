@@ -51,8 +51,11 @@ func create_chain(from_node: int, to_node: int) -> int:
 	for nid in topology.apply_crossings(crossings, skip):
 		if not graph.nodes.has(nid):
 			continue
-		entries.append({"ta": (graph.nodes[nid] - from_pos).dot(span) / span_squared, "node": nid})
-	entries.append_array(topology.node_hits_on_leg(from_pos, to_pos, skip, graph.get_node_height(from_node), graph.get_node_height(to_node)))
+		entries.append({"ta": (graph.nodes[nid] - from_pos).dot(span) / span_squared, "node": nid, "crossing": true})
+	for hit in topology.node_hits_on_leg(from_pos, to_pos, skip, graph.get_node_height(from_node), graph.get_node_height(to_node)):
+		if _plain_node_is_near_crossing(hit, entries):
+			continue
+		entries.append(hit)
 	# @AI:VAR planned arm: the new road itself trims the junction, so it joins the reach test
 	var planned: Array[Vector3] = []
 	if leg_dir.length() > RoadGeometry.EPS:
@@ -108,6 +111,23 @@ func create_chain(from_node: int, to_node: int) -> int:
 	return to_node
 
 
+# @AI:FN <=create_chain ; prefer the exact crossed-road split over a nearby pass-through seam
+# @AI:WHY retaining both entries creates a short edge and protects that seam from junction cleanup
+func _plain_node_is_near_crossing(hit: Dictionary, entries: Array[Dictionary]) -> bool:
+	if hit.has("group"):
+		return false
+	var nid := int(hit.get("node", -1))
+	if not graph.nodes.has(nid) or graph.degree(nid) >= 3 or topology._is_transition_node(nid):
+		return false
+	for entry in entries:
+		if not entry.get("crossing", false):
+			continue
+		var crossing_node := int(entry.get("node", -1))
+		if graph.nodes.has(crossing_node) and RoadGeometry.flat_distance(graph.nodes[nid], graph.nodes[crossing_node]) <= RoadTopology.AUTO_WELD_RADIUS:
+			return true
+	return false
+
+
 # @AI:FN <=create_chain ; ascending position along the new leg
 func _entry_less(a: Dictionary, b: Dictionary) -> bool:
 	return float(a["ta"]) < float(b["ta"])
@@ -145,10 +165,19 @@ func add_subdivided_edge(a: int, b: int) -> void:
 # @AI:WHY a rebuilt road must not stack a second subdivided copy on the same line
 # @AI:WHY members are skipped: a group keeps several nodes on one point, so the test would always fire
 func _has_node_on_leg(a: int, b: int, from_pos: Vector3, to_pos: Vector3) -> bool:
+	var span := to_pos - from_pos
+	var span_squared := maxf(span.length_squared(), RoadGeometry.EPS * RoadGeometry.EPS)
+	var start_height := graph.get_node_height(a)
+	var end_height := graph.get_node_height(b)
 	for nid in graph.spatial_nodes(from_pos, to_pos, AUTO_SEGMENT_NODE_CLEAR):
 		if nid == a or nid == b or graph.is_junction_member(int(nid)):
 			continue
-		if RoadGeometry.distance_to_segment(graph.nodes[nid], from_pos, to_pos) < AUTO_SEGMENT_NODE_CLEAR:
+		var position: Vector3 = graph.nodes[nid]
+		var station := clampf((position - from_pos).dot(span) / span_squared, 0.0, 1.0)
+		var height := lerpf(start_height, end_height, station)
+		if absf(graph.get_node_height(nid) - height) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
+			continue
+		if RoadGeometry.distance_to_segment(position, from_pos, to_pos) < AUTO_SEGMENT_NODE_CLEAR:
 			return true
 	return false
 

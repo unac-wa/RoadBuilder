@@ -8,20 +8,17 @@ extends RefCounted
 # @AI:INVARIANT fixed angle outranks the two axis locks: an explicit bearing wins
 
 enum Kind {
-	VERTICAL,
-	HORIZONTAL,
+	COLLINEAR,
+	PERPENDICULAR,
 	FIXED_ANGLE,
 	FIXED_DISTANCE,
 }
 
+enum Direction { FREE, COLLINEAR, PERPENDICULAR, FIXED, ENTERED, TANGENT }
+
 const COUNT := 4
-const LABELS := ["垂直对齐", "水平对齐", "固定角度", "固定间距"]
-const TIPS := [
-	"目标点与起点保持同一 X,只能上下移动",
-	"目标点与起点保持同一 Z,只能左右移动",
-	"锁定从起点出射的方位角,拖多远都不改方向",
-	"锁定与起点的直线距离,只改方向不改长度",
-]
+const LABELS := ["共线对齐", "垂直对齐", "固定角度", "固定间距"]
+const DIRECTION_LABELS := ["", LABELS[Kind.COLLINEAR], LABELS[Kind.PERPENDICULAR], LABELS[Kind.FIXED_ANGLE], "数字方位", "延续切线"]
 const ANGLE_MIN := 0.0
 const ANGLE_MAX := 360.0
 const ANGLE_STEP := 1.0
@@ -50,6 +47,10 @@ func is_on(kind: int) -> bool:
 func set_on(kind: int, on: bool) -> void:
 	if kind < 0 or kind >= COUNT or is_on(kind) == on:
 		return
+	if on and kind == Kind.COLLINEAR:
+		enabled[Kind.PERPENDICULAR] = 0
+	elif on and kind == Kind.PERPENDICULAR:
+		enabled[Kind.COLLINEAR] = 0
 	enabled[kind] = 1 if on else 0
 
 
@@ -63,34 +64,52 @@ func set_distance(value: float) -> void:
 	distance = clampf(value, DISTANCE_MIN, DISTANCE_MAX)
 
 
-# @AI:FN <=main_base.gd:_settle_build_point ; rewrite the free point around the anchor
-# @AI:WHY order: angle first, then the axis locks, then the length lock reuses the direction
-func settle(anchor: Vector3, point: Vector3) -> Vector3:
+func direction(entered_bearing := NAN, tangent := false) -> Direction:
+	if not is_nan(entered_bearing):
+		return Direction.ENTERED
+	if tangent:
+		return Direction.TANGENT
+	if is_on(Kind.FIXED_ANGLE):
+		return Direction.FIXED
+	if is_on(Kind.COLLINEAR):
+		return Direction.COLLINEAR
+	if is_on(Kind.PERPENDICULAR):
+		return Direction.PERPENDICULAR
+	return Direction.FREE
+
+
+# @AI:FN <=build_snap.gd ; resolve bearing and spacing independently around the anchor
+func settle(anchor: Vector3, point: Vector3, baseline := Vector3.BACK, entered_bearing := NAN, entered_distance := NAN, tangent := false) -> Vector3:
 	var delta := point - anchor
 	delta.y = 0.0
-	if is_on(Kind.FIXED_ANGLE):
-		var bearing := deg_to_rad(angle_deg)
-		var length := delta.length()
-		if length < EPS:
-			length = distance
-		delta = Vector3(sin(bearing), 0.0, cos(bearing)) * length
-	elif is_on(Kind.VERTICAL):
-		delta.x = 0.0
-	elif is_on(Kind.HORIZONTAL):
-		delta.z = 0.0
-	if is_on(Kind.FIXED_DISTANCE):
-		if delta.length() < EPS:
-			delta = Vector3(0.0, 0.0, 1.0)
-		delta = delta.normalized() * distance
-	return Vector3(anchor.x + delta.x, 0.0, anchor.z + delta.z)
+	var length := delta.length()
+	var axis := delta / length if length >= EPS else Vector3.BACK
+	var mode := direction(entered_bearing, tangent)
+	match mode:
+		Direction.FIXED, Direction.ENTERED:
+			var bearing := deg_to_rad(angle_deg if mode == Direction.FIXED else entered_bearing)
+			axis = Vector3(sin(bearing), 0.0, cos(bearing))
+		Direction.COLLINEAR, Direction.PERPENDICULAR:
+			axis = baseline if mode == Direction.COLLINEAR else Vector3.UP.cross(baseline)
+			length = delta.dot(axis)
+		Direction.TANGENT:
+			axis = baseline
+	var spacing := entered_distance
+	if is_nan(spacing) and is_on(Kind.FIXED_DISTANCE):
+		spacing = distance
+	if not is_nan(spacing):
+		length = -spacing if length < 0.0 else spacing
+	return Vector3(anchor.x, 0.0, anchor.z) + axis * length
 
 
-# @AI:FN <=selection_presenter.gd:_update_info ; short hint of every live constraint, "" when none
+# @AI:FN <=selection_presenter.gd:_update_info ; short hint of active toolbar constraints
 func hint() -> String:
 	var parts := PackedStringArray()
-	for kind in COUNT:
-		if is_on(kind):
-			parts.append(LABELS[kind])
+	var mode := direction()
+	if mode != Direction.FREE:
+		parts.append(DIRECTION_LABELS[mode])
+	if is_on(Kind.FIXED_DISTANCE):
+		parts.append(LABELS[Kind.FIXED_DISTANCE])
 	if parts.is_empty():
 		return ""
 	return "约束: " + ", ".join(parts)
