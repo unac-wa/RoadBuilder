@@ -100,8 +100,8 @@ static func sidewalk_material() -> ShaderMaterial:
 	mat.set_shader_parameter(&"albedo_gain", 0.78)
 	mat.set_shader_parameter(&"albedo_tint", Color(0.97, 0.98, 1.0))
 	mat.set_shader_parameter(&"roughness_base", SIDEWALK_ROUGHNESS)
-	mat.set_shader_parameter(&"normal_strength", 0.8)
-	mat.set_shader_parameter(&"macro_strength", 0.28)
+	mat.set_shader_parameter(&"normal_strength", 0.68)
+	mat.set_shader_parameter(&"macro_strength", 0.2)
 	_sidewalk_material = mat
 	return _sidewalk_material
 
@@ -115,9 +115,9 @@ static func ground_material() -> ShaderMaterial:
 	mat.set_shader_parameter(&"albedo_gain", 0.66)
 	mat.set_shader_parameter(&"albedo_tint", Color(0.92, 0.93, 0.9))
 	mat.set_shader_parameter(&"roughness_base", GROUND_ROUGHNESS)
-	mat.set_shader_parameter(&"normal_strength", 1.0)
-	mat.set_shader_parameter(&"macro_strength", 0.44)
-	mat.set_shader_parameter(&"macro2_strength", 0.26)
+	mat.set_shader_parameter(&"normal_strength", 0.82)
+	mat.set_shader_parameter(&"macro_strength", 0.24)
+	mat.set_shader_parameter(&"macro2_strength", 0.1)
 	# @AI:WHY ground only: pavement joints must stay crisp, dirt tiles are what the eye catches
 	mat.set_shader_parameter(&"mirror_tiling", 1.0)
 	mat.set_shader_parameter(&"albedo_tex2", GROUND2_ALBEDO)
@@ -125,9 +125,9 @@ static func ground_material() -> ShaderMaterial:
 	mat.set_shader_parameter(&"roughness_tex2", GROUND2_ROUGH)
 	mat.set_shader_parameter(&"ao_tex2", GROUND2_AO)
 	mat.set_shader_parameter(&"blend_scale", 0.02)
-	mat.set_shader_parameter(&"blend_strength", 0.55)
+	mat.set_shader_parameter(&"blend_strength", 0.42)
 	mat.set_shader_parameter(&"uv_scale2", 0.35)
-	mat.set_shader_parameter(&"albedo_gain2", 0.38)
+	mat.set_shader_parameter(&"albedo_gain2", 0.58)
 	_ground_material = mat
 	return _ground_material
 

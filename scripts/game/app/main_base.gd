@@ -49,6 +49,7 @@ extends MarkerFactory
 const SUN_SHADOW_DISTANCE := 850.0
 const SUN_SHADOW_DISTANCE_PER_ZOOM := 1.5
 const SUN_SHADOW_DISTANCE_MAX := 2200.0
+var graphics_shadow_distance_limit := SUN_SHADOW_DISTANCE_MAX
 # @AI:WHY hysteresis: refitting the splits on every millimetre of wheel zoom would flicker for no visible gain
 const SUN_SHADOW_DISTANCE_STEP := 40.0
 
@@ -229,10 +230,25 @@ func _setup_ground() -> void:
 func _sync_shadow_range() -> void:
 	if _sun == null or camera_rig == null:
 		return
-	var want := clampf(camera_rig.distance * SUN_SHADOW_DISTANCE_PER_ZOOM, SUN_SHADOW_DISTANCE, SUN_SHADOW_DISTANCE_MAX)
+	var limit := maxf(graphics_shadow_distance_limit, 64.0)
+	var minimum := minf(SUN_SHADOW_DISTANCE, limit)
+	var want := clampf(camera_rig.distance * SUN_SHADOW_DISTANCE_PER_ZOOM, minimum, limit)
 	if absf(want - _sun.directional_shadow_max_distance) < SUN_SHADOW_DISTANCE_STEP:
 		return
 	_sun.directional_shadow_max_distance = want
+
+
+# @AI:FN graphics settings API ; the live zoom fit remains bounded by this user-selected distance
+func set_graphics_shadow_distance_limit(distance_m: float) -> void:
+	graphics_shadow_distance_limit = maxf(distance_m, 64.0)
+	if _sun == null or camera_rig == null:
+		return
+	var minimum := minf(SUN_SHADOW_DISTANCE, graphics_shadow_distance_limit)
+	_sun.directional_shadow_max_distance = clampf(
+		camera_rig.distance * SUN_SHADOW_DISTANCE_PER_ZOOM,
+		minimum,
+		graphics_shadow_distance_limit
+	)
 
 
 # @AI:BLOCK tags=demo,graph.fixture

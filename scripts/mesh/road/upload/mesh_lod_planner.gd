@@ -10,7 +10,8 @@ extends RefCounted
 
 # @AI:VAR LOD refresh gate: camera step and timeout, visible radius caps drawn chunks
 # @AI:SYNC context/mesh_job.gd:LOD_VIEW_RADIUS ; value defined there only
-const LOD_VIEW_RADIUS := 1500.0
+const DEFAULT_VIEW_RADIUS := 1500.0
+var view_radius := DEFAULT_VIEW_RADIUS
 # @AI:SYNC context/mesh_job.gd:LOD_MOVE_STEP ; value defined there only
 const LOD_MOVE_STEP := 8.0
 # @AI:SYNC context/mesh_job.gd:LOD_REFRESH_MS ; value defined there only
@@ -187,7 +188,7 @@ func _rebuild_visible_plan(cam: Vector3) -> void:
 	for base_key in sector_index.grid.cells():
 		var box := sector_index.grid.cell_aabb(base_key)
 		var distance := _horizontal_distance(cam, box)
-		if distance > LOD_VIEW_RADIUS:
+		if distance > view_radius:
 			_cull_misses.erase(base_key)
 			continue
 		if cull and not _cell_survives_cull(base_key, box):

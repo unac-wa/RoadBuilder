@@ -6,7 +6,7 @@ shader_type spatial;
 render_mode cull_disabled, diffuse_burley;
 
 // @AI:VAR aggregate: single chip scale plus domain warp -> fused, irregular mounds
-uniform float aggregate_scale : hint_range(3.0, 60.0) = 13.0;
+uniform float aggregate_scale : hint_range(3.0, 180.0) = 75.0;
 uniform float warp_scale : hint_range(0.1, 4.0) = 0.55;
 uniform float warp_strength : hint_range(0.0, 1.0) = 0.3;
 
@@ -17,18 +17,18 @@ uniform float macro_scale : hint_range(0.05, 3.0) = 0.75;
 
 // @AI:VAR coarse: 50cm wear patches; only this band survives at far distance
 uniform float coarse_scale : hint_range(0.2, 6.0) = 1.8;
-uniform float coarse_strength : hint_range(0.0, 0.6) = 0.2;
+uniform float coarse_strength : hint_range(0.0, 0.6) = 0.12;
 
 // @AI:VAR cracks: F2-F1 Voronoi ridge, high-contrast FBM mask truncates the network
-uniform float crack_scale : hint_range(0.3, 8.0) = 1.5;
-uniform float crack_amount : hint_range(0.0, 1.0) = 0.55;
-uniform float crack_width : hint_range(0.01, 0.2) = 0.1;
+uniform float crack_scale : hint_range(0.3, 8.0) = 0.8;
+uniform float crack_amount : hint_range(0.0, 1.0) = 0.18;
+uniform float crack_width : hint_range(0.005, 0.2) = 0.025;
 
 // @AI:VAR response: bump metres per height unit, satin roughness, mild specular
 uniform float bump_strength : hint_range(0.0, 0.2) = 0.04;
-uniform float roughness_base : hint_range(0.4, 1.0) = 0.92;
+uniform float roughness_base : hint_range(0.4, 1.0) = 0.9;
 uniform float specular_amount : hint_range(0.0, 1.0) = 0.08;
-uniform float stain_strength : hint_range(0.0, 0.6) = 0.26;
+uniform float stain_strength : hint_range(0.0, 0.6) = 0.18;
 uniform float detail_fade_start : hint_range(0.0, 0.2) = 0.015;
 uniform float detail_fade_end : hint_range(0.0, 0.4) = 0.06;
 
@@ -39,9 +39,10 @@ uniform sampler2D roughness_tex : filter_linear_mipmap_anisotropic, repeat_enabl
 uniform sampler2D ao_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float tile_scale : hint_range(0.25, 4.0) = 1.0;
 uniform float texture_blend : hint_range(0.0, 1.0) = 1.0;
-uniform float normal_tex_strength : hint_range(0.0, 0.5) = 0.2;
-uniform float albedo_gain : hint_range(0.2, 1.5) = 0.45;
-uniform float roughness_tex_weight : hint_range(0.0, 1.0) = 0.2;
+uniform float normal_tex_strength : hint_range(0.0, 0.5) = 0.14;
+uniform float albedo_gain : hint_range(0.2, 1.5) = 0.7;
+uniform vec3 albedo_tint : source_color = vec3(1.0);
+uniform float roughness_tex_weight : hint_range(0.0, 1.0) = 0.3;
 uniform float tex_fade_start : hint_range(0.0, 0.3) = 0.04;
 uniform float tex_fade_end : hint_range(0.0, 0.6) = 0.16;
 
@@ -51,7 +52,7 @@ uniform float tint_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float tint_luma : hint_range(0.02, 0.4) = 0.16;
 uniform float tint_saturation : hint_range(0.0, 1.0) = 0.6;
 uniform float tint_roughness : hint_range(0.5, 1.0) = 0.8;
-uniform float asphalt_scale : hint_range(0.3, 1.2) = 0.30;
+uniform float asphalt_scale : hint_range(0.3, 1.2) = 0.75;
 
 varying vec3 world_pos;
 varying vec3 world_normal;
@@ -193,8 +194,8 @@ void fragment() {
 	float k_tex = 1.0 - smoothstep(tex_fade_start, tex_fade_end, footprint);
 	float tex_w = texture_blend * k_tex;
 
-	vec3 tinted = mix(albedo, tex_alb.rgb * albedo_gain, tex_w);
-	tinted *= mix(1.0, tex_ao, tex_w);
+	vec3 tinted = mix(albedo, tex_alb.rgb * albedo_gain, tex_w) * albedo_tint;
+	AO = mix(1.0, tex_ao, tex_w);
 	// @AI:WHY paint keeps the luminance variation of the asphalt: cracks and aggregate still read through
 	float lum = dot(tinted, vec3(0.2126, 0.7152, 0.0722));
 	vec3 paint = clamp(tint_color * (lum / tint_luma), vec3(0.0), vec3(1.0));

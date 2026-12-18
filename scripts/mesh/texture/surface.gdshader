@@ -131,7 +131,7 @@ void fragment() {
 	float macro_gain = 1.0 + (macro - 0.5) * macro_strength;
 	alb *= albedo_tint * albedo_gain * macro_gain;
 	alb *= 1.0 + (fbm(w * macro_scale * 4.6 + 17.0, 2) - 0.5) * macro2_strength;
-	alb *= mix(1.0, texture(ao_tex, uv1).r, 0.85);
+	float ao = mix(1.0, texture(ao_tex, uv1).r, 0.85);
 
 	vec2 n1 = texture(normal_tex, uv1).rg * 2.0 - 1.0;
 	// @AI:FN <=fragment ; mirror flips invert the matching normal component, per set before any blend
@@ -141,9 +141,10 @@ void fragment() {
 	// @AI:WHY soft mask: two ground sets cross-fade over metres, so neither tiling period stays readable
 	float blend = blend_strength * smoothstep(0.2, 0.8, fbm(w * blend_scale + 3.7, 3));
 	if (blend > 0.001) {
-		vec3 alb2 = texture(albedo_tex2, uv2).rgb * albedo_tint2 * albedo_gain2 * macro_gain;
-		alb2 *= mix(1.0, texture(ao_tex2, uv2).r, 0.85);
+		vec3 alb2 = texture(albedo_tex2, uv2).rgb * albedo_tint2 * albedo_tint * albedo_gain * albedo_gain2 * macro_gain;
+		float ao2 = mix(1.0, texture(ao_tex2, uv2).r, 0.85);
 		alb = mix(alb, alb2, blend);
+		ao = mix(ao, ao2, blend);
 		// @AI:WHY no normalize: a flat normal sample is (0,0) and normalize would return NaN
 		vec2 n2 = texture(normal_tex2, uv2).rg * 2.0 - 1.0;
 		n2 *= mix(vec2(1.0), vec2(-1.0), flip2);
@@ -163,6 +164,7 @@ void fragment() {
 	NORMAL = normalize((VIEW_MATRIX * vec4(mix(geom, n_world, normal_strength), 0.0)).xyz);
 
 	ALBEDO = alb;
+	AO = ao;
 	ROUGHNESS = clamp(mix(roughness_base, rough, roughness_tex_weight), 0.35, 1.0);
 	SPECULAR = specular_amount;
 }

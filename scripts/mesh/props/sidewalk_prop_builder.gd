@@ -26,6 +26,7 @@ const REBUILD_MIN_INTERVAL_MSEC := 80
 const MAX_PROPS := 0
 # @AI:VAR culling: props follow the road plan (frustum + 1500m) and the engine range test
 const PROP_VIEW_RADIUS := 1500.0
+var view_radius := PROP_VIEW_RADIUS
 const VISIBILITY_REFRESH_MSEC := 150
 const REFILL_INTERVAL_MSEC := 500
 const CAM_STEP := 8.0
@@ -138,6 +139,19 @@ func set_settings(p_settings: SidewalkPropSettings) -> void:
 	settings = p_settings.copy()
 	settings.sanitize()
 	request_rebuild()
+
+
+# @AI:FN graphics settings API ; update visible and pooled batches without rebuilding prop geometry
+func set_view_distance(distance_m: float) -> void:
+	view_radius = maxf(distance_m, CELL_SIZE)
+	for instance: MultiMeshInstance3D in _active.values():
+		instance.visibility_range_end = view_radius
+	for instance: MultiMeshInstance3D in _pool:
+		instance.visibility_range_end = view_radius
+	for proxy: MultiMeshInstance3D in _shadow_active.values():
+		proxy.visibility_range_end = view_radius
+	for proxy: MultiMeshInstance3D in _shadow_pool:
+		proxy.visibility_range_end = view_radius
 
 
 # @AI:FN <=setup, set_settings, <=road_mesh_builder.gd:mesh_rebuilt ; signal body stays empty
@@ -649,7 +663,7 @@ func _take_instance() -> MultiMeshInstance3D:
 	var multimesh := MultiMesh.new()
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	created.multimesh = multimesh
-	created.visibility_range_end = PROP_VIEW_RADIUS
+	created.visibility_range_end = view_radius
 	created.visibility_range_end_margin = CELL_SIZE * 0.5
 	add_child(created)
 	return created
@@ -682,7 +696,7 @@ func _take_shadow_proxy() -> MultiMeshInstance3D:
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	created.multimesh = multimesh
 	created.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-	created.visibility_range_end = PROP_VIEW_RADIUS
+	created.visibility_range_end = view_radius
 	created.visibility_range_end_margin = CELL_SIZE * 0.5
 	add_child(created)
 	return created
