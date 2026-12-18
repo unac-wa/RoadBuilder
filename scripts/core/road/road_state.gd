@@ -192,10 +192,9 @@ static func from_dict(data: Dictionary) -> RoadState:
 	state.junction_lights = GraphSerializer.flag_from(data.get("junction_lights", []))
 	# @AI:WHY absent field: an old save file simply has no node override
 	state.node_props = _prop_from(data.get("node_props", []))
-	# @AI:WHY absent field: an old save file simply has no junction design
-	state.node_designs = _design_from(data.get("node_designs", []), state.nodes)
 	# @AI:WHY absent field: an old save file predates grouped junctions, apply_to migrates it
 	state.junctions = _junction_from(data.get("junctions", []), state.nodes)
+	state.node_designs = state._design_from(data.get("node_designs", []))
 	state.counters = _read_counters(data.get("counters", PackedInt32Array()))
 	state.last_curve_edge = int(data.get("last_curve", -1))
 	return state
@@ -282,7 +281,7 @@ static func _copy_design_map(source: Dictionary[int, JunctionDesign], alive: Dic
 
 
 # @AI:FN <=to_dict ; nid -> [nid, design dictionary] pairs so ConfigFile round-trips
-# @AI:SCHEMA design: {channelization, wait_areas, guide_overrides}
+# @AI:SCHEMA design: {channelization, wait_areas, guide_overrides, signal_plan}
 static func _design_rows(source: Dictionary[int, JunctionDesign]) -> Array[Array]:
 	var rows: Array[Array] = []
 	for nid in source:
@@ -295,7 +294,7 @@ static func _design_rows(source: Dictionary[int, JunctionDesign]) -> Array[Array
 
 # @AI:FN <=_design_rows ; every field written, per-arm rows become fixed-shape arrays
 # @AI:SCHEMA channelization: [[eid, enabled, lane_width, taper, island_width], ...]
-# @AI:SCHEMA wait_areas: [[eid, kind, length, offset], ...]
+# @AI:SCHEMA wait_areas: [[eid, slot, kind, length, bend], ...]
 # @AI:SCHEMA guide_overrides: [[in_edge, in_lane, out_edge, out_lane], ...]
 static func _design_to_dict(design: JunctionDesign) -> Dictionary:
 	var channel_rows: Array[Array] = []
@@ -303,21 +302,22 @@ static func _design_to_dict(design: JunctionDesign) -> Dictionary:
 		var channel: Vector4 = design.channelization[eid]
 		channel_rows.append([int(eid), channel.x > 0.5, channel.y, channel.z, channel.w])
 	var wait_rows: Array[Array] = []
-	for eid in design.wait_areas:
-		var wait: Vector3 = design.wait_areas[eid]
-		wait_rows.append([int(eid), int(wait.x), wait.y, wait.z])
+	for key in design.wait_areas:
+		var wait: Vector3 = design.wait_areas[key]
+		wait_rows.append([key.x, key.y, int(wait.x), wait.y, wait.z])
 	var override_rows: Array[Array] = []
 	for row in design.guide_overrides:
 		override_rows.append([row.x, row.y, row.z, row.w])
 	return {
 		"channelization": channel_rows,
 		"wait_areas": wait_rows,
+		"signal_plan": design.signal_plan.to_dict() if design.signal_plan != null else {},
 		"guide_overrides": override_rows,
 	}
 
 
 # @AI:FN <=from_dict ; malformed rows and orphan nodes skipped, missing fields fall back
-static func _design_from(raw: Variant, alive: Dictionary[int, Vector3]) -> Dictionary[int, JunctionDesign]:
+func _design_from(raw: Variant) -> Dictionary[int, JunctionDesign]:
 	var result: Dictionary[int, JunctionDesign] = {}
 	if not raw is Array:
 		return result
@@ -325,15 +325,20 @@ static func _design_from(raw: Variant, alive: Dictionary[int, Vector3]) -> Dicti
 		if not row is Array or row.size() != 2 or not row[1] is Dictionary:
 			continue
 		var nid := int(row[0])
-		if not alive.has(nid):
+		if not nodes.has(nid):
 			continue
-		result[nid] = _design_decode(row[1])
+		result[nid] = _design_decode(nid, row[1])
 	return result
 
 
 # @AI:FN <=_design_from ; rebuilds through the model setters so every value is clamped
-static func _design_decode(data: Dictionary) -> JunctionDesign:
+func _design_decode(nid: int, data: Dictionary) -> JunctionDesign:
 	var design := JunctionDesign.new()
+	var plan_data: Variant = data.get("signal_plan", {})
+	if plan_data is Dictionary and not plan_data.is_empty():
+		var plan := SignalPlan.from_dict(nid, plan_data)
+		if plan.validation_error().is_empty():
+			design.signal_plan = plan
 	var channel: Variant = data.get("channelization", [])
 	if channel is Array:
 		for row in channel:
@@ -343,9 +348,15 @@ static func _design_decode(data: Dictionary) -> JunctionDesign:
 	var waits: Variant = data.get("wait_areas", [])
 	if waits is Array:
 		for row in waits:
-			if not row is Array or row.size() != 4:
+			if not row is Array or row.size() not in [4, 5]:
 				continue
-			design.set_wait_area(int(row[0]), int(row[1]), float(row[2]), float(row[3]))
+			var eid := int(row[0])
+			if not edges.has(eid):
+				continue
+			if row.size() == 4:
+				_migrate_arm_wait(nid, design, eid, int(row[1]), float(row[2]))
+			elif int(row[1]) < edges[eid].lane_group.lane_count():
+				design.set_wait_area(eid, int(row[1]), int(row[2]), float(row[3]), float(row[4]))
 	var overrides: Variant = data.get("guide_overrides", [])
 	if overrides is Array:
 		for row in overrides:
@@ -353,6 +364,34 @@ static func _design_decode(data: Dictionary) -> JunctionDesign:
 				continue
 			design.add_guide_override(int(row[0]), int(row[1]), int(row[2]), int(row[3]))
 	return design
+
+
+# Legacy rows painted the entire approach (or the leftmost two lanes). Their
+# stop-line offset is a longitudinal retreat, never a lateral bend.
+func _migrate_arm_wait(nid: int, design: JunctionDesign, eid: int, kind: int, length: float) -> void:
+	if kind == JunctionDesign.WaitKind.NONE:
+		return
+	var edge := edges[eid]
+	var at_a := edge.a == nid
+	if not at_a and edge.b != nid:
+		var found := false
+		for group in junctions:
+			if group.rep == nid and (group.members.has(edge.a) or group.members.has(edge.b)):
+				at_a = group.members.has(edge.a)
+				found = true
+				break
+		if not found:
+			return
+	var lanes := edge.lane_group.lanes
+	var added := 0
+	for i in lanes.size():
+		var slot := lanes.size() - 1 - i if at_a else i
+		if Lane.is_median(lanes[slot].kind) or lanes[slot].forward != at_a:
+			continue
+		design.set_wait_area(eid, slot, kind, length, 0.0)
+		added += 1
+		if kind == JunctionDesign.WaitKind.LEFT and added == 2:
+			break
 
 
 # @AI:BLOCK tags=junction.group,group.save,migration

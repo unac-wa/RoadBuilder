@@ -34,6 +34,7 @@ extends RefCounted
 const SLOT_BITS := 5
 const SLOT_MASK := (1 << SLOT_BITS) - 1
 const MAX_SLOTS := 1 << SLOT_BITS
+const JunctionPath = preload("res://scripts/core/road/junction_lane_path.gd")
 
 # @AI:VAR fallback when speed_limits[i] is 0 (unset): 50 km/h in m/s
 const DEFAULT_SPEED := 13.9
@@ -103,8 +104,9 @@ var trim_entry := PackedFloat32Array()
 # @AI:VAR per lane: junction interior distance from this exit face to the next entry face
 # @AI:INVARIANT length = run + next_gap, so the turn is covered at the car's own speed
 var next_gap := PackedFloat32Array()
+var wait_paths: Dictionary[int, JunctionPath.Wait] = {}
 
-# @AI:VAR per lane: desired speed in m/s, 1 = forward (a->b), 0 = backward
+# @AI:VAR per lane: desired speed in m/s, 1 = forward (b->a), 0 = backward
 var speed_limit := PackedFloat32Array()
 var forward := PackedByteArray()
 
@@ -209,16 +211,7 @@ static func slot_of_id(lane_id: int) -> int:
 # @AI:FN <=LaneGraphFill._fill_edge, junction guides ; lateral cursor of every slot, same walk as the paint layer
 # @AI:INVARIANT same walk as JunctionDesignRules.lane_centers, so paint and sim agree
 static func lane_centers(group: LaneGroup) -> PackedFloat32Array:
-	var centers := PackedFloat32Array()
-	var total := group.lanes.size()
-	if total == 0:
-		return centers
-	centers.resize(total)
-	var cursor := -group.total_width() * 0.5 + group.offset
-	for i in total:
-		centers[i] = cursor + group.lanes[i].width * 0.5
-		cursor += group.lanes[i].width
-	return centers
+	return JunctionPath.lane_centers(group)
 
 
 # @AI:FN <=LaneGraphBuild.full, step ; one version stamp per rebuild, never repeated by a later table
@@ -365,7 +358,7 @@ func is_valid(lane_id: int) -> bool:
 	return lane_id >= 0 and lane_id < total_lanes and length[lane_id] > 0.0
 
 
-# @AI:FN <=FollowSystem._clamp_to_lane ; metres of drivable lane, 0 when the id is unused
+# @AI:FN <=FollowSystem.tick ; metres of drivable lane, 0 when the id is unused
 func lane_length(lane_id: int) -> float:
 	if lane_id < 0 or lane_id >= total_lanes:
 		return 0.0
@@ -406,6 +399,12 @@ func gap_of(lane_id: int) -> float:
 	return next_gap[lane_id]
 
 
+# 与 stop_line_of 一样从车道起点量起，第二停车线在交口内部。
+func wait_stop_of(lane_id: int) -> float:
+	var path: JunctionPath.Wait = wait_paths.get(lane_id)
+	return run_of(lane_id) + path.stop if path != null else NO_STOP_LINE
+
+
 # @AI:FN <=change_system ; turn ceiling in m/s, 0 when the lane continues straight
 func turn_cap_of(lane_id: int) -> float:
 	if lane_id < 0 or lane_id >= total_lanes:
@@ -420,31 +419,11 @@ func turn_side_of(lane_id: int) -> int:
 	return turn_side[lane_id]
 
 
-# @AI:FN <=LaneGraphFill._write_faces ; curve station of the entry face, s = 0 sits on it
-func _entry_station(lane_id: int, curve: CurveSample) -> float:
-	var entry := trim_entry[lane_id]
-	return curve.total - entry if forward[lane_id] == 1 else entry
-
-
-# @AI:FN <=LaneGraphFill._write_faces ; curve station of the exit face, s = run sits on it
-func _exit_station(lane_id: int, curve: CurveSample) -> float:
-	var entry := _entry_station(lane_id, curve)
-	var run := run_of(lane_id)
-	return entry - run if forward[lane_id] == 1 else entry + run
-
-
 # @AI:FN <=sim_view ; face pose: origin on the lane centre, basis.x along travel
 # @AI:WHY cached twin: face_pose_of reads the fill time cache, this one accepts any curve
 func face_pose(lane_id: int, at_exit: bool, curve: CurveSample) -> Transform3D:
-	var station := _exit_station(lane_id, curve) if at_exit else _entry_station(lane_id, curve)
-	var head := RoadGeometry.point_at_station(curve, station)
-	# @AI:WHY head is passed in: the direction helper used to resample the same station, a wasted lookup
-	var dir := _station_dir(curve, station, head)
-	var travel := -dir if forward[lane_id] == 1 else dir
-	var z := travel.cross(Vector3.UP)
-	if z.length_squared() < MIN_DIR:
-		z = Vector3.RIGHT
-	return Transform3D(Basis(travel, Vector3.UP, z.normalized()), head + RoadGeometry.lateral(dir) * center[lane_id])
+	var at_a := (forward[lane_id] == 1) == at_exit
+	return JunctionPath.face_pose(curve, at_a, forward[lane_id] == 1, center[lane_id])
 
 
 # @AI:FN <=sim_view ; face pose straight from the row cache, no curve resample
@@ -458,18 +437,6 @@ func face_pose_of(lane_id: int, at_exit: bool) -> Transform3D:
 	if z.length_squared() < MIN_DIR:
 		z = Vector3.RIGHT
 	return Transform3D(Basis(travel, Vector3.UP, z.normalized()), origin)
-
-
-# @AI:FN <=face_pose, LaneGraphFill._write_faces ; a to b tangent at a station, forward difference then backward fallback
-static func _station_dir(curve: CurveSample, station: float, head: Vector3) -> Vector3:
-	var ahead := RoadGeometry.point_at_station(curve, minf(station + 0.5, curve.total))
-	var dir := ahead - head
-	if dir.length_squared() < MIN_DIR:
-		var back := RoadGeometry.point_at_station(curve, maxf(station - 0.5, 0.0))
-		dir = head - back
-	if dir.length_squared() < MIN_DIR:
-		return Vector3.FORWARD
-	return dir.normalized()
 
 
 # @AI:FN <=sim_world, crossing_system ; downstream lane id, -1 at a dead end

@@ -89,8 +89,7 @@ var _congestion_timer := 0.0
 var _signals_enabled := true
 var _signal_nodes := PackedInt32Array()
 
-# @AI:VAR node id -> one (green, yellow, all_red) row per phase ; survives a rebuild of the auto plans
-# @AI:WHY overrides: _rebuild_signals recreates plans from constants, user timing must not reset on a road edit
+# Lightweight, read-only graph sources have no JunctionDesign storage.
 var _signal_timing_overrides: Dictionary[int, PackedVector3Array] = {}
 
 # @AI:VAR rebuild budget: a full lane table costs tens of ms, so one frame pays for at most one rebuild
@@ -135,6 +134,7 @@ func set_signals_enabled(value: bool) -> void:
 	_signals_enabled = value
 	crossing.enabled = value
 	_rebuild_signals()
+	crossing.tick(lanes, signals)
 
 
 # @AI:FN <=main HUD ; current signal switch
@@ -167,10 +167,15 @@ func set_signal_phase_timing(node_id: int, phase_index: int, green: float, yello
 	var new_green := SignalPlan.clamp_timing(green)
 	var new_yellow := SignalPlan.clamp_timing(yellow)
 	var new_red := SignalPlan.clamp_timing(red)
+	plan = plan.duplicate_plan()
 	var phase: Dictionary = plan.phases[phase_index]
 	phase["green"] = new_green
 	phase["yellow"] = new_yellow
 	phase["all_red"] = new_red
+	if not plan.validation_error().is_empty():
+		return false
+	if graph != null and graph.has_method("get_or_create_junction_design"):
+		return save_signal_plan(node_id, plan)
 	var rows: PackedVector3Array = _signal_timing_overrides.get(node_id, PackedVector3Array())
 	if rows.size() < plan.phases.size():
 		for i in range(rows.size(), plan.phases.size()):
@@ -183,6 +188,38 @@ func set_signal_phase_timing(node_id: int, phase_index: int, green: float, yello
 	_signal_timing_overrides[node_id] = rows
 	signals.set_plan(plan)
 	return true
+
+
+func save_signal_plan(node: int, plan: SignalPlan) -> bool:
+	if plan == null or not signals.has_plan(node) or plan.node_id != node or not _graph_has_node(node):
+		return false
+	if not plan.validation_error().is_empty() or not graph.has_method("get_or_create_junction_design"):
+		return false
+	# Timing edits change neither the mesh nor the lane table. Keep active routes
+	# and the shared clock intact while publishing the updated barriers.
+	var design := graph.get_or_create_junction_design(node) as JunctionDesign
+	if design == null:
+		return false
+	design.signal_plan = plan.duplicate_plan()
+	signals.set_plan(plan.duplicate_plan())
+	crossing.tick(lanes, signals)
+	return true
+
+
+# Shared by the physical lamps and the selected-lane monitor.
+func signal_state_for(node: int, edge_id: int, slot: int) -> int:
+	if lanes == null or not signals.has_plan(node):
+		return SignalController.STATE_NONE
+	var arm := lanes._arm_of(node, edge_id)
+	if arm < 0:
+		return SignalController.STATE_NONE
+	var has_wait := false
+	if slot >= 0:
+		var lane_id := lanes.lane_at(edge_id, slot)
+		if lane_id < 0 or lanes.exit_node[lane_id] != node:
+			return SignalController.STATE_NONE
+		has_wait = lanes.wait_stop_of(lane_id) >= 0.0
+	return signals.lane_state(node, arm, SignalPlan.lane_key(edge_id, slot), has_wait)
 
 
 # @AI:FN <=HUD signal panel ; per junction lamp snapshot, ordered like _signal_nodes
@@ -204,7 +241,10 @@ func has_lanes() -> bool:
 
 # @AI:FN <=main._process ; accumulate wall time, then run whole fixed steps
 func advance(delta: float) -> void:
-	if delta <= 0.0 or _speed_scale <= 0.0:
+	if _speed_scale <= 0.0:
+		refresh_paused_network()
+		return
+	if delta <= 0.0:
 		return
 	_accumulator += delta * _speed_scale
 	var steps := 0
@@ -217,6 +257,12 @@ func advance(delta: float) -> void:
 	if steps >= MAX_STEPS_PER_FRAME:
 		_accumulator = 0.0
 	_in_advance = false
+
+
+# Pausing the clock must not freeze the editor's lane and signal configuration.
+func refresh_paused_network() -> void:
+	_rebuild_used = false
+	_consume_dirty()
 
 
 # @AI:FN <=advance, tests ; one fixed step: rebuild if needed, then the systems in order
@@ -257,6 +303,7 @@ func rebuild(dirty: Dictionary = {}) -> void:
 	var full := lanes.dirty_edges.is_empty()
 	crossing.refresh(lanes)
 	_rebuild_signals()
+	crossing.tick(lanes, signals)
 	if full:
 		_rebuild_spawn_lanes()
 		_rebuild_sinks()
@@ -303,7 +350,7 @@ func _take_rebuild() -> bool:
 	return true
 
 
-# @AI:FN <=rebuild ; one default plan per junction, timing normalised to the city constants
+# @AI:FN <=rebuild ; restore custom plans before falling back to defaults
 func _rebuild_signals() -> void:
 	for node in _signal_nodes:
 		signals.remove_plan(node)
@@ -316,6 +363,14 @@ func _rebuild_signals() -> void:
 			continue
 		if not _junction_lights_on(node):
 			continue
+		if graph.has_method("get_junction_design"):
+			var design := graph.get_junction_design(node) as JunctionDesign
+			if design != null and design.signal_plan != null:
+				var custom := design.signal_plan.duplicate_plan()
+				custom.node_id = node
+				signals.set_plan(custom)
+				_signal_nodes.append(node)
+				continue
 		var angles := PackedFloat32Array()
 		for angle in lanes.arm_angles(node):
 			angles.append(rad_to_deg(angle))
@@ -442,6 +497,10 @@ func _advance_lanes() -> void:
 func _next_lane(id: int, lane: int) -> int:
 	var locked := lanes.next_of(lane)
 	if locked >= 0:
+		if lanes.wait_stop_of(lane) >= 0.0:
+			vehicles.route[id] = -1
+			vehicles.route_pos[id] = -1
+			return locked
 		# @AI:WHY guide wins over everything: a user drawn pair owns this turn, the planned route must not override it
 		if lanes.manual_next_of(lane):
 			vehicles.route[id] = -1

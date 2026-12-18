@@ -708,11 +708,6 @@ func highlight_junction_marking_row(key: String) -> void:
 
 
 # @AI:BLOCK tags=facade,signal
-# @AI:FN <=main.gd signal plan ; editable timing table of one node
-func set_signal_plan(node_id: int, timings: PackedVector3Array) -> void:
-	HudSignalBus.signal_plan_changed.emit(node_id, timings)
-
-
 # @AI:FN <=main.gd sim tick ; live signal monitor rows
 func set_signal_monitor(rows: Array[Dictionary]) -> void:
 	HudSignalBus.signal_monitor_changed.emit(rows)

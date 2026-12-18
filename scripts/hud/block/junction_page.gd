@@ -10,7 +10,8 @@ extends HudBlock
 # @AI:WHY scene chrome: every static label, button, box and fold arrow lives in junction_page.tscn, the script only caches nodes and maps data
 
 # @AI:VAR wait kind labels: index == JunctionDesign.WaitKind
-const DESIGN_WAIT_LABELS: PackedStringArray = ["无", "直行", "左转"]
+const DESIGN_WAIT_LABELS: PackedStringArray = ["关闭", "直行", "左转"]
+const DEFAULT_WAIT_LENGTH := 8.0
 
 # @AI:VAR row templates: one scene instance per incident edge / per median run
 const ARM_ROW_SCENE: PackedScene = preload("res://scenes/hud/rows/junction_arm_row.tscn")
@@ -51,6 +52,7 @@ const ARM_EMPTY_HINT := "此路口没有连接道路"
 @onready var _wait_body: VBoxContainer = %WaitBody
 @onready var _wait_arrow: CollapseArrow = %WaitArrow
 @onready var _wait_box: VBoxContainer = %WaitBox
+@onready var _wait_empty: Label = %WaitEmpty
 
 # @AI:VAR arm rows mirror the selected junction; checked edge ids drive the 3D gizmos
 var _arm_rows: Dictionary[int, JunctionArmRow] = {}
@@ -71,11 +73,10 @@ var _channel_lane_rows: Dictionary[int, DragNumber] = {}
 var _channel_taper_rows: Dictionary[int, DragNumber] = {}
 var _channel_island_rows: Dictionary[int, DragNumber] = {}
 
-# @AI:VAR wait area rows: one int-keyed row per incident edge
-var _wait_rows: Dictionary[int, WaitRowItem] = {}
-var _wait_options: Dictionary[int, OptionButton] = {}
-var _wait_length_rows: Dictionary[int, DragNumber] = {}
-var _wait_offset_rows: Dictionary[int, DragNumber] = {}
+# @AI:VAR wait area rows: edge id and lane slot key, in presented order
+var _wait_rows: Dictionary[Vector2i, WaitRowItem] = {}
+var _wait_order: Array[Vector2i] = []
+var _wait_headings: Dictionary[int, Label] = {}
 
 
 # @AI:BLOCK tags=build,page,arm,detail,junction.design,collapse
@@ -91,6 +92,7 @@ func build() -> void:
 func _listen() -> void:
 	HudJunctionBus.junction_design_changed.connect(set_junction_design)
 	HudJunctionBus.junction_design_cleared.connect(clear_junction_design)
+	HudJunctionBus.wait_lanes_changed.connect(_set_wait_lanes)
 	HudJunctionBus.junction_arms_changed.connect(set_junction_arms)
 	HudJunctionBus.junction_arms_cleared.connect(clear_junction_arms)
 	HudJunctionBus.crosswalks_state_changed.connect(set_crosswalks)
@@ -268,6 +270,7 @@ func clear_junction_design() -> void:
 	_is_syncing = true
 	_design_edges.clear()
 	_clear_design_rows()
+	_clear_wait_rows()
 	# @AI:WHY 恢复两区显示: 上一次选中的过渡段不应影响下一个交口
 	_channel_section.visible = true
 	_wait_section.visible = true
@@ -297,12 +300,6 @@ func _fill_design_controls(ids: PackedInt32Array, design: JunctionDesign) -> voi
 		_set_number(_channel_lane_rows, edge_id, channel.y if channel.y > 0.0 else JunctionDesign.CHANNEL_LANE_MIN)
 		_set_number(_channel_taper_rows, edge_id, channel.z)
 		_set_number(_channel_island_rows, edge_id, channel.w if channel.w > 0.0 else JunctionDesign.ISLAND_WIDTH_MIN)
-		var wait: Vector3 = design.wait_areas.get(edge_id, Vector3.ZERO)
-		var option := _wait_options.get(edge_id) as OptionButton
-		if option != null:
-			option.select(clampi(int(wait.x), 0, DESIGN_WAIT_LABELS.size() - 1))
-		_set_number(_wait_length_rows, edge_id, wait.y)
-		_set_number(_wait_offset_rows, edge_id, wait.z)
 
 
 # @AI:FN <=_fill_design_controls ; one row field, untouched when the row is gone
@@ -315,24 +312,18 @@ func _set_number(rows: Dictionary[int, DragNumber], edge_id: int, value: float) 
 # @AI:FN <=set_junction_design, clear_junction_design ; free every per-arm row
 func _clear_design_rows() -> void:
 	HudUiFactory.free_children(_channel_box)
-	HudUiFactory.free_children(_wait_box)
 	_channel_rows.clear()
 	_channel_checks.clear()
 	_channel_lane_rows.clear()
 	_channel_taper_rows.clear()
 	_channel_island_rows.clear()
-	_wait_rows.clear()
-	_wait_options.clear()
-	_wait_length_rows.clear()
-	_wait_offset_rows.clear()
 
 
-# @AI:FN <=set_junction_design ; one channelization row + one wait row per incident edge
+# @AI:FN <=set_junction_design ; one channelization row per incident edge
 func _rebuild_design_rows() -> void:
 	_clear_design_rows()
 	for edge_id in _design_edges:
 		_make_channel_row(edge_id)
-		_make_wait_row(edge_id)
 
 
 func _configure_number(field: DragNumber, minimum: float, maximum: float) -> void:
@@ -364,22 +355,77 @@ func _make_channel_row(edge_id: int) -> void:
 	_channel_island_rows[edge_id] = row.island
 
 
-# @AI:FN <=_rebuild_design_rows ; 无/直行/左转 + 待行深度 + 退让量
-func _make_wait_row(edge_id: int) -> void:
+# @AI:FN <=HudJunctionBus.wait_lanes_changed ; reuse line edits across value-only updates
+func _set_wait_lanes(lanes: Array[Dictionary]) -> void:
+	var order: Array[Vector2i] = []
+	for lane in lanes:
+		order.append(Vector2i(int(lane["edge"]), int(lane["slot"])))
+	if _wait_order != order:
+		_clear_wait_rows()
+		_wait_order = order
+		var groups: Dictionary[int, VBoxContainer] = {}
+		for i in lanes.size():
+			var key := order[i]
+			var group: VBoxContainer = groups.get(key.x)
+			if group == null:
+				group = VBoxContainer.new()
+				group.add_theme_constant_override(&"separation", 6)
+				var road := str(lanes[i].get("edge_label", "道路 #%d" % key.x))
+				var heading := HudUiFactory.label(road, HudStyle.FONT_SUBTITLE, HudStyle.COLOR_SUBTITLE)
+				heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+				_wait_box.add_child(group)
+				group.add_child(heading)
+				_wait_headings[key.x] = heading
+				groups[key.x] = group
+			_wait_rows[key] = _make_wait_row(group, key)
+	_is_syncing = true
+	for i in lanes.size():
+		var lane := lanes[i]
+		var row: WaitRowItem = _wait_rows[order[i]]
+		var heading := _wait_headings[order[i].x]
+		heading.text = str(lane.get("edge_label", "道路 #%d" % order[i].x))
+		row.title.text = str(lane["label"])
+		var wait: Vector3 = lane.get("wait", Vector3.ZERO)
+		var enabled := wait.x > JunctionDesign.WaitKind.NONE
+		row.kind.select(clampi(int(wait.x), 0, DESIGN_WAIT_LABELS.size() - 1))
+		row.length.set_value(wait.y if enabled and wait.y > 0.0 else DEFAULT_WAIT_LENGTH)
+		row.bend.set_value(wait.z)
+		row.set_enabled(enabled)
+		var warning := ""
+		if enabled:
+			var actual_length := float(lane.get("actual_length", wait.y))
+			var actual_bend := float(lane.get("actual_bend", wait.z))
+			if not bool(lane.get("wait_valid", true)):
+				warning = "未匹配出口，请检查车道导向或交口空间"
+			elif wait.y - actual_length > 0.1 or absf(wait.z - actual_bend) > 0.05:
+				warning = "交口空间受限，实际长度 %.1f m，弯度 %.1f m" % [actual_length, actual_bend]
+		row.warning.text = warning
+		row.warning.visible = not warning.is_empty()
+	_wait_empty.visible = lanes.is_empty()
+	_is_syncing = false
+
+
+# @AI:FN <=clear_junction_design,_set_wait_lanes
+func _clear_wait_rows() -> void:
+	HudUiFactory.free_children(_wait_box)
+	_wait_rows.clear()
+	_wait_headings.clear()
+	_wait_order.clear()
+	_wait_empty.visible = true
+
+
+# @AI:FN <=_set_wait_lanes ; lane-level kind, length, signed bend
+func _make_wait_row(group: VBoxContainer, key: Vector2i) -> WaitRowItem:
 	var row := WAIT_ROW_SCENE.instantiate() as WaitRowItem
-	_wait_box.add_child(row)
-	row.title.text = "道路 #%d" % edge_id
+	group.add_child(row)
 	for text in DESIGN_WAIT_LABELS:
 		row.kind.add_item(text)
-	row.kind.item_selected.connect(_on_wait_kind_selected.bind(edge_id))
+	row.kind.item_selected.connect(_on_wait_kind_selected.bind(key))
 	_configure_number(row.length, JunctionDesign.WAIT_LENGTH_MIN, JunctionDesign.WAIT_LENGTH_MAX)
-	row.length.value_changed.connect(_on_wait_number.bind(edge_id))
-	_configure_number(row.offset, JunctionDesign.WAIT_OFFSET_MIN, JunctionDesign.WAIT_OFFSET_MAX)
-	row.offset.value_changed.connect(_on_wait_number.bind(edge_id))
-	_wait_rows[edge_id] = row
-	_wait_options[edge_id] = row.kind
-	_wait_length_rows[edge_id] = row.length
-	_wait_offset_rows[edge_id] = row.offset
+	row.length.value_changed.connect(_on_wait_number.bind(key))
+	_configure_number(row.bend, JunctionDesign.WAIT_BEND_MIN, JunctionDesign.WAIT_BEND_MAX)
+	row.bend.value_changed.connect(_on_wait_number.bind(key))
+	return row
 
 
 # @AI:BLOCK tags=arm.row,slider,arm.check,row.scene
@@ -531,25 +577,24 @@ func _emit_channel(edge_id: int) -> void:
 
 
 # @AI:FN <=wait kind dropdown ; gated emit through the row snapshot
-func _on_wait_kind_selected(_index: int, edge_id: int) -> void:
-	_emit_wait(edge_id)
+func _on_wait_kind_selected(index: int, key: Vector2i) -> void:
+	var row: WaitRowItem = _wait_rows.get(key)
+	if row != null:
+		row.set_enabled(index != JunctionDesign.WaitKind.NONE)
+	_emit_wait(key)
 
 
 # @AI:FN <=wait numeric fields ; gated emit through the row snapshot
-func _on_wait_number(_value: float, edge_id: int) -> void:
-	_emit_wait(edge_id)
+func _on_wait_number(_value: float, key: Vector2i) -> void:
+	_emit_wait(key)
 
 
 # @AI:FN <=_on_wait_kind_selected, _on_wait_number ; clamped on the UI side before the emit
-func _emit_wait(edge_id: int) -> void:
+func _emit_wait(key: Vector2i) -> void:
 	if _is_syncing:
 		return
-	var option := _wait_options.get(edge_id) as OptionButton
-	var length := _wait_length_rows.get(edge_id) as DragNumber
-	var offset := _wait_offset_rows.get(edge_id) as DragNumber
-	if option == null or length == null or offset == null:
+	var row: WaitRowItem = _wait_rows.get(key)
+	if row == null:
 		return
 	# @AI:SIG emit=HudJunctionBus.junction_wait_changed ; connect=main.gd:_connect_hud
-	HudJunctionBus.junction_wait_changed.emit(edge_id, JunctionDesign.clamp_wait_kind(option.selected),
-		JunctionDesign.clamp_wait_length(length.get_value()),
-		JunctionDesign.clamp_wait_offset(offset.get_value()))
+	HudJunctionBus.junction_wait_changed.emit(key.x, key.y, row.kind.selected, row.length.get_value(), row.bend.get_value())

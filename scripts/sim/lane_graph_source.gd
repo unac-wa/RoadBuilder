@@ -39,6 +39,25 @@ static func _incident_of(graph, node: int) -> PackedInt32Array:
 	return PackedInt32Array()
 
 
+# 逻辑合并只共享灯控，不在两个独立面板之间生成待行区。匝道没有交口面板。
+static func _wait_arms(graph, key: int, edge_id: int, at_a: bool, ports: PackedInt32Array) -> PackedInt32Array:
+	if not graph.has_method("junction_group") or not graph.has_method("junction_of"):
+		return ports
+	var group = graph.junction_group(graph.junction_of(key))
+	if group == null:
+		return ports
+	if group.ramp:
+		return PackedInt32Array()
+	var edge = graph.edges[edge_id]
+	var member: int = edge.a if at_a else edge.b
+	if not group.has_panel() or not group.panel_members.has(member):
+		return _incident_of(graph, member)
+	var arms := PackedInt32Array()
+	for node in group.panel_members:
+		arms.append_array(_incident_of(graph, node))
+	return arms
+
+
 # @AI:FN <=lane_graph_build._arms_covered ; arm candidates of a key: the whole group for a member, the node itself otherwise
 static func _arms_of(graph, key: int) -> PackedInt32Array:
 	if graph == null:

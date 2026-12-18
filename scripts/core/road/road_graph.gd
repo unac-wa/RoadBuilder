@@ -813,9 +813,12 @@ func toggle_junction_guide_override(nid: int, in_edge: int, in_lane: int, out_ed
 		added = false
 	else:
 		design.add_guide_override(in_edge, in_lane, out_edge, out_lane)
-	# @AI:WHY decal only: a guide row moves no vertex, it only changes lane arrows and the lane table
+	# A guided exit also determines the path painted inside a waiting area.
 	mark_decal()
-	mark_sim_node(nid)
+	if design.wait_for(in_edge, in_lane).x != JunctionDesign.WaitKind.NONE:
+		mark_node(nid)
+	else:
+		mark_sim_node(nid)
 	changed.emit()
 	return added
 
@@ -1056,6 +1059,7 @@ func _remap_lane_references(edge_id: int, index_map: PackedInt32Array) -> void:
 	for design in node_designs.values():
 		if design == null:
 			continue
+		design.remap_lane_controls(edge_id, index_map)
 		for i in range(design.guide_overrides.size() - 1, -1, -1):
 			var row: Vector4i = design.guide_overrides[i]
 			if row.x != edge_id and row.z != edge_id:

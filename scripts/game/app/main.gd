@@ -29,11 +29,14 @@ extends RoadBuilderInput
 
 # @AI:VAR boot gate: false while _ready waits for the first rendered frame
 var _boot_done := false
-# @AI:VAR signal panel cache: last pushed node + timings, so an unchanged plan is never repushed
+# Refresh editor data on selection or network changes, keep the live countdown separate.
 var _signal_ui_timer := 0.0
 var _perf_ui_timer := 0.0
 var _signal_last_node := -2
-var _signal_last_phases := PackedVector3Array()
+var _signal_revision := -1
+var _lamp_revision := -1
+var _signal_lane_version := -1
+var _signal_rows: Array[Dictionary] = []
 
 # @AI:VAR frame probe accumulators: reset by _probe_flush on every report
 const PERF_PROBE_INTERVAL_MS := 2000
@@ -64,6 +67,8 @@ func _ready() -> void:
 	add_child(_road_overlay)
 	get_window().focus_exited.connect(_cancel_pointer_gestures)
 	builder.mesh_rebuilt.connect(_sync_road_overlay)
+	builder.mesh_rebuilt.connect(_sync_wait_geometry)
+	builder.set_signal_state_provider(sim_world.signal_state_for)
 	builder.mesh_rebuild_rejected.connect(func(reason: String) -> void: hud.set_info(reason))
 	_connect_hud()
 	_setup_build_assist()
@@ -162,7 +167,12 @@ func _process_frame(_delta: float) -> void:
 		var sim_start := Time.get_ticks_usec()
 		if not _auto_pause or not _editing_active():
 			sim_world.advance(_delta)
+		else:
+			sim_world.refresh_paused_network()
 		sim_view.sync(_delta)
+		if _lamp_revision != sim_world.signals.lamp_revision:
+			_lamp_revision = sim_world.signals.lamp_revision
+			builder.refresh_signal_states()
 		if perf_probe:
 			var sim_usec := Time.get_ticks_usec() - sim_start
 			_probe_sim_usec += sim_usec
@@ -409,9 +419,20 @@ func _on_junction_guide_clear_requested() -> void:
 
 
 # @AI:BLOCK tags=signal,phase,timing,monitor
-# @AI:FN <=_process ; throttled monitor rows, then a plan refill only on a real change
-# @AI:WHY compare node + timings: pushing the plan every tick would overwrite an unsaved row draft
-# @AI:WHY throttle the poll: the plan lookup allocates a row array, 4 Hz is below human notice
+# Mesh jobs publish trim positions asynchronously. Refresh affected waiting paths
+# against their final faces even if the simulation consumed the graph edit earlier.
+func _sync_wait_geometry() -> void:
+	for eid in builder.last_job_edges():
+		if not graph.edges.has(eid):
+			continue
+		var edge := graph.edges[eid]
+		for end in [edge.a, edge.b]:
+			var design := graph.get_junction_design(graph.junction_rep(end))
+			if design != null and not design.wait_areas.is_empty():
+				graph.mark_sim_edge(eid)
+				break
+
+
 func _tick_signal_ui(delta: float) -> void:
 	if sim_world == null or hud == null:
 		return
@@ -419,36 +440,125 @@ func _tick_signal_ui(delta: float) -> void:
 	if _perf_ui_timer >= perf_ui_interval:
 		_perf_ui_timer = 0.0
 		hud.set_perf_stats(Engine.get_frames_per_second(), sim_world.vehicles.count())
+	_refresh_signal_editor()
 	_signal_ui_timer += delta
 	if _signal_ui_timer < signal_ui_interval:
 		return
 	_signal_ui_timer = 0.0
-	hud.set_signal_monitor(sim_world.signal_statuses())
-	var node := -1
-	if _selected_node != -1 and graph.nodes.has(_selected_node):
-		node = _selected_node
-	var timings := PackedVector3Array()
-	if node >= 0:
-		timings = sim_world.signal_phase_timings(node)
-	if node == _signal_last_node and timings == _signal_last_phases:
+	var statuses := sim_world.signal_statuses()
+	for status in statuses:
+		if status["node"] != _signal_last_node:
+			continue
+		var states: Dictionary[String, int] = {}
+		for row in _signal_rows:
+			states[row.key] = sim_world.signal_state_for(_signal_last_node, row.edge, row.slot)
+		status["states"] = states
+		break
+	hud.set_signal_monitor(statuses)
+
+
+func _refresh_signal_editor() -> void:
+	var node := _selected_node if _selected_edge == -1 and graph.nodes.has(_selected_node) else -1
+	var lanes := sim_world.lanes
+	var version := lanes.version if lanes != null else -1
+	if node == _signal_last_node and version == _signal_lane_version and _signal_revision == sim_world.signals.revision:
 		return
 	_signal_last_node = node
-	_signal_last_phases = timings
-	hud.set_signal_plan(node, timings)
-
-
-# @AI:FN <=hud.signal_phase_saved ; writes the core timing table, then repushes this node
-func _on_signal_phase_saved(node_id: int, phase_index: int, green: float, yellow: float, red: float) -> void:
-	if sim_world == null:
+	_signal_lane_version = version
+	_signal_revision = sim_world.signals.revision
+	_signal_rows = _signal_lane_rows(node)
+	var waiting: Array[Dictionary] = []
+	for row in _signal_rows:
+		if row.slot >= 0:
+			waiting.append(row)
+	HudJunctionBus.wait_lanes_changed.emit(waiting)
+	var plan := sim_world.signals.plan_for(node)
+	if plan == null:
+		var empty: Array[Dictionary] = []
+		HudSignalBus.signal_editor_changed.emit(-1, null, empty)
 		return
-	if not sim_world.set_signal_phase_timing(node_id, phase_index, green, yellow, red):
+	var draft := plan.duplicate_plan()
+	# Resolve legacy arm defaults once, so a saved plan follows stable lane identities.
+	for row in _signal_rows:
+		for i in draft.phases.size():
+			var mode := draft.lane_mode(i, row.key, row.arm)
+			if mode == SignalPlan.Mode.ENTER_WAIT and not row.wait_valid:
+				mode = SignalPlan.Mode.STOP
+			draft.set_lane_mode(i, row.key, mode)
+	HudSignalBus.signal_editor_changed.emit(node, draft, _signal_rows)
+
+
+func _signal_lane_rows(node: int) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	var lanes := sim_world.lanes
+	if node < 0 or lanes == null or lanes.arm_count(node) < SimWorld.SIGNAL_MIN_ARMS:
+		return rows
+	var design := graph.get_junction_design(node)
+	var roads := lanes.ports[node]
+	var bearings := lanes.arm_angles(node)
+	const SIDES := ["东", "东南", "南", "西南", "西", "西北", "北", "东北"]
+	for arm in roads.size():
+		var eid := roads[arm]
+		if not graph.edges.has(eid):
+			continue
+		var side: String = SIDES[posmod(roundi(bearings[arm] * 4.0 / PI), 8)]
+		var road_label := "%s侧 · 道路 #%d" % [side, eid]
+		var edge := graph.edges[eid]
+		var at_a := graph.junction_rep(edge.a) == node
+		var group := edge.lane_group
+		for slot in group.lanes.size():
+			var lane := group.lanes[slot]
+			if Lane.is_median(lane.kind) or lane.forward != at_a:
+				continue
+			var wait := design.wait_for(eid, slot) if design != null else Vector3.ZERO
+			var lane_id := lanes.lane_at(eid, slot)
+			var stop := lanes.wait_stop_of(lane_id)
+			rows.append({
+				"key": SignalPlan.lane_key(eid, slot), "arm": arm, "edge": eid, "slot": slot,
+				"edge_label": road_label,
+				"kind": "bike" if lane.kind == Lane.Kind.BIKE else "motor",
+				"label": "%d · %s" % [slot + 1, Lane.kind_label(lane.kind)],
+				"wait": wait, "wait_valid": wait.x != JunctionDesign.WaitKind.NONE and stop >= 0.0,
+				"actual_length": maxf(0.0, stop - lanes.run_of(lane_id)),
+				"actual_bend": lanes.wait_paths[lane_id].bend if lanes.wait_paths.has(lane_id) else 0.0,
+				"state": sim_world.signal_state_for(node, eid, slot),
+			})
+		for strip in edge.inbound_bike_strips(at_a):
+			rows.append({
+				"key": SignalPlan.lane_key(eid, strip), "arm": arm, "edge": eid, "slot": strip,
+				"edge_label": road_label, "kind": "bike",
+				"label": "左侧非机动车道" if strip == SignalPlan.BIKE_LEFT_SLOT else "右侧非机动车道",
+				"wait": Vector3.ZERO, "wait_valid": false,
+				"state": sim_world.signal_state_for(node, eid, strip),
+			})
+		var crossing := RoadEdge.SLOT_CROSSWALK_A if at_a else RoadEdge.SLOT_CROSSWALK_B
+		if graph.get_junction_crosswalk(node) and edge.get_marking_form(crossing) != RoadEdge.MarkingForm.NONE:
+			rows.append({
+				"key": SignalPlan.lane_key(eid, SignalPlan.WALK_SLOT), "arm": arm, "edge": eid,
+				"edge_label": road_label,
+				"slot": SignalPlan.WALK_SLOT, "kind": "walk", "label": "行人过街",
+				"wait": Vector3.ZERO, "wait_valid": false,
+				"state": sim_world.signal_state_for(node, eid, SignalPlan.WALK_SLOT),
+			})
+	return rows
+
+
+func _on_signal_plan_saved(node_id: int, plan: SignalPlan) -> void:
+	if node_id != _selected_node or plan == null or not graph.nodes.has(node_id):
+		return
+	var error := plan.validation_error()
+	if not error.is_empty():
+		hud.set_info(error)
+		return
+	_begin_edit()
+	if not sim_world.save_signal_plan(node_id, plan):
+		_history.cancel()
 		hud.set_info("该路口没有可编辑的信号机")
 		return
-	hud.set_info("已保存路口 #%d 相位 %d 配时" % [node_id, phase_index + 1])
-	var timings := sim_world.signal_phase_timings(node_id)
-	_signal_last_node = node_id
-	_signal_last_phases = timings
-	hud.set_signal_plan(node_id, timings)
+	_end_edit("junction.signal.%d" % node_id)
+	_mark_unsaved()
+	_refresh_signal_editor()
+	hud.set_info("已保存路口 #%d 的 %d 个相位，周期 %.1f 秒" % [node_id, plan.phases.size(), plan.cycle_length()])
 
 func _on_inspector_tab_selected(tab: int) -> void:
 	_hover_dirty = true

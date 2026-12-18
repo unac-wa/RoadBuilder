@@ -1,19 +1,24 @@
 class_name SignalSpec
 extends RefCounted
 
-# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=traffic_signal_spec|deps=none|callers=road_mesh_builder.gd,traffic_light_system.gd|risk=2
-#@ai:tags=traffic,signal,spec,phase
-# @AI:INVARIANT identity = (node_id, edge_id, phase); rebuild reuses units with equal identity
-
-# @AI:VAR identity: junction node, source edge, phase group (0 or 1)
+# One approach and its crossing. The node is the panel owner for grouped junctions.
 var node_id := -1
 var edge_id := -1
-var phase := 0
-
-# @AI:VAR placement frame: node pos, outward dir, trims and widths
 var pos := Vector3.ZERO
 var dir := Vector3.ZERO
-var half_width := 0.0
-var sidewalk := 0.0
-var trim := 0.0
+var right_pole := 0.0
+var left_pole := 0.0
+var has_crosswalk := false
+var lane_slots := PackedInt32Array()
+var lane_kinds := PackedInt32Array()
+var lane_offsets := PackedFloat32Array()
+
+
+func same_layout(other: SignalSpec) -> bool:
+	return has_crosswalk == other.has_crosswalk and lane_slots == other.lane_slots and lane_kinds == other.lane_kinds
+
+
+func same_placement(other: SignalSpec) -> bool:
+	return pos.is_equal_approx(other.pos) and dir.is_equal_approx(other.dir) \
+		and is_equal_approx(right_pole, other.right_pole) and is_equal_approx(left_pole, other.left_pole) \
+		and lane_offsets == other.lane_offsets

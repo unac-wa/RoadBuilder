@@ -1133,9 +1133,7 @@ const CHANNEL_STEP := 1.0
 const CHANNEL_MIN_WIDTH := 0.05
 const CHANNEL_MIN_ISLAND := 0.3
 
-# @AI:VAR wait area: remaining depth, inner end clamp
-const WAIT_MIN_DEPTH := 1.5
-const WAIT_END_MIN := 0.4
+const JunctionPath = preload("res://scripts/core/road/junction_lane_path.gd")
 
 
 # @AI:FN <=road_mesh_junction._build_intersection_surface ; design paint after hull, bands and anchors
@@ -1253,37 +1251,64 @@ func _build_channelization(node: NodeInfo, design: JunctionDesign, asphalt: Surf
 
 
 # @AI:BLOCK tags=junction.design,wait.area
-# @AI:FN <=_build_junction_design ; one dashed box per enabled arm, inside the junction panel
-# @AI:WHY near/far: the box grows from the stop line toward the panel centre, never crosses it
 func _build_wait_areas(node: NodeInfo, design: JunctionDesign, white: SurfaceBuilder) -> void:
+	if design.wait_areas.is_empty():
+		return
+	var entries: Array[JunctionPath.End] = []
+	var exits: Array[JunctionPath.End] = []
 	for arm in node.arms:
-		if arm.absorbed or not design.wait_areas.has(arm.edge_id):
-			continue
-		var row: Vector3 = design.wait_areas[arm.edge_id]
-		var kind := int(round(row.x))
-		if kind != JunctionDesign.WaitKind.STRAIGHT and kind != JunctionDesign.WaitKind.LEFT:
+		if arm.absorbed:
 			continue
 		var edge := ctx.snap_edge(arm.edge_id)
-		if edge == null:
-			continue
-		var span := JunctionDesignRules.wait_span(arm, edge, kind)
-		if span.y - span.x <= RoadGeometry.MIN_LENGTH:
-			continue
-		var trim := node.get_trim(arm.edge_id)
-		var near := trim - row.z
-		var far := maxf(near - row.y, WAIT_END_MIN)
-		if near <= 0.0 or near - far < WAIT_MIN_DEPTH:
-			continue
-		var shape := MeshMarkingRules.dash_shape(RoadEdge.MarkingForm.DASH_4_6)
-		var dash := shape.x
-		var period := shape.x + shape.y
-		var end_row := PackedVector3Array([
-			JunctionDesignRules.arm_point(node, arm, far, span.x), JunctionDesignRules.arm_point(node, arm, far, span.y)])
-		MeshRibbon.draw_dashed_polyline(white, end_row, LINE_WIDTH, dash, period, MARK_Y)
-		for r in [span.x, span.y]:
-			var side := PackedVector3Array([
-				JunctionDesignRules.arm_point(node, arm, far, r), JunctionDesignRules.arm_point(node, arm, near, r)])
-			MeshRibbon.draw_dashed_polyline(white, side, LINE_WIDTH, dash, period, MARK_Y)
+		var curve := ctx.snap_curve(arm.edge_id)
+		if edge != null and curve != null:
+			JunctionDesignRules.collect_wait_ends(arm, edge, curve, design, entries, exits)
+	for source in entries:
+		var path := JunctionPath.build(source, exits, design)
+		if path != null:
+			_draw_wait_area(path, source.width, white)
+
+
+# 标线与车辆都在相同的弧长处取点，横向停车线垂直于局部行驶方向。
+func _draw_wait_area(path: JunctionPath.Wait, width: float, white: SurfaceBuilder) -> void:
+	var half := width * 0.5 - LINE_WIDTH
+	var stop := path.pose_at(path.stop)
+	var right := stop.basis.z * half
+	MeshRibbon.marking_quad(white, stop.origin - right, stop.origin + right, MeshContext.STOP_LINE_WIDTH, MARK_Y)
+	var shape := MeshMarkingRules.dash_shape(RoadEdge.MarkingForm.DASH_1_1)
+	var rail_end := path.stop - MeshContext.STOP_LINE_WIDTH * 0.5
+	for side in [-half, half]:
+		var points := PackedVector3Array()
+		for i in path.points.size():
+			if path.cum[i] >= rail_end:
+				break
+			points.append(path.points[i] + RoadGeometry.lateral(path.headings[i]).normalized() * side)
+		var end := path.pose_at(rail_end)
+		points.append(end.origin + end.basis.z * side)
+		MeshRibbon.draw_dashed_polyline(white, points, LINE_WIDTH, shape.x, shape.x + shape.y, MARK_Y)
+	_draw_wait_arrow(path, half, white)
+
+
+func _draw_wait_arrow(path: JunctionPath.Wait, half: float, white: SurfaceBuilder) -> void:
+	var size := minf(3.0, path.stop * 0.7)
+	var start := (path.stop - size) * 0.5
+	var elbow := path.pose_at(start + size * 0.55)
+	var tip := path.pose_at(start + size)
+	var tail := path.pose_at(start)
+	var stem := PackedVector3Array([tail.origin, elbow.origin])
+	if path.kind == JunctionDesign.WaitKind.LEFT:
+		tip.origin -= tip.basis.z * minf(half * 0.7, size * 0.4)
+		var bend := path.pose_at(start + size * 0.7)
+		stem.append(bend.origin - bend.basis.z * minf(half * 0.2, size * 0.1))
+	MeshRibbon.draw_solid_polyline(white, stem, LINE_WIDTH, MARK_Y)
+	var base := RoadGeometry.at_height(stem[-1], MARK_Y)
+	var head := RoadGeometry.at_height(tip.origin, MARK_Y)
+	var length := base.distance_to(head)
+	var right := RoadGeometry.lateral((head - base).normalized())
+	var wide := right * (LINE_WIDTH * 1.6)
+	var narrow := right * (LINE_WIDTH * 0.05)
+	white.add_band_quad(base - wide, head - narrow, head + narrow, base + wide, UP,
+		Vector2.ZERO, Vector2(0.0, length), Vector2(1.0, length), Vector2.RIGHT)
 
 
 # @AI:VAR layer names of the MeshPaintJob tables: values defined in context/mesh_context.gd only

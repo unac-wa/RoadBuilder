@@ -257,6 +257,20 @@ func set_prop_override(p_settings: SidewalkPropSettings) -> void:
 	prop_override = p_settings.copy() if p_settings != null else null
 
 
+# The automatic curb strips follow the direction of the outermost lane. They
+# have their own stop lines and lamps, but no numbered LaneGraph slot.
+func inbound_bike_strips(at_a: bool) -> Dictionary[int, float]:
+	var strips: Dictionary[int, float] = {}
+	if lane_group.lanes.is_empty():
+		return strips
+	var widths := BikeLaneCalculator.compute(width, lane_group.total_width(), lane_group.offset)
+	if widths.x >= BikeLaneCalculator.MIN_BIKE_WIDTH and lane_group.lanes.back().forward == at_a:
+		strips[SignalPlan.BIKE_LEFT_SLOT] = (width - widths.x) * 0.5
+	if widths.y >= BikeLaneCalculator.MIN_BIKE_WIDTH and lane_group.lanes.front().forward == at_a:
+		strips[SignalPlan.BIKE_RIGHT_SLOT] = (widths.y - width) * 0.5
+	return strips
+
+
 # @AI:FN <=RoadGraph.reverse_lane_group ; mirrors every slot-keyed marking override
 # @AI:WHY lanes swap sides but slots keep their keys: paint set on the old side would stay there
 # @AI:INVARIANT interior slot i -> lane_count - i; left/right and curb left/right pairs swap

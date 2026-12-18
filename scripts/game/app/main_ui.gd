@@ -166,6 +166,11 @@ func _on_clear_requested() -> void:
 	_update_info()
 
 
+func _mark_unsaved() -> void:
+	_has_unsaved = true
+	_dirty_at_msec = Time.get_ticks_msec()
+
+
 # @AI:BLOCK tags=graph.changed,refresh
 # @AI:FN <=road_graph.gd:changed ; GC stale selection ids, then refresh markers
 # @AI:WHY selection may outlive its entity when remove_node cascades edges or clear runs
@@ -207,8 +212,7 @@ func _on_graph_changed() -> void:
 		_selected_arms.clear()
 		_dragging_arm.clear()
 	# @AI:WHY every topology edit restarts the autosave idle timer
-	_has_unsaved = true
-	_dirty_at_msec = Time.get_ticks_msec()
+	_mark_unsaved()
 	if _batch.ids.size() > 1:
 		# One inspector edit can emit changed once for every road.
 		if not _batch_refresh_pending:
@@ -359,19 +363,26 @@ func _on_junction_channel_changed(edge: int, enabled: bool, lane_width: float, t
 	_update_info()
 
 
-# @AI:FN <=hud.junction_wait_changed ; wait area kind + depth + offset of one arm
-func _on_junction_wait_changed(edge: int, kind: int, length: float, offset: float) -> void:
-	if _selected_node == -1 or not graph.nodes.has(_selected_node):
+# @AI:FN <=HudJunctionBus.junction_wait_changed ; one inbound lane per edit
+func _on_junction_wait_changed(edge: int, slot: int, kind: int, length: float, bend: float) -> void:
+	if not graph.nodes.has(_selected_node) or not graph.edges.has(edge) or graph.junction_degree(_selected_node) < 3:
+		return
+	var road := graph.edges[edge]
+	var lanes := road.lane_group.lanes
+	if slot < 0 or slot >= lanes.size() or Lane.is_median(lanes[slot].kind):
+		return
+	var exit_node := road.a if lanes[slot].forward else road.b
+	if graph.junction_rep(exit_node) != _selected_node:
+		return
+	var design := graph.get_junction_design(_selected_node)
+	design = design.copy() if design != null else JunctionDesign.new()
+	var previous := design.wait_for(edge, slot)
+	design.set_wait_area(edge, slot, kind, length, bend)
+	if design.wait_for(edge, slot) == previous:
 		return
 	_begin_edit()
-	var design := graph.get_or_create_junction_design(_selected_node)
-	if design == null:
-		_end_edit("junction.design")
-		return
-	design.set_wait_area(edge, kind, length, offset)
 	graph.set_junction_design(_selected_node, design)
-	_end_edit("junction.design")
-	_update_info()
+	_end_edit("junction.wait.%d.%d.%d" % [_selected_node, edge, slot])
 
 
 # @AI:FN <=hud.lane_add_requested ; inserts a lane, the selection follows the returned index

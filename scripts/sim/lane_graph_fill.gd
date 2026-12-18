@@ -9,6 +9,8 @@ class_name LaneGraphFill
 # @AI:INVARIANT port key = junction rep, all member arms share one port bucket
 # @AI:CONSTRAINT a static function never reaches an implicit instance: every table access goes through t
 
+const JunctionPath = preload("res://scripts/core/road/junction_lane_path.gd")
+
 
 # @AI:BLOCK tags=port.key,junction.rep,port.bucket ; one port bucket per port key, ordered by outward angle
 # @AI:FN <=lane_graph_build.full ; bucket arms by key, the order must match road_mesh_builder NodeInfo.arms
@@ -205,7 +207,7 @@ static func _fill_lane_row(t: LaneGraph, edge, curve: CurveSample, group: LaneGr
 	_write_stop_line(t, edge, lane, lane_id, base, solid_len)
 	var raw_speed: int = group.speed_limits[slot] if slot < group.speed_limits.size() else 0
 	t.speed_limit[lane_id] = float(raw_speed) / 3.6 if raw_speed > 0 else LaneGraph.DEFAULT_SPEED
-	_write_faces(t, lane_id, curve, base)
+	_write_faces(t, lane_id, curve)
 
 
 # @AI:FN <=_fill_lane_row, lane_graph_build._reset_rows ; stop line and approach solid zone measured from the entry face
@@ -226,18 +228,13 @@ static func _write_stop_line(t: LaneGraph, edge, lane: Lane, lane_id: int, base:
 
 # @AI:FN <=_fill_lane_row ; cache both faces once: the gap pass and the view read them
 # @AI:WHY here: point_at_station and the tangent lookup were paid per gap and per view lane
-static func _write_faces(t: LaneGraph, lane_id: int, curve: CurveSample, base: float) -> void:
-	var entry_station := t._entry_station(lane_id, curve)
-	var head := RoadGeometry.point_at_station(curve, entry_station)
-	var dir := LaneGraph._station_dir(curve, entry_station, head)
-	var travel := -dir if t.forward[lane_id] == 1 else dir
-	t._in_p[lane_id] = head + RoadGeometry.lateral(dir) * t.center[lane_id]
-	t._in_t[lane_id] = travel
-	var exit_station := entry_station - base if t.forward[lane_id] == 1 else entry_station + base
-	var exit_head := RoadGeometry.point_at_station(curve, exit_station)
-	var exit_dir := LaneGraph._station_dir(curve, exit_station, exit_head)
-	t._out_p[lane_id] = exit_head + RoadGeometry.lateral(exit_dir) * t.center[lane_id]
-	t._out_t[lane_id] = -exit_dir if t.forward[lane_id] == 1 else exit_dir
+static func _write_faces(t: LaneGraph, lane_id: int, curve: CurveSample) -> void:
+	var entry := t.face_pose(lane_id, false, curve)
+	var exit := t.face_pose(lane_id, true, curve)
+	t._in_p[lane_id] = entry.origin
+	t._in_t[lane_id] = entry.basis.x
+	t._out_p[lane_id] = exit.origin
+	t._out_t[lane_id] = exit.basis.x
 
 
 # @AI:FN <=_fill_edge, lane_graph_build._reset_rows ; painted approach solid length of the edge, 0 when the source carries none
@@ -269,7 +266,17 @@ static func _link_next(t: LaneGraph, graph) -> void:
 
 # @AI:FN <=_link_next, lane_graph_build.step ; rewrite one row of next_lane and manual
 static func _link_next_lane(t: LaneGraph, graph, lane_id: int) -> void:
-	var manual_id := _manual_next(t, graph, lane_id)
+	t.wait_paths.erase(lane_id)
+	var key := t.exit_node[lane_id]
+	var design = graph.get_junction_design(key) if graph.has_method("get_junction_design") else null
+	if design is JunctionDesign and t.arm_count(key) >= 3:
+		var path := _wait_path(t, graph, lane_id, design)
+		if path != null:
+			t.wait_paths[lane_id] = path
+			t.next_lane[lane_id] = LaneGraph.encode(path.target.edge, path.target.slot)
+			t.manual[lane_id] = 1 if path.manual else 0
+			return
+	var manual_id := _manual_next(t, design, lane_id)
 	if manual_id >= 0:
 		t.next_lane[lane_id] = manual_id
 		t.manual[lane_id] = 1
@@ -285,11 +292,8 @@ static func _link_next_lane(t: LaneGraph, graph, lane_id: int) -> void:
 
 # @AI:FN <=_link_next_lane ; lane of a stored guide pair that departs from the source lane's exit, else -1
 # @AI:WHY design on the key: designs are stored on the junction rep, which is exactly the port key
-static func _manual_next(t: LaneGraph, graph, lane_id: int) -> int:
-	if graph == null or not graph.has_method("get_junction_design"):
-		return -1
+static func _manual_next(t: LaneGraph, design, lane_id: int) -> int:
 	var exit_key := t.exit_node[lane_id]
-	var design = graph.get_junction_design(exit_key)
 	if design == null:
 		return -1
 	for row in design.guide_overrides:
@@ -299,6 +303,27 @@ static func _manual_next(t: LaneGraph, graph, lane_id: int) -> int:
 		if t.is_valid(target) and t.entry_node[target] == exit_key:
 			return target
 	return -1
+
+
+static func _wait_path(t: LaneGraph, graph, lane_id: int, design: JunctionDesign) -> JunctionPath.Wait:
+	var edge_id := t.edge_id_of[lane_id]
+	var slot := t.slot_of[lane_id]
+	if design.wait_for(edge_id, slot).x == JunctionDesign.WaitKind.NONE:
+		return null
+	var key := t.exit_node[lane_id]
+	var arms := LaneGraphSource._wait_arms(graph, key, edge_id, t.forward[lane_id] == 1, t.ports[key])
+	if arms.size() < 3:
+		return null
+	var source := JunctionPath.End.new(edge_id, slot, graph.edges[edge_id].lane_group.lanes[slot], t.face_pose_of(lane_id, true))
+	var exits: Array[JunctionPath.End] = []
+	for eid in arms:
+		if eid == edge_id or not t.edge_nodes.has(eid) or t.edge_nodes[eid].x == t.edge_nodes[eid].y:
+			continue
+		var group: LaneGroup = graph.edges[eid].lane_group
+		for target in t.entry_lanes(key, eid):
+			var dest_slot := t.slot_of[target]
+			exits.append(JunctionPath.End.new(eid, dest_slot, group.lanes[dest_slot], t.face_pose_of(target, false)))
+	return JunctionPath.build(source, exits, design)
 
 
 # @AI:FN <=_fill_edge ; same direction neighbours across a non median lane, plus the boundary style
@@ -360,6 +385,7 @@ static func _link_gap_lane(t: LaneGraph, lane_id: int) -> void:
 	var next := t.next_lane[lane_id]
 	if next < 0:
 		return
-	var gap := t._out_p[lane_id].distance_to(t._in_p[next])
+	var path: JunctionPath.Wait = t.wait_paths.get(lane_id)
+	var gap := path.total if path != null else t._out_p[lane_id].distance_to(t._in_p[next])
 	t.next_gap[lane_id] = gap
 	t.length[lane_id] += gap

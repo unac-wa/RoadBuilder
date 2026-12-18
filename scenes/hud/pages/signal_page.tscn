@@ -2,6 +2,7 @@
 
 [ext_resource type="Script" path="res://scripts/hud/block/signal_page.gd" id="1_page"]
 [ext_resource type="Script" path="res://scripts/hud/widget/collapse_arrow.gd" id="2_arrow"]
+[ext_resource type="PackedScene" path="res://scenes/hud/rows/signal_phase_row.tscn" id="3_phase"]
 
 [sub_resource type="ButtonGroup" id="ButtonGroup_modes"]
 
@@ -92,23 +93,62 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
-text = "逐相位配置红灯(全红窗口)/黄灯/绿灯时长(0~600秒),单相位保存,支持复制粘贴"
+text = "选择三岔及以上的路口配置信号机"
 autowrap_mode = 3
 
-[node name="CycleLabel" type="Label" parent="Section/Body/ConfigBox"]
+[node name="Editor" type="VBoxContainer" parent="Section/Body/ConfigBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="CycleLabel" type="Label" parent="Section/Body/ConfigBox/Editor"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
 theme_override_font_sizes/font_size = 16
-text = "周期 0.0 s / 0 个相位"
+text = "周期 0.0 秒 · 0 个相位"
+autowrap_mode = 3
 
-[node name="PhaseBox" type="VBoxContainer" parent="Section/Body/ConfigBox"]
+[node name="LivePhase" type="Label" parent="Section/Body/ConfigBox/Editor"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_font_sizes/font_size = 13
+autowrap_mode = 3
 
-[node name="ErrorLabel" type="Label" parent="Section/Body/ConfigBox"]
+[node name="PhaseTools" type="HBoxContainer" parent="Section/Body/ConfigBox/Editor"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="PhaseSelect" type="OptionButton" parent="Section/Body/ConfigBox/Editor/PhaseTools"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 30)
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "选择要编辑的相位"
+
+[node name="AddPhase" type="Button" parent="Section/Body/ConfigBox/Editor/PhaseTools"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+theme_type_variation = &"GhostButton"
+theme_override_font_sizes/font_size = 13
+text = "新增相位"
+
+[node name="RemovePhase" type="Button" parent="Section/Body/ConfigBox/Editor/PhaseTools"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+theme_type_variation = &"GhostButton"
+theme_override_font_sizes/font_size = 13
+text = "删除相位"
+
+[node name="PhaseRow" parent="Section/Body/ConfigBox/Editor" instance=ExtResource("3_phase")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="ErrorLabel" type="Label" parent="Section/Body/ConfigBox/Editor"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
@@ -116,13 +156,44 @@ theme_override_colors/font_color = Color(1, 0.38, 0.3, 1)
 theme_override_font_sizes/font_size = 13
 autowrap_mode = 3
 
-[node name="StatusLabel" type="Label" parent="Section/Body/ConfigBox"]
+[node name="Conflict" type="Label" parent="Section/Body/ConfigBox/Editor"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.70, 0.25, 1)
+theme_override_font_sizes/font_size = 13
+autowrap_mode = 3
+
+[node name="StatusLabel" type="Label" parent="Section/Body/ConfigBox/Editor"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
 autowrap_mode = 3
+
+[node name="LaneSeparator" type="HSeparator" parent="Section/Body/ConfigBox/Editor"]
+layout_mode = 2
+
+[node name="LaneTitle" type="Label" parent="Section/Body/ConfigBox/Editor"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
+theme_override_font_sizes/font_size = 14
+text = "车道指令与实时灯色"
+
+[node name="LaneHint" type="Label" parent="Section/Body/ConfigBox/Editor"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
+theme_override_font_sizes/font_size = 13
+text = "中间显示实时灯色，右侧设置所选相位。先在交口页启用待行区，再分两个相位设置进区和放行。红灯下的青色灯条表示仅可进区。"
+autowrap_mode = 3
+
+[node name="LaneList" type="VBoxContainer" parent="Section/Body/ConfigBox/Editor"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
 
 [node name="MonitorBox" type="VBoxContainer" parent="Section/Body"]
 unique_name_in_owner = true

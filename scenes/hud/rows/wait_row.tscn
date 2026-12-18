@@ -3,34 +3,68 @@
 [ext_resource type="Script" path="res://scripts/hud/row/wait_row.gd" id="1_row"]
 [ext_resource type="Script" path="res://scripts/hud/widget/drag_number.gd" id="2_number"]
 
-[node name="WaitRow" type="HBoxContainer"]
-theme_override_constants/separation = 8
+[node name="WaitRow" type="VBoxContainer"]
+theme_override_constants/separation = 3
 script = ExtResource("1_row")
 
 [node name="Title" type="Label" parent="."]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_horizontal = 3
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
 theme_override_font_sizes/font_size = 13
-clip_text = true
+text_overrun_behavior = 3
 
-[node name="Kind" type="OptionButton" parent="."]
+[node name="Controls" type="HFlowContainer" parent="."]
+layout_mode = 2
+theme_override_constants/h_separation = 10
+theme_override_constants/v_separation = 4
+
+[node name="Kind" type="OptionButton" parent="Controls"]
 unique_name_in_owner = true
 layout_mode = 2
-custom_minimum_size = Vector2(102, 0)
+custom_minimum_size = Vector2(78, 30)
+tooltip_text = "待行区类型"
 
-[node name="Length" type="LineEdit" parent="."]
+[node name="LengthField" type="HBoxContainer" parent="Controls"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="Controls/LengthField"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.72, 0.72, 0.75, 1)
+theme_override_font_sizes/font_size = 13
+text = "长度 m"
+
+[node name="Length" type="LineEdit" parent="Controls/LengthField"]
 unique_name_in_owner = true
 layout_mode = 2
-custom_minimum_size = Vector2(84, 0)
-tooltip_text = "待行区深度 3~15 m"
+custom_minimum_size = Vector2(60, 30)
+tooltip_text = "从交口入口沿行驶轨迹量至第二道停车线，3–40 米"
 script = ExtResource("2_number")
 
-[node name="Offset" type="LineEdit" parent="."]
+[node name="BendField" type="HBoxContainer" parent="Controls"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="Controls/BendField"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.72, 0.72, 0.75, 1)
+theme_override_font_sizes/font_size = 13
+text = "弯度 m"
+
+[node name="Bend" type="LineEdit" parent="Controls/BendField"]
 unique_name_in_owner = true
 layout_mode = 2
-custom_minimum_size = Vector2(84, 0)
-tooltip_text = "距停止线退让 0~6 m"
+custom_minimum_size = Vector2(60, 30)
+tooltip_text = "轨迹的横向偏移，左正右负，范围为 −6 至 6 米"
 script = ExtResource("2_number")
+
+[node name="Warning" type="Label" parent="."]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 0.64, 0.25, 1)
+theme_override_font_sizes/font_size = 13
+autowrap_mode = 3

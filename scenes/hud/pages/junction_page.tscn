@@ -299,7 +299,16 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
-text = "直行或左转待行区,退让量以停止线为基准"
+text = "按进口车道手动启用。长度从斑马线后的交口入口沿轨迹量取，弯度左正右负。再到红绿灯页设置进区和放行相位。"
+autowrap_mode = 3
+
+[node name="WaitEmpty" type="Label" parent="DesignBox/WaitSection/WaitBody"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
+theme_override_font_sizes/font_size = 13
+text = "此路口没有可设置待行区的来向车道"
 autowrap_mode = 3
 
 [node name="WaitBox" type="VBoxContainer" parent="DesignBox/WaitSection/WaitBody"]

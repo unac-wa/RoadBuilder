@@ -1,266 +1,237 @@
 class_name TrafficLightSystem
 extends Node3D
 
-# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=traffic_signals|deps=signal_spec.gd,signal_unit.gd|callers=road_mesh_builder.gd|risk=2
-#@ai:tags=traffic,signal,light,node,reuse,view.range,cull
-# @AI:INVARIANT reuse units by key+phase to avoid rebuild churn
-# @AI:INVARIANT phase 0 and 1 alternate opposing arms; no all-green overlap
-# @AI:HAZARD _process runs even when hidden; early-out relies on _units emptiness
-
-enum PhaseGroup {
-	A,
-	B,
-}
-
-# @AI:VAR phase timeline (s): p0 green<6.5, yellow<8, red<8.5 ; p1 red<8.5, green<15, yellow<16
-const CYCLE := 16.0
-const PHASE_A_GREEN_END := 6.5
-const PHASE_A_YELLOW_END := 8.0
-const PHASE_A_RED_END := 8.5
-const PHASE_B_GREEN_END := 15.0
-const PHASE_B_YELLOW_END := 16.0
-
-# @AI:VAR placement: trim clearance + mast lateral cap
-const TRIM_CLEARANCE := 1.2
-const SIDEWALK_OFFSET_RATIO := 0.45
-const SIDEWALK_OFFSET_MAX := 1.3
-# @AI:VAR view culling: a whole light drops out by distance, well inside the 1500m road LOD radius
-# @AI:WHY margin: range test uses the instance AABB centre, a near pole must not pop at the screen edge
 const SIGNAL_VIEW_END := 900.0
 const SIGNAL_VIEW_END_MARGIN := 64.0
+const POLE_WIDTH := 0.16
+const ARM_HEIGHT := 5.55
+const POLE_HEIGHT := 5.72
+const CROSSWALK_POLE_HEIGHT := 2.45
+const VEHICLE_HEAD_HEIGHT := 4.98
+const PEDESTRIAN_HEAD_HEIGHT := 1.98
 
-# @AI:VAR pole/arm/housing dimensions
-const POLE_HEIGHT := 3.85
-const POLE_SIZE := Vector3(0.16, POLE_HEIGHT, 0.16)
-const POLE_LIFT := 1.925
-const ARM_LENGTH := 2.7
-const ARM_SIZE := Vector3(ARM_LENGTH, 0.11, 0.11)
-const ARM_LIFT := 3.62
-const HOUSING_SIZE := Vector3(0.44, 1.04, 0.28)
-const HOUSING_LATERAL := 2.55
-const HOUSING_LIFT := 3.02
 
-# @AI:VAR lamp dimensions and offsets
-const LAMP_RADIUS := 0.11
-const LAMP_HEIGHT := 0.05
-const LAMP_SEGMENTS := 18
-const LAMP_OFFSET_Z := -0.16
-const LAMP_TOP_LIFT := 3.32
-const LAMP_MID_LIFT := 3.02
-const LAMP_LOW_LIFT := 2.72
-const TOP_RADIUS := 0.14
-const TOP_LIFT := 3.56
+class Approach:
+	var spec: SignalSpec
+	var root: Node3D
+	var right_pole: MeshInstance3D
+	var left_pole: MeshInstance3D
+	var arm: MeshInstance3D
+	var lanes: Array[SignalUnit] = []
+	var pedestrians: Array[SignalUnit] = []
 
-# @AI:VAR emission tuning: lit vs unlit vs repeater
-const OFF_EMISSION := 0.0
-const ON_EMISSION := 3.2
-const TOP_EMISSION := 2.4
-const LAMP_DARKEN_INIT := 0.75
-const LAMP_DARKEN_OFF := 0.78
 
-# @AI:VAR live units + clock + shared materials
-var _units: Array[SignalUnit] = []
-var _time := 0.0
+var _approaches: Dictionary[Vector2i, Approach] = {}
+var _state_provider: Callable
+var _box_mesh: BoxMesh
+var _lamp_mesh: CylinderMesh
 var _metal: StandardMaterial3D
-var _housing_mat: StandardMaterial3D
+var _housing: StandardMaterial3D
+var _lit: Array[StandardMaterial3D] = []
+var _dark: Array[StandardMaterial3D] = []
+var _off: StandardMaterial3D
 
 
-# @AI:BLOCK tags=signal.build,reuse,pose
-# @AI:FN lazy init; called from rebuild so headless import never touches it
-func _ensure_materials() -> void:
-	if _metal != null:
+func set_signal_state_provider(provider: Callable) -> void:
+	_state_provider = provider
+	refresh_states()
+
+
+func rebuild(specs: Array[SignalSpec]) -> void:
+	if not specs.is_empty():
+		_ensure_resources()
+	var next: Dictionary[Vector2i, Approach] = {}
+	for spec in specs:
+		var key := Vector2i(spec.node_id, spec.edge_id)
+		var approach: Approach = _approaches.get(key)
+		_approaches.erase(key)
+		if approach != null and not approach.spec.same_layout(spec):
+			_remove_approach(approach)
+			approach = null
+		if approach == null:
+			approach = _build_approach(spec)
+		_place_approach(approach, spec)
+		next[key] = approach
+	for key in _approaches:
+		_remove_approach(_approaches[key])
+	_approaches = next
+	refresh_states()
+
+
+func _ensure_resources() -> void:
+	if _box_mesh != null:
 		return
+	_box_mesh = BoxMesh.new()
+	_box_mesh.size = Vector3.ONE
+	_lamp_mesh = CylinderMesh.new()
+	_lamp_mesh.top_radius = 0.5
+	_lamp_mesh.bottom_radius = 0.5
+	_lamp_mesh.height = 1.0
+	_lamp_mesh.radial_segments = 16
 	_metal = StandardMaterial3D.new()
 	_metal.albedo_color = Color(0.44, 0.46, 0.48)
 	_metal.metallic = 0.45
 	_metal.roughness = 0.4
-	_housing_mat = StandardMaterial3D.new()
-	_housing_mat.albedo_color = Color(0.11, 0.12, 0.13)
-	_housing_mat.metallic = 0.2
-	_housing_mat.roughness = 0.45
+	_housing = StandardMaterial3D.new()
+	_housing.albedo_color = Color(0.11, 0.12, 0.13)
+	_housing.metallic = 0.2
+	_housing.roughness = 0.45
+	_off = _lamp_material(SignalUnit.color_for(SignalUnit.State.OFF), false)
+	for state in SignalUnit.STATE_COUNT:
+		var color := SignalUnit.color_for(state)
+		_lit.append(_lamp_material(color, true))
+		_dark.append(_lamp_material(color.darkened(0.86), false))
 
 
-# @AI:SYNC paint/mesh_marks.gd:_build_traffic
-# @AI:FN <=paint/mesh_marks.gd:_build_traffic only caller; full graph mut => specs each rebuild
-# @AI:WHY reuse path: pose-only updates when keys+phases match, avoids alloc churn per edit
-func rebuild(specs: Array[SignalSpec]) -> void:
-	_ensure_materials()
-	if _can_reuse(specs):
-		for i in specs.size():
-			_update_pose(_units[i], specs[i])
-		return
-	for child in get_children():
-		remove_child(child)
-		child.queue_free()
-	_units.clear()
-	for spec in specs:
-		_build_signal(spec)
+func _lamp_material(color: Color, glowing: bool) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.emission_enabled = glowing
+	material.emission = color
+	material.emission_energy_multiplier = 2.4 if glowing else 0.0
+	return material
 
 
-# @AI:FN <=rebuild ; same count and same identity per slot
-func _can_reuse(specs: Array[SignalSpec]) -> bool:
-	if specs.size() != _units.size():
-		return false
-	for i in specs.size():
-		var unit := _units[i]
-		var spec := specs[i]
-		if spec.node_id != unit.node_id or spec.edge_id != unit.edge_id or spec.phase != unit.phase:
-			return false
-	return true
-
-
-# @AI:FN <=_build_signal, _update_pose ; pure function of spec
-# @AI:WHY trim clearance clears hull; lateral offset keeps mast on sidewalk, capped
-func _signal_world_position(spec: SignalSpec) -> Vector3:
-	var dir := spec.dir
-	var lat := RoadGeometry.lateral(dir)
-	var lateral := spec.half_width + minf(spec.sidewalk * SIDEWALK_OFFSET_RATIO, SIDEWALK_OFFSET_MAX)
-	return spec.pos + dir * (spec.trim + TRIM_CLEARANCE) + lat * lateral
-
-
-# @AI:FN <=_build_signal, _update_pose ; head faces back along the arm
-func _signal_yaw(spec: SignalSpec) -> float:
-	return atan2(spec.dir.x, spec.dir.z)
-
-
-# @AI:FN <=rebuild when identity changed; builds pole/arm/housing/3 lamps/top repeater
-func _build_signal(spec: SignalSpec) -> void:
+func _build_approach(spec: SignalSpec) -> Approach:
+	var approach := Approach.new()
 	var root := Node3D.new()
-	root.position = _signal_world_position(spec)
-	root.rotation.y = _signal_yaw(spec)
+	root.name = "Approach_%d_%d" % [spec.node_id, spec.edge_id]
 	add_child(root)
-
-	_make_box(root, POLE_SIZE, Vector3(0.0, POLE_LIFT, 0.0), _metal)
-	_make_box(root, ARM_SIZE, Vector3(ARM_LENGTH * 0.5, ARM_LIFT, 0.0), _metal)
-	_make_box(root, HOUSING_SIZE, Vector3(HOUSING_LATERAL, HOUSING_LIFT, 0.0), _housing_mat)
-
-	# @AI:VAR lamps face -Z of root; order matches SignalUnit.State
-	var lamps: Array[StandardMaterial3D] = []
-	lamps.resize(SignalUnit.STATE_COUNT)
-	lamps[SignalUnit.State.RED] = _make_lamp(root, Vector3(HOUSING_LATERAL, LAMP_TOP_LIFT, LAMP_OFFSET_Z), SignalUnit.State.RED)
-	lamps[SignalUnit.State.YELLOW] = _make_lamp(root, Vector3(HOUSING_LATERAL, LAMP_MID_LIFT, LAMP_OFFSET_Z), SignalUnit.State.YELLOW)
-	lamps[SignalUnit.State.GREEN] = _make_lamp(root, Vector3(HOUSING_LATERAL, LAMP_LOW_LIFT, LAMP_OFFSET_Z), SignalUnit.State.GREEN)
-
-	# @AI:WHY top repeater = full-circle indicator visible from the top-down camera
-	var top_material := StandardMaterial3D.new()
-	top_material.albedo_color = Color(0.07, 0.075, 0.08)
-	top_material.emission_enabled = true
-	top_material.emission = SignalUnit.color_for(SignalUnit.State.GREEN)
-	top_material.emission_energy_multiplier = OFF_EMISSION
-	top_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	var top_lamp := MeshInstance3D.new()
-	var top_mesh := CylinderMesh.new()
-	top_mesh.top_radius = TOP_RADIUS
-	top_mesh.bottom_radius = TOP_RADIUS
-	top_mesh.height = LAMP_HEIGHT
-	top_mesh.radial_segments = LAMP_SEGMENTS
-	top_lamp.mesh = top_mesh
-	top_lamp.material_override = top_material
-	top_lamp.position = Vector3(HOUSING_LATERAL, TOP_LIFT, 0.0)
-	top_lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_apply_view_range(top_lamp)
-	root.add_child(top_lamp)
-
-	var unit := SignalUnit.new(spec.node_id, spec.edge_id, spec.phase)
-	unit.root = root
-	unit.lamps = lamps
-	unit.top = top_material
-	_units.append(unit)
+	approach.root = root
+	var height := POLE_HEIGHT if not spec.lane_slots.is_empty() else CROSSWALK_POLE_HEIGHT
+	approach.right_pole = _make_box(root, Vector3(POLE_WIDTH, height, POLE_WIDTH), Vector3(0.0, height * 0.5, 0.0), _metal)
+	if not spec.lane_slots.is_empty():
+		approach.arm = _make_box(root, Vector3(1.0, 0.12, 0.12), Vector3(0.0, ARM_HEIGHT, 0.0), _metal)
+	for i in spec.lane_slots.size():
+		var bike := spec.lane_kinds[i] == Lane.Kind.BIKE
+		approach.lanes.append(_build_head(root, "Lane_%d" % spec.lane_slots[i], bike, false))
+	if spec.has_crosswalk:
+		approach.left_pole = _make_box(root, Vector3(POLE_WIDTH, CROSSWALK_POLE_HEIGHT, POLE_WIDTH), Vector3(0.0, CROSSWALK_POLE_HEIGHT * 0.5, 0.0), _metal)
+		approach.pedestrians.append(_build_head(root, "CrosswalkRight", false, true))
+		approach.pedestrians.append(_build_head(root, "CrosswalkLeft", false, true))
+	return approach
 
 
-# @AI:FN <=_build_signal ; axis-aligned box mesh helper
-func _make_box(root: Node3D, size: Vector3, local_pos: Vector3, material: Material) -> MeshInstance3D:
-	var box := MeshInstance3D.new()
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	box.mesh = mesh
-	box.material_override = material
-	box.position = local_pos
-	box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	_apply_view_range(box)
-	root.add_child(box)
-	return box
+func _build_head(parent: Node3D, head_name: String, bike: bool, pedestrian: bool) -> SignalUnit:
+	var unit := SignalUnit.new()
+	var head := Node3D.new()
+	head.name = head_name
+	parent.add_child(head)
+	unit.root = head
+	var housing_size := Vector3(0.42, 1.02, 0.24)
+	if bike:
+		housing_size = Vector3(0.73, 0.32, 0.22)
+	elif pedestrian:
+		housing_size = Vector3(0.38, 0.68, 0.22)
+	_make_box(head, housing_size, Vector3.ZERO, _housing)
+	unit.lamps.resize(SignalUnit.STATE_COUNT)
+	var front := housing_size.z * 0.5
+	var lens_size := 0.17 if bike else 0.23
+	var red := Vector3(0.0, 0.27, front)
+	var yellow := Vector3(0.0, 0.0, front)
+	var green := Vector3(0.0, -0.27, front)
+	if bike:
+		red = Vector3(-0.22, 0.0, front)
+		green = Vector3(0.22, 0.0, front)
+	elif pedestrian:
+		red.y = 0.16
+		green.y = -0.16
+	unit.lamps[SignalUnit.State.RED] = _make_lens(head, red, lens_size, SignalUnit.State.RED, pedestrian)
+	unit.lamps[SignalUnit.State.GREEN] = _make_lens(head, green, lens_size, SignalUnit.State.GREEN, pedestrian)
+	if not pedestrian:
+		unit.lamps[SignalUnit.State.YELLOW] = _make_lens(head, yellow, lens_size, SignalUnit.State.YELLOW, false)
+		var entry_state := SignalUnit.State.ENTER_WAIT_AREA
+		var entry_y := -0.12 if bike else -0.455
+		unit.lamps[entry_state] = _make_box(head, Vector3(0.29, 0.055, 0.025), Vector3(0.0, entry_y, front), _dark[entry_state], false)
+	unit.top = _make_part(head, _lamp_mesh, Vector3(0.25, 0.035, 0.25), Vector3(0.0, housing_size.y * 0.5 + 0.016, 0.0), _off, false)
+	return unit
 
 
-# @AI:FN <=_make_box, _make_lamp, _build_signal top repeater ; engine skips the part beyond range
-# @AI:WHY per instance not per root: visibility range lives on GeometryInstance3D, a Node3D cannot hold it
-func _apply_view_range(inst: GeometryInstance3D) -> void:
-	inst.visibility_range_end = SIGNAL_VIEW_END
-	inst.visibility_range_end_margin = SIGNAL_VIEW_END_MARGIN
+func _place_approach(approach: Approach, spec: SignalSpec) -> void:
+	approach.spec = spec
+	approach.root.position = spec.pos
+	# Local +Z faces approaching drivers and +X is to their right.
+	approach.root.rotation.y = atan2(spec.dir.x, spec.dir.z)
+	approach.right_pole.position.x = spec.right_pole
+	var arm_min := spec.right_pole
+	var arm_max := spec.right_pole
+	for i in approach.lanes.size():
+		var x := spec.lane_offsets[i]
+		var lane := approach.lanes[i]
+		var y := ARM_HEIGHT - 0.19 if spec.lane_kinds[i] == Lane.Kind.BIKE else VEHICLE_HEAD_HEIGHT
+		lane.root.position = Vector3(x, y, 0.0)
+		arm_min = minf(arm_min, x - 0.2)
+		arm_max = maxf(arm_max, x + 0.2)
+	if approach.arm != null:
+		approach.arm.position.x = (arm_min + arm_max) * 0.5
+		approach.arm.scale.x = arm_max - arm_min
+	if approach.left_pole != null:
+		approach.left_pole.position.x = spec.left_pole
+		var right := approach.pedestrians[0].root
+		right.position = Vector3(spec.right_pole - 0.18, PEDESTRIAN_HEAD_HEIGHT, 0.0)
+		right.rotation.y = -PI * 0.5
+		var left := approach.pedestrians[1].root
+		left.position = Vector3(spec.left_pole + 0.18, PEDESTRIAN_HEAD_HEIGHT, 0.0)
+		left.rotation.y = PI * 0.5
 
 
-# @AI:FN reuse path only; keeps existing nodes, moves with edited geometry
-func _update_pose(unit: SignalUnit, spec: SignalSpec) -> void:
-	unit.root.position = _signal_world_position(spec)
-	unit.root.rotation.y = _signal_yaw(spec)
+func _remove_approach(approach: Approach) -> void:
+	remove_child(approach.root)
+	approach.root.queue_free()
 
 
-# @AI:FN <=_build_signal ; returns material so the unit can switch its state
-func _make_lamp(root: Node3D, local_pos: Vector3, state: int) -> StandardMaterial3D:
-	var color := SignalUnit.color_for(state)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color.darkened(LAMP_DARKEN_INIT)
-	mat.emission_enabled = true
-	mat.emission = color
-	mat.emission_energy_multiplier = OFF_EMISSION
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	var lamp := MeshInstance3D.new()
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = LAMP_RADIUS
-	mesh.bottom_radius = LAMP_RADIUS
-	mesh.height = LAMP_HEIGHT
-	mesh.radial_segments = LAMP_SEGMENTS
-	lamp.mesh = mesh
-	lamp.material_override = mat
-	lamp.rotation.x = PI * 0.5
-	lamp.position = local_pos
-	lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_apply_view_range(lamp)
-	root.add_child(lamp)
-	return mat
+func _make_lens(root: Node3D, pos: Vector3, size: float, color: int, square: bool) -> MeshInstance3D:
+	if square:
+		return _make_box(root, Vector3(size, size, 0.032), pos, _dark[color], false)
+	var lens := _make_part(root, _lamp_mesh, Vector3(size, 0.04, size), pos, _dark[color], false)
+	lens.rotation.x = PI * 0.5
+	return lens
 
 
-# @AI:BLOCK tags=phase,animate,lamp.state
-# @AI:FN phase timeline; phase 0 green<6.5, yellow<8, else red; phase 1 red<8.5, green<15, yellow<16
-func _process(delta: float) -> void:
-	if _units.is_empty():
-		return
-	_time = fmod(_time + delta, CYCLE)
-	for unit in _units:
-		var state := state_for(unit.phase, _time)
-		if unit.state == state:
-			continue
-		unit.state = state
-		_apply_state(unit, state)
+func _make_box(root: Node3D, size: Vector3, pos: Vector3, material: Material, shadow := true) -> MeshInstance3D:
+	return _make_part(root, _box_mesh, size, pos, material, shadow)
 
 
-# @AI:FN pure phase mapping; shared by _process and future tests
-static func state_for(phase: int, t: float) -> int:
-	if phase == PhaseGroup.A:
-		if t < PHASE_A_GREEN_END:
-			return SignalUnit.State.GREEN
-		if t < PHASE_A_YELLOW_END:
-			return SignalUnit.State.YELLOW
-		return SignalUnit.State.RED
-	if t < PHASE_A_RED_END:
-		return SignalUnit.State.RED
-	if t < PHASE_B_GREEN_END:
-		return SignalUnit.State.GREEN
-	if t < PHASE_B_YELLOW_END:
-		return SignalUnit.State.YELLOW
-	return SignalUnit.State.RED
+func _make_part(root: Node3D, mesh: Mesh, size: Vector3, pos: Vector3, material: Material, shadow: bool) -> MeshInstance3D:
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.scale = size
+	instance.position = pos
+	instance.material_override = material
+	if not shadow:
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	instance.visibility_range_end = SIGNAL_VIEW_END
+	instance.visibility_range_end_margin = SIGNAL_VIEW_END_MARGIN
+	root.add_child(instance)
+	return instance
 
 
-# @AI:FN <=_process ; unlit lamps darkened, emission 0; top mirrors the active color
+func refresh_states() -> void:
+	var has_provider := _state_provider.is_valid()
+	for key in _approaches:
+		var approach := _approaches[key]
+		var spec := approach.spec
+		for i in approach.lanes.size():
+			var state := int(_state_provider.call(spec.node_id, spec.edge_id, spec.lane_slots[i])) if has_provider else SignalUnit.State.OFF
+			_apply_state(approach.lanes[i], state)
+		if spec.has_crosswalk:
+			var state := int(_state_provider.call(spec.node_id, spec.edge_id, -1)) if has_provider else SignalUnit.State.OFF
+			for unit in approach.pedestrians:
+				_apply_state(unit, state)
+
+
 func _apply_state(unit: SignalUnit, state: int) -> void:
-	for lamp_state in SignalUnit.STATE_COUNT:
-		var mat := unit.lamps[lamp_state]
-		var base := SignalUnit.color_for(lamp_state)
-		var is_on := lamp_state == state
-		mat.albedo_color = base if is_on else base.darkened(LAMP_DARKEN_OFF)
-		mat.emission_energy_multiplier = ON_EMISSION if is_on else OFF_EMISSION
-	var active := SignalUnit.color_for(state)
-	unit.top.albedo_color = active
-	unit.top.emission = active
-	unit.top.emission_energy_multiplier = TOP_EMISSION
+	if unit.state == state:
+		return
+	unit.state = state
+	for color in SignalUnit.STATE_COUNT:
+		var lamp := unit.lamps[color]
+		if lamp == null:
+			continue
+		if color == SignalUnit.State.RED and state == SignalUnit.State.YELLOW and unit.lamps[state] == null:
+			lamp.material_override = _lit[state]
+			continue
+		var lit := color == state or (state == SignalUnit.State.ENTER_WAIT_AREA and color == SignalUnit.State.RED)
+		lamp.material_override = _lit[color] if lit else _dark[color]
+	unit.top.material_override = _lit[state] if state >= 0 and state < SignalUnit.STATE_COUNT else _off

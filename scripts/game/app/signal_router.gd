@@ -102,7 +102,7 @@ static func bindings(hud: RoadHUD, owner: Node) -> Array[HudBinding]:
 	rows.append(HudBinding.new(HudJunctionBus.crosswalk_color_changed, owner._on_crosswalk_color_changed))
 
 	# @AI:VAR signal: phase timing table
-	rows.append(HudBinding.new(HudSignalBus.signal_phase_saved, owner._on_signal_phase_saved))
+	rows.append(HudBinding.new(HudSignalBus.signal_plan_saved, owner._on_signal_plan_saved))
 
 	# @AI:VAR HudPropBus: sidewalk street furniture
 	rows.append(HudBinding.new(HudPropBus.prop_settings_changed, owner._on_prop_settings_changed))

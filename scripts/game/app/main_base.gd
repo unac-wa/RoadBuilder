@@ -246,13 +246,13 @@ func _create_demo_network() -> void:
 	var west_n := graph.add_node(Vector3(-45.0, 0.0, -35.0))
 	var west_s := graph.add_node(Vector3(-45.0, 0.0, 35.0))
 	var east := graph.add_node(Vector3(45.0, 0.0, 0.0))
-	var bend_a := graph.add_node(Vector3(70.0, 0.0, 20.0))
+	var bend_a := graph.add_node(Vector3(80.0, 0.0, 10.0))
 	var bend_b := graph.add_node(Vector3(70.0, 0.0, 50.0))
 	var curve_a := graph.add_node(Vector3(-25.0, 0.0, -70.0))
 	var curve_b := graph.add_node(Vector3(-55.0, 0.0, -70.0))
 	var curve_c := graph.add_node(Vector3(-70.0, 0.0, -45.0))
 	# @AI:VAR add_edge deep-copies the lane group so per-edge edits stay isolated
-	graph.add_edge(north, center, _road_defaults)
+	var north_edge := graph.add_edge(north, center, _road_defaults)
 	graph.add_edge(center, south, _road_defaults)
 	graph.add_edge(west_t, center, _road_defaults)
 	graph.add_edge(center, east, _road_defaults)
@@ -268,6 +268,7 @@ func _create_demo_network() -> void:
 		var last_lane := graph.edges[south_edge].lane_group.lane_count() - 1
 		graph.set_lane_kind(south_edge, 0, Lane.Kind.BUS)
 		graph.set_lane_kind(south_edge, last_lane, Lane.Kind.BIKE)
+		graph.set_lane_kind(north_edge, last_lane, Lane.Kind.BIKE)
 
 
 # @AI:FN <=_update_info node/none branches, _ready ; push shared default params

@@ -6,7 +6,7 @@ extends RefCounted
 #@ai:tags=signal,plan,phase,timing,save
 # @AI:INVARIANT at least one phase; cycle_length == sum of green + yellow + all_red
 # @AI:INVARIANT green/yellow/all_red clamped to [MIN_TIMING, MAX_TIMING] = 0..600 s; a plan never returns null
-# @AI:CONSTRAINT core layer: no mesh type here; arms are plain arm indices
+# Lane commands are keyed by road and slot, independent of the angular order of the arms.
 
 # @AI:VAR phase timing bounds, seconds; 0 means the window is skipped entirely
 const MIN_TIMING := 0.0
@@ -21,23 +21,111 @@ const DEFAULT_ALL_RED := 2.0
 enum State {
 	GREEN,
 	YELLOW,
-	RED
+	RED,
+	ENTER_WAIT,
 }
+
+enum Mode { STOP, GO, ENTER_WAIT }
+const WALK_SLOT := -1
+const BIKE_LEFT_SLOT := -2
+const BIKE_RIGHT_SLOT := -3
 
 # @AI:VAR junction id this plan drives; -1 = unbound
 var node_id: int = -1
 
-# @AI:SPARE cycle offset seconds: stored for green wave later, phase_at ignores it
+# The controller applies the offset before querying the local timeline.
 var offset: float = 0.0
 
 # @AI:VAR phase list; arms = arm indices released together in that phase
-# @AI:SCHEMA phases[]: green:float ; yellow:float ; all_red:float ; arms:PackedInt32Array
+# @AI:SCHEMA phases[]: green, yellow, all_red, arms, modes (road:slot -> Mode)
 var phases: Array[Dictionary] = []
+
+
+static func lane_key(edge_id: int, slot: int) -> String:
+	return "%d:%d" % [edge_id, slot]
+
+
+func add_phase() -> void:
+	phases.append(_phase_pack(PackedInt32Array()))
+
+
+func controls_lane(key: String) -> bool:
+	for phase in phases:
+		if phase.get("modes", {}).has(key):
+			return true
+	return false
+
+
+func lane_mode(phase_index: int, key: String, arm: int) -> int:
+	if phase_index < 0 or phase_index >= phases.size():
+		return Mode.STOP
+	var phase := phases[phase_index]
+	var modes: Dictionary = phase.get("modes", {})
+	if modes.has(key):
+		return int(modes[key])
+	# Old plans release entire arms. A crossing across that arm must wait.
+	var arms: PackedInt32Array = phase.get("arms", PackedInt32Array())
+	if key.ends_with(":-1"):
+		return Mode.GO if not arms.is_empty() and not arms.has(arm) else Mode.STOP
+	return Mode.GO if arms.has(arm) else Mode.STOP
+
+
+func set_lane_mode(phase_index: int, key: String, mode: int) -> void:
+	if phase_index < 0 or phase_index >= phases.size():
+		return
+	var phase := phases[phase_index]
+	if not phase.has("modes"):
+		phase["modes"] = {}
+	phase["modes"][key] = clampi(mode, Mode.STOP, Mode.ENTER_WAIT)
+
+
+func remap_lanes(edge_id: int, index_map: PackedInt32Array) -> void:
+	for phase in phases:
+		var modes: Dictionary = phase.get("modes", {})
+		if modes.is_empty():
+			continue
+		var moved := {}
+		for old_slot in index_map.size():
+			var key := lane_key(edge_id, old_slot)
+			if not modes.has(key):
+				continue
+			if index_map[old_slot] >= 0:
+				moved[lane_key(edge_id, index_map[old_slot])] = modes[key]
+			modes.erase(key)
+		modes.merge(moved, true)
+
+
+func validation_error() -> String:
+	if phases.is_empty():
+		return "请至少保留一个相位"
+	var entering := {}
+	var released := {}
+	for phase in phases:
+		for value: float in _phase_timing(phase).values():
+			if not is_finite(value) or value < MIN_TIMING or value > MAX_TIMING:
+				return "红、黄、绿灯时长须在 0 到 600 秒之间"
+		if float(phase.get("green", DEFAULT_GREEN)) <= 0.0:
+			continue
+		var modes: Dictionary = phase.get("modes", {})
+		for key: String in modes:
+			if modes[key] == Mode.ENTER_WAIT:
+				entering[key] = true
+			elif modes[key] == Mode.GO:
+				released[key] = true
+	if cycle_length() <= 0.0:
+		return "周期总时长必须大于零"
+	for key: String in entering:
+		if not released.has(key):
+			var parts := key.split(":")
+			if parts.size() == 2:
+				return "道路 #%s 第 %d 车道设置了进区，请在另一相位放行并设置绿灯时长" % [parts[0], int(parts[1]) + 1]
+			return "请为每条进区车道设置有效的放行相位"
+	return ""
 
 
 # @AI:FN =>HUD timing edit, sim_world.set_signal_phase_timing ; single clamp for every phase field
 static func clamp_timing(value: float) -> float:
-	return clampf(value, MIN_TIMING, MAX_TIMING)
+	return clampf(value, MIN_TIMING, MAX_TIMING) if is_finite(value) else MIN_TIMING
 
 
 # @AI:FN =>signal_controller.gd ; full cycle in seconds, 0 when empty
@@ -52,54 +140,34 @@ func cycle_length() -> float:
 
 # @AI:FN =>signal_controller.gd ; t wrapped into the cycle, offset not applied yet
 func phase_at(t: float) -> Dictionary:
-	if phases.is_empty():
-		return {"index": -1, "state": State.RED}
-	var cycle := cycle_length()
-	if cycle <= 0.0:
-		return {"index": -1, "state": State.RED}
-	var local := fposmod(t, cycle)
-	for i in phases.size():
-		var phase := phases[i]
-		var green := float(phase.get("green", DEFAULT_GREEN))
-		var yellow := float(phase.get("yellow", DEFAULT_YELLOW))
-		var all_red := float(phase.get("all_red", DEFAULT_ALL_RED))
-		if local < green:
-			return {"index": i, "state": State.GREEN}
-		local -= green
-		if local < yellow:
-			return {"index": i, "state": State.YELLOW}
-		local -= yellow
-		if local < all_red:
-			return {"index": i, "state": State.RED}
-		local -= all_red
-	return {"index": phases.size() - 1, "state": State.RED}
+	var window := window_at(t, cycle_length())
+	return {"index": int(window.x), "state": int(window.y)}
 
 
-# @AI:FN <=signal_controller.status_for ; called by signal_controller.status_for for the HUD panel
-# @AI:SCHEMA {index:int ; state:int (State) ; remaining:float seconds of the current lamp window}
-# @AI:WHY remaining: the panel counts down a lamp window, phase_at alone cannot say how long is left
 func status_at(t: float) -> Dictionary:
-	if phases.is_empty():
-		return {"index": -1, "state": State.RED, "remaining": 0.0}
-	var cycle := cycle_length()
+	var window := window_at(t, cycle_length())
+	return {"index": int(window.x), "state": int(window.y), "remaining": window.z}
+
+
+# Single timeline for the lamp cache, barriers and countdown. Only the result
+# is packed (phase index, state, remaining seconds), boundaries use float64.
+func window_at(t: float, cycle: float) -> Vector3:
 	if cycle <= 0.0:
-		return {"index": -1, "state": State.RED, "remaining": 0.0}
+		return Vector3(-1, State.RED, 0)
 	var local := fposmod(t, cycle)
+	var end := 0.0
 	for i in phases.size():
 		var phase := phases[i]
-		var green := float(phase.get("green", DEFAULT_GREEN))
-		var yellow := float(phase.get("yellow", DEFAULT_YELLOW))
-		var all_red := float(phase.get("all_red", DEFAULT_ALL_RED))
-		if local < green:
-			return {"index": i, "state": State.GREEN, "remaining": maxf(0.0, green - local)}
-		local -= green
-		if local < yellow:
-			return {"index": i, "state": State.YELLOW, "remaining": maxf(0.0, yellow - local)}
-		local -= yellow
-		if local < all_red:
-			return {"index": i, "state": State.RED, "remaining": maxf(0.0, all_red - local)}
-		local -= all_red
-	return {"index": phases.size() - 1, "state": State.RED, "remaining": 0.0}
+		end += float(phase.get("green", DEFAULT_GREEN))
+		if local < end:
+			return Vector3(i, State.GREEN, end - local)
+		end += float(phase.get("yellow", DEFAULT_YELLOW))
+		if local < end:
+			return Vector3(i, State.YELLOW, end - local)
+		end += float(phase.get("all_red", DEFAULT_ALL_RED))
+		if local < end:
+			return Vector3(i, State.RED, end - local)
+	return Vector3(phases.size() - 1, State.RED, 0)
 
 
 # @AI:FN =>SessionSnapshot.to_dict ; arms become a plain Array so ConfigFile round-trips
@@ -108,6 +176,7 @@ func to_dict() -> Dictionary:
 	for phase in phases:
 		var row := _phase_timing(phase)
 		row["arms"] = _arms_array(phase.get("arms", PackedInt32Array()))
+		row["modes"] = phase.get("modes", {}).duplicate()
 		rows.append(row)
 	return {
 		"node_id": node_id,
@@ -167,6 +236,7 @@ func duplicate_plan() -> SignalPlan:
 	for phase in phases:
 		var row := _phase_timing(phase)
 		row["arms"] = _arms_copy(phase.get("arms", PackedInt32Array()))
+		row["modes"] = phase.get("modes", {}).duplicate()
 		copy.phases.append(row)
 	return copy
 
@@ -193,11 +263,19 @@ static func _phase_from_dict(entry: Dictionary, arm_count: int) -> Dictionary:
 				continue
 			if not arms.has(index):
 				arms.append(index)
+	var modes := {}
+	var raw_modes: Variant = entry.get("modes", {})
+	if raw_modes is Dictionary:
+		for key in raw_modes:
+			if key is String and raw_modes[key] is int:
+				var mode := int(raw_modes[key])
+				modes[key] = mode if mode >= Mode.STOP and mode <= Mode.ENTER_WAIT else Mode.STOP
 	return {
-		"green": clampf(float(entry.get("green", DEFAULT_GREEN)), MIN_TIMING, MAX_TIMING),
-		"yellow": clampf(float(entry.get("yellow", DEFAULT_YELLOW)), MIN_TIMING, MAX_TIMING),
-		"all_red": clampf(float(entry.get("all_red", DEFAULT_ALL_RED)), MIN_TIMING, MAX_TIMING),
+		"green": clamp_timing(float(entry.get("green", DEFAULT_GREEN))),
+		"yellow": clamp_timing(float(entry.get("yellow", DEFAULT_YELLOW))),
+		"all_red": clamp_timing(float(entry.get("all_red", DEFAULT_ALL_RED))),
 		"arms": arms,
+		"modes": modes,
 	}
 
 

@@ -7,7 +7,6 @@ extends HBoxContainer
 # @AI:WHY row scene: a live monitor row is one node title plus one lamp state label
 
 # @AI:VAR applied colour cache: a same-colour override still reshapes and redraws the label
-var title_color := Color(-1.0, -1.0, -1.0, -1.0)
 var status_color := Color(-1.0, -1.0, -1.0, -1.0)
 
 # @AI:VAR row widgets, resolved from the row scene

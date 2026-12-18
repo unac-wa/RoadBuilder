@@ -78,6 +78,7 @@ const BARRIER_RANGE := 80.0
 const BARRIER_YELLOW_DECEL := 2.0
 const BARRIER_SETTLE_GAP := 0.2
 const BARRIER_SETTLE_SPEED := 0.3
+const BARRIER_RESPONSE := 0.35
 
 # @AI:VAR barrier cache sentinels: mirror the provider, a released lane is -1 m and holds 0.5 m
 # @AI:WHY local copies: the file must stay free of a provider dependency to run under --script
@@ -102,8 +103,7 @@ const HIER_A_MEDIAN := 2.5
 # @AI:VAR noise step counter: salt for the hash gaussian, keeps a replay bit-exact without an RNG
 static var _step := 0
 
-# @AI:VAR frame scratch buffers, reused across stores; both are resized to the row count per tick
-static var _active := PackedByteArray()
+# @AI:VAR acceleration scratch buffer, resized to the row count per tick
 static var _accel := PackedFloat32Array()
 
 # @AI:VAR per-store lane index: instance id -> {owner, order, member}; weakref drops recycled stores
@@ -120,14 +120,12 @@ static var _lane_cache_ready := false
 static var _lane_cap := PackedFloat32Array()
 static var _lane_run := PackedFloat64Array()
 static var _lane_span := PackedFloat32Array()
-static var _lane_gate_next := PackedInt32Array()
-static var _lane_gate_front := PackedInt32Array()
+static var _lane_next_front := PackedInt32Array()
 static var _lane_barrier := PackedFloat32Array()
+static var _lane_inner_stop := PackedFloat32Array()
+static var _lane_outer_until := PackedFloat32Array()
 static var _lane_hold := PackedFloat32Array()
 static var _lane_hard := PackedByteArray()
-
-# @AI:VAR lanes written by the last _prepare_lane_cache, reset to the sentinels before the next step
-static var _lane_used := PackedInt32Array()
 
 # @AI:VAR cached OU coefficients: exp and sqrt are recomputed only when dt or sigma changes
 static var _cached_dt := -1.0
@@ -164,38 +162,30 @@ static func tick(store: VehicleStore, lane_graph: LaneGraph, dt: float, noise_st
 	if member.size() != rows:
 		member.resize(rows)
 
-	_active.resize(rows)
-	_active.fill(0)
 	# @AI:WHY bounds: a net rebuild remaps lane ids one step later, a stale id must not index the lane tables
 	var lane_total := lane_graph.total_lanes if lane_graph != null else -1
-	for id in rows:
-		var lane := store.lane[id]
-		if lane >= 0 and (lane_total < 0 or lane < lane_total):
-			_active[id] = 1
-
 	for lane in order.keys():
 		var arr: PackedInt32Array = order[lane]
+		var valid: bool = lane_total < 0 or lane < lane_total
 		var write := 0
 		for read in arr.size():
 			var id := arr[read]
-			# @AI:WHY check the lane too: an id may be recycled by another store in the same frame slot
-			if _active[id] == 1 and store.lane[id] == lane:
-				arr[write] = id
-				member[id] = lane + 1
+			if valid and store.lane[id] == lane:
+				# Reuse the packed array until a departure actually changes its contents.
+				if write != read:
+					arr[write] = id
 				write += 1
 			elif member[id] == lane + 1:
 				member[id] = 0
-		arr.resize(write)
 		if write == 0:
 			order.erase(lane)
-		else:
+		elif write != arr.size():
+			arr.resize(write)
 			order[lane] = arr
 
 	for id in rows:
-		if _active[id] == 0:
-			continue
 		var lane := store.lane[id]
-		if member[id] == lane + 1:
+		if lane < 0 or (lane_total >= 0 and lane >= lane_total) or member[id] == lane + 1:
 			continue
 		# @AI:INVARIANT ascending s inside a lane, so index k+1 is the nearest car ahead
 		var arr: PackedInt32Array = order.get(lane, PackedInt32Array())
@@ -207,7 +197,7 @@ static func tick(store: VehicleStore, lane_graph: LaneGraph, dt: float, noise_st
 		member[id] = lane + 1
 	cache["member"] = member
 	_fill_front(lane_graph, order)
-	_prepare_lane_cache(lane_graph, barriers, order)
+	_prepare_lane_cache(lane_graph, barriers, order, store)
 
 	# @AI:BLOCK tags=idm,accel_pass ; every leader reads the state before any integration
 	_accel.resize(rows)
@@ -225,10 +215,20 @@ static func tick(store: VehicleStore, lane_graph: LaneGraph, dt: float, noise_st
 				accel = clampf(accel + _advance_noise(store, id), -BRAKE_MAX, maxf(store.accel_max[id], ACCEL_MAX) + NOISE_STD)
 			_accel[id] = accel
 
+	var steps := ceili(dt / MAX_STEP)
+	var step_duration := dt / float(steps)
 	for lane in order:
 		var arr: PackedInt32Array = order[lane]
+		var length := lane_graph.lane_length(lane) if lane_graph != null else 0.0
 		for id in arr:
-			_integrate(store, id, _accel[id], dt, lane_graph, lane)
+			var before := store.s[id]
+			_integrate(store, id, _accel[id], steps, step_duration, length)
+			if _lane_cache_ready and _lane_hard[lane] != 0:
+				# A large step or residual driver noise must not jump a closed line.
+				var limit := _line_for(lane, before) - VEHICLE_LENGTH * 0.5
+				if before <= limit and store.s[id] > limit:
+					store.s[id] = maxf(before, limit - _lane_hold[lane])
+					store.speed[id] = 0.0
 
 	_step += 1
 
@@ -265,58 +265,59 @@ static func _front_of(lane_id: int) -> int:
 # @AI:BLOCK tags=lane_cache,turn.cap,junction.gate,barrier ; one pass per step over the occupied lanes
 # @AI:FN <=tick ; hoists every constant lane read of _turn_limit, _apply_exit_gate and _apply_barrier
 # @AI:WHY constant inside a step: one table beats a property read plus three method calls per car
-static func _prepare_lane_cache(lanes: LaneGraph, barriers: RefCounted, order: Dictionary) -> void:
-	_lane_cache_ready = false
-	# @AI:WHY stale first: a lane that emptied this step must read as no value, not last step's
-	var size := _lane_cap.size()
-	for lane in _lane_used:
-		if lane < size:
-			_lane_cap[lane] = 0.0
-			_lane_run[lane] = 0.0
-			_lane_span[lane] = MIN_GAP
-			_lane_gate_next[lane] = -1
-			_lane_gate_front[lane] = -1
-			_lane_barrier[lane] = NO_BARRIER
-			_lane_hold[lane] = HOLD_MIN
-			_lane_hard[lane] = 0
-	_lane_used.resize(0)
+static func _prepare_lane_cache(lanes: LaneGraph, barriers: RefCounted, order: Dictionary, store: VehicleStore) -> void:
 	if lanes == null:
 		return
 	var total := lanes.total_lanes
-	if size != total:
+	if _lane_cap.size() != total:
 		_lane_cap.resize(total)
 		_lane_run.resize(total)
 		_lane_span.resize(total)
-		_lane_gate_next.resize(total)
-		_lane_gate_front.resize(total)
+		_lane_next_front.resize(total)
 		_lane_barrier.resize(total)
+		_lane_inner_stop.resize(total)
+		_lane_outer_until.resize(total)
 		_lane_hold.resize(total)
 		_lane_hard.resize(total)
-		_lane_cap.fill(0.0)
-		_lane_run.fill(0.0)
-		_lane_span.fill(MIN_GAP)
-		_lane_gate_next.fill(-1)
-		_lane_gate_front.fill(-1)
-		_lane_barrier.fill(NO_BARRIER)
-		_lane_hold.fill(HOLD_MIN)
-		_lane_hard.fill(0)
 	var has_barrier := barriers != null
+	var crossing := barriers as CrossingSystem
+	# The acceleration pass reads these columns only for occupied lanes, so overwrite those rows.
 	for lane in order:
-		_lane_used.append(lane)
 		_lane_cap[lane] = lanes.turn_cap[lane]
 		_lane_run[lane] = lanes.length[lane] - lanes.next_gap[lane]
 		_lane_span[lane] = maxf(lanes.next_gap[lane], MIN_GAP)
-		# @AI:WHY gate front: the exit gate asks for the downstream leader of the same lane per car
-		var next: int = lanes.next_lane[lane]
-		_lane_gate_next[lane] = next
-		_lane_gate_front[lane] = _front_of(next) if next >= 0 else -1
+		_lane_next_front[lane] = _front_of(lanes.next_lane[lane])
 		_lane_barrier[lane] = barriers.barrier_for(lane) if has_barrier else NO_BARRIER
+		_lane_inner_stop[lane] = crossing.inner_stop_s[lane] if crossing != null and lane < crossing.inner_stop_s.size() else NO_BARRIER
 		_lane_hold[lane] = barriers.hold_gap(lane) if has_barrier else HOLD_MIN
+		_lane_outer_until[lane] = NO_BARRIER
+		if crossing != null and _lane_barrier[lane] > _lane_run[lane]:
+			# Only admit the cars that can queue inside the marked area. Extra
+			# followers wait at the approach line, leaving the crosswalk clear.
+			var depth := _lane_barrier[lane] - _lane_run[lane] - _lane_hold[lane]
+			var capacity := maxi(1, floori((depth + STANDSTILL_GAP) / (VEHICLE_LENGTH + STANDSTILL_GAP)))
+			var ids: PackedInt32Array = order[lane]
+			var tail := ids.size() - 1
+			while tail >= 0 and store.s[ids[tail]] + VEHICLE_LENGTH * 0.5 > _lane_barrier[lane]:
+				tail -= 1
+			if tail >= capacity:
+				_lane_inner_stop[lane] = _lane_barrier[lane]
+				_lane_barrier[lane] = lanes.stop_line[lane]
+				_lane_outer_until[lane] = store.s[ids[tail - capacity]]
 		if has_barrier:
 			_lane_hard[lane] = 1 if barriers.is_hard(lane) else 0
 		else:
 			_lane_hard[lane] = 0
 	_lane_cache_ready = true
+
+
+static func _line_for(lane: int, station: float) -> float:
+	var outer := _lane_barrier[lane]
+	if _lane_inner_stop[lane] < 0.0:
+		return outer
+	if station + VEHICLE_LENGTH * 0.5 > outer or (_lane_outer_until[lane] >= 0.0 and station > _lane_outer_until[lane]):
+		return _lane_inner_stop[lane]
+	return outer
 
 
 # @AI:FN <=tick ; per-store index, a weakref tells a live store from a recycled instance id
@@ -409,7 +410,7 @@ static func _apply_barrier(store: VehicleStore, id: int, lane_id: int, barriers:
 	var cached := _lane_cache_ready and lane_id >= 0 and lane_id < _lane_barrier.size()
 	var line: float
 	if cached:
-		line = _lane_barrier[lane_id]
+		line = _line_for(lane_id, store.s[id])
 	else:
 		if barriers == null:
 			return accel
@@ -424,7 +425,13 @@ static func _apply_barrier(store: VehicleStore, id: int, lane_id: int, barriers:
 	if not hard and nose < v * v / (2.0 * BARRIER_YELLOW_DECEL):
 		return accel
 	var hold: float = _lane_hold[lane_id] if cached else float(barriers.hold_gap(lane_id))
-	return minf(accel, _brake_for_wall(v, nose - hold))
+	var gap := nose - hold
+	# When a green entry moves the barrier to the inner line, a stopped queue
+	# must be able to start again. Blend into comfortable braking at the limit.
+	if gap > BARRIER_SETTLE_GAP and v * v < 2.0 * BRAKE_COMFORT * gap:
+		var target := sqrt(2.0 * BRAKE_COMFORT * gap)
+		return minf(accel, (target - v) / BARRIER_RESPONSE - BRAKE_COMFORT)
+	return minf(accel, _brake_for_wall(v, gap))
 
 
 # @AI:FN <=_apply_barrier, _apply_exit_gate ; deceleration that parks the nose on a wall
@@ -495,11 +502,8 @@ static func _turn_limit(store: VehicleStore, id: int, lanes: LaneGraph, lane_id:
 static func _spill_pair(store: VehicleStore, lanes: LaneGraph, lane_id: int, s: float) -> Vector2:
 	if lanes == null or lane_id < 0:
 		return Vector2(-1.0, 0.0)
-	var next: int = lanes.next_lane[lane_id]
-	if next < 0:
-		return Vector2(-1.0, 0.0)
 	# @AI:WHY the tick front table: the same downstream leader is asked for by every car of this lane
-	var front := _front_of(next)
+	var front := _lane_next_front[lane_id] if _lane_cache_ready else _front_of(lanes.next_lane[lane_id])
 	if front < 0:
 		return Vector2(-1.0, 0.0)
 	var ahead := store.s[front]
@@ -515,19 +519,14 @@ static func _spill_pair(store: VehicleStore, lanes: LaneGraph, lane_id: int, s: 
 static func _apply_exit_gate(store: VehicleStore, id: int, lanes: LaneGraph, lane_id: int, accel: float) -> float:
 	if lanes == null or lane_id < 0:
 		return accel
-	var next: int = _lane_gate_next[lane_id] if _lane_cache_ready else lanes.next_lane[lane_id]
-	if next < 0:
+	var front := _lane_next_front[lane_id] if _lane_cache_ready else _front_of(lanes.next_lane[lane_id])
+	if front < 0 or store.s[front] >= EXIT_CLEAR or store.speed[front] > EXIT_CLEAR_SPEED:
 		return accel
 	var s := store.s[id]
 	var run: float = _lane_run[lane_id] if _lane_cache_ready else (lanes.length[lane_id] - lanes.next_gap[lane_id])
 	# @AI:WHY past the face, not past run - length: a nose on the face is still blockable, only a car
 	# @AI:WHY already inside the junction must be allowed to clear it instead of freezing in the box
 	if s >= run:
-		return accel
-	var front: int = _lane_gate_front[lane_id] if _lane_cache_ready else _front_of(next)
-	if front < 0:
-		return accel
-	if store.s[front] >= EXIT_CLEAR or store.speed[front] > EXIT_CLEAR_SPEED:
 		return accel
 	var nose := run - s - VEHICLE_LENGTH * 0.5
 	if nose > BARRIER_RANGE:
@@ -589,30 +588,17 @@ static func neighbors(store: VehicleStore, lane_id: int, s: float, skip_id: int 
 
 
 # @AI:FN <=tick ; semi-implicit substeps with a frozen accel, so a large dt stays stable
-static func _integrate(store: VehicleStore, id: int, accel: float, dt: float, lane_graph: LaneGraph, lane_id: int) -> void:
-	var steps := ceili(dt / MAX_STEP)
-	var h := dt / float(steps)
+static func _integrate(store: VehicleStore, id: int, accel: float, steps: int, step_duration: float, lane_length: float) -> void:
 	var v := store.speed[id]
 	var pos := store.s[id]
 	for step_index in steps:
-		var v_new := maxf(v + accel * h, 0.0)
+		var v_new := maxf(v + accel * step_duration, 0.0)
 		# @AI:INVARIANT trapezoid on the speed pair avoids the overshoot of pure Euler
-		pos += 0.5 * (v + v_new) * h
+		pos += 0.5 * (v + v_new) * step_duration
 		v = v_new
 	store.speed[id] = v
-	store.s[id] = _clamp_to_lane(pos, lane_graph, lane_id)
-
-
-# @AI:FN <=_integrate ; keep s inside [0, lane length], lane_graph may be null or graph-only
-# @AI:WHY typed lanes: has_method plus call() cost more than the whole clamp on the per car path
-static func _clamp_to_lane(pos: float, lanes: LaneGraph, lane_id: int) -> float:
 	var clamped := maxf(pos, 0.0)
-	if lanes == null:
-		return clamped
-	var length := lanes.lane_length(lane_id)
-	if length <= 0.0:
-		return clamped
-	return clampf(clamped, 0.0, length)
+	store.s[id] = clamped if lane_length <= 0.0 else clampf(clamped, 0.0, lane_length)
 
 
 # @AI:BLOCK tags=noise,ou,ma.idm,hierarchy ; residual process plus the hierarchical driver draw

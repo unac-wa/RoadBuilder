@@ -65,6 +65,7 @@ func _initialize() -> void:
 	_test_right_on_red()
 	_test_disabled()
 	_test_patch_keeps_barrier()
+	_test_wait_phase()
 	_test_bounds()
 	print("crossing system: %s" % ("ALL PASS" if _failures == 0 else "FAIL(%d)" % _failures))
 	quit(0 if _failures == 0 else 1)
@@ -228,6 +229,35 @@ func _test_patch_keeps_barrier() -> void:
 	_assert(is_equal_approx(_cross.barrier_for(_lane), line), "patch: the red barrier sits on the new line, %.2f vs %.2f" % [_cross.barrier_for(_lane), line])
 	_assert(_cross.is_hard(_lane), "patch: the patched lane still holds a hard stop")
 	_assert(_cross.barrier_for(_free_lane) == CrossingSystem.NO_BARRIER, "patch: a lane at a planless node stays free")
+
+
+# @AI:FN <=_initialize ; a staged lane holds two lines through clearance
+func _test_wait_phase() -> void:
+	var signals := SignalController.new()
+	var plan := SignalPlan.new()
+	plan.node_id = SIGNAL_NODE
+	plan.add_phase()
+	plan.add_phase()
+	var key := SignalPlan.lane_key(_lanes.edge_id_of[_lane], _lanes.slot_of[_lane])
+	plan.set_lane_mode(0, key, SignalPlan.Mode.ENTER_WAIT)
+	_assert(not plan.validation_error().is_empty(), "entry needs a release phase")
+	plan.set_lane_mode(1, key, SignalPlan.Mode.GO)
+	signals.set_plan(SignalPlan.from_dict(SIGNAL_NODE, plan.to_dict()))
+	var path := LaneGraph.JunctionPath.Wait.new()
+	path.stop = 8.0
+	_lanes.wait_paths[_lane] = path
+	_cross.setup(_lanes)
+	_cross.tick(_lanes, signals)
+	var inner := _lanes.wait_stop_of(_lane)
+	_assert(is_equal_approx(_cross.barrier_for(_lane), inner), "entry stops at the inner line")
+	signals.tick(SignalPlan.DEFAULT_GREEN)
+	_cross.tick(_lanes, signals)
+	_assert(is_equal_approx(_cross.barrier_for(_lane), _lanes.stop_line_of(_lane)) and _cross.is_hard(_lane), "entry closes before clearance")
+	_assert(is_equal_approx(_cross.inner_stop_s[_lane], inner), "waiting traffic still holds")
+	signals.tick(SignalPlan.DEFAULT_YELLOW + SignalPlan.DEFAULT_ALL_RED)
+	_cross.tick(_lanes, signals)
+	_assert(_cross.barrier_for(_lane) < 0.0 and _cross.inner_stop_s[_lane] < 0.0, "release opens both lines")
+	_lanes.wait_paths.erase(_lane)
 
 
 # @AI:FN <=_initialize ; unknown ids and an uninitialised system never block a car

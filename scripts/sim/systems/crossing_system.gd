@@ -6,7 +6,7 @@ extends RefCounted
 #@ai:tags=sim,crossing,stop.line,signal,barrier,red.light,yellow.light,pedestrian,yield,request,right.on.red,incremental,refresh,dirty.edge,index
 # @AI:IMPL stop line barrier provider for FollowSystem: one row per lane id, rebuilt only when a lamp changes
 # @AI:IMPL red = hard stop, yellow = soft stop, green and no plan = no barrier
-# @AI:IMPL right turning arms ignore red and yellow: turn_side -1 means the lane never crosses the flow
+# @AI:IMPL right-on-red applies only to legacy arm plans. Explicit lane commands always win.
 # @AI:IMPL a blocked lane parks its nose HOLD_MIN .. HOLD_MIN + HOLD_SPAN behind the painted line
 # @AI:INVARIANT barrier_for and is_hard accept any int: an unknown id reads as no barrier
 # @AI:INVARIANT tick runs before FollowSystem.tick, so a car sees the light state of this frame
@@ -30,6 +30,8 @@ const SIG_UNSET := -1
 
 # @AI:VAR per lane id: stop line in metres, NO_BARRIER when the lane is released
 var stop_s := PackedFloat32Array()
+## On red, vehicles already past the approach line must still obey the inner line.
+var inner_stop_s := PackedFloat32Array()
 
 # @AI:VAR per lane id: 1 = red hard stop, 0 = yellow soft stop
 var hard := PackedByteArray()
@@ -48,6 +50,7 @@ var _index_total := -1
 
 # @AI:VAR lane table version the index was built for: an incremental patch keeps the size but moves stop lines
 var _index_version := -1
+var _plan_revision := -1
 
 # @AI:VAR master switch: false releases every lane, the columns keep their size
 var enabled := true
@@ -101,6 +104,9 @@ func tick(lanes: LaneGraph, signals: SignalController) -> void:
 		return
 	if lanes.total_lanes != _index_total or lanes.version != _index_version:
 		_build_index(lanes)
+	if _plan_revision != signals.revision:
+		_node_sig.clear()
+		_plan_revision = signals.revision
 	# @AI:WHY the loop is over junctions, not lanes: a city has tens of signals and thousands of lanes
 	for node: int in _node_lanes:
 		var signature := signals.phase_signature(node)
@@ -134,6 +140,7 @@ func is_hard(lane_id: int) -> bool:
 # @AI:FN <=setup, tick, sim_world signal off ; release every lane, the table size is kept
 func clear() -> void:
 	stop_s.fill(NO_BARRIER)
+	inner_stop_s.fill(NO_BARRIER)
 	hard.fill(0)
 
 
@@ -164,22 +171,26 @@ func _build_index(lanes: LaneGraph) -> void:
 # @AI:FN <=tick ; one junction worth of rows, called only when its lamp signature moved
 func _apply_node(lanes: LaneGraph, signals: SignalController, node: int, signature: int) -> void:
 	var list: PackedInt32Array = _node_lanes[node]
+	var plan := signals.plan_for(node)
 	for lane_id in list:
-		# @AI:WHY NO_PLAN and GREEN share the release path: no light to obey means the lane is open
+		stop_s[lane_id] = NO_BARRIER
+		inner_stop_s[lane_id] = NO_BARRIER
+		hard[lane_id] = 0
 		if signature == SignalController.SIG_NO_PLAN:
-			stop_s[lane_id] = NO_BARRIER
-			hard[lane_id] = 0
 			continue
-		var state := signals.state_for(node, lanes.arm_index[lane_id])
+		var key := SignalPlan.lane_key(lanes.edge_id_of[lane_id], lanes.slot_of[lane_id])
+		var inner := lanes.wait_stop_of(lane_id)
+		var state := signals.lane_state(node, lanes.arm_index[lane_id], key, inner >= 0.0)
 		if state == SignalPlan.State.GREEN or state == SignalController.STATE_NONE:
-			stop_s[lane_id] = NO_BARRIER
-			hard[lane_id] = 0
 			continue
-		# @AI:BLOCK tags=right.on.red ; a right turning lane clears the light, it never crosses the flow
-		if lanes.turn_side[lane_id] < 0:
-			stop_s[lane_id] = NO_BARRIER
-			hard[lane_id] = 0
+		if state == SignalPlan.State.ENTER_WAIT:
+			stop_s[lane_id] = inner
+			hard[lane_id] = 1
 			continue
+		if lanes.turn_side[lane_id] < 0 and not plan.controls_lane(key):
+			continue
+		if state == SignalPlan.State.RED:
+			inner_stop_s[lane_id] = inner
 		stop_s[lane_id] = lanes.stop_line[lane_id]
 		hard[lane_id] = 0 if state == SignalPlan.State.YELLOW else 1
 
@@ -197,6 +208,7 @@ func _ensure(total: int) -> void:
 	if stop_s.size() == total and hard.size() == total and hold.size() == total:
 		return
 	stop_s.resize(total)
+	inner_stop_s.resize(total)
 	hard.resize(total)
 	hold.resize(total)
 	for lane_id in total:

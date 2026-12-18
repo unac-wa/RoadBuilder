@@ -347,6 +347,9 @@ static func _turn_cap_lane(t: LaneGraph, lane_id: int) -> void:
 		return
 	t.turn_side[lane_id] = _side_of(t, t.exit_node[lane_id], t.edge_id_of[lane_id], t.edge_id_of[next])
 	var dot := t.turn_dot(t.edge_id_of[lane_id], t.edge_id_of[next])
+	if t.wait_paths.has(lane_id):
+		t.turn_side[lane_id] = 1 if t.wait_paths[lane_id].kind == JunctionDesign.WaitKind.LEFT else 0
+		dot = t._out_t[lane_id].dot(t._in_t[next])
 	if dot >= LaneGraph.TURN_STRAIGHT_DOT:
 		return
 	var angle := acos(clampf(dot, -1.0, 1.0))

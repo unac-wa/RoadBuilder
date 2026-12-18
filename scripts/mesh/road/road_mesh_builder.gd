@@ -141,6 +141,7 @@ var _custom_orange: SectorLayer
 var _selection: MeshLayer
 var _highlight: MeshLayer
 var _traffic: TrafficLightSystem
+var _signal_state_provider: Callable
 
 # @AI:VAR composition root: one context, one job record, one flow part per stage and three paint parts
 var _ctx := MeshContext.new()
@@ -284,6 +285,7 @@ func setup(g: RoadGraph) -> void:
 	_traffic = TrafficLightSystem.new()
 	_traffic.name = "TrafficLights"
 	add_child(_traffic)
+	_traffic.set_signal_state_provider(_signal_state_provider)
 	_pipeline.selection = _selection
 	_marks.highlight_layer = _highlight
 	_marks.traffic = _traffic
@@ -332,6 +334,17 @@ func _setup_arrow_stickers() -> void:
 # @AI:INVARIANT emitted after the selection flush, the highlight and the merged guide rows
 func _on_rebuild_finished() -> void:
 	mesh_rebuilt.emit()
+
+
+func set_signal_state_provider(provider: Callable) -> void:
+	_signal_state_provider = provider
+	if _traffic != null:
+		_traffic.set_signal_state_provider(provider)
+
+
+func refresh_signal_states() -> void:
+	if _traffic != null:
+		_traffic.refresh_states()
 
 
 # @AI:FN <=selection_presenter.gd:_update_markers ; selection ribbon only: no full mesh pass

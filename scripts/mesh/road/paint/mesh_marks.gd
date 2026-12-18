@@ -1253,8 +1253,7 @@ func _draw_crosswalk_form(center: Vector3, dir: Vector3, lat: Vector3, reach: fl
 
 # @AI:SYNC traffic_light_system.gd:rebuild
 # @AI:FN <=job/mesh_pipeline.gd:_step_rebuild DETAIL ; scoped traffic refresh, flattened only on a change
-# @AI:WHY phase=i%2: alternating arms get opposing green windows
-# @AI:WHY per node cache: paint, decal and delete jobs skip the signal system entirely
+# @AI:WHY per node cache: only changed approach geometry updates the signal system
 func build_traffic(info: Dictionary[int, NodeInfo], scope: PackedInt32Array, full: bool) -> void:
 	if traffic == null:
 		return
@@ -1265,7 +1264,12 @@ func build_traffic(info: Dictionary[int, NodeInfo], scope: PackedInt32Array, ful
 		for nid in info:
 			_cache_traffic_node(info, int(nid))
 	else:
+		var affected: Dictionary[int, bool] = {}
 		for nid in scope:
+			affected[nid] = true
+			for member in ctx.graph.junction_members(nid):
+				affected[member] = true
+		for nid in affected:
 			if _cache_traffic_node(info, nid):
 				changed = true
 	if not changed:
@@ -1295,24 +1299,72 @@ func _cache_traffic_node(info: Dictionary[int, NodeInfo], nid: int) -> bool:
 func _traffic_specs_for(info: Dictionary[int, NodeInfo], nid: int) -> Array[SignalSpec]:
 	var specs: Array[SignalSpec] = []
 	var node: NodeInfo = info.get(nid)
-	if node == null or not node.is_junction() or node.ramp or not ctx.snap_lights(nid):
+	if node == null or node.arms.is_empty() or node.ramp or not ctx.snap_lights(nid):
 		return specs
-	for i in node.arms.size():
-		var arm := node.arms[i]
+	var rep := ctx.graph.junction_rep(nid)
+	var group := ctx.graph.junction_group(ctx.graph.junction_of(nid))
+	if group != null and (group.ramp or (nid != rep and group.panel_members.has(nid))):
+		return specs
+	if not node.is_junction() and (group == null or ctx.graph.junction_degree(rep) < 3):
+		return specs
+	var marked_crosswalk := node.is_junction() and ctx.graph.get_junction_crosswalk(nid)
+	for arm in node.arms:
 		# @AI:WHY absorbed arms: a signal pole would stand inside the bridged hull mouth
 		if arm.absorbed:
 			continue
+		var edge := ctx.snap_edge(arm.edge_id)
+		if edge == null:
+			edge = ctx.graph.edges.get(arm.edge_id)
+			if edge == null:
+				continue
 		var spec := SignalSpec.new()
-		spec.node_id = nid
+		spec.node_id = rep
 		spec.edge_id = arm.edge_id
-		spec.phase = i % 2
-		spec.pos = node.pos
-		spec.dir = arm.dir
-		spec.half_width = arm.half_width
-		spec.sidewalk = (arm.sidewalk_left + arm.sidewalk_right) * 0.5
-		spec.trim = node.get_trim(arm.edge_id)
+		var crossing_slot := RoadEdge.SLOT_CROSSWALK_A if arm.at_a else RoadEdge.SLOT_CROSSWALK_B
+		spec.has_crosswalk = marked_crosswalk and arm.half_width - ZEBRA_EDGE_PAD > MIN_EDGE_OFFSET \
+			and edge.get_marking_form(crossing_slot) != RoadEdge.MarkingForm.NONE
+		var lanes := edge.lane_group.lanes
+		var centers := JunctionDesignRules.lane_centers(edge)
+		for slot in lanes.size():
+			var lane := lanes[slot]
+			if Lane.is_median(lane.kind) or not JunctionDesignRules.lane_enters(arm, lane):
+				continue
+			spec.lane_slots.append(slot)
+			spec.lane_kinds.append(lane.kind)
+			spec.lane_offsets.append(JunctionDesignRules.right_offset(arm, centers[slot]))
+		var strips := edge.inbound_bike_strips(arm.at_a)
+		for strip in strips:
+			spec.lane_slots.append(strip)
+			spec.lane_kinds.append(Lane.Kind.BIKE)
+			spec.lane_offsets.append(JunctionDesignRules.right_offset(arm, strips[strip]))
+		if spec.lane_slots.is_empty() and not spec.has_crosswalk:
+			continue
+		_place_traffic_spec(spec, arm, edge)
 		specs.append(spec)
 	return specs
+
+
+func _place_traffic_spec(spec: SignalSpec, arm: ArmInfo, edge: RoadEdge) -> void:
+	var along := 1.2
+	if spec.has_crosswalk:
+		along = ZEBRA_START_PAD + edge.get_crosswalk_length(not arm.at_a) * 0.5
+	spec.dir = arm.tangent if arm.tangent != Vector3.ZERO else arm.dir
+	spec.pos = (arm.c_left + arm.c_right) * 0.5 + spec.dir * along
+	var curve := ctx.snap_curve(arm.edge_id)
+	if curve == null:
+		curve = ctx.edge_curves.get(arm.edge_id)
+	if curve != null:
+		var step := 1.0 if arm.at_a else -1.0
+		var face_s := curve.trim_a if arm.at_a else curve.total - curve.trim_b
+		var open_length := maxf(0.0, curve.total - curve.trim_a - curve.trim_b)
+		var station := face_s + step * minf(along, open_length * 0.45)
+		var tangent := RoadGeometry.flat_normalized(RoadCurveFrames.dir_at(curve, station))
+		if tangent != Vector3.ZERO:
+			spec.dir = tangent * step
+		spec.pos = RoadGeometry.point_at_station(curve, station) \
+			+ RoadGeometry.lateral(tangent) * curve.offset_at(station)
+	spec.right_pole = arm.half_width + clampf(arm.sidewalk_right * 0.45, 0.15, 1.3)
+	spec.left_pole = -(arm.half_width + clampf(arm.sidewalk_left * 0.45, 0.15, 1.3))
 
 
 # @AI:FN <=_cache_traffic_node ; exact field compare: equality keeps the cache and skips the rebuild
@@ -1322,11 +1374,7 @@ func _traffic_specs_equal(a: Array, b: Array) -> bool:
 	for i in a.size():
 		var x: SignalSpec = a[i]
 		var y: SignalSpec = b[i]
-		if x.node_id != y.node_id or x.edge_id != y.edge_id or x.phase != y.phase:
-			return false
-		if not x.pos.is_equal_approx(y.pos) or not x.dir.is_equal_approx(y.dir):
-			return false
-		if not is_equal_approx(x.half_width, y.half_width) or not is_equal_approx(x.sidewalk, y.sidewalk) or not is_equal_approx(x.trim, y.trim):
+		if x.node_id != y.node_id or x.edge_id != y.edge_id or not x.same_layout(y) or not x.same_placement(y):
 			return false
 	return true
 

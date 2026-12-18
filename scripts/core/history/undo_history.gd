@@ -214,6 +214,13 @@ static func _same_state(a: RoadState, b: RoadState) -> bool:
 			return false
 		if left_design.wait_areas != right_design.wait_areas:
 			return false
+		var left_plan := left_design.signal_plan
+		var right_plan := right_design.signal_plan
+		if left_plan == null or right_plan == null:
+			if left_plan != right_plan:
+				return false
+		elif left_plan.to_dict() != right_plan.to_dict():
+			return false
 		if left_design.guide_overrides != right_design.guide_overrides:
 			return false
 	return true

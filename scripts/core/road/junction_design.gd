@@ -5,9 +5,9 @@ extends RefCounted
 #@ai:role=junction_design_model|deps=road_edge.gd|callers=road_graph.gd,paint/mesh_node_paint.gd,mesh_snapshot.gd|risk=3
 #@ai:tags=junction.design,guide.line,channelization,wait.area,clamp,copy
 # @AI:INVARIANT every stored value is clamped on write: the mesh never re-validates a range
-# @AI:INVARIANT no pedestrian refuge island: this model owns guide lines, channelization and wait areas only
+# @AI:INVARIANT guide links, channelization, wait areas and the optional signal plan share the junction owner
 
-# @AI:VAR wait area kind: NONE draws nothing, STRAIGHT spans every approach lane, LEFT the left 1~2 lanes
+# A waiting area is opt-in for one inbound lane.
 enum WaitKind {
 	NONE,
 	STRAIGHT,
@@ -22,17 +22,17 @@ const TAPER_MAX := 40.0
 const ISLAND_WIDTH_MIN := 0.5
 const ISLAND_WIDTH_MAX := 2.0
 const WAIT_LENGTH_MIN := 3.0
-const WAIT_LENGTH_MAX := 15.0
-const WAIT_OFFSET_MIN := 0.0
-const WAIT_OFFSET_MAX := 6.0
+const WAIT_LENGTH_MAX := 40.0
+const WAIT_BEND_MIN := -6.0
+const WAIT_BEND_MAX := 6.0
 
 # @AI:VAR per arm right-turn channelization, keyed by edge id
 # @AI:SCHEMA channelization: eid:int -> Vector4(enabled, lane_width, taper_length, island_width)
 var channelization: Dictionary[int, Vector4] = {}
 
-# @AI:VAR per arm wait area, keyed by edge id
-# @AI:SCHEMA wait_areas: eid:int -> Vector3(kind, length, offset)
-var wait_areas: Dictionary[int, Vector3] = {}
+# (edge, lane slot) -> (kind, path length in metres, signed bend in metres).
+var wait_areas: Dictionary[Vector2i, Vector3] = {}
+var signal_plan: SignalPlan
 
 # @AI:VAR 节点内进口车道 -> 出口车道的对接表, 供车流模拟读取, 车道导向不再绘制路面标线
 # @AI:SCHEMA 每行 (in_edge, in_lane, out_edge, out_lane) ; 单个进口车道可连多条出口车道, 允许重复 in 端点
@@ -44,6 +44,8 @@ func copy() -> JunctionDesign:
 	var result := JunctionDesign.new()
 	result.channelization = channelization.duplicate()
 	result.wait_areas = wait_areas.duplicate()
+	if signal_plan != null:
+		result.signal_plan = signal_plan.duplicate_plan()
 	result.guide_overrides = guide_overrides.duplicate()
 	return result
 
@@ -70,18 +72,15 @@ static func clamp_island_width(value: float) -> float:
 	return clampf(value, ISLAND_WIDTH_MIN, ISLAND_WIDTH_MAX)
 
 
-# @AI:FN <=set_wait_area ; wait depth 3~15 m
+# @AI:FN <=set_wait_area ; requested arc length, clipped to the available junction path
 static func clamp_wait_length(value: float) -> float:
 	if not is_finite(value):
 		return WAIT_LENGTH_MIN
 	return clampf(value, WAIT_LENGTH_MIN, WAIT_LENGTH_MAX)
 
 
-# @AI:FN <=set_wait_area ; retreat from the stop line 0~6 m
-static func clamp_wait_offset(value: float) -> float:
-	if not is_finite(value):
-		return WAIT_OFFSET_MIN
-	return clampf(value, WAIT_OFFSET_MIN, WAIT_OFFSET_MAX)
+static func clamp_wait_bend(value: float) -> float:
+	return clampf(value, WAIT_BEND_MIN, WAIT_BEND_MAX) if is_finite(value) else 0.0
 
 
 # @AI:FN <=set_wait_area, from_row ; legal WaitKind only
@@ -98,12 +97,37 @@ func set_channelization(edge_id: int, enabled: bool, lane_width: float, taper_le
 		clamp_island_width(island_width))
 
 
-# @AI:FN <=HUD junction panel ; clamped wait area of one arm
-func set_wait_area(edge_id: int, kind: int, length: float, offset: float) -> void:
-	wait_areas[edge_id] = Vector3(
-		float(clamp_wait_kind(kind)),
-		clamp_wait_length(length),
-		clamp_wait_offset(offset))
+func wait_for(edge_id: int, slot: int) -> Vector3:
+	return wait_areas.get(Vector2i(edge_id, slot), Vector3.ZERO)
+
+
+func set_wait_area(edge_id: int, slot: int, kind: int, length: float, bend: float) -> void:
+	if edge_id < 0 or slot < 0:
+		return
+	var key := Vector2i(edge_id, slot)
+	kind = clamp_wait_kind(kind)
+	if kind == WaitKind.NONE:
+		wait_areas.erase(key)
+		if signal_plan != null:
+			var command := SignalPlan.lane_key(edge_id, slot)
+			for i in signal_plan.phases.size():
+				if signal_plan.lane_mode(i, command, -1) == SignalPlan.Mode.ENTER_WAIT:
+					signal_plan.set_lane_mode(i, command, SignalPlan.Mode.STOP)
+		return
+	wait_areas[key] = Vector3(kind, clamp_wait_length(length), clamp_wait_bend(bend))
+
+
+func remap_lane_controls(edge_id: int, index_map: PackedInt32Array) -> void:
+	var moved: Dictionary[Vector2i, Vector3] = {}
+	for key: Vector2i in wait_areas.keys():
+		if key.x != edge_id:
+			continue
+		if key.y >= 0 and key.y < index_map.size() and index_map[key.y] >= 0:
+			moved[Vector2i(edge_id, index_map[key.y])] = wait_areas[key]
+		wait_areas.erase(key)
+	wait_areas.merge(moved, true)
+	if signal_plan != null:
+		signal_plan.remap_lanes(edge_id, index_map)
 
 
 # @AI:FN <=RoadGraph.toggle_junction_guide_override, selection_presenter.gd:_has_guide_link ; true when this exact pair is stored

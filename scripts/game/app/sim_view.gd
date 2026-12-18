@@ -36,7 +36,8 @@ const LANE_CHANGE_YAW_MAX := 0.15
 
 # @AI:VAR junction turn: a cubic Bezier over the interior, control handle as a fraction of the gap
 # @AI:WHY proportional: the same 35% the junction wire uses, so the car turns along that wire
-const HOP_HANDLE_RATIO := 0.35
+const JunctionPath = preload("res://scripts/core/road/junction_lane_path.gd")
+const HOP_HANDLE_RATIO := JunctionPath.HANDLE_RATIO
 
 # @AI:VAR entry blend: a lane change across the junction face is eased when the offset is this small
 # @AI:WHY a ceiling: a lane on the other side of the median must still snap, blending it would slide the car
@@ -116,6 +117,7 @@ class LaneGeom extends RefCounted:
 	var gap := 0.0
 	var is_forward := false
 	var hop := false
+	var wait_path: JunctionPath.Wait
 	var hop_p0 := Vector3.ZERO
 	var hop_p3 := Vector3.ZERO
 	var hop_c1 := Vector3.ZERO
@@ -305,6 +307,7 @@ func _geom_for(lane: int) -> LaneGeom:
 	var next: int = lanes.next_of(lane)
 	# @AI:WHY precomputed handles: the guide wire of a turn is fixed geometry, rebuilt per car it was 6 samples
 	if geom.gap > GAP_EPS and next >= 0:
+		geom.wait_path = lanes.wait_paths.get(lane)
 		# @AI:WHY cached faces: LaneGraph already sampled both ends, a resample here was duplicate work
 		var from := lanes.face_pose_of(lane, true)
 		var to := lanes.face_pose_of(next, false)
@@ -393,7 +396,11 @@ func _pose(view: CarView, id: int, lane: int, s: float, dt: float) -> Transform3
 
 	var pos: Vector3
 	var heading: Vector3
-	if geom.hop and s > geom.run:
+	if geom.wait_path != null and s >= geom.run:
+		var pose := geom.wait_path.pose_at(s - geom.run)
+		pos = pose.origin
+		heading = pose.basis.x
+	elif geom.hop and s > geom.run:
 		# @AI:BLOCK tags=turn,junction,bezier ; guide wire curve, driven by the real s metres
 		var u := clampf((s - geom.run) / geom.gap, 0.0, 1.0)
 		pos = _bezier(geom.hop_p0, geom.hop_c1, geom.hop_c2, geom.hop_p3, u)
@@ -430,7 +437,8 @@ func _pose(view: CarView, id: int, lane: int, s: float, dt: float) -> Transform3
 			head = RoadGeometry.point_at_station(curve, station)
 			road_dir = _road_direction(curve, station, head)
 		heading = -road_dir if geom.is_forward else road_dir
-		pos = head + Vector3(-road_dir.z, 0.0, road_dir.x) * view.lat
+		var offset := curve.offset_at(station) if curve.offset_a != 0.0 or curve.offset_b != 0.0 else 0.0
+		pos = head + RoadGeometry.lateral(road_dir) * (view.lat + offset)
 		# @AI:BLOCK tags=lane.change,yaw ; lean the nose toward the target lane while blending
 		# @AI:WHY world velocity: heading * v + lateral * lat_rate, so the yaw is independent of the
 		# @AI:WHY forward flag that already flipped the travel direction
