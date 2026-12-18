@@ -391,6 +391,13 @@ func _test_transition_elevation() -> void:
 	graph.add_edge(lead, from)
 	graph.add_edge(to, exit)
 	_click_build_elevation(Vector3(0.0, 8.0, 0.0))
+	_check(_build_preview_caption(Vector3(0.0, 8.0, 0.0)).contains("起点与终点重合"),
+		"transition preview rejects the first endpoint as a second pick")
+	_check(_build_preview_caption(Vector3(-60.0, 8.0, 0.0)).contains("端点之间已有道路"),
+		"transition preview rejects two endpoints already connected by a road")
+	_click_build_elevation(Vector3(-60.0, 8.0, 0.0))
+	_check(_editor._has_build_draft() and graph.edges.size() == 2 and not _editor._history.can_undo(),
+		"duplicate transition confirmation preserves the first endpoint and leaves history empty")
 	var caption := _build_preview_caption(Vector3(80.0, 14.0, 0.0))
 	_check(caption.contains("终点标高 14.00 m") and caption.contains("高差 +6.00 m"),
 		"a transition previews the selected road elevations regardless of build bar settings")
@@ -551,22 +558,17 @@ func _test_crossing_near_ordinary_node() -> void:
 	graph.add_edge(west, nearby)
 	graph.add_edge(nearby, east)
 	await _editor.builder.mesh_rebuilt
-	var start := RoadBuilderBase.BuildPlacement.new()
-	start.position = Vector3(0.0, 0.0, -50.0)
-	start.requested = start.position
-	_editor._build_click(start)
-	var finish := RoadBuilderBase.BuildPlacement.new()
-	finish.position = Vector3(0.0, 0.0, 50.0)
-	finish.requested = finish.position
-	_editor._build_click(finish)
-	var junction_node := -1
-	for nid in graph.nodes:
-		if graph.nodes[nid].distance_to(Vector3.ZERO) <= 0.01 and graph.degree(nid) >= 3:
-			junction_node = int(nid)
-	_check(junction_node >= 0, "a crossing one metre from an ordinary road node keeps its exact center")
+	_place(Vector3(0.0, 0.0, -50.0))
+	_place(Vector3(0.0, 0.0, 50.0))
+	var crossing: JunctionGroup
+	for group: JunctionGroup in graph.junctions.values():
+		if group.center.length() <= 0.01:
+			crossing = group
+			break
+	_check(crossing != null, "a crossing one metre from an ordinary road node keeps its exact center")
 	_check(not graph.nodes.has(nearby), "the nearby degree two seam is dissolved into the crossing")
-	if junction_node >= 0:
-		_check(graph.degree(junction_node) == 4, "the exact crossing owns both old-road arms and both new-road arms")
+	if crossing != null:
+		_check(crossing.member_count() == 4, "the exact crossing owns both old-road arms and both new-road arms")
 	_check(graph.edges.size() == 4, "dissolving the short seam leaves only the four full junction arms")
 	_editor._cancel_step(true)
 	_editor._on_clear_requested()
@@ -632,6 +634,10 @@ func _test_failed_connections_rollback() -> void:
 	_check(RoadState.capture(graph).to_dict() == before, "a rejected intersection restores the original road, nodes and junction groups")
 	_check(not _editor._history.can_undo(), "a rejected intersection creates no undo step")
 	_check(notices.any(func(message: String) -> bool: return message.contains("连接无法闭合")), "a rejected intersection explains the geometry failure")
+	_check(_editor._preview_origin() == Vector3(50.0, 0.0, 50.0), "geometry rejection preserves the staged start")
+	_place(Vector3(50.0, 0.0, 120.0))
+	_check(graph.edges.size() == 2 and _editor._history.can_undo(), "the same start can be built to a different endpoint")
+	_editor._history_undo()
 
 	notices.clear()
 	var port := Vector3(60.0, 0.0, 7.0)

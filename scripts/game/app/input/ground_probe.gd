@@ -17,8 +17,10 @@ const LAYER_TOLERANCE := RoadGraph.JUNCTION_HEIGHT_THRESHOLD
 static func ground_point_at(camera: Camera3D, screen_pos: Vector2, height := 0.0) -> PointHit:
 	if camera == null:
 		return PointHit.miss()
-	var origin := camera.project_ray_origin(screen_pos)
-	var direction := camera.project_ray_normal(screen_pos)
+	return _intersect_plane(camera.project_ray_origin(screen_pos), camera.project_ray_normal(screen_pos), height)
+
+
+static func _intersect_plane(origin: Vector3, direction: Vector3, height: float) -> PointHit:
 	if absf(direction.y) < MIN_RAY_SLOPE:
 		return PointHit.miss()
 	var t := (height - origin.y) / direction.y
@@ -69,17 +71,21 @@ static func snap_node(graph: RoadGraph, point: Vector3, pick_radius: float, enab
 static func surface_height(camera: Camera3D, screen_pos: Vector2, graph: RoadGraph, builder: RoadMeshBuilder, node_pick: float, edge_pick: float) -> float:
 	if camera == null or graph == null:
 		return 0.0
+	var origin := camera.project_ray_origin(screen_pos)
+	var direction := camera.project_ray_normal(screen_pos)
+	if absf(direction.y) < MIN_RAY_SLOPE:
+		return 0.0
 	var layers := _layer_heights(graph)
 	for i in range(layers.size() - 1, -1, -1):
 		var layer := layers[i]
-		var hit := ground_point_at(camera, screen_pos, layer)
+		var hit := _intersect_plane(origin, direction, layer)
 		if not hit.is_hit():
 			continue
 		var deck := _deck_at(hit.point, layer, graph, builder, node_pick, edge_pick)
 		if not is_nan(deck):
 			return deck
 	# @AI:WHY 兜底: 坡度中段不在任何节点层上, 先按地面找路面再抬到该处的真实坡度
-	return _graded_deck(camera, screen_pos, graph, builder, node_pick, edge_pick)
+	return _graded_deck(origin, direction, graph, builder, node_pick, edge_pick)
 
 
 # @AI:FN <=surface_height ; distinct node heights plus the plan plane, ascending
@@ -102,8 +108,8 @@ static func _layer_heights(graph: RoadGraph) -> PackedFloat32Array:
 static func _deck_at(point: Vector3, layer: float, graph: RoadGraph, builder: RoadMeshBuilder, node_pick: float, edge_pick: float) -> float:
 	var best := INF
 	var deck := NAN
-	for nid in graph.nodes:
-		var node_height := graph.get_node_height(int(nid))
+	for nid in graph.spatial_nodes(point, point, node_pick):
+		var node_height := graph.get_node_height(nid)
 		# @AI:WHY layer gate: only a node on the aimed deck may own this cursor position
 		if absf(node_height - layer) > LAYER_TOLERANCE:
 			continue
@@ -129,10 +135,10 @@ static func _deck_at(point: Vector3, layer: float, graph: RoadGraph, builder: Ro
 
 
 # @AI:FN <=surface_height ; last resort for a ramp whose deck sits between two node layers
-static func _graded_deck(camera: Camera3D, screen_pos: Vector2, graph: RoadGraph, builder: RoadMeshBuilder, node_pick: float, edge_pick: float) -> float:
+static func _graded_deck(origin: Vector3, direction: Vector3, graph: RoadGraph, builder: RoadMeshBuilder, node_pick: float, edge_pick: float) -> float:
 	if builder == null:
 		return 0.0
-	var base := ground_point_at(camera, screen_pos, 0.0)
+	var base := _intersect_plane(origin, direction, 0.0)
 	if not base.is_hit():
 		return 0.0
 	var edge_id := builder.pick_edge_at(base.point, edge_pick)
@@ -146,7 +152,7 @@ static func _graded_deck(camera: Camera3D, screen_pos: Vector2, graph: RoadGraph
 	if absf(deck) <= LAYER_TOLERANCE:
 		return deck
 	# @AI:WHY 再投一次: 抬到坡度高度后光标下的 XZ 才是路面真正的位置
-	var lifted := ground_point_at(camera, screen_pos, deck)
+	var lifted := _intersect_plane(origin, direction, deck)
 	if not lifted.is_hit():
 		return deck
 	# @AI:WHY NAN 保留粗值: 抬升后落到路外时, 坡度高度仍比地面更接近用户看到的位置
