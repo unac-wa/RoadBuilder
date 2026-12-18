@@ -19,6 +19,14 @@ const BUILD_BAR_SCENE := "res://scenes/hud/hud_build_bar.tscn"
 
 # @AI:VAR inspector scene: loaded on the first selection, hud.tscn only keeps a placeholder slot
 const INSPECTOR_CARD_SCENE := "res://scenes/hud/hud_inspector_card.tscn"
+const JunctionEditor = preload("res://scripts/hud/panel/junction_editor.gd")
+
+signal wait_controls_changed(node: int, edge: int, slot: int, controls: PackedVector2Array)
+signal junction_setback_changed(node: int, edge: int, slot: int, value: float)
+signal junction_editor_toggled(open: bool)
+
+var _junction_editor: JunctionEditor
+var _junction_button: Button
 
 # @AI:VAR shared tool ids; main.gd compares against RoadHUD.Tool
 enum Tool {
@@ -416,6 +424,16 @@ func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or get_viewport().gui_get_focus_owner() is LineEdit:
 		return
 	var key := event as InputEventKey
+	if junction_editor_open():
+		if key.is_action_pressed(&"cancel"):
+			if dragging_wait_curve():
+				_junction_editor.canvas.cancel_drag()
+			elif _junction_editor.close_confirmation_open():
+				_junction_editor.dismiss_close_confirmation()
+			else:
+				_junction_editor.close()
+			get_viewport().set_input_as_handled()
+		return
 	if key.pressed and not key.echo and key.keycode == KEY_TAB:
 		_toggle_hud_hidden()
 		get_viewport().set_input_as_handled()
@@ -708,6 +726,73 @@ func highlight_junction_marking_row(key: String) -> void:
 
 
 # @AI:BLOCK tags=facade,signal
+func set_junction_map(node: int, rows: Array[Dictionary], arms: Dictionary[int, Dictionary]) -> void:
+	if _signal_page != null:
+		_signal_page.set_map_available(not rows.is_empty())
+		_junction_page.set_map_available(not rows.is_empty())
+	if _junction_editor == null:
+		if rows.is_empty() or _signal_page == null:
+			return
+		_junction_button = Button.new()
+		_junction_button.text = "在路口上编辑"
+		_junction_button.theme_type_variation = &"PrimaryButton"
+		_junction_button.tooltip_text = "打开路口俯视图，调整信号灯、斑马线、停车线和待行区"
+		_junction_button.custom_minimum_size = Vector2(158, 36)
+		_junction_button.focus_mode = Control.FOCUS_NONE
+		_junction_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		_stack.add_child(_junction_button)
+		_junction_button.hide()
+		_junction_editor = JunctionEditor.new()
+		_stack.add_child(_junction_editor)
+		_junction_editor.bind(_signal_page)
+		_junction_editor.controls_changed.connect(wait_controls_changed.emit)
+		_junction_editor.setback_changed.connect(junction_setback_changed.emit)
+		_junction_editor.visibility_changed.connect(func() -> void: junction_editor_toggled.emit(junction_editor_open()))
+		HudSignalBus.map_edit_requested.connect(_open_junction_editor)
+		HudJunctionBus.wait_curve_requested.connect(_open_junction_editor)
+		_junction_button.pressed.connect(_open_junction_editor)
+	_junction_editor.set_rows(node, rows, arms)
+	if rows.is_empty():
+		_junction_button.hide()
+
+
+func orient_junction_map(angle: float) -> void:
+	_junction_editor.canvas.orient(angle)
+
+
+func _open_junction_editor(edge := -1, slot := -1) -> void:
+	_release_input_focus()
+	_stack.move_child(_junction_editor, -1)
+	_junction_editor.open(edge, slot)
+
+
+func place_junction_button(point: Vector2) -> void:
+	if _junction_button == null:
+		return
+	var view := _stack.size
+	_junction_button.visible = not junction_editor_open() and Rect2(Vector2.ZERO, view).has_point(point)
+	if not _junction_button.visible:
+		return
+	var box := _junction_button.size
+	var y := point.y - box.y - 40 if point.y > box.y + 48 else point.y + 40
+	var pos := Vector2(point.x - box.x * 0.5, y)
+	for card in _cards:
+		if not card.panel.is_visible_in_tree():
+			continue
+		var rect := card.panel.get_rect().grow(8)
+		if rect.intersects(Rect2(pos, box)):
+			pos.x = rect.position.x - box.x if rect.get_center().x > point.x else rect.end.x
+	_junction_button.position = pos.clamp(Vector2(6, 6), view - box - Vector2(6, 6))
+
+
+func junction_editor_open() -> bool:
+	return _junction_editor != null and _junction_editor.is_visible_in_tree()
+
+
+func dragging_wait_curve() -> bool:
+	return junction_editor_open() and _junction_editor.canvas.dragging()
+
+
 # @AI:FN <=main.gd sim tick ; live signal monitor rows
 func set_signal_monitor(rows: Array[Dictionary]) -> void:
 	HudSignalBus.signal_monitor_changed.emit(rows)

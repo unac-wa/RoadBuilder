@@ -17,6 +17,7 @@ const CORNER_MIN_GAP := MeshContext.CORNER_MIN_GAP
 const STRAIGHT_PAIR_DOT := MeshContext.STRAIGHT_PAIR_DOT
 const MIN_CORNER_SIDEWALK := MeshContext.MIN_CORNER_SIDEWALK
 const MIN_CAP_LENGTH := MeshContext.MIN_CAP_LENGTH
+const SIDEWALK_POINT_MERGE_DISTANCE := MeshQuality.WELD_TOL * 2.0
 
 # @AI:VAR nose opening: a merge or diverge group grows a nose from this face wedge angle
 # @AI:WHY lower than the config threshold: a ramp mouth is a narrow wedge, its faces are wide open
@@ -182,26 +183,27 @@ static func build_loop(node: NodeInfo, corners: PackedVector3Array, split: bool)
 			continue
 		if step == 1 and _nose_wanted(node, arm, next, split):
 			_append_nose(loop, elevations, node, arm, next)
-		elif _straight_pair(arm, next):
+		elif step > 1 or _straight_pair(arm, next):
 			# @AI:WHY collinear pair still needs a curb band: chord alone leaves the walk open
 			_append_straight_band(node, arm, next)
-		elif step == 1:
+		else:
 			# @AI:WHY apex unusable: an outward cubic still bridges the faces, never a chord
-			# @AI:CONSTRAINT step > 1 keeps the plain bridge: a bulge over absorbed arms folds the loop
 			_append_corner_curve(loop, elevations, node, corner, false, arm, next)
 		MeshRibbon.loop_append(loop, elevations, next.c_right)
 		i += step
 	MeshRibbon.close_ring(loop, elevations)
-	if not _loop_valid(loop) or not _elevations_valid(loop, elevations):
-		node.degradation_reason = "loop_invalid" if not _loop_valid(loop) else "elevation_invalid"
+	var valid := _loop_valid(loop)
+	if not valid or not _elevations_valid(loop, elevations):
+		node.degradation_reason = "loop_invalid" if not valid else "elevation_invalid"
 		node.corner_inner.clear()
 		node.corner_outer.clear()
 		loop = _fallback_hull(node)
 		elevations = _fallback_elevations(node, loop)
 		_fallback_bands(node, loop, elevations)
-		node.geometry_valid = _loop_valid(loop) and _elevations_valid(loop, elevations) and _faces_on_boundary(node, loop, elevations)
+		valid = _loop_valid(loop)
+		node.geometry_valid = valid and _elevations_valid(loop, elevations) and _faces_on_boundary(node, loop, elevations)
 		if not node.geometry_valid:
-			node.degradation_reason = "face_outside_hull" if _loop_valid(loop) else "hull_invalid"
+			node.degradation_reason = "face_outside_hull" if valid else "hull_invalid"
 			loop.clear()
 			elevations.clear()
 		Log.warn("group=%d at=(%.3f,%.3f) arms=%d reason=%s" % [node.group, node.pos.x, node.pos.z, node.arms.size(), node.degradation_reason], "junction", "build_loop")
@@ -214,31 +216,24 @@ static func build_loop(node: NodeInfo, corners: PackedVector3Array, split: bool)
 	return loop
 
 
+# 从裁剪端面恢复局部行驶方向，弯道在这里的方向可能已偏离节点切线。
+static func _face_dir(arm: ArmInfo) -> Vector3:
+	var across := arm.c_left - arm.c_right
+	if across.is_zero_approx():
+		return arm.dir
+	return Vector3(across.z, 0.0, -across.x).normalized()
+
+
+# 保持端面与内沿采样不动。过密的外沿共用顶点，保留配对索引供路缘墙和道具使用。
 static func _finish_sidewalk_bands(node: NodeInfo) -> void:
-	for i in range(node.corner_inner.size() - 1, -1, -1):
-		var inner := node.corner_inner[i]
+	for i in node.corner_outer.size():
 		var outer := node.corner_outer[i]
-		if inner.size() < 2 or inner.size() != outer.size():
-			continue
-		var polygon := PackedVector2Array()
-		for point in MeshRibbon.sidewalk_outline(inner, outer):
-			polygon.append(PointUtil.point_to_xz(point))
-		if JunctionHull.is_simple(polygon) and not RoadPolygon.triangulate(polygon).is_empty():
-			continue
-		# Keep each road's curb face and taper it before the crossing corner.
-		node.corner_inner.remove_at(i)
-		node.corner_outer.remove_at(i)
-		var fraction := 0.4 if inner.size() == 2 else 0.8
-		for end: int in [0, inner.size() - 1]:
-			if inner[end].distance_to(outer[end]) <= RoadGeometry.EPS:
-				continue
-			var neighbor := 1 if end == 0 else end - 1
-			var tip := inner[end].lerp(inner[neighbor], fraction)
-			node.corner_inner.append(PackedVector3Array([inner[end], tip]))
-			node.corner_outer.append(PackedVector3Array([outer[end], tip]))
-		if node.degradation_reason.is_empty():
-			node.degradation_reason = "sidewalk_corner"
-			Log.warn("group=%d at=(%.3f,%.3f) reason=sidewalk_corner" % [node.group, node.pos.x, node.pos.z], "junction", "build_loop")
+		for j in range(1, outer.size() - 1):
+			if outer[j].distance_to(outer[j - 1]) < SIDEWALK_POINT_MERGE_DISTANCE:
+				outer[j] = outer[j - 1]
+			elif outer[j].distance_to(outer[-1]) < SIDEWALK_POINT_MERGE_DISTANCE:
+				outer[j] = outer[-1]
+		node.corner_outer[i] = outer
 
 
 # @AI:FN <=build_loop, drop_nose_corners ; nose when the face wedge is wide, i.e. a ramp or channelized turn
@@ -273,17 +268,15 @@ static func _append_nose_band(node: NodeInfo, arm: ArmInfo, next: ArmInfo, tip: 
 	var sw_b := maxf(next.sidewalk_right, 0.0)
 	if maxf(sw_a, sw_b) <= MIN_CORNER_SIDEWALK:
 		return
-	var out_a := RoadGeometry.lateral(arm.dir)
-	var out_b := -RoadGeometry.lateral(next.dir)
-	var tip_out := out_a * sw_a + out_b * sw_b
-	if tip_out.length() < MIN_CAP_LENGTH:
-		tip_out = out_a * sw_a
+	var out_a := RoadGeometry.lateral(_face_dir(arm))
+	var out_b := -RoadGeometry.lateral(_face_dir(next))
+	var start := arm.c_left + out_a * sw_a
+	var finish := next.c_right + out_b * sw_b
+	var offset := out_a * sw_a + out_b * sw_b
+	# 两侧法向相消时，以外沿中点承接扇面，避免内外尖点共用一条竖边。
+	var rim_tip := start.lerp(finish, 0.5) if offset.length() < MIN_CAP_LENGTH else tip + offset
 	node.corner_inner.append(PackedVector3Array([arm.c_left, tip, next.c_right]))
-	node.corner_outer.append(PackedVector3Array([
-		arm.c_left + out_a * sw_a,
-		tip + tip_out,
-		next.c_right + out_b * sw_b,
-	]))
+	node.corner_outer.append(PackedVector3Array([start, rim_tip, finish]))
 
 
 # @AI:FN <=build_loop ; simple polygon with enough area, else the hull fallback wins
@@ -436,7 +429,7 @@ static func _fallback_outer(node: NodeInfo, loop: PackedVector2Array, elevations
 	for arm in node.arms:
 		if arm.absorbed:
 			continue
-		var lateral := RoadGeometry.lateral(arm.dir)
+		var lateral := RoadGeometry.lateral(_face_dir(arm))
 		if point.distance_to(arm.c_left) <= 0.001:
 			return arm.c_left + lateral * maxf(arm.sidewalk_left, 0.0)
 		if point.distance_to(arm.c_right) <= 0.001:
@@ -485,8 +478,8 @@ static func _append_straight_band(node: NodeInfo, arm: ArmInfo, next: ArmInfo) -
 		return
 	var inner := PackedVector3Array([q0, q2])
 	var outer := PackedVector3Array([
-		q0 + RoadGeometry.lateral(arm.dir) * sw_a,
-		q2 - RoadGeometry.lateral(next.dir) * sw_b,
+		q0 + RoadGeometry.lateral(_face_dir(arm)) * sw_a,
+		q2 - RoadGeometry.lateral(_face_dir(next)) * sw_b,
 	])
 	node.corner_inner.append(inner)
 	node.corner_outer.append(outer)
@@ -506,7 +499,12 @@ static func _append_corner_curve(loop: PackedVector2Array, elevations: PackedFlo
 	var sw_a := maxf(arm.sidewalk_left, 0.0)
 	var sw_b := maxf(next.sidewalk_right, 0.0)
 	var has_band := maxf(sw_a, sw_b) > MIN_CORNER_SIDEWALK
-	var controls := JunctionCornerCurve.solve_controls(arm.c_left, apex, next.c_right, arm.dir, next.dir, trim_a, trim_b, reach, JunctionConfig.corner_min_bulge)
+	var dir_a := _face_dir(arm)
+	var dir_b := _face_dir(next)
+	if use_apex:
+		var hit := RoadGeometry.line_intersection(arm.c_left, dir_a, next.c_right, dir_b)
+		apex = hit.point if hit.is_hit() else Vector3.INF
+	var controls := JunctionCornerCurve.solve_controls(arm.c_left, apex, next.c_right, dir_a, dir_b, trim_a, trim_b, reach, JunctionConfig.corner_min_bulge)
 	var points := JunctionCornerCurve.sample_cubic(controls, CORNER_ARC_STEPS)
 	var outer := PackedVector3Array()
 	if has_band:
@@ -514,14 +512,29 @@ static func _append_corner_curve(loop: PackedVector2Array, elevations: PackedFlo
 		for index in JunctionCornerCurve.BAND_RETRY_SCALES.size():
 			var scale: float = JunctionCornerCurve.BAND_RETRY_SCALES[index]
 			if index > 0:
-				controls = JunctionCornerCurve.solve_controls(arm.c_left, apex, next.c_right, arm.dir, next.dir, trim_a, trim_b, reach, JunctionConfig.corner_min_bulge, scale)
+				controls = JunctionCornerCurve.solve_controls(arm.c_left, apex, next.c_right, dir_a, dir_b, trim_a, trim_b, reach, JunctionConfig.corner_min_bulge, scale)
 				points = JunctionCornerCurve.sample_cubic(controls, CORNER_ARC_STEPS)
-			outer = JunctionCornerCurve.band_outer(points, controls, arm.dir, next.dir, sw_a, sw_b)
-			if RoadFillet.is_band_sane(points, outer):
+			outer = JunctionCornerCurve.band_outer(points, controls, dir_a, dir_b, sw_a, sw_b)
+			if RoadFillet.is_band_sane(points, outer) and _outer_advances(points, outer):
 				band_sane = true
 				break
 		if not band_sane:
-			outer = _corner_band_chord(points, arm, next, sw_a, sw_b)
+			# 窄弯偏移会折返。用两端的实际切线和整段外沿共同确定内弧，避免跨过端面。
+			var chord := arm.c_left.distance_to(next.c_right)
+			for ratio: float in [0.4, 0.6, 0.8]:
+				var reach_a := minf(chord * ratio, trim_a)
+				var reach_b := minf(chord * ratio, trim_b)
+				var candidate := JunctionCornerCurve.sample_cubic(PackedVector3Array([
+					arm.c_left, arm.c_left - dir_a * reach_a, next.c_right - dir_b * reach_b, next.c_right,
+				]), CORNER_ARC_STEPS)
+				var rim := _corner_band_chord(candidate, arm, next, sw_a, sw_b)
+				if _band_simple(candidate, rim):
+					points = candidate
+					outer = rim
+					band_sane = true
+					break
+			if not band_sane:
+				outer = _corner_band_chord(points, arm, next, sw_a, sw_b)
 	for step in range(1, points.size()):
 		MeshRibbon.loop_append(loop, elevations, points[step])
 	if has_band:
@@ -531,12 +544,27 @@ static func _append_corner_curve(loop: PackedVector2Array, elevations: PackedFlo
 		Log.debug("group=%d rep=%d members=%d arm=edge:%d angle=%.1f gap=%.2f reason=corner_cubic" % [node.group, node.group, node.arms.size(), arm.edge_id, rad_to_deg(arm.dir.angle_to(next.dir)), absf(points[int(points.size() * 0.5)].distance_to(arm.c_left.lerp(next.c_right, 0.5)))], "junction", "_append_corner_curve")
 
 
+static func _band_simple(inner: PackedVector3Array, outer: PackedVector3Array) -> bool:
+	var ring := PackedVector2Array()
+	for point in MeshRibbon.sidewalk_outline(inner, outer):
+		ring.append(PointUtil.point_to_xz(point))
+	return RoadPolygon.is_simple(ring)
+
+
+static func _outer_advances(inner: PackedVector3Array, outer: PackedVector3Array) -> bool:
+	for i in range(1, inner.size()):
+		var span := PointUtil.point_to_xz(inner[i] - inner[i - 1])
+		if span.dot(PointUtil.point_to_xz(outer[i] - outer[i - 1])) <= 0.0:
+			return false
+	return true
+
+
 static func _corner_band_chord(points: PackedVector3Array, arm: ArmInfo, next: ArmInfo, width_a: float, width_b: float) -> PackedVector3Array:
 	var result := PackedVector3Array()
 	if points.size() < 2:
 		return result
-	var start := points[0] + RoadGeometry.lateral(arm.dir) * width_a
-	var finish := points[points.size() - 1] - RoadGeometry.lateral(next.dir) * width_b
+	var start := points[0] + RoadGeometry.lateral(_face_dir(arm)) * width_a
+	var finish := points[points.size() - 1] - RoadGeometry.lateral(_face_dir(next)) * width_b
 	var lengths := PackedFloat32Array()
 	lengths.resize(points.size())
 	for i in range(1, points.size()):

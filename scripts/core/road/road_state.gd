@@ -294,7 +294,7 @@ static func _design_rows(source: Dictionary[int, JunctionDesign]) -> Array[Array
 
 # @AI:FN <=_design_rows ; every field written, per-arm rows become fixed-shape arrays
 # @AI:SCHEMA channelization: [[eid, enabled, lane_width, taper, island_width], ...]
-# @AI:SCHEMA wait_areas: [[eid, slot, kind, length, bend], ...]
+# @AI:SCHEMA wait_areas: [[eid, slot, kind, length, [] or [x1, y1, x2, y2]], ...]
 # @AI:SCHEMA guide_overrides: [[in_edge, in_lane, out_edge, out_lane], ...]
 static func _design_to_dict(design: JunctionDesign) -> Dictionary:
 	var channel_rows: Array[Array] = []
@@ -303,8 +303,10 @@ static func _design_to_dict(design: JunctionDesign) -> Dictionary:
 		channel_rows.append([int(eid), channel.x > 0.5, channel.y, channel.z, channel.w])
 	var wait_rows: Array[Array] = []
 	for key in design.wait_areas:
-		var wait: Vector3 = design.wait_areas[key]
-		wait_rows.append([key.x, key.y, int(wait.x), wait.y, wait.z])
+		var wait: Vector2 = design.wait_areas[key]
+		var pair := design.controls_for(key.x, key.y)
+		var controls := [pair[0].x, pair[0].y, pair[1].x, pair[1].y] if pair.size() == 2 else []
+		wait_rows.append([key.x, key.y, int(wait.x), wait.y, controls])
 	var override_rows: Array[Array] = []
 	for row in design.guide_overrides:
 		override_rows.append([row.x, row.y, row.z, row.w])
@@ -356,7 +358,13 @@ func _design_decode(nid: int, data: Dictionary) -> JunctionDesign:
 			if row.size() == 4:
 				_migrate_arm_wait(nid, design, eid, int(row[1]), float(row[2]))
 			elif int(row[1]) < edges[eid].lane_group.lane_count():
-				design.set_wait_area(eid, int(row[1]), int(row[2]), float(row[3]), float(row[4]))
+				var slot := int(row[1])
+				design.set_wait_area(eid, slot, int(row[2]), float(row[3]))
+				# 旧版第 5 项是标量弯度，不能恢复为唯一的两点，沿用默认车流轨迹。
+				var coords: Variant = row[4]
+				if coords is Array and coords.size() == 4 and coords.all(func(value): return value is int or value is float):
+					design.set_wait_controls(eid, slot, PackedVector2Array([
+						Vector2(coords[0], coords[1]), Vector2(coords[2], coords[3])]))
 	var overrides: Variant = data.get("guide_overrides", [])
 	if overrides is Array:
 		for row in overrides:
@@ -366,8 +374,7 @@ func _design_decode(nid: int, data: Dictionary) -> JunctionDesign:
 	return design
 
 
-# Legacy rows painted the entire approach (or the leftmost two lanes). Their
-# stop-line offset is a longitudinal retreat, never a lateral bend.
+# Legacy rows painted the entire approach (or the leftmost two lanes).
 func _migrate_arm_wait(nid: int, design: JunctionDesign, eid: int, kind: int, length: float) -> void:
 	if kind == JunctionDesign.WaitKind.NONE:
 		return
@@ -388,7 +395,7 @@ func _migrate_arm_wait(nid: int, design: JunctionDesign, eid: int, kind: int, le
 		var slot := lanes.size() - 1 - i if at_a else i
 		if Lane.is_median(lanes[slot].kind) or lanes[slot].forward != at_a:
 			continue
-		design.set_wait_area(eid, slot, kind, length, 0.0)
+		design.set_wait_area(eid, slot, kind, length)
 		added += 1
 		if kind == JunctionDesign.WaitKind.LEFT and added == 2:
 			break

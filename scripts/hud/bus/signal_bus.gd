@@ -7,6 +7,7 @@ extends Node
 
 # @AI:VAR UI intent: a detached copy of the signal plan
 signal signal_plan_saved(node_id: int, plan: SignalPlan)  # @AI:SIG emit=signal_page.gd ; connect=main.gd:_connect_hud
+signal map_edit_requested  # @AI:SIG emit=signal_page.gd ; connect=main.gd:_connect_hud
 
 # @AI:VAR data layer state: editable signal plan, lane metadata and live monitor rows
 signal signal_editor_changed(node_id: int, plan: SignalPlan, lanes: Array[Dictionary])  # @AI:SIG emit=main.gd ; connect=signal_page.gd

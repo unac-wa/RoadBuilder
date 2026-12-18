@@ -100,7 +100,7 @@ static func segment_dir_at(curve: CurveSample, s: float) -> Vector3:
 	var i := RoadGeometry.station_index(curve.cum, station)
 	if i >= points.size() - 1:
 		i = points.size() - 2
-	if curve.manual and curve.params.size() == points.size():
+	if curve.has_cubic_frames():
 		var span := curve.cum[i + 1] - curve.cum[i]
 		var fraction := clampf((station - curve.cum[i]) / span, 0.0, 1.0) if span > RoadGeometry.MIN_LENGTH else 0.0
 		var parameter := RoadGeometry.param_between(curve, i, fraction)
@@ -145,7 +145,7 @@ static func sample_run(curve: CurveSample, points: PackedVector3Array, from_s: f
 
 
 # @AI:FN <=paint/mesh_edge_paint.gd:_build_edge_surface, _build_sidewalk_side, _build_selection_ribbon ; <=paint/mesh_marks.gd:_build_median_strip ; per-point lateral
-# @AI:WHY interior points use central difference: calc_tangents already does, endpoints snap to the stored face dirs
+# @AI:WHY cubic samples and cuts use the same derivative, polylines use central differences
 # @AI:WHY lazy table: a clipped span only rebuilds its two cut ends, the samples come from the curve
 static func build_laterals(points: PackedVector3Array, curve: CurveSample, from_s: float, to_s: float) -> PackedVector3Array:
 	var point_count := points.size()
@@ -161,16 +161,17 @@ static func build_laterals(points: PackedVector3Array, curve: CurveSample, from_
 	laterals.resize(point_count)
 	for k in matched:
 		laterals[head + k] = table[run.x + k]
-	if curve.manual:
+	var cubic := curve.has_cubic_frames()
+	if cubic:
 		laterals[0] = _face_lateral(dir_at(curve, from_s))
 		laterals[point_count - 1] = _face_lateral(dir_at(curve, to_s))
 	else:
 		laterals[0] = _start_lateral(points, curve, from_s)
 		laterals[point_count - 1] = _end_lateral(points, curve, to_s)
 	# @AI:WHY rings beside a cut: their neighbour is the interpolated end, not a sample
-	if not curve.manual and head > 0 and point_count > 2:
+	if not cubic and head > 0 and point_count > 2:
 		laterals[1] = _chord_lateral(points[2] - points[0])
-	if not curve.manual and head + matched < point_count and point_count > 2:
+	if not cubic and head + matched < point_count and point_count > 2:
 		laterals[point_count - 2] = _chord_lateral(points[point_count - 1] - points[point_count - 3])
 	return laterals
 
@@ -178,7 +179,7 @@ static func build_laterals(points: PackedVector3Array, curve: CurveSample, from_
 # @AI:FN <=build_laterals fallback ; tangents over the clipped span, no table reuse
 static func _calc_laterals(points: PackedVector3Array, curve: CurveSample, from_s: float, to_s: float) -> PackedVector3Array:
 	var point_count := points.size()
-	if curve.manual:
+	if curve.has_cubic_frames():
 		var laterals := PackedVector3Array()
 		var station := from_s
 		laterals.append(_face_lateral(dir_at(curve, station)))

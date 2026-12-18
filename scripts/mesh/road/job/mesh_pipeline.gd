@@ -65,6 +65,9 @@ func rebuild() -> void:
 func set_geometry_dragging(value: bool) -> void:
 	if value and not _geometry_dragging:
 		_last_drag_rebuild_usec = Time.get_ticks_usec()
+		# 按下前已经排队的更新也合并进首次拖动，避免连续启动两个任务。
+		if job.phase == MeshJob.RebuildPhase.IDLE and job.pending_delay >= 0.0:
+			job.pending_delay = DRAG_REBUILD_INTERVAL_USEC / 1000000.0
 	_geometry_dragging = value
 
 
@@ -468,6 +471,11 @@ func _collect_valid_geometry() -> bool:
 	_previous_seams = ctx.seam_band_nodes.duplicate()
 	_seed_member_info()
 	job.info = node_paint.collect_node_info()
+	# 在分派铺面任务之前保留求解器的诊断，只检查本轮更新范围。
+	var error := _connection_error()
+	if not error.is_empty():
+		_reject_rebuild(error)
+		return false
 	return true
 
 
@@ -507,7 +515,7 @@ static func pending_connection_error(graph: RoadGraph) -> String:
 		return ""
 	check._seed_member_info()
 	check.job.info = check.node_paint.collect_node_info()
-	var error := _connection_error(graph, check.job.info)
+	var error := check._connection_error()
 	if not error.is_empty():
 		return error
 	check._freeze_snapshot()
@@ -546,10 +554,10 @@ func _check_pending_surfaces() -> String:
 	return ""
 
 
-static func _connection_error(graph: RoadGraph, info: Dictionary[int, NodeInfo]) -> String:
-	for nid in info:
-		var node := info[nid]
-		if graph.nodes.has(nid) and not node.geometry_valid:
+func _connection_error() -> String:
+	for nid in node_paint.last_scope_nodes:
+		var node: NodeInfo = job.info.get(nid)
+		if node != null and not node.geometry_valid:
 			return "节点 #%d 的连接无法闭合（%s）" % [nid, node.degradation_reason]
 	return ""
 

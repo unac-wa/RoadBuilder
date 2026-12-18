@@ -364,7 +364,7 @@ func _on_junction_channel_changed(edge: int, enabled: bool, lane_width: float, t
 
 
 # @AI:FN <=HudJunctionBus.junction_wait_changed ; one inbound lane per edit
-func _on_junction_wait_changed(edge: int, slot: int, kind: int, length: float, bend: float) -> void:
+func _on_junction_wait_changed(edge: int, slot: int, kind: int, length: float) -> void:
 	if not graph.nodes.has(_selected_node) or not graph.edges.has(edge) or graph.junction_degree(_selected_node) < 3:
 		return
 	var road := graph.edges[edge]
@@ -377,12 +377,47 @@ func _on_junction_wait_changed(edge: int, slot: int, kind: int, length: float, b
 	var design := graph.get_junction_design(_selected_node)
 	design = design.copy() if design != null else JunctionDesign.new()
 	var previous := design.wait_for(edge, slot)
-	design.set_wait_area(edge, slot, kind, length, bend)
+	design.set_wait_area(edge, slot, kind, length)
 	if design.wait_for(edge, slot) == previous:
 		return
 	_begin_edit()
 	graph.set_junction_design(_selected_node, design)
 	_end_edit("junction.wait.%d.%d.%d" % [_selected_node, edge, slot])
+
+
+func _on_junction_setback_changed(node: int, edge: int, slot: int, value: float) -> void:
+	if node != _selected_node or not graph.edges.has(edge):
+		return
+	var road := graph.edges[edge]
+	var at_a := graph.junction_rep(road.a) == node
+	if not at_a and graph.junction_rep(road.b) != node:
+		return
+	if slot >= 0:
+		if slot >= road.lane_group.lanes.size() or road.lane_group.lanes[slot].forward != at_a:
+			return
+		_begin_edit()
+		graph.set_lane_setback(edge, slot, value)
+	elif road.inbound_bike_strips(at_a).has(slot):
+		_begin_edit()
+		graph.set_bike_setback(edge, slot == SignalPlan.BIKE_LEFT_SLOT, value)
+	else:
+		return
+	_end_edit("junction.setback.%d.%d.%d" % [node, edge, slot])
+
+
+func _on_wait_controls_changed(node: int, edge: int, slot: int, controls: PackedVector2Array) -> void:
+	if node != _selected_node or not graph.nodes.has(node) or not graph.edges.has(edge):
+		return
+	var design := graph.get_junction_design(node)
+	if design == null or design.wait_for(edge, slot).x == JunctionDesign.WaitKind.NONE:
+		return
+	if design.controls_for(edge, slot) == controls:
+		return
+	var updated := design.copy()
+	updated.set_wait_controls(edge, slot, controls)
+	_begin_edit()
+	graph.set_junction_design(node, updated)
+	_end_edit("junction.curve.%d.%d.%d" % [node, edge, slot])
 
 
 # @AI:FN <=hud.lane_add_requested ; inserts a lane, the selection follows the returned index

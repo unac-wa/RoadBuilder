@@ -43,22 +43,15 @@ custom_minimum_size = Vector2(60, 30)
 tooltip_text = "从交口入口沿行驶轨迹量至第二道停车线，3–40 米"
 script = ExtResource("2_number")
 
-[node name="BendField" type="HBoxContainer" parent="Controls"]
-layout_mode = 2
-
-[node name="Label" type="Label" parent="Controls/BendField"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.72, 0.72, 0.75, 1)
-theme_override_font_sizes/font_size = 13
-text = "弯度 m"
-
-[node name="Bend" type="LineEdit" parent="Controls/BendField"]
+[node name="CurveButton" type="Button" parent="Controls"]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 30)
 layout_mode = 2
-custom_minimum_size = Vector2(60, 30)
-tooltip_text = "轨迹的横向偏移，左正右负，范围为 −6 至 6 米"
-script = ExtResource("2_number")
+focus_mode = 0
+theme_type_variation = &"GhostButton"
+theme_override_font_sizes/font_size = 13
+tooltip_text = "在路口拖动待行轨迹的控制点"
+text = "调曲线"
 
 [node name="Warning" type="Label" parent="."]
 unique_name_in_owner = true

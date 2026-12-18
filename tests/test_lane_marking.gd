@@ -25,6 +25,11 @@ func _ready() -> void:
 	await _settle()
 	var info: Dictionary[int, NodeInfo] = builder._collect_node_info()
 	var failures := 0
+	# 本场景含多个交叉转角。单测标线前先确认路口确实发布，避免读取未发布的临时曲线。
+	var walk: SurfaceBuilder = builder.parts.node_parts.get(1, {}).get(RoadMeshBuilder.LAYER_SIDEWALK)
+	if _rebuild_pulse == 0 or walk == null or walk.is_empty() or not walk.quality_report().is_clean():
+		printerr("FAIL: multi-arm intersection did not publish a valid sidewalk")
+		failures += 1
 	for eid: int in graph.edges:
 		var edge: RoadEdge = graph.edges[eid]
 		var curve: CurveSample = builder.get_edge_curve(eid)

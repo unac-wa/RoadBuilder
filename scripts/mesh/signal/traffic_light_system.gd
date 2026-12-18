@@ -14,6 +14,7 @@ const PEDESTRIAN_HEAD_HEIGHT := 1.98
 class Approach:
 	var spec: SignalSpec
 	var root: Node3D
+	var vehicle_rig: Node3D
 	var right_pole: MeshInstance3D
 	var left_pole: MeshInstance3D
 	var arm: MeshInstance3D
@@ -99,14 +100,18 @@ func _build_approach(spec: SignalSpec) -> Approach:
 	root.name = "Approach_%d_%d" % [spec.node_id, spec.edge_id]
 	add_child(root)
 	approach.root = root
-	var height := POLE_HEIGHT if not spec.lane_slots.is_empty() else CROSSWALK_POLE_HEIGHT
-	approach.right_pole = _make_box(root, Vector3(POLE_WIDTH, height, POLE_WIDTH), Vector3(0.0, height * 0.5, 0.0), _metal)
 	if not spec.lane_slots.is_empty():
-		approach.arm = _make_box(root, Vector3(1.0, 0.12, 0.12), Vector3(0.0, ARM_HEIGHT, 0.0), _metal)
-	for i in spec.lane_slots.size():
-		var bike := spec.lane_kinds[i] == Lane.Kind.BIKE
-		approach.lanes.append(_build_head(root, "Lane_%d" % spec.lane_slots[i], bike, false))
+		var rig := Node3D.new()
+		rig.name = "VehicleSignals"
+		root.add_child(rig)
+		approach.vehicle_rig = rig
+		_make_box(rig, Vector3(POLE_WIDTH, POLE_HEIGHT, POLE_WIDTH), Vector3(0.0, POLE_HEIGHT * 0.5, 0.0), _metal)
+		approach.arm = _make_box(rig, Vector3(1.0, 0.12, 0.12), Vector3(0.0, ARM_HEIGHT, 0.0), _metal)
+		for i in spec.lane_slots.size():
+			var bike := spec.lane_kinds[i] == Lane.Kind.BIKE
+			approach.lanes.append(_build_head(rig, "Lane_%d" % spec.lane_slots[i], bike, false))
 	if spec.has_crosswalk:
+		approach.right_pole = _make_box(root, Vector3(POLE_WIDTH, CROSSWALK_POLE_HEIGHT, POLE_WIDTH), Vector3(0.0, CROSSWALK_POLE_HEIGHT * 0.5, 0.0), _metal)
 		approach.left_pole = _make_box(root, Vector3(POLE_WIDTH, CROSSWALK_POLE_HEIGHT, POLE_WIDTH), Vector3(0.0, CROSSWALK_POLE_HEIGHT * 0.5, 0.0), _metal)
 		approach.pedestrians.append(_build_head(root, "CrosswalkRight", false, true))
 		approach.pedestrians.append(_build_head(root, "CrosswalkLeft", false, true))
@@ -153,20 +158,22 @@ func _place_approach(approach: Approach, spec: SignalSpec) -> void:
 	approach.root.position = spec.pos
 	# Local +Z faces approaching drivers and +X is to their right.
 	approach.root.rotation.y = atan2(spec.dir.x, spec.dir.z)
-	approach.right_pole.position.x = spec.right_pole
-	var arm_min := spec.right_pole
-	var arm_max := spec.right_pole
-	for i in approach.lanes.size():
-		var x := spec.lane_offsets[i]
-		var lane := approach.lanes[i]
-		var y := ARM_HEIGHT - 0.19 if spec.lane_kinds[i] == Lane.Kind.BIKE else VEHICLE_HEAD_HEIGHT
-		lane.root.position = Vector3(x, y, 0.0)
-		arm_min = minf(arm_min, x - 0.2)
-		arm_max = maxf(arm_max, x + 0.2)
-	if approach.arm != null:
+	if approach.vehicle_rig != null:
+		approach.vehicle_rig.position = approach.root.transform.affine_inverse() * spec.vehicle_pole_pos
+		# Keep each head aligned with the approaching lane as the mast shifts to the curb.
+		var arm_min := 0.0
+		var arm_max := 0.0
+		for i in approach.lanes.size():
+			var x := spec.lane_offsets[i] - approach.vehicle_rig.position.x
+			var lane := approach.lanes[i]
+			var y := ARM_HEIGHT - 0.19 if spec.lane_kinds[i] == Lane.Kind.BIKE else VEHICLE_HEAD_HEIGHT
+			lane.root.position = Vector3(x, y, 0.0)
+			arm_min = minf(arm_min, x - 0.2)
+			arm_max = maxf(arm_max, x + 0.2)
 		approach.arm.position.x = (arm_min + arm_max) * 0.5
 		approach.arm.scale.x = arm_max - arm_min
-	if approach.left_pole != null:
+	if spec.has_crosswalk:
+		approach.right_pole.position.x = spec.right_pole
 		approach.left_pole.position.x = spec.left_pole
 		var right := approach.pedestrians[0].root
 		right.position = Vector3(spec.right_pole - 0.18, PEDESTRIAN_HEAD_HEIGHT, 0.0)

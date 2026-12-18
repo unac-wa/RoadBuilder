@@ -375,9 +375,9 @@ func _make_member_button(
 	spoke_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
 	var button_anchor := Vector3(0, 0.25, 0)
 	var road_start := pos + road_direction.normalized() * 22.0
-	spoke_mesh.surface_add_vertex(road_start - pos)
-	spoke_mesh.surface_add_vertex(button_anchor)
 	spoke_mesh.surface_add_vertex(junction_center - pos)
+	spoke_mesh.surface_add_vertex(button_anchor)
+	spoke_mesh.surface_add_vertex(road_start - pos)
 	spoke_mesh.surface_add_vertex(button_anchor)
 	spoke_mesh.surface_end()
 	spoke.mesh = spoke_mesh

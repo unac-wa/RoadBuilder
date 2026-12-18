@@ -22,9 +22,15 @@ func _ready() -> void:
 	builder.mesh_rebuild_rejected.connect(func(reason: String) -> void: _failure_reason = reason)
 	builder.setup(graph)
 	var ok := await _wait_for_rebuild(0) and _check_structure(builder, "quality")
+	ok = ok and _check_five_arm_sidewalks(builder)
 	ok = await _test_failed_rebuild(graph, builder) and ok
 	ok = await _test_deletion_during_rebuild(graph, builder) and ok
 	ok = await _test_lifecycle(graph, builder) and ok
+	ok = _test_short_residual_absorption() and ok
+	ok = await _test_short_junction_link() and ok
+	ok = _test_drag_scope_stays_local() and ok
+	ok = await _test_auto_bend_grid() and ok
+	ok = _test_nose_sidewalk_sector_is_kept() and ok
 	ok = await _test_degraded() and ok
 	print("mesh quality: ALL PASS" if ok else "mesh quality: FAIL")
 	get_tree().quit(0 if ok else 1)
@@ -47,6 +53,33 @@ func _check_structure(builder: RoadMeshBuilder, fixture: String) -> bool:
 					print("%s %s=%d layer=%s %s" % [fixture, kind, owner, layer, report.summary()])
 	print("%s: checked %d structural surfaces" % [fixture, checked])
 	return checked > 0 and ok
+
+
+func _check_five_arm_sidewalks(builder: RoadMeshBuilder) -> bool:
+	var node: NodeInfo = builder._collect_node_info()[1]
+	var surface: SurfaceBuilder = builder.parts.node_parts[1].get(RoadMeshBuilder.LAYER_SIDEWALK)
+	if surface == null or node.corner_inner.size() != 5 or node.corner_outer.size() != 5:
+		print("five-arm sidewalk: bands=%d" % node.corner_inner.size())
+		return false
+	var joined := 0
+	for i in node.arms.size():
+		var arm := node.arms[i]
+		var next := node.arms[(i + 1) % node.arms.size()]
+		for j in node.corner_inner.size():
+			var inner := node.corner_inner[j]
+			var outer := node.corner_outer[j]
+			if not inner[0].is_equal_approx(arm.c_left) or not inner[-1].is_equal_approx(next.c_right):
+				continue
+			# 两个端面都必须属于已发布的顶面，不能只剩路缘墙。
+			for end: int in [0, -1]:
+				var a := RoadGeometry.at_height(inner[end], MeshContext.CURB_HEIGHT)
+				var b := RoadGeometry.at_height(outer[end], MeshContext.CURB_HEIGHT)
+				if _mesh_face_count(surface, a, b) != 1:
+					return false
+			joined += 1
+			break
+	print("five-arm sidewalk: joined=%d" % joined)
+	return joined == 5
 
 
 func _test_failed_rebuild(graph: RoadGraph, builder: RoadMeshBuilder) -> bool:
@@ -154,6 +187,157 @@ func _test_degraded() -> bool:
 		print("degraded: original handles and both published transition faces retained=%s" % ok)
 	builder.queue_free()
 	return ok
+
+
+func _test_short_residual_absorption() -> bool:
+	var node := NodeInfo.new(Vector3.ZERO, 0.0)
+	for edge_id in 3:
+		node.arms.append(ArmInfo.new(edge_id, Vector3.RIGHT))
+	var short_arm := JunctionSetback.ArmSlot.new()
+	short_arm.index = 0
+	short_arm.edge = 0
+	short_arm.total = 20.0
+	short_arm.trim = 5.0
+	short_arm.other_end = 8.0
+	var through_arm := JunctionSetback.ArmSlot.new()
+	through_arm.index = 1
+	through_arm.edge = 1
+	through_arm.total = 100.0
+	through_arm.through = true
+	var slots: Array[JunctionSetback.ArmSlot] = [short_arm, through_arm]
+	var absorbed := JunctionSetback._absorb_short_residuals(node, slots, PackedInt32Array([0]))
+	var ok := absorbed == 1 and node.arms[0].absorbed and not node.arms[1].absorbed
+	print("short setback residual: absorbed the non-through connector=%s" % ok)
+	return ok
+
+
+func _test_short_junction_link() -> bool:
+	var graph := RoadGraph.new()
+	var left := graph.add_node(Vector3(-5.0, 0.0, 0.0))
+	var right := graph.add_node(Vector3(5.0, 0.0, 0.0))
+	var link := graph.add_edge(left, right)
+	for row: Dictionary in [
+		{"origin": Vector3(-5.0, 0.0, 0.0), "dirs": [Vector3.LEFT, Vector3(0.0, 0.0, 1.0)]},
+		{"origin": Vector3(5.0, 0.0, 0.0), "dirs": [Vector3.RIGHT, Vector3(0.0, 0.0, -1.0)]},
+	]:
+		for dir: Vector3 in row.dirs:
+			var origin: Vector3 = row.origin
+			graph.add_edge(int(left if origin.x < 0.0 else right), graph.add_node(origin + dir * 50.0))
+	var builder := RoadMeshBuilder.new()
+	add_child(builder)
+	builder.mesh_rebuilt.connect(_on_mesh_rebuilt)
+	var revision := _rebuild_pulse
+	builder.setup(graph)
+	var built := await _wait_for_rebuild(revision)
+	var info: Dictionary = builder._collect_node_info()
+	var a: NodeInfo = info.get(left)
+	var b: NodeInfo = info.get(right)
+	var curve := builder.get_edge_curve(link)
+	var edge_surface: SurfaceBuilder = builder.parts.edge_parts.get(link, {}).get(RoadMeshBuilder.LAYER_ASPHALT)
+	var panels_ok := a != null and b != null and a.geometry_valid and b.geometry_valid and not a.hull.is_empty() and not b.hull.is_empty()
+	var budget_ok := curve != null and curve.trim_a + curve.trim_b <= curve.total - MeshContext.MIN_MID_SEGMENT + MeshContext.CORNER_MIN_GAP
+	var edge_ok := edge_surface != null and edge_surface.quality_report().is_clean()
+	var ok := built and panels_ok and budget_ok and edge_ok
+	print("short junction link: built=%s panels=%s budget=%s edge=%s trims=(%.2f,%.2f) length=%.2f" % [built, panels_ok, budget_ok, edge_ok, curve.trim_a if curve != null else -1.0, curve.trim_b if curve != null else -1.0, curve.total if curve != null else -1.0])
+	builder.queue_free()
+	return ok
+
+
+func _test_drag_scope_stays_local() -> bool:
+	var graph := RoadGraph.new()
+	var a := graph.add_node(Vector3.ZERO)
+	var b := graph.add_node(Vector3(40.0, 0.0, 0.0))
+	var c := graph.add_node(Vector3(80.0, 0.0, 0.0))
+	var a_link := graph.add_edge(a, b)
+	var b_link := graph.add_edge(b, c)
+	var a_side := graph.add_edge(a, graph.add_node(Vector3(-40.0, 0.0, 30.0)))
+	graph.add_edge(a, graph.add_node(Vector3(-40.0, 0.0, -30.0)))
+	graph.add_edge(b, graph.add_node(Vector3(40.0, 0.0, 30.0)))
+	graph.add_edge(b, graph.add_node(Vector3(40.0, 0.0, -30.0)))
+	var c_side := graph.add_edge(c, graph.add_node(Vector3(120.0, 0.0, 30.0)))
+	graph.add_edge(c, graph.add_node(Vector3(120.0, 0.0, -30.0)))
+	graph.take_dirty()
+	graph.move_node(a, Vector3(-2.0, 0.0, 0.0))
+	var dirty: Dictionary = graph.take_dirty()
+	var dirty_edges: PackedInt32Array = dirty.edges
+	var local_complete := dirty_edges.has(a_link) and dirty_edges.has(a_side) and dirty_edges.has(b_link)
+	var remote_excluded := not dirty_edges.has(c_side) and dirty_edges.size() == 6
+	var ok := local_complete and remote_excluded
+	print("drag scope: local=%s remote_excluded=%s dirty_edges=%d" % [local_complete, remote_excluded, dirty_edges.size()])
+	return ok
+
+
+# 直角弯道的裁剪口可能紧贴采样点，横截面须沿曲线连续转动。
+func _test_auto_bend_grid() -> bool:
+	var graph := RoadGraph.new()
+	var ids: Array[int] = []
+	for z in 3:
+		for x in 3:
+			var id := graph.add_node(Vector3(x * 60, 0, z * 60))
+			if x > 0:
+				graph.add_edge(ids[-1], id)
+			if z > 0:
+				graph.add_edge(ids[-3], id)
+			ids.append(id)
+	var builder := RoadMeshBuilder.new()
+	add_child(builder)
+	builder.mesh_rebuilt.connect(_on_mesh_rebuilt)
+	var revision := _rebuild_pulse
+	builder.setup(graph)
+	var ok := await _wait_for_rebuild(revision) and _check_structure(builder, "auto bend grid")
+	builder.queue_free()
+	return ok
+
+
+func _test_nose_sidewalk_sector_is_kept() -> bool:
+	var node := NodeInfo.new(Vector3.ZERO, 0.0)
+	var a := ArmInfo.new(1, Vector3.RIGHT)
+	a.sidewalk_left = 3.0
+	a.c_left = Vector3(8, 0, -4)
+	a.c_right = Vector3(8, 0, -18)
+	var b := ArmInfo.new(2, Vector3(1.0, 0.0, 0.001).normalized())
+	b.c_right = Vector3(8, 0, 4)
+	b.c_left = b.c_right + RoadGeometry.lateral(b.dir) * 14.0
+	b.sidewalk_right = 3.0
+	var parallel := ArmInfo.new(3, a.dir)
+	parallel.c_right = b.c_right
+	if not JunctionHull.nose_polygon(a, parallel, 4.0)[1].is_finite():
+		return false
+	var tip := Vector3(4, 0, 0)
+	JunctionPanel._append_nose_band(node, a, b, tip)
+	JunctionPanel._finish_sidewalk_bands(node)
+	if node.corner_inner.size() != 1 or node.corner_outer.size() != 1:
+		return false
+	var sidewalk := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
+	MeshNodePaint.new()._build_corner_band(sidewalk, node.corner_inner[0], node.corner_outer[0])
+	var report := sidewalk.quality_report()
+	var kept := node.corner_inner[0].size() == 3 and node.corner_outer[0].size() == 3
+	var rim := node.corner_outer[0]
+	var drawn := kept and rim[1].is_equal_approx(rim[0].lerp(rim[2], 0.5)) and report.is_clean() and _top_area(sidewalk) > 0.0
+	var crossed := SurfaceBuilder.new()
+	MeshNodePaint.new()._build_corner_band(crossed,
+		PackedVector3Array([Vector3.ZERO, Vector3(4, 0, 2)]),
+		PackedVector3Array([Vector3(0, 0, 2), Vector3(4, 0, 0)]))
+	var dense := NodeInfo.new(Vector3.ZERO, 0.0)
+	dense.corner_inner.append(PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.RIGHT * 2.0]))
+	dense.corner_outer.append(PackedVector3Array([Vector3.BACK, Vector3(0.001, 0, 1), Vector3(2, 0, 1)]))
+	JunctionPanel._finish_sidewalk_bands(dense)
+	var merged := SurfaceBuilder.new()
+	MeshNodePaint.new()._build_corner_band(merged, dense.corner_inner[0], dense.corner_outer[0])
+	var merge_ok := dense.corner_outer[0][0] == dense.corner_outer[0][1] and merged.quality_report().is_clean() and is_equal_approx(_top_area(merged), 2.0)
+	var ok := drawn and merge_ok and crossed.quality_report().is_clean() and is_equal_approx(_top_area(crossed), 4.0)
+	print("nose sidewalk sector: kept=%s drawn=%s crossed_area=%.3f %s" % [kept, drawn, _top_area(crossed), report.summary()])
+	return ok
+
+
+func _top_area(surface: SurfaceBuilder) -> float:
+	var area := 0.0
+	for i in range(0, surface._verts.size(), 3):
+		if surface._normals[i] != Vector3.UP:
+			continue
+		var a := surface._verts[i]
+		area += absf((surface._verts[i + 1] - a).cross(surface._verts[i + 2] - a).y) * 0.5
+	return area
 
 
 func _degraded_face_matches(builder: RoadMeshBuilder, edge_id: int, curve: CurveSample, at_a: bool, node_id: int) -> bool:

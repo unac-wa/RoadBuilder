@@ -87,7 +87,7 @@ static func nose_polygon(arm_a: ArmInfo, arm_b: ArmInfo, extension: float) -> Pa
 		EPS
 	)
 	var reach := apex - mid
-	if reach.length() < EPS:
+	if not reach.is_finite() or reach.length() < EPS:
 		reach = PointUtil.point_to_xz(arm_a.dir).normalized() + PointUtil.point_to_xz(arm_b.dir).normalized()
 	if reach.length() < EPS:
 		return PackedVector2Array([a0, mid, b0])

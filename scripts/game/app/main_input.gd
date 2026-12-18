@@ -157,6 +157,8 @@ func _focus_network() -> void:
 # @AI:FN input hub: mouse buttons -> clicks/drag; keys -> tool/selection commands
 # @AI:WHY handle drag takes priority over node drag: handles sit on top of the edge
 func _unhandled_input(event: InputEvent) -> void:
+	if hud.junction_editor_open():
+		return
 	# @AI:WHY orbit drags own the cursor: no hover repick is needed for them
 	if not (event is InputEventMouseMotion and camera_rig != null and camera_rig.is_orbiting()):
 		_hover_dirty = true

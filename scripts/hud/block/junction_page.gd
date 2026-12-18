@@ -24,6 +24,9 @@ const ARM_HINT := "勾选道路显示偏移控制柄，可多选"
 const ARM_EMPTY_HINT := "此路口没有连接道路"
 
 # @AI:VAR scene chrome: arm section widgets
+@onready var _map_edit: Button = %MapEdit
+@onready var _details_toggle: Button = %DetailsToggle
+@onready var _details_body: VBoxContainer = %DetailsBody
 @onready var _junction_hint: Label = %JunctionHint
 @onready var _arm_all_button: Button = %ArmAllButton
 @onready var _arm_none_button: Button = %ArmNoneButton
@@ -80,12 +83,27 @@ var _wait_headings: Dictionary[int, Label] = {}
 
 
 # @AI:BLOCK tags=build,page,arm,detail,junction.design,collapse
-# @AI:FN <=attach ; adopt the two fold sections of the scene, then wire every signal
+# @AI:FN <=attach ; preserve detailed controls under the junction map entry
 func build() -> void:
 	HudStyle.adopt_collapsible(_guide_header, _guide_body, _guide_arrow)
 	HudStyle.adopt_collapsible(_channel_header, _channel_body, _channel_arrow)
-	HudStyle.adopt_collapsible(_wait_header, _wait_body, _wait_arrow)
+	HudStyle.adopt_collapsible(_wait_header, _wait_body, _wait_arrow, false)
+	_map_edit.pressed.connect(HudSignalBus.map_edit_requested.emit)
+	_details_toggle.toggled.connect(_on_details_toggled)
 	_listen()
+
+
+# @AI:FN <=hud.gd and arm updates ; transitions retain their existing inspector controls
+func set_map_available(available: bool) -> void:
+	_map_edit.visible = available
+	_details_toggle.visible = available
+	_on_details_toggled(_details_toggle.button_pressed)
+
+
+# @AI:FN <=details toggle and junction availability updates
+func _on_details_toggled(expanded: bool) -> void:
+	_details_toggle.text = "%s 详细路口设置" % ("▾" if expanded else "▸")
+	_details_body.visible = not _map_edit.visible or expanded
 
 
 # @AI:FN <=build ; every row is pushed in by the shell through the junction bus
@@ -148,6 +166,7 @@ func set_junction_arms(arms: Array) -> void:
 	_junction_hint.text = ARM_HINT if not _arm_rows.is_empty() else ARM_EMPTY_HINT
 	_arm_all_button.disabled = _arm_rows.is_empty()
 	_arm_none_button.disabled = _arm_rows.is_empty()
+	set_map_available(ids.size() >= 3)
 	if not same:
 		# @AI:SIG emit=HudJunctionBus.junction_arm_selection_changed ; connect=main.gd:_connect_hud
 		HudJunctionBus.junction_arm_selection_changed.emit(_arm_checked.duplicate())
@@ -163,6 +182,7 @@ func clear_junction_arms() -> void:
 	_junction_hint.text = ARM_HINT
 	_arm_all_button.disabled = true
 	_arm_none_button.disabled = true
+	set_map_available(false)
 
 
 # @AI:FN <=set_junction_arms, clear_junction_arms ; frees every arm row
@@ -385,20 +405,18 @@ func _set_wait_lanes(lanes: Array[Dictionary]) -> void:
 		var heading := _wait_headings[order[i].x]
 		heading.text = str(lane.get("edge_label", "道路 #%d" % order[i].x))
 		row.title.text = str(lane["label"])
-		var wait: Vector3 = lane.get("wait", Vector3.ZERO)
+		var wait: Vector2 = lane.get("wait", Vector2.ZERO)
 		var enabled := wait.x > JunctionDesign.WaitKind.NONE
 		row.kind.select(clampi(int(wait.x), 0, DESIGN_WAIT_LABELS.size() - 1))
 		row.length.set_value(wait.y if enabled and wait.y > 0.0 else DEFAULT_WAIT_LENGTH)
-		row.bend.set_value(wait.z)
 		row.set_enabled(enabled)
 		var warning := ""
 		if enabled:
 			var actual_length := float(lane.get("actual_length", wait.y))
-			var actual_bend := float(lane.get("actual_bend", wait.z))
 			if not bool(lane.get("wait_valid", true)):
 				warning = "未匹配出口，请检查车道导向或交口空间"
-			elif wait.y - actual_length > 0.1 or absf(wait.z - actual_bend) > 0.05:
-				warning = "交口空间受限，实际长度 %.1f m，弯度 %.1f m" % [actual_length, actual_bend]
+			elif wait.y - actual_length > 0.1:
+				warning = "交口空间受限，实际长度 %.1f m" % actual_length
 		row.warning.text = warning
 		row.warning.visible = not warning.is_empty()
 	_wait_empty.visible = lanes.is_empty()
@@ -414,7 +432,7 @@ func _clear_wait_rows() -> void:
 	_wait_empty.visible = true
 
 
-# @AI:FN <=_set_wait_lanes ; lane-level kind, length, signed bend
+# @AI:FN <=_set_wait_lanes ; lane-level kind, length and map curve editing
 func _make_wait_row(group: VBoxContainer, key: Vector2i) -> WaitRowItem:
 	var row := WAIT_ROW_SCENE.instantiate() as WaitRowItem
 	group.add_child(row)
@@ -423,8 +441,7 @@ func _make_wait_row(group: VBoxContainer, key: Vector2i) -> WaitRowItem:
 	row.kind.item_selected.connect(_on_wait_kind_selected.bind(key))
 	_configure_number(row.length, JunctionDesign.WAIT_LENGTH_MIN, JunctionDesign.WAIT_LENGTH_MAX)
 	row.length.value_changed.connect(_on_wait_number.bind(key))
-	_configure_number(row.bend, JunctionDesign.WAIT_BEND_MIN, JunctionDesign.WAIT_BEND_MAX)
-	row.bend.value_changed.connect(_on_wait_number.bind(key))
+	row.curve_button.pressed.connect(_on_wait_curve_requested.bind(key))
 	return row
 
 
@@ -597,4 +614,14 @@ func _emit_wait(key: Vector2i) -> void:
 	if row == null:
 		return
 	# @AI:SIG emit=HudJunctionBus.junction_wait_changed ; connect=main.gd:_connect_hud
-	HudJunctionBus.junction_wait_changed.emit(key.x, key.y, row.kind.selected, row.length.get_value(), row.bend.get_value())
+	HudJunctionBus.junction_wait_changed.emit(key.x, key.y, row.kind.selected, row.length.get_value())
+
+
+# @AI:FN <=wait curve button ; commit length before handing the lane to the map
+func _on_wait_curve_requested(key: Vector2i) -> void:
+	var row: WaitRowItem = _wait_rows.get(key)
+	if row == null or row.curve_button.disabled:
+		return
+	if row.length.has_focus():
+		row.length.release_focus()
+	HudJunctionBus.wait_curve_requested.emit(key.x, key.y)

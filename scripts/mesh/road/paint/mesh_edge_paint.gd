@@ -137,7 +137,7 @@ func _slice_sweep(curve: CurveSample, span: SweepSpan, from_s: float, to_s: floa
 		slice.stations.append(station)
 		slice.offsets.append(span.offsets[i])
 	slice.append_cut(curve, RoadGeometry.point_at_station(curve, to_s), _station_lateral(curve, to_s), to_s)
-	if not curve.manual:
+	if not curve.has_cubic_frames():
 		_refine_cut_laterals(slice)
 	return slice
 

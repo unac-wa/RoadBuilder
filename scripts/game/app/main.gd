@@ -67,10 +67,13 @@ func _ready() -> void:
 	add_child(_road_overlay)
 	get_window().focus_exited.connect(_cancel_pointer_gestures)
 	builder.mesh_rebuilt.connect(_sync_road_overlay)
-	builder.mesh_rebuilt.connect(_sync_wait_geometry)
+	builder.mesh_rebuilt.connect(_sync_lane_faces)
 	builder.set_signal_state_provider(sim_world.signal_state_for)
 	builder.mesh_rebuild_rejected.connect(func(reason: String) -> void: hud.set_info(reason))
 	_connect_hud()
+	hud.wait_controls_changed.connect(_on_wait_controls_changed)
+	hud.junction_editor_toggled.connect(_on_junction_editor_toggled)
+	hud.junction_setback_changed.connect(_on_junction_setback_changed)
 	_setup_build_assist()
 	_road_presets = RoadPreset.load_all()
 	_publish_road_presets()
@@ -159,6 +162,7 @@ func _process_frame(_delta: float) -> void:
 	if not _boot_done:
 		return
 	# @AI:WHY first: autosave keeps ticking even while the cursor is over the HUD
+	_flush_shape_preview()
 	_tick_autosave()
 	if _radial_pending and not _radial_shown and Time.get_ticks_msec() - _right_press_time >= 300:
 		_open_context_wheel()
@@ -180,6 +184,8 @@ func _process_frame(_delta: float) -> void:
 				print("PERF SPIKE sim %.2fms cars=%d" % [sim_usec / 1000.0, sim_world.vehicles.count()])
 	# @AI:WHY before the hover early return: the signal panel must refresh while the cursor rests
 	_tick_signal_ui(_delta)
+	if hud.junction_editor_open():
+		return
 	# @AI:WHY before the hover gate: wheel zoom must refit the shadow range while the cursor stands still
 	_sync_shadow_range()
 	# @AI:WHY camera motion and orbit both own the view: the hover readout is unreadable while the view
@@ -419,18 +425,25 @@ func _on_junction_guide_clear_requested() -> void:
 
 
 # @AI:BLOCK tags=signal,phase,timing,monitor
-# Mesh jobs publish trim positions asynchronously. Refresh affected waiting paths
-# against their final faces even if the simulation consumed the graph edit earlier.
-func _sync_wait_geometry() -> void:
+# A grouped junction publishes each arm separately. The simulation can already
+# have sampled the provisional, untrimmed curve before the first waiting edit.
+func _sync_lane_faces() -> void:
+	var lanes := sim_world.lanes
+	if lanes == null:
+		return
 	for eid in builder.last_job_edges():
 		if not graph.edges.has(eid):
 			continue
-		var edge := graph.edges[eid]
-		for end in [edge.a, edge.b]:
-			var design := graph.get_junction_design(graph.junction_rep(end))
-			if design != null and not design.wait_areas.is_empty():
-				graph.mark_sim_edge(eid)
-				break
+		var curve := builder.get_edge_curve(eid)
+		if curve != null and not lanes.matches_curve(eid, curve):
+			graph.mark_sim_edge(eid)
+
+
+func _on_junction_editor_toggled(open: bool) -> void:
+	camera_rig.set_process(not open)
+	if open:
+		var right := camera_rig.get_camera().global_basis.x
+		hud.orient_junction_map(-PointUtil.point_to_xz(right).angle())
 
 
 func _tick_signal_ui(delta: float) -> void:
@@ -441,6 +454,13 @@ func _tick_signal_ui(delta: float) -> void:
 		_perf_ui_timer = 0.0
 		hud.set_perf_stats(Engine.get_frames_per_second(), sim_world.vehicles.count())
 	_refresh_signal_editor()
+	if _signal_last_node >= 0 and not _signal_rows.is_empty():
+		var camera := camera_rig.get_camera()
+		var point := graph.junction_center(_signal_last_node)
+		point.y = graph.get_node_height(_signal_last_node)
+		var show_button := _tool == RoadHUD.Tool.SELECT and not _guide_edit and not _shape_drag_active() \
+			and not camera.is_position_behind(point) and not camera_rig.is_orbiting() and _popup_mark == null
+		hud.place_junction_button(camera.unproject_position(point) if show_button else Vector2.INF)
 	_signal_ui_timer += delta
 	if _signal_ui_timer < signal_ui_interval:
 		return
@@ -472,6 +492,11 @@ func _refresh_signal_editor() -> void:
 		if row.slot >= 0:
 			waiting.append(row)
 	HudJunctionBus.wait_lanes_changed.emit(waiting)
+	var arms := _map_arms(node)
+	var design := graph.get_junction_design(node)
+	for edge_id in arms:
+		arms[edge_id].channel = design.channelization.get(edge_id, Vector4.ZERO) if design != null else Vector4.ZERO
+	hud.set_junction_map(node, _map_rows(node, arms), arms)
 	var plan := sim_world.signals.plan_for(node)
 	if plan == null:
 		var empty: Array[Dictionary] = []
@@ -495,14 +520,11 @@ func _signal_lane_rows(node: int) -> Array[Dictionary]:
 		return rows
 	var design := graph.get_junction_design(node)
 	var roads := lanes.ports[node]
-	var bearings := lanes.arm_angles(node)
-	const SIDES := ["东", "东南", "南", "西南", "西", "西北", "北", "东北"]
 	for arm in roads.size():
 		var eid := roads[arm]
 		if not graph.edges.has(eid):
 			continue
-		var side: String = SIDES[posmod(roundi(bearings[arm] * 4.0 / PI), 8)]
-		var road_label := "%s侧 · 道路 #%d" % [side, eid]
+		var road_label := "道路 #%d" % eid
 		var edge := graph.edges[eid]
 		var at_a := graph.junction_rep(edge.a) == node
 		var group := edge.lane_group
@@ -510,17 +532,16 @@ func _signal_lane_rows(node: int) -> Array[Dictionary]:
 			var lane := group.lanes[slot]
 			if Lane.is_median(lane.kind) or lane.forward != at_a:
 				continue
-			var wait := design.wait_for(eid, slot) if design != null else Vector3.ZERO
+			var wait := design.wait_for(eid, slot) if design != null else Vector2.ZERO
 			var lane_id := lanes.lane_at(eid, slot)
 			var stop := lanes.wait_stop_of(lane_id)
 			rows.append({
 				"key": SignalPlan.lane_key(eid, slot), "arm": arm, "edge": eid, "slot": slot,
 				"edge_label": road_label,
 				"kind": "bike" if lane.kind == Lane.Kind.BIKE else "motor",
-				"label": "%d · %s" % [slot + 1, Lane.kind_label(lane.kind)],
+				"label": "%d 号车道 · %s" % [slot + 1, Lane.kind_label(lane.kind)],
 				"wait": wait, "wait_valid": wait.x != JunctionDesign.WaitKind.NONE and stop >= 0.0,
 				"actual_length": maxf(0.0, stop - lanes.run_of(lane_id)),
-				"actual_bend": lanes.wait_paths[lane_id].bend if lanes.wait_paths.has(lane_id) else 0.0,
 				"state": sim_world.signal_state_for(node, eid, slot),
 			})
 		for strip in edge.inbound_bike_strips(at_a):
@@ -528,7 +549,7 @@ func _signal_lane_rows(node: int) -> Array[Dictionary]:
 				"key": SignalPlan.lane_key(eid, strip), "arm": arm, "edge": eid, "slot": strip,
 				"edge_label": road_label, "kind": "bike",
 				"label": "左侧非机动车道" if strip == SignalPlan.BIKE_LEFT_SLOT else "右侧非机动车道",
-				"wait": Vector3.ZERO, "wait_valid": false,
+				"wait": Vector2.ZERO, "wait_valid": false,
 				"state": sim_world.signal_state_for(node, eid, strip),
 			})
 		var crossing := RoadEdge.SLOT_CROSSWALK_A if at_a else RoadEdge.SLOT_CROSSWALK_B
@@ -537,9 +558,96 @@ func _signal_lane_rows(node: int) -> Array[Dictionary]:
 				"key": SignalPlan.lane_key(eid, SignalPlan.WALK_SLOT), "arm": arm, "edge": eid,
 				"edge_label": road_label,
 				"slot": SignalPlan.WALK_SLOT, "kind": "walk", "label": "行人过街",
-				"wait": Vector3.ZERO, "wait_valid": false,
+				"wait": Vector2.ZERO, "wait_valid": false,
 				"state": sim_world.signal_state_for(node, eid, SignalPlan.WALK_SLOT),
 			})
+	return rows
+
+
+# Include exit-only arms even though they have no editable inbound signal.
+func _map_arms(node: int) -> Dictionary[int, Dictionary]:
+	var result: Dictionary[int, Dictionary] = {}
+	var lanes := sim_world.lanes
+	if _signal_rows.is_empty():
+		return result
+	for eid in lanes.ports[node]:
+		if not graph.edges.has(eid):
+			continue
+		var curve := builder.get_edge_curve(eid)
+		if curve == null:
+			continue
+		var edge := graph.edges[eid]
+		var at_a := graph.junction_rep(edge.a) == node
+		var face := LaneGraph.JunctionPath.face_pose(curve, at_a, at_a, 0.0)
+		var exits: Array[Dictionary] = []
+		for id in lanes.entry_lanes(node, eid):
+			exits.append({
+				"entry": PointUtil.point_to_xz(lanes.face_pose_of(id, false).origin),
+				"width": lanes.width[id], "id": id, "slot": lanes.slot_of[id],
+			})
+		var crossing := RoadEdge.SLOT_CROSSWALK_A if at_a else RoadEdge.SLOT_CROSSWALK_B
+		result[eid] = {
+			"edge": eid, "edge_label": "道路 #%d" % eid, "road_width": edge.width,
+			"mouth": PointUtil.point_to_xz(face.origin),
+			"outward": PointUtil.point_to_xz(-face.basis.x).normalized(),
+			"across": PointUtil.point_to_xz(face.basis.z) * (-1.0 if at_a else 1.0),
+			"strips": edge.inbound_bike_strips(at_a), "exits": exits,
+			"crosswalks": graph.get_junction_crosswalk(node),
+			"crossing_width": edge.get_crosswalk_length(not at_a),
+			"crossing_key": _junction_crosswalk_key(eid, crossing),
+		}
+	return result
+
+
+func _map_rows(node: int, arms: Dictionary[int, Dictionary]) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	var lanes := sim_world.lanes
+	var design := graph.get_junction_design(node)
+	for row in _signal_rows:
+		if not arms.has(row.edge):
+			continue
+		var edge := graph.edges[row.edge]
+		var arm := arms[row.edge]
+		var item := row.duplicate()
+		item.outward = arm.outward
+		item.road_width = arm.road_width
+		item.crossing_width = arm.crossing_width
+		item.setback = 0.0
+		item.arrow = Lane.Arrow.STRAIGHT
+		item.target = -1
+		item.route = ""
+		item.trace = PackedVector3Array()
+		if row.slot >= 0:
+			var id := lanes.lane_at(row.edge, row.slot)
+			if id < 0:
+				continue
+			var lane := edge.lane_group.lanes[row.slot]
+			item.entry = PointUtil.point_to_xz(lanes.face_pose_of(id, true).origin)
+			item.setback = lane.setback
+			item.width = lane.width
+			item.path = lanes.wait_paths.get(id)
+			item.controls = design.controls_for(row.edge, row.slot) if design != null else PackedVector2Array()
+			item.target = lanes.next_of(id)
+			item.arrow = Lane.resolve_arrow(lane)
+			if item.target >= 0:
+				var dest := lanes.edge_id_of[item.target]
+				var turn := _guide_arrow(node, row.edge, dest)
+				if lane.arrow == Lane.Arrow.AUTO or item.path != null:
+					item.arrow = turn
+				item.route = "%s → 道路 #%d · %d 号车道" % [Lane.arrow_label(turn), dest, lanes.slot_of[item.target] + 1]
+				item.trace = sim_view.junction_trace(id)
+			else:
+				item.route = "未连接出口车道"
+		elif row.slot == SignalPlan.WALK_SLOT:
+			item.entry = arm.mouth + arm.outward * (LaneGraph.STOP_PAD + item.crossing_width * 0.5)
+			item.width = edge.width
+		else:
+			var offset: float = arm.strips[row.slot]
+			item.setback = edge.bike_setback_left if row.slot == SignalPlan.BIKE_LEFT_SLOT else edge.bike_setback_right
+			item.entry = arm.mouth + arm.across * offset
+			item.width = edge.width - 2.0 * absf(offset)
+		item.stop_offset = LaneGraph.STOP_PAD + item.crossing_width + LaneGraph.STOP_GAP + LaneGraph.STOP_WIDTH + item.setback
+		rows.append(item)
 	return rows
 
 
@@ -572,7 +680,7 @@ func _on_inspector_tab_selected(tab: int) -> void:
 
 
 func _editing_active() -> bool:
-	return _has_build_draft() or _dragging or _dragging_arm.is_active() or _drag_started \
+	return hud.dragging_wait_curve() or _has_build_draft() or _dragging or _dragging_arm.is_active() or _drag_started \
 		or _dragging_handle != HandleId.NONE or _road_overlay.previewing or _road_overlay.dragging() \
 		or not _line_first.is_empty() or not _guide_click_row.is_empty()
 

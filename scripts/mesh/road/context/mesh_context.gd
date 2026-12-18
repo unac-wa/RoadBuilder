@@ -76,6 +76,7 @@ const MIN_TINT_WIDTH := 0.1
 # @AI:VAR arrow stickers: decal lift over the paint layer, curve conform segment length
 const ARROW_STICKER_LIFT := 0.004
 const ARROW_STICKER_SEGMENT := 1.5
+const WAIT_ARROW_MAX_LENGTH := 3.0
 # @AI:VAR sticker base names indexed by Lane.Arrow - STRAIGHT, one set of 1..4 files each
 const ARROW_STICKER_NAMES := [
 	"直行", "左转", "右转", "左右转", "掉头",
@@ -204,18 +205,23 @@ const LAYER_BUS := "bus"
 const LAYER_BIKE := "bike"
 const LAYER_MEDIAN_GREEN := "median_green"
 const LAYER_MEDIAN_RAIL := "median_rail"
+const LAYER_WAIT_ARROW_STRAIGHT := "wait_arrow_straight"
+const LAYER_WAIT_ARROW_LEFT := "wait_arrow_left"
 
 # @AI:VAR upload gating: only layers whose cached parts changed are recomposed and uploaded
 const UPLOAD_BASE_LAYERS: PackedStringArray = [LAYER_ASPHALT, LAYER_SIDEWALK]
-const UPLOAD_MARKING_LAYERS: PackedStringArray = [LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_BUS, LAYER_BIKE, LAYER_MEDIAN_GREEN, LAYER_MEDIAN_RAIL]
+const UPLOAD_MARKING_LAYERS: PackedStringArray = [
+	LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_BUS, LAYER_BIKE,
+	LAYER_MEDIAN_GREEN, LAYER_MEDIAN_RAIL, LAYER_WAIT_ARROW_STRAIGHT, LAYER_WAIT_ARROW_LEFT,
+]
 # @AI:VAR layers a paint-only job rebuilds: marking rows only, base and median parts stay cached
 const EDGE_PAINT_LAYERS: Array[String] = [LAYER_WHITE, LAYER_YELLOW, LAYER_ORANGE, LAYER_BUS, LAYER_BIKE]
 
 # @AI:VAR invalidation masks: bit index = position inside MeshChunkMath.LAYER_ORDER
-# @AI:SYNC geometry/mesh_chunk_math.gd:LAYER_ORDER ; a new layer extends LAYER_MASK_ALL, a paint layer also extends LAYER_MASK_PAINT
+# @AI:SYNC geometry/mesh_chunk_math.gd:LAYER_ORDER ; a new layer extends LAYER_MASK_ALL, an edge paint layer also extends LAYER_MASK_PAINT
 # @AI:WHY masks: one part write invalidates its own layers only, the other layers of that chunk survive
 const LAYER_MASK_PAINT := (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6)
-const LAYER_MASK_ALL := (1 << 9) - 1
+const LAYER_MASK_ALL := (1 << 11) - 1
 
 # @AI:VAR sector plane: chunk sizes divide the world plane, mask index follows LAYER_ORDER
 # @AI:SYNC geometry/mesh_chunk_math.gd:LAYER_ORDER ; value defined there only
@@ -293,6 +299,8 @@ var selected_lane_highlight := -1
 # @AI:VAR arrow sticker table: key = arrow * ARROW_STICKER_STRIDE + suffix, one layer per file
 var arrow_stickers: Dictionary[int, Texture2D] = {}
 var arrow_sticker_layers: Dictionary[int, SectorLayer] = {}
+# Calculated during setup so node mesh workers only read numeric texture proportions.
+var wait_arrow_aspects: Dictionary[String, float] = {}
 
 # @AI:VAR overlay chunk plan: custom lines + arrow stickers on the sector base cell grid
 # @AI:SCHEMA overlay_layers: id:int -> SectorLayer ; overlay_cells: id:int -> (cell:Vector2i -> SurfaceBuilder)

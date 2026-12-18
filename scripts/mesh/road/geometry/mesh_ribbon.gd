@@ -150,7 +150,7 @@ static func fill_loop(ring: PackedVector2Array, y: float, builder: SurfaceBuilde
 static func sidewalk_outline(inner: PackedVector3Array, outer: PackedVector3Array) -> PackedVector3Array:
 	var outline := inner.duplicate()
 	for i in range(outer.size() - 1, -1, -1):
-		if outer[i].distance_to(inner[i]) > RoadGeometry.EPS:
+		if outer[i].distance_to(inner[i]) > RoadGeometry.EPS and outer[i].distance_to(outline[-1]) > RoadGeometry.EPS:
 			outline.append(outer[i])
 	return outline
 

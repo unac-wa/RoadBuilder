@@ -10,6 +10,8 @@ const NODE_RING_PICK_MARGIN := 0.5
 
 var _drag_target := Vector3.INF
 var _drag_curve: CurveSample
+var _last_shape_frame := -1
+var _pending_shape_screen := Vector2.INF
 
 
 func _begin_curve_handle_drag(index: int) -> bool:
@@ -129,6 +131,20 @@ func _cancel_active_shape_edit() -> void:
 func _preview_shape(screen: Vector2) -> void:
 	if not _drag_started and screen.distance_to(_press_px) < drag_threshold_px:
 		return
+	_pending_shape_screen = screen
+	_flush_shape_preview()
+
+
+# 首次移动立即生效。同帧的后续事件只保留最新位置，松手时强制提交最后一个采样。
+func _flush_shape_preview(force := false) -> void:
+	if not _pending_shape_screen.is_finite():
+		return
+	var frame := Engine.get_process_frames()
+	if not force and _last_shape_frame == frame:
+		return
+	var screen := _pending_shape_screen
+	_pending_shape_screen = Vector2.INF
+	_last_shape_frame = frame
 	var height := 0.0
 	var member := _dragging_member if _dragging_member >= 0 else _drag_member
 	if _dragging_arm.is_active():
@@ -183,6 +199,10 @@ func _begin_shape_history() -> void:
 
 
 func _finish_shape_drag(commit: bool) -> void:
+	if commit:
+		_flush_shape_preview(true)
+	_pending_shape_screen = Vector2.INF
+	_last_shape_frame = -1
 	var changed := _drag_started or _shape_history_open
 	if _shape_history_open:
 		if commit:

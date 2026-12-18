@@ -26,6 +26,9 @@ var change_cool := PackedFloat32Array()
 var stay_bias := PackedFloat32Array()
 var manoeuvre := PackedFloat32Array()
 
+# The lane whose signal admitted this vehicle beyond its original stop line.
+var signal_pass_lane := PackedInt32Array()
+
 # @AI:VAR hierarchical IDM: per-driver T_n s | a_n m/s^2 | noise = eta_n m/s^2 residual state
 var time_headway := PackedFloat32Array()
 var accel_max := PackedFloat32Array()
@@ -49,6 +52,7 @@ func columns() -> Dictionary:
 		"change_cool": change_cool,
 		"stay_bias": stay_bias,
 		"manoeuvre": manoeuvre,
+		"signal_pass_lane": signal_pass_lane,
 		"time_headway": time_headway,
 		"accel_max": accel_max,
 		"noise": noise,
@@ -68,6 +72,7 @@ func release(id: int) -> void:
 	change_cool[id] = 0.0
 	stay_bias[id] = 0.0
 	manoeuvre[id] = 0.0
+	signal_pass_lane[id] = -1
 
 
 # @AI:FN <=EntitySlotStore.alloc ; appends one default row to every column
@@ -82,6 +87,7 @@ func _push_row() -> void:
 	change_cool.append(0.0)
 	stay_bias.append(0.0)
 	manoeuvre.append(0.0)
+	signal_pass_lane.append(-1)
 	time_headway.append(DEFAULT_TIME_HEADWAY)
 	accel_max.append(DEFAULT_ACCEL_MAX)
 	noise.append(0.0)

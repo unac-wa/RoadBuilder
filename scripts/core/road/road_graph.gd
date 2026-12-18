@@ -466,7 +466,10 @@ func set_node_height(nid: int, height: float) -> void:
 func move_node(id: int, pos: Vector3) -> void:
 	if not nodes.has(id):
 		return
-	nodes[id] = Vector3(pos.x, 0.0, pos.z)
+	var target := Vector3(pos.x, 0.0, pos.z)
+	if nodes[id] == target:
+		return
+	nodes[id] = target
 	_spatial.touch_node(self, id)
 	mark_node_face(id)
 	mark_sim_node(id)
@@ -982,8 +985,12 @@ func set_edge_curve(edge_id: int, ctrl_a: Vector3, ctrl_b: Vector3) -> void:
 	var edge := _edge_or_null(edge_id)
 	if edge == null:
 		return
-	edge.ctrl_a = Vector3(ctrl_a.x, 0.0, ctrl_a.z)
-	edge.ctrl_b = Vector3(ctrl_b.x, 0.0, ctrl_b.z)
+	var a := Vector3(ctrl_a.x, 0.0, ctrl_a.z)
+	var b := Vector3(ctrl_b.x, 0.0, ctrl_b.z)
+	if edge.manual_curve and edge.ctrl_a == a and edge.ctrl_b == b:
+		return
+	edge.ctrl_a = a
+	edge.ctrl_b = b
 	edge.manual_curve = true
 	last_curve_edge = edge_id
 	_mark_tangent_scope(edge_id)
@@ -2086,46 +2093,28 @@ func _commit_edge_added(eid: int, a: int, b: int) -> void:
 	commit_scoped(PackedInt32Array([a, b]), PackedInt32Array([eid]))
 
 
-# @AI:FN <=move_node, move_junction, set_node_height, _commit_edge_added, set_edge_end_offset, set_edge_curve, reset_edge_curve, set_edge_tangents, set_edge_param ; closure over edge ends and touched junctions
-# @AI:WHY closure: a junction arm trim change must re-sweep every arm of that junction, not one hop
-# @AI:INVARIANT visited sets terminate each junction/group expansion; deg-2 partners add one edge, not a chain
+# @AI:FN <=move_node, move_junction, set_node_height, _commit_edge_added, set_edge_end_offset, set_edge_curve, reset_edge_curve, set_edge_tangents, set_edge_param ; seed edges plus one ring of touched junction arms
+# @AI:WHY changed edges touch both endpoint panels; rebuild their other arms once without spreading through the connected network
+# @AI:INVARIANT secondary arms are marked for rebuild but never expand from their far endpoints
 func _mark_affected_scope(seed_edges: PackedInt32Array) -> void:
-	var pending := PackedInt32Array()
+	var affected: Dictionary[int, bool] = {}
+	var seen_nodes: Dictionary[int, bool] = {}
+	var seen_groups: Dictionary[int, bool] = {}
 	for eid in seed_edges:
-		pending.append(eid)
-	var partners := PackedInt32Array()
-	var seen_edges := PackedInt32Array()
-	var seen_nodes := PackedInt32Array()
-	var seen_groups := PackedInt32Array()
-	var cursor := 0
-	var partner_cursor := 0
-	while cursor < pending.size() or partner_cursor < partners.size():
-		var eid := 0
-		var can_spread := true
-		if cursor < pending.size():
-			eid = pending[cursor]
-			cursor += 1
-		else:
-			eid = partners[partner_cursor]
-			partner_cursor += 1
-			can_spread = false
-		if seen_edges.has(eid):
-			continue
 		var edge: RoadEdge = edges.get(eid)
 		if edge == null:
 			continue
-		seen_edges.append(eid)
-		mark_edge(eid)
-		for nid in [edge.a, edge.b]:
+		affected[eid] = true
+		for nid: int in [edge.a, edge.b]:
 			if not nodes.has(nid) or seen_nodes.has(nid):
 				continue
-			seen_nodes.append(nid)
+			seen_nodes[nid] = true
 			mark_node_face(nid)
 			var jid := junction_of(nid)
 			if jid >= 0:
 				if seen_groups.has(jid):
 					continue
-				seen_groups.append(jid)
+				seen_groups[jid] = true
 				refresh_junction(jid)
 				var group := junction_group(jid)
 				if group == null:
@@ -2134,18 +2123,12 @@ func _mark_affected_scope(seed_edges: PackedInt32Array) -> void:
 					mark_node_face(member)
 					mark_sim_node(member)
 					for inc in incident_edges(member):
-						if not seen_edges.has(inc):
-							pending.append(inc)
-				continue
-			var deg := degree(nid)
-			if deg >= 3:
+						affected[inc] = true
+			else:
 				for inc in incident_edges(nid):
-					if not seen_edges.has(inc):
-						pending.append(inc)
-			elif deg == 2 and can_spread:
-				for inc in incident_edges(nid):
-					if inc != eid and not seen_edges.has(inc):
-						partners.append(inc)
+					affected[inc] = true
+	for eid in affected:
+		mark_edge(eid)
 
 
 # @AI:FN <=set_edge_curve, reset_edge_curve, set_edge_tangents, set_edge_end_offset, set_edge_param ; one-edge seed of the junction closure

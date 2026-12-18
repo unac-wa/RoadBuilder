@@ -62,6 +62,8 @@ func _initialize() -> void:
 	_test_vehicle_step()
 	_test_spawn()
 	_test_travel()
+	_test_queued_connection(false)
+	_test_queued_connection(true)
 	_test_lane_change()
 	_test_rebuild()
 	_test_orphan_retire()
@@ -132,6 +134,70 @@ func _test_travel() -> void:
 	_sim.vehicles.s[id] = 99.99
 	_sim.step(0.05)
 	_assert(_sim.vehicles.lane[id] < 0, "travel: the car leaves at the dead end")
+
+
+func _test_queued_connection(junction: bool) -> void:
+	var graph := _make_graph()
+	var positions := {1: Vector3.ZERO, 2: Vector3(0, 0, 100), 3: Vector3(0, 0, 200)}
+	if junction:
+		var branch := FakeEdge.new()
+		branch.a = 2
+		branch.b = 4
+		branch.lane_group = LaneGroup.make_default()
+		branch.tangent_start = Vector3.RIGHT
+		branch.tangent_end = Vector3.LEFT
+		graph.edges[3] = branch
+		graph.adjacency[2].append(3)
+		graph.adjacency[4] = PackedInt32Array([3])
+		positions[4] = Vector3(100, 0, 100)
+	var sim := SimWorld.new()
+	sim.max_vehicles = 0
+	sim.setup(graph, func(edge_id: int) -> CurveSample:
+		var edge: FakeEdge = graph.edges[edge_id]
+		var curve := CurveSample.new()
+		curve.a = edge.a
+		curve.b = edge.b
+		curve.points = PackedVector3Array([positions[edge.a], positions[edge.b]])
+		curve.total = 100.0
+		curve.cum = PackedFloat32Array([0.0, curve.total])
+		curve.trim_a = 6.0 if edge.a == 2 else 0.0
+		curve.trim_b = 6.0 if edge.b == 2 else 0.0
+		return curve
+	)
+	sim.set_signals_enabled(false)
+	sim.step(DT)
+	var lane := LaneGraph.encode(1, 2)
+	var next := sim.lanes.next_of(lane)
+	var run := sim.lanes.run_of(lane)
+	var total := sim.lanes.lane_length(lane)
+	_assert(next == LaneGraph.encode(2, 2) and total - run > 10.0, "queue setup: both faces bound a usable connection")
+	var vehicles := sim.vehicles
+	var lead := vehicles.alloc()
+	vehicles.lane[lead] = next
+	var follower := vehicles.alloc()
+	vehicles.lane[follower] = lane
+	vehicles.s[follower] = run - 10.0
+	vehicles.desired_speed[follower] = 10.0
+	var closest_gap := INF
+	for _tick in 240:
+		# Hold the downstream queue at the entry until the follower settles.
+		vehicles.s[lead] = 1.0
+		vehicles.speed[lead] = 0.0
+		sim.step(0.05)
+		closest_gap = minf(closest_gap, total - vehicles.s[follower] + vehicles.s[lead] - FollowSystem.VEHICLE_LENGTH)
+	_assert(vehicles.lane[follower] == lane and closest_gap >= CollisionSystem.MIN_BUMPER_GAP, "queue: the follower keeps clearance from the downstream car")
+	if junction:
+		_assert(vehicles.s[follower] < run, "junction: the follower stays before the entrance, s=%.2f face=%.2f" % [vehicles.s[follower], run])
+	else:
+		_assert(vehicles.s[follower] > run and vehicles.speed[follower] < 0.2, "transition: the follower stops inside, s=%.2f face=%.2f speed=%.2f" % [vehicles.s[follower], run, vehicles.speed[follower]])
+	vehicles.release(lead)
+	for _tick in 120:
+		sim.step(0.05)
+		if vehicles.lane[follower] >= 0 and sim.lanes.edge_id_of[vehicles.lane[follower]] == 2:
+			break
+	var final_lane := vehicles.lane[follower]
+	_assert(final_lane >= 0 and sim.lanes.edge_id_of[final_lane] == 2, "queue: the follower continues after the exit clears")
+	sim.free()
 
 
 # @AI:FN <=_initialize ; a car facing a dead lane shifts sideways, but only over a dashed boundary

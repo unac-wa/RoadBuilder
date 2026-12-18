@@ -734,7 +734,7 @@ func _refresh_network_stats() -> void:
 	if hud == null:
 		return
 	# @AI:WHY skip mid-drag: the curve cache is cold while geometry moves, a per-frame resample would stutter
-	if _dragging or _dragging_handle != HandleId.NONE or _dragging_arm.is_active():
+	if _dragging or _dragging_member >= 0 or _dragging_handle != HandleId.NONE or _dragging_arm.is_active():
 		return
 	var total_length := 0.0
 	for eid in graph.edges:

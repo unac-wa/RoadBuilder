@@ -419,6 +419,21 @@ func turn_side_of(lane_id: int) -> int:
 	return turn_side[lane_id]
 
 
+# Trims, tangent and lateral offsets are common to every lane of this edge.
+func matches_curve(eid: int, curve: CurveSample) -> bool:
+	if not edge_slots.has(eid):
+		return false
+	var slots := edge_slots[eid]
+	if slots.is_empty():
+		return true
+	var id := encode(eid, slots[0])
+	var run := maxf(curve.total - curve.trim_a - curve.trim_b, MIN_LANE_LEN)
+	var trim := curve.trim_b if forward[id] == 1 else curve.trim_a
+	return is_equal_approx(trim_entry[id], trim) and is_equal_approx(run_of(id), run) \
+		and face_pose_of(id, true).is_equal_approx(face_pose(id, true, curve)) \
+		and face_pose_of(id, false).is_equal_approx(face_pose(id, false, curve))
+
+
 # @AI:FN <=sim_view ; face pose: origin on the lane centre, basis.x along travel
 # @AI:WHY cached twin: face_pose_of reads the fill time cache, this one accepts any curve
 func face_pose(lane_id: int, at_exit: bool, curve: CurveSample) -> Transform3D:

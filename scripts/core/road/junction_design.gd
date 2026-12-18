@@ -23,15 +23,15 @@ const ISLAND_WIDTH_MIN := 0.5
 const ISLAND_WIDTH_MAX := 2.0
 const WAIT_LENGTH_MIN := 3.0
 const WAIT_LENGTH_MAX := 40.0
-const WAIT_BEND_MIN := -6.0
-const WAIT_BEND_MAX := 6.0
 
 # @AI:VAR per arm right-turn channelization, keyed by edge id
 # @AI:SCHEMA channelization: eid:int -> Vector4(enabled, lane_width, taper_length, island_width)
 var channelization: Dictionary[int, Vector4] = {}
 
-# (edge, lane slot) -> (kind, path length in metres, signed bend in metres).
-var wait_areas: Dictionary[Vector2i, Vector3] = {}
+# (edge, lane slot) -> (kind, path length in metres).
+var wait_areas: Dictionary[Vector2i, Vector2] = {}
+# 两个控制点分别相对入口和出口的车道端面，以行驶方向和左向为局部坐标轴。
+var wait_controls: Dictionary[Vector2i, PackedVector2Array] = {}
 var signal_plan: SignalPlan
 
 # @AI:VAR 节点内进口车道 -> 出口车道的对接表, 供车流模拟读取, 车道导向不再绘制路面标线
@@ -44,6 +44,8 @@ func copy() -> JunctionDesign:
 	var result := JunctionDesign.new()
 	result.channelization = channelization.duplicate()
 	result.wait_areas = wait_areas.duplicate()
+	for key in wait_controls:
+		result.wait_controls[key] = wait_controls[key].duplicate()
 	if signal_plan != null:
 		result.signal_plan = signal_plan.duplicate_plan()
 	result.guide_overrides = guide_overrides.duplicate()
@@ -79,10 +81,6 @@ static func clamp_wait_length(value: float) -> float:
 	return clampf(value, WAIT_LENGTH_MIN, WAIT_LENGTH_MAX)
 
 
-static func clamp_wait_bend(value: float) -> float:
-	return clampf(value, WAIT_BEND_MIN, WAIT_BEND_MAX) if is_finite(value) else 0.0
-
-
 # @AI:FN <=set_wait_area, from_row ; legal WaitKind only
 static func clamp_wait_kind(value: int) -> int:
 	return clampi(value, WaitKind.NONE, WaitKind.LEFT)
@@ -97,15 +95,17 @@ func set_channelization(edge_id: int, enabled: bool, lane_width: float, taper_le
 		clamp_island_width(island_width))
 
 
-func wait_for(edge_id: int, slot: int) -> Vector3:
-	return wait_areas.get(Vector2i(edge_id, slot), Vector3.ZERO)
+func wait_for(edge_id: int, slot: int) -> Vector2:
+	return wait_areas.get(Vector2i(edge_id, slot), Vector2.ZERO)
 
 
-func set_wait_area(edge_id: int, slot: int, kind: int, length: float, bend: float) -> void:
+func set_wait_area(edge_id: int, slot: int, kind: int, length: float) -> void:
 	if edge_id < 0 or slot < 0:
 		return
 	var key := Vector2i(edge_id, slot)
 	kind = clamp_wait_kind(kind)
+	if kind == WaitKind.NONE or kind != int(wait_for(edge_id, slot).x):
+		wait_controls.erase(key)
 	if kind == WaitKind.NONE:
 		wait_areas.erase(key)
 		if signal_plan != null:
@@ -114,18 +114,37 @@ func set_wait_area(edge_id: int, slot: int, kind: int, length: float, bend: floa
 				if signal_plan.lane_mode(i, command, -1) == SignalPlan.Mode.ENTER_WAIT:
 					signal_plan.set_lane_mode(i, command, SignalPlan.Mode.STOP)
 		return
-	wait_areas[key] = Vector3(kind, clamp_wait_length(length), clamp_wait_bend(bend))
+	wait_areas[key] = Vector2(kind, clamp_wait_length(length))
+
+
+func controls_for(edge_id: int, slot: int) -> PackedVector2Array:
+	var key := Vector2i(edge_id, slot)
+	return wait_controls[key].duplicate() if wait_controls.has(key) else PackedVector2Array()
+
+
+func set_wait_controls(edge_id: int, slot: int, controls: PackedVector2Array) -> void:
+	var key := Vector2i(edge_id, slot)
+	if controls.is_empty():
+		wait_controls.erase(key)
+	elif wait_areas.has(key) and controls.size() == 2 and controls[0].is_finite() and controls[1].is_finite():
+		wait_controls[key] = controls.duplicate()
 
 
 func remap_lane_controls(edge_id: int, index_map: PackedInt32Array) -> void:
-	var moved: Dictionary[Vector2i, Vector3] = {}
+	var moved: Dictionary[Vector2i, Vector2] = {}
+	var moved_controls: Dictionary[Vector2i, PackedVector2Array] = {}
 	for key: Vector2i in wait_areas.keys():
 		if key.x != edge_id:
 			continue
 		if key.y >= 0 and key.y < index_map.size() and index_map[key.y] >= 0:
-			moved[Vector2i(edge_id, index_map[key.y])] = wait_areas[key]
+			var new_key := Vector2i(edge_id, index_map[key.y])
+			moved[new_key] = wait_areas[key]
+			if wait_controls.has(key):
+				moved_controls[new_key] = wait_controls[key]
 		wait_areas.erase(key)
+		wait_controls.erase(key)
 	wait_areas.merge(moved, true)
+	wait_controls.merge(moved_controls, true)
 	if signal_plan != null:
 		signal_plan.remap_lanes(edge_id, index_map)
 

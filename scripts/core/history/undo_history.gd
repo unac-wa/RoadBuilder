@@ -212,7 +212,7 @@ static func _same_state(a: RoadState, b: RoadState) -> bool:
 		# @AI:WHY field compare: == walks dictionaries and arrays by value, no deep copy needed
 		if left_design.channelization != right_design.channelization:
 			return false
-		if left_design.wait_areas != right_design.wait_areas:
+		if left_design.wait_areas != right_design.wait_areas or left_design.wait_controls != right_design.wait_controls:
 			return false
 		var left_plan := left_design.signal_plan
 		var right_plan := right_design.signal_plan

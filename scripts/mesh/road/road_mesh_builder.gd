@@ -282,6 +282,7 @@ func setup(g: RoadGraph) -> void:
 	# @AI:WHY by reference: the paint parts keep publishing into these tables, the planner drains them
 	planner.bind_overlay(_ctx.overlay_layers, _ctx.overlay_cells, _ctx.overlay_dirty, _ctx.overlay_queue, _ctx.overlay_queued)
 	_setup_arrow_stickers()
+	_setup_wait_arrow_layers()
 	_traffic = TrafficLightSystem.new()
 	_traffic.name = "TrafficLights"
 	add_child(_traffic)
@@ -291,6 +292,12 @@ func setup(g: RoadGraph) -> void:
 	_marks.traffic = _traffic
 	_ctx.graph.changed.connect(_pipeline.on_graph_changed)
 	rebuild()
+
+
+# @AI:FN graphics settings API ; change the road mesh view radius without rebuilding geometry
+func set_view_distance(distance_m: float) -> void:
+	planner.view_radius = maxf(distance_m, 32.0)
+	planner.force_refresh()
 
 
 # @AI:FN <=_setup_arrow_stickers ; "res://stickers/<name><suffix>.png", "" for an unknown shape
@@ -328,6 +335,22 @@ func _setup_arrow_stickers() -> void:
 			var layer := SectorLayer.new(self, "ArrowSticker%d_%d" % [arrow, suffix], ProceduralTextures.arrow_sticker_material(texture))
 			_ctx.arrow_sticker_layers[key] = layer
 			_ctx.overlay_layers[_ctx.overlay_id_arrow(key)] = layer
+
+
+func _setup_wait_arrow_layers() -> void:
+	_ctx.wait_arrow_aspects.clear()
+	var layers := {
+		Lane.Arrow.STRAIGHT: MeshContext.LAYER_WAIT_ARROW_STRAIGHT,
+		Lane.Arrow.LEFT: MeshContext.LAYER_WAIT_ARROW_LEFT,
+	}
+	for arrow: int in layers:
+		var key := _ctx.arrow_sticker_key(arrow, MeshContext.WAIT_ARROW_MAX_LENGTH)
+		var texture: Texture2D = _ctx.arrow_stickers.get(key)
+		if texture == null or texture.get_height() <= 0:
+			continue
+		var layer: String = layers[arrow]
+		_ctx.wait_arrow_aspects[layer] = float(texture.get_width()) / float(texture.get_height())
+		publisher.sector_layers[layer] = SectorLayer.new(self, "WaitArrow%d" % arrow, _ctx.arrow_sticker_layers[key].material)
 
 
 # @AI:FN <=job/mesh_pipeline.gd:rebuild_finished ; the facade owns the only public rebuild signal

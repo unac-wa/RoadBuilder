@@ -16,7 +16,8 @@ signal transition_median_pair_changed(edge: int, lane: int, mode: int, peer_edge
 signal junction_guide_edit_toggled(on: bool)  # @AI:SIG emit=junction_page.gd ; connect=main.gd:_connect_hud
 signal junction_guide_clear_requested  # @AI:SIG emit=junction_page.gd ; connect=main.gd:_connect_hud
 signal junction_channel_changed(edge: int, enabled: bool, lane_width: float, taper: float, island_width: float)  # @AI:SIG emit=junction_page.gd ; connect=main.gd:_connect_hud
-signal junction_wait_changed(edge: int, slot: int, kind: int, length: float, bend: float)  # @AI:SIG emit=junction_page.gd ; connect=main.gd:_connect_hud
+signal junction_wait_changed(edge: int, slot: int, kind: int, length: float)  # @AI:SIG emit=junction_page.gd ; connect=main.gd:_connect_hud
+signal wait_curve_requested(edge: int, slot: int)  # @AI:SIG emit=junction_page.gd ; connect=main.gd:_connect_hud
 signal auto_junction_toggled(on: bool)  # @AI:SIG emit=main_card_block.gd ; connect=main.gd:_connect_hud
 
 # @AI:VAR UI intent: crosswalk rows and junction marking rows, key = "x:edge:slot"

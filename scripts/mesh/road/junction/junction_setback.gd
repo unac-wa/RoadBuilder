@@ -159,12 +159,40 @@ static func apply(graph: RoadGraph, node: NodeInfo, raw_trim: Dictionary[int, Ve
 		if moved == 0:
 			break
 		residual = _residual_pairs(slots, hit)
+	var absorbed := _absorb_short_residuals(node, slots, residual)
+	if absorbed > 0:
+		residual = _residual_pairs(slots, hit)
 	var changed := 0
 	for slot in slots:
 		if slot.moved > MeshContext.CORNER_MIN_GAP:
 			changed += 1
 	var kind := _group_kind(graph, node.group)
 	_log(node, graph, kind, slots, residual)
+	return changed
+
+
+# @AI:FN <=apply ; when a residual boundary cannot retreat, bridge only a short non-through connector
+# @AI:WHY no remaining road budget: another trim step would consume the minimum visible mid-segment
+static func _absorb_short_residuals(node: NodeInfo, slots: Array[ArmSlot], residual: PackedInt32Array) -> int:
+	var changed := 0
+	for pair_index in residual:
+		var a := slots[pair_index]
+		var b := slots[(pair_index + 1) % slots.size()]
+		var candidate: ArmSlot = null
+		var pair_slots: Array[ArmSlot] = [a, b]
+		for slot: ArmSlot in pair_slots:
+			if slot.through or slot.absorbed:
+				continue
+			var remaining: float = float(slot.total) - float(slot.trim) - float(slot.other_end)
+			if remaining > JunctionConfig.short_stub_length:
+				continue
+			if candidate == null or remaining < float(candidate.total) - float(candidate.trim) - float(candidate.other_end):
+				candidate = slot
+		if candidate == null or candidate.index < 0 or candidate.index >= node.arms.size():
+			continue
+		candidate.absorbed = true
+		node.arms[candidate.index].absorbed = true
+		changed += 1
 	return changed
 
 

@@ -80,13 +80,18 @@ func lateral_table() -> PackedVector3Array:
 	return _laterals
 
 
+# 自动和手动曲线均按同一参数表计算采样环与裁剪端面的方向。
+func has_cubic_frames() -> bool:
+	return points.size() >= 2 and params.size() == points.size() and cum.size() == points.size()
+
+
 # @AI:FN <=lateral_table ; calc_tangents + face snap + sidedirs, mirrors build_laterals ends
 func _build_laterals() -> PackedVector3Array:
 	var count := points.size()
 	if count < 2:
 		return PackedVector3Array()
 	var tangents := CurveUtil.calc_tangents(points)
-	if manual and params.size() == count:
+	if has_cubic_frames():
 		for i in range(1, count - 1):
 			var derivative := p0.bezier_derivative(ctrl_a, ctrl_b, p3, params[i])
 			if not derivative.is_zero_approx():

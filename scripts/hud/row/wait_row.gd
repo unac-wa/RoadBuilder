@@ -9,11 +9,11 @@ extends VBoxContainer
 @onready var title: Label = %Title
 @onready var kind: OptionButton = %Kind
 @onready var length: DragNumber = %Length
-@onready var bend: DragNumber = %Bend
+@onready var curve_button: Button = %CurveButton
 @onready var warning: Label = %Warning
 
 
 # @AI:FN <=junction_page.gd ; closed lanes leave numeric fields read-only
 func set_enabled(enabled: bool) -> void:
 	length.editable = enabled
-	bend.editable = enabled
+	curve_button.disabled = not enabled

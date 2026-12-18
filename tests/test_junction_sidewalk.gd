@@ -18,6 +18,7 @@ var _rebuild_pulse := 0
 # @AI:FN engine entry ; wide angle and ramp fixtures -> one curb band per corner
 func _ready() -> void:
 	var graph := _make_graph()
+	add_child(graph)
 	var builder := RoadMeshBuilder.new()
 	add_child(builder)
 	builder.mesh_rebuilt.connect(_on_mesh_rebuilt)
@@ -26,6 +27,7 @@ func _ready() -> void:
 	var info: Dictionary = builder._collect_node_info()
 	var failures := 0
 	failures += _probe_close_corner_bands()
+	failures += _check_far_signals(builder, info)
 	for nid: int in info:
 		var node: NodeInfo = info[nid]
 		if not node.is_junction():
@@ -58,6 +60,34 @@ func _ready() -> void:
 				_dump_band(node.corner_inner[band], node.corner_outer[band], band)
 	print("junction sidewalk: %s" % ("ALL PASS" if failures == 0 else "FAIL %d" % failures))
 	get_tree().quit(0 if failures == 0 else 1)
+
+
+func _check_far_signals(builder: RoadMeshBuilder, info: Dictionary) -> int:
+	var count := 0
+	var failures := 0
+	var lights := builder.get_node("TrafficLights")
+	for nid: int in info:
+		var node: NodeInfo = info[nid]
+		if not node.is_junction() or node.ramp:
+			continue
+		for arm in node.arms:
+			if arm.absorbed:
+				continue
+			count += 1
+			var root := lights.get_node_or_null("Approach_%d_%d" % [nid, arm.edge_id]) as Node3D
+			var mast := root.get_node_or_null("VehicleSignals") as Node3D if root != null else null
+			var pedestrian := root.get_node_or_null("CrosswalkRight") as Node3D if root != null else null
+			var ok := mast != null and pedestrian != null
+			if ok:
+				var outward := mast.global_basis.z
+				ok = (outward.dot(arm.tangent) > 0.9
+					and (mast.global_position - node.pos).dot(outward) < 0.0
+					and (pedestrian.global_position - node.pos).dot(outward) > 0.0)
+			if not ok:
+				failures += 1
+				printerr("signal placement: node %d edge %d" % [nid, arm.edge_id])
+	print("far-side signals: %d/%d pass" % [count - failures, count])
+	return failures if count > 0 else 1
 
 
 
@@ -131,6 +161,10 @@ func _make_graph() -> RoadGraph:
 		var angle := TAU * float(i) / float(WIDE_ARMS)
 		var tip := Vector3(cos(angle) * ARM_LENGTH, 0.0, sin(angle) * ARM_LENGTH)
 		graph.add_edge(wide_hub, graph.add_node(tip))
+	var t_pos := Vector3(200.0, 0.0, 0.0)
+	var t_hub := graph.add_node(t_pos)
+	for dir: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD]:
+		graph.add_edge(t_hub, graph.add_node(t_pos + dir * ARM_LENGTH))
 	# @AI:WHY screenshot repro: crossing axes are 60 degrees apart, alternating 60/120 degree corners
 	var x_hub := graph.add_node(Vector3(400.0, 0.0, 0.0))
 	for offset: Vector2 in [Vector2(-55.0, -28.0), Vector2(55.0, -28.0), Vector2(55.0, 28.0), Vector2(-55.0, 28.0)]:

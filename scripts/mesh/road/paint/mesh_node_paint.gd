@@ -802,8 +802,9 @@ var node_prop_band_map: Dictionary[int, Array] = {}
 # @AI:WHY deg<3 without mismatch returns early: arms already cover the node
 # @AI:FN <=road_mesh_builder._task_node ; worker thread: writes only into sink and the passed builders
 # @AI:INVARIANT pickup caches go to sink: a worker must not touch the builder's ctx.paint_anchors
-func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, green: SurfaceBuilder, rail: SurfaceBuilder, sink: PaintSink) -> void:
-	var node: NodeInfo = info[nid]
+func _build_intersection_surface(nid: int, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, green: SurfaceBuilder, rail: SurfaceBuilder, paint: MeshPaintJob) -> void:
+	var node: NodeInfo = paint.info[nid]
+	var sink := paint.sink
 	# @AI:WHY ramp: patch replaces hull, corner bands, transition, junction design and anchor caches
 	if node.ramp:
 		if node.ramp_plan != null:
@@ -811,11 +812,11 @@ func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asph
 		return
 	# @AI:WHY merged rep: 重建 rep 时补齐全部成员端面的顶点与导向端点, 否则成员交互器会随 rep 重浇丢失
 	if _is_merged_rep(nid):
-		_collect_merged_faces(nid, info, sink)
+		_collect_merged_faces(nid, paint.info, sink)
 	if node.transition_length > 0.0:
 		_build_transition(nid, node, asphalt, sidewalk, white, yellow, orange, green, rail, sink)
 		# @AI:WHY 过渡段也采集导向端点: 车道变更连线靠 guide_points 拿到小球
-		_build_junction_design(nid, node, asphalt, sidewalk, white, yellow, sink)
+		_build_junction_design(nid, node, asphalt, sidewalk, white, paint)
 		return
 	if not node.is_junction():
 		# @AI:WHY 普通 deg-2 接缝没有过渡带, 但仍需导向端点, 否则默认/手动对接无法画线
@@ -824,14 +825,14 @@ func _build_intersection_surface(nid: int, info: Dictionary[int, NodeInfo], asph
 			# @AI:WHY 并入成员: 没有 hull 也要有端面标线顶点, 否则设置标线拿不到交互器
 			if _is_merged_face(nid):
 				marks.cache_junction_anchors(nid, node, sink)
-			_build_junction_design(nid, node, asphalt, sidewalk, white, yellow, sink)
+			_build_junction_design(nid, node, asphalt, sidewalk, white, paint)
 		return
 	# @AI:INVARIANT one triangulate call covers asphalt + fillets: no sub-patch seams
 	MeshRibbon.fill_loop(node.hull, ROAD_Y + node.elev, asphalt, _hull_lift(node))
 	_build_corner_bands(node, sidewalk)
 	marks.cache_junction_anchors(nid, node, sink)
 	# @AI:WHY last: design paint sits above the hull, corner bands and pick caches
-	_build_junction_design(nid, node, asphalt, sidewalk, white, yellow, sink)
+	_build_junction_design(nid, node, asphalt, sidewalk, white, paint)
 
 
 # @AI:FN <=_build_intersection_surface ; rep of a group that owns at least one self rendered member
@@ -899,17 +900,27 @@ func _build_corner_bands(node: NodeInfo, sidewalk: SurfaceBuilder) -> void:
 
 func _build_corner_band(sidewalk: SurfaceBuilder, inner: PackedVector3Array, outer: PackedVector3Array) -> void:
 	var outline := MeshRibbon.sidewalk_outline(inner, outer)
+	if outline.size() < 3:
+		return
 	var polygon := PackedVector2Array()
 	for point in outline:
 		polygon.append(PointUtil.point_to_xz(point))
 	var indices := RoadPolygon.triangulate(polygon)
-	for i in range(0, indices.size(), 3):
-		var a := outline[indices[i]]
-		var b := outline[indices[i + 1]]
-		var c := outline[indices[i + 2]]
-		sidewalk.add_tri(RoadGeometry.at_height(a, CURB_HEIGHT), RoadGeometry.at_height(b, CURB_HEIGHT), RoadGeometry.at_height(c, CURB_HEIGHT), UP)
-		sidewalk.add_tri(RoadGeometry.at_height(a, BAND_BOTTOM), RoadGeometry.at_height(b, BAND_BOTTOM), RoadGeometry.at_height(c, BAND_BOTTOM), Vector3.DOWN)
+	if indices.is_empty():
+		# 标记沿轮廓的出边，两个道路端面保持开放。
+		var walls := PackedByteArray()
+		walls.resize(outline.size())
+		walls.fill(1)
+		if inner[-1].distance_to(outer[-1]) > RoadGeometry.EPS:
+			walls[inner.size() - 1] = 0
+		if inner[0].distance_to(outer[0]) > RoadGeometry.EPS:
+			walls[-1] = 0
+		_fill_crossed_band(sidewalk, outline, polygon, walls, {})
+		return
+	_fill_band_faces(sidewalk, outline, indices)
 	var winding := signf(RoadPolygon.signed_area(polygon))
+	if is_zero_approx(winding):
+		winding = -1.0
 	for i in range(inner.size() - 1):
 		var inner_dir := RoadGeometry.flat_normalized(inner[i + 1] - inner[i])
 		var outer_dir := RoadGeometry.flat_normalized(outer[i + 1] - outer[i])
@@ -918,6 +929,78 @@ func _build_corner_band(sidewalk: SurfaceBuilder, inner: PackedVector3Array, out
 		if not outer_dir.is_zero_approx():
 			sidewalk.add_wall(outer[i], outer[i + 1], CURB_HEIGHT, RoadGeometry.lateral(outer_dir) * winding)
 
+
+func _fill_band_faces(sidewalk: SurfaceBuilder, outline: PackedVector3Array, indices: PackedInt32Array, base := PackedVector3Array()) -> void:
+	if base.is_empty():
+		base = outline
+	for i in range(0, indices.size(), 3):
+		var a := outline[indices[i]]
+		var b := outline[indices[i + 1]]
+		var c := outline[indices[i + 2]]
+		sidewalk.add_tri(RoadGeometry.at_height(a, CURB_HEIGHT), RoadGeometry.at_height(b, CURB_HEIGHT), RoadGeometry.at_height(c, CURB_HEIGHT), UP)
+		sidewalk.add_tri(RoadGeometry.at_height(base[indices[i]], BAND_BOTTOM),
+			RoadGeometry.at_height(base[indices[i + 1]], BAND_BOTTOM),
+			RoadGeometry.at_height(base[indices[i + 2]], BAND_BOTTOM), Vector3.DOWN)
+
+
+# 在交点拆成独立扇面。每次两条子环都更短，保留交点两侧的面积和原端面。
+func _fill_crossed_band(sidewalk: SurfaceBuilder, outline: PackedVector3Array, polygon: PackedVector2Array, walls: PackedByteArray, crossings: Dictionary) -> void:
+	var count := polygon.size()
+	var hit := Geometry2DUtil.SegmentHit.new()
+	for i in count:
+		for j in range(i + 2, count):
+			var after := (j + 1) % count
+			if after == i or not Geometry2DUtil.segment_intersection_into(polygon[i], polygon[i + 1], polygon[j], polygon[after], hit):
+				continue
+			var y_a := lerpf(outline[i].y, outline[i + 1].y, hit.lambda)
+			var y_b := lerpf(outline[j].y, outline[after].y, hit.mu)
+			var crossing := Vector3(hit.point.x, (y_a + y_b) * 0.5, hit.point.y)
+			crossings[crossing] = true
+			for span: Vector2i in [Vector2i(i + 1, j), Vector2i(j + 1, i + count)]:
+				var part := PackedVector3Array([crossing])
+				var flat := PackedVector2Array([hit.point])
+				var sides := PackedByteArray([walls[span.x - 1]])
+				for k in range(span.x, span.y + 1):
+					if polygon[k % count].distance_to(hit.point) > MeshQuality.WELD_TOL:
+						part.append(outline[k % count])
+						flat.append(polygon[k % count])
+						sides.append(walls[k % count])
+					elif part.size() == 1:
+						sides[0] = walls[k % count]
+				if part.size() < 3:
+					continue
+				var triangles := RoadPolygon.triangulate(flat)
+				if triangles.is_empty():
+					_fill_crossed_band(sidewalk, part, flat, sides, crossings)
+				else:
+					_build_split_sector(sidewalk, part, flat, triangles, sides, crossings)
+			return
+
+
+# 每瓣按自己的绕序铺墙。交点处顶面精确相接，墙脚沿各瓣角平分线内收，避免四面共用一条竖边。
+func _build_split_sector(sidewalk: SurfaceBuilder, part: PackedVector3Array, flat: PackedVector2Array, triangles: PackedInt32Array, walls: PackedByteArray, crossings: Dictionary) -> void:
+	var base := part.duplicate()
+	var count := part.size()
+	var winding := signf(RoadPolygon.signed_area(flat))
+	for i in count:
+		if not crossings.has(part[i]):
+			continue
+		var before := flat[i - 1] - flat[i]
+		var after := flat[(i + 1) % count] - flat[i]
+		var bisector := (before.normalized() + after.normalized()).normalized()
+		var inset := minf(2.0 * MeshQuality.WELD_TOL, 0.25 * minf(before.length(), after.length()))
+		base[i] += Vector3(bisector.x, 0.0, bisector.y) * inset
+	_fill_band_faces(sidewalk, part, triangles, base)
+	for i in count:
+		if walls[i] == 0:
+			continue
+		var j := (i + 1) % count
+		var normal := RoadGeometry.lateral(RoadGeometry.flat_normalized(part[j] - part[i])) * -winding
+		var u := part[i].distance_to(part[j]) / sidewalk.uv_scale
+		var v := (CURB_HEIGHT - BAND_BOTTOM) / sidewalk.uv_scale
+		sidewalk.add_band_quad(RoadGeometry.at_height(base[i], BAND_BOTTOM), RoadGeometry.at_height(base[j], BAND_BOTTOM),
+			RoadGeometry.at_height(part[j], CURB_HEIGHT), RoadGeometry.at_height(part[i], CURB_HEIGHT), normal,
+			Vector2.ZERO, Vector2(u, 0), Vector2(u, v), Vector2(0, v))
 
 
 # @AI:BLOCK tags=transition,hermite,band
@@ -1137,7 +1220,7 @@ const JunctionPath = preload("res://scripts/core/road/junction_lane_path.gd")
 
 
 # @AI:FN <=road_mesh_junction._build_intersection_surface ; design paint after hull, bands and anchors
-func _build_junction_design(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, sink: PaintSink) -> void:
+func _build_junction_design(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, paint: MeshPaintJob) -> void:
 	# @AI:WHY junction key: a hull-less merged group collects every member arm under one rep
 	var key := _junction_key(nid)
 	# @AI:WHY 只排除死胡同: deg-2 过渡段同样需要导向端点做车道变更
@@ -1147,11 +1230,11 @@ func _build_junction_design(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, s
 	var safe: JunctionDesign = _junction_design(key)
 	if safe == null:
 		safe = JunctionDesign.new()
-	collect_guide_points(key, node, sink)
+	collect_guide_points(key, node, paint.sink)
 	# @AI:WHY 渠化与待行区只属于真交口: 过渡段只采集端点
 	if node.is_junction():
 		_build_channelization(node, safe, asphalt, sidewalk, white)
-		_build_wait_areas(node, safe, white)
+		_build_wait_areas(node, safe, white, paint)
 
 
 # @AI:FN <=_build_junction_design ; rep of the group this node renders for, plain node keeps its id
@@ -1251,7 +1334,7 @@ func _build_channelization(node: NodeInfo, design: JunctionDesign, asphalt: Surf
 
 
 # @AI:BLOCK tags=junction.design,wait.area
-func _build_wait_areas(node: NodeInfo, design: JunctionDesign, white: SurfaceBuilder) -> void:
+func _build_wait_areas(node: NodeInfo, design: JunctionDesign, white: SurfaceBuilder, paint: MeshPaintJob) -> void:
 	if design.wait_areas.is_empty():
 		return
 	var entries: Array[JunctionPath.End] = []
@@ -1266,11 +1349,11 @@ func _build_wait_areas(node: NodeInfo, design: JunctionDesign, white: SurfaceBui
 	for source in entries:
 		var path := JunctionPath.build(source, exits, design)
 		if path != null:
-			_draw_wait_area(path, source.width, white)
+			_draw_wait_area(path, source.width, white, paint)
 
 
 # 标线与车辆都在相同的弧长处取点，横向停车线垂直于局部行驶方向。
-func _draw_wait_area(path: JunctionPath.Wait, width: float, white: SurfaceBuilder) -> void:
+func _draw_wait_area(path: JunctionPath.Wait, width: float, white: SurfaceBuilder, paint: MeshPaintJob) -> void:
 	var half := width * 0.5 - LINE_WIDTH
 	var stop := path.pose_at(path.stop)
 	var right := stop.basis.z * half
@@ -1286,29 +1369,38 @@ func _draw_wait_area(path: JunctionPath.Wait, width: float, white: SurfaceBuilde
 		var end := path.pose_at(rail_end)
 		points.append(end.origin + end.basis.z * side)
 		MeshRibbon.draw_dashed_polyline(white, points, LINE_WIDTH, shape.x, shape.x + shape.y, MARK_Y)
-	_draw_wait_arrow(path, half, white)
+	_draw_wait_arrow(path, half - LINE_WIDTH * 0.5, paint)
 
 
-func _draw_wait_arrow(path: JunctionPath.Wait, half: float, white: SurfaceBuilder) -> void:
-	var size := minf(3.0, path.stop * 0.7)
-	var start := (path.stop - size) * 0.5
-	var elbow := path.pose_at(start + size * 0.55)
-	var tip := path.pose_at(start + size)
+func _draw_wait_arrow(path: JunctionPath.Wait, available_half_width: float, paint: MeshPaintJob) -> void:
+	var layer := MeshContext.LAYER_WAIT_ARROW_LEFT if path.kind == JunctionDesign.WaitKind.LEFT else MeshContext.LAYER_WAIT_ARROW_STRAIGHT
+	var aspect: float = ctx.wait_arrow_aspects.get(layer, 0.0)
+	if aspect <= 0.0 or available_half_width <= RoadGeometry.EPS:
+		return
+	var length := minf(MeshContext.WAIT_ARROW_MAX_LENGTH, path.stop * 0.5)
+	length = minf(length, available_half_width * 2.0 / aspect)
+	var half_span := length * aspect * 0.5
+	var start := (path.stop - length) * 0.5
+	var surface: SurfaceBuilder = paint.layers.get(layer)
+	if surface == null:
+		surface = paint.layer(layer, SurfaceBuilder.MARKING_UV_SCALE)
+	var segments := ceili(length / JunctionPath.SAMPLE_STEP)
+	var lift := MARK_Y + MeshContext.ARROW_STICKER_LIFT
 	var tail := path.pose_at(start)
-	var stem := PackedVector3Array([tail.origin, elbow.origin])
-	if path.kind == JunctionDesign.WaitKind.LEFT:
-		tip.origin -= tip.basis.z * minf(half * 0.7, size * 0.4)
-		var bend := path.pose_at(start + size * 0.7)
-		stem.append(bend.origin - bend.basis.z * minf(half * 0.2, size * 0.1))
-	MeshRibbon.draw_solid_polyline(white, stem, LINE_WIDTH, MARK_Y)
-	var base := RoadGeometry.at_height(stem[-1], MARK_Y)
-	var head := RoadGeometry.at_height(tip.origin, MARK_Y)
-	var length := base.distance_to(head)
-	var right := RoadGeometry.lateral((head - base).normalized())
-	var wide := right * (LINE_WIDTH * 1.6)
-	var narrow := right * (LINE_WIDTH * 0.05)
-	white.add_band_quad(base - wide, head - narrow, head + narrow, base + wide, UP,
-		Vector2.ZERO, Vector2(0.0, length), Vector2(1.0, length), Vector2.RIGHT)
+	var v0 := 1.0
+	for segment in range(1, segments + 1):
+		var along := float(segment) / segments
+		var tip := path.pose_at(start + length * along)
+		var v1 := 1.0 - along
+		var tail_center := RoadGeometry.at_height(tail.origin, lift)
+		var tip_center := RoadGeometry.at_height(tip.origin, lift)
+		var tail_right := tail.basis.z * half_span
+		var tip_right := tip.basis.z * half_span
+		surface.add_band_quad(
+			tail_center - tail_right, tip_center - tip_right, tip_center + tip_right, tail_center + tail_right, UP,
+			Vector2(0.0, v0), Vector2(0.0, v1), Vector2(1.0, v1), Vector2(1.0, v0))
+		tail = tip
+		v0 = v1
 
 
 # @AI:VAR layer names of the MeshPaintJob tables: values defined in context/mesh_context.gd only
@@ -1324,16 +1416,16 @@ const LAYER_MEDIAN_RAIL := MeshContext.LAYER_MEDIAN_RAIL
 
 # @AI:FN <=job/mesh_dispatch.gd:_run_mesh_task ; one node of a task: hull, curb bands and seam paint
 # @AI:INVARIANT writes job.layers and job.sink only: the worker never sees a SectorLayer
-func build_node(job: MeshPaintJob, nid: int) -> void:
-	var asphalt := job.layer(LAYER_ASPHALT, SurfaceBuilder.ASPHALT_UV_SCALE)
-	var sidewalk := job.layer(LAYER_SIDEWALK, SurfaceBuilder.SIDEWALK_UV_SCALE)
-	var white := job.layer(LAYER_WHITE, SurfaceBuilder.MARKING_UV_SCALE)
-	var yellow := job.layer(LAYER_YELLOW, SurfaceBuilder.MARKING_UV_SCALE)
-	var orange := job.layer(LAYER_ORANGE, SurfaceBuilder.MARKING_UV_SCALE)
+func build_node(paint: MeshPaintJob, nid: int) -> void:
+	var asphalt := paint.layer(LAYER_ASPHALT, SurfaceBuilder.ASPHALT_UV_SCALE)
+	var sidewalk := paint.layer(LAYER_SIDEWALK, SurfaceBuilder.SIDEWALK_UV_SCALE)
+	var white := paint.layer(LAYER_WHITE, SurfaceBuilder.MARKING_UV_SCALE)
+	var yellow := paint.layer(LAYER_YELLOW, SurfaceBuilder.MARKING_UV_SCALE)
+	var orange := paint.layer(LAYER_ORANGE, SurfaceBuilder.MARKING_UV_SCALE)
 	# @AI:WHY sidewalk uv scale: joined medians must match the edge strip builders
-	var green := job.layer(LAYER_MEDIAN_GREEN, SurfaceBuilder.SIDEWALK_UV_SCALE)
-	var rail := job.layer(LAYER_MEDIAN_RAIL, SurfaceBuilder.SIDEWALK_UV_SCALE)
-	_build_intersection_surface(nid, job.info, asphalt, sidewalk, white, yellow, orange, green, rail, job.sink)
+	var green := paint.layer(LAYER_MEDIAN_GREEN, SurfaceBuilder.SIDEWALK_UV_SCALE)
+	var rail := paint.layer(LAYER_MEDIAN_RAIL, SurfaceBuilder.SIDEWALK_UV_SCALE)
+	_build_intersection_surface(nid, asphalt, sidewalk, white, yellow, orange, green, rail, paint)
 
 
 # @AI:VAR constant aliases: values are defined in the mesh context only

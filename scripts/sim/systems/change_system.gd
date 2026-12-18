@@ -182,6 +182,7 @@ static func _try_candidates(store: VehicleStore, lanes: LaneGraph, id: int, lane
 			bias = BIAS_RIGHT
 		if gain - POLITENESS * loss + bias > threshold:
 			store.lane[id] = target
+			store.signal_pass_lane[id] = -1
 			return true
 	return false
 

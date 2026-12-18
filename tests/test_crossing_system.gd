@@ -244,20 +244,70 @@ func _test_wait_phase() -> void:
 	plan.set_lane_mode(1, key, SignalPlan.Mode.GO)
 	signals.set_plan(SignalPlan.from_dict(SIGNAL_NODE, plan.to_dict()))
 	var path := LaneGraph.JunctionPath.Wait.new()
-	path.stop = 8.0
+	path.stop = 4.0
+	path.total = 20.0
+	var old_length := _lanes.length[_lane]
+	var old_gap := _lanes.next_gap[_lane]
+	_lanes.length[_lane] = _lanes.run_of(_lane) + path.total
+	_lanes.next_gap[_lane] = path.total
 	_lanes.wait_paths[_lane] = path
 	_cross.setup(_lanes)
 	_cross.tick(_lanes, signals)
 	var inner := _lanes.wait_stop_of(_lane)
+	var approach := _lanes.stop_line_of(_lane)
+	var half_length := FollowSystem.VEHICLE_LENGTH * 0.5
 	_assert(is_equal_approx(_cross.barrier_for(_lane), inner), "entry stops at the inner line")
+	var store := VehicleStore.new()
+	var first := _wait_vehicle(store, approach - 8.0)
+	for _i in 150:
+		FollowSystem.tick(store, _lanes, 0.1, 0.0, _cross)
+	var nose := store.s[first] + half_length
+	var run := _lanes.run_of(_lane)
+	_assert(nose > run and nose <= inner + 0.01,
+		"entry: eligible vehicle stops inside the waiting area, nose %.2f, inner %.2f" % [nose, inner])
+	_assert(nose - FollowSystem.VEHICLE_LENGTH < run - LaneGraph.STOP_PAD,
+		"short waiting area: the vehicle can stop with its rear over the crosswalk")
+
+	var follower := _wait_vehicle(store, approach - 8.0)
+	for _i in 150:
+		FollowSystem.tick(store, _lanes, 0.1, 0.0, _cross)
+	var follower_nose := store.s[follower] + half_length
+	_assert(follower_nose > approach + 0.01,
+		"entry: the queue can extend past the approach line, nose %.2f, approach %.2f" % [follower_nose, approach])
+	_assert(store.s[first] - store.s[follower] >= FollowSystem.VEHICLE_LENGTH,
+		"entry: the follower keeps clear of the car ahead")
+
 	signals.tick(SignalPlan.DEFAULT_GREEN)
 	_cross.tick(_lanes, signals)
-	_assert(is_equal_approx(_cross.barrier_for(_lane), _lanes.stop_line_of(_lane)) and _cross.is_hard(_lane), "entry closes before clearance")
+	_assert(is_equal_approx(_cross.barrier_for(_lane), approach) and _cross.is_hard(_lane), "entry closes before clearance")
 	_assert(is_equal_approx(_cross.inner_stop_s[_lane], inner), "waiting traffic still holds")
+	var newcomer := _wait_vehicle(store, approach - 8.0)
+	for _i in 100:
+		FollowSystem.tick(store, _lanes, 0.1, 0.0, _cross)
+	_assert(store.s[first] + half_length <= inner + 0.01, "clearance: the waiting vehicle holds")
+	_assert(store.s[newcomer] + half_length <= approach + 0.01, "clearance: the approaching vehicle holds")
+
 	signals.tick(SignalPlan.DEFAULT_YELLOW + SignalPlan.DEFAULT_ALL_RED)
 	_cross.tick(_lanes, signals)
 	_assert(_cross.barrier_for(_lane) < 0.0 and _cross.inner_stop_s[_lane] < 0.0, "release opens both lines")
+	FollowSystem.tick(store, _lanes, 0.1, 0.0, _cross)
+	signals.tick(SignalPlan.DEFAULT_GREEN + SignalPlan.DEFAULT_YELLOW)
+	_cross.tick(_lanes, signals)
+	for _i in 100:
+		FollowSystem.tick(store, _lanes, 0.1, 0.0, _cross)
+	_assert(is_equal_approx(store.s[first], _lanes.lane_length(_lane)),
+		"red: a vehicle committed during full release clears the junction")
 	_lanes.wait_paths.erase(_lane)
+	_lanes.length[_lane] = old_length
+	_lanes.next_gap[_lane] = old_gap
+
+
+func _wait_vehicle(store: VehicleStore, station: float) -> int:
+	var id := store.alloc()
+	store.lane[id] = _lane
+	store.s[id] = station
+	store.desired_speed[id] = 12.0
+	return id
 
 
 # @AI:FN <=_initialize ; unknown ids and an uninitialised system never block a car

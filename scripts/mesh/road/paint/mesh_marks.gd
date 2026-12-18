@@ -59,6 +59,7 @@ const ZEBRA_SIDE_PAD := MeshContext.ZEBRA_SIDE_PAD
 const ZEBRA_EDGE_PAD := MeshContext.ZEBRA_EDGE_PAD
 const STOP_LINE_GAP := MeshContext.STOP_LINE_GAP
 const STOP_LINE_WIDTH := MeshContext.STOP_LINE_WIDTH
+const CURB_HEIGHT := MeshContext.CURB_HEIGHT
 const CROSSWALK_LINE_WIDTH := MeshContext.CROSSWALK_LINE_WIDTH
 const ZEBRA_STRIPE_LIMIT := MeshContext.ZEBRA_STRIPE_LIMIT
 const CROSSWALK_PICK_BIAS := MeshContext.CROSSWALK_PICK_BIAS
@@ -1339,12 +1340,12 @@ func _traffic_specs_for(info: Dictionary[int, NodeInfo], nid: int) -> Array[Sign
 			spec.lane_offsets.append(JunctionDesignRules.right_offset(arm, strips[strip]))
 		if spec.lane_slots.is_empty() and not spec.has_crosswalk:
 			continue
-		_place_traffic_spec(spec, arm, edge)
+		_place_traffic_spec(spec, node, arm, edge)
 		specs.append(spec)
 	return specs
 
 
-func _place_traffic_spec(spec: SignalSpec, arm: ArmInfo, edge: RoadEdge) -> void:
+func _place_traffic_spec(spec: SignalSpec, node: NodeInfo, arm: ArmInfo, edge: RoadEdge) -> void:
 	var along := 1.2
 	if spec.has_crosswalk:
 		along = ZEBRA_START_PAD + edge.get_crosswalk_length(not arm.at_a) * 0.5
@@ -1365,6 +1366,55 @@ func _place_traffic_spec(spec: SignalSpec, arm: ArmInfo, edge: RoadEdge) -> void
 			+ RoadGeometry.lateral(tangent) * curve.offset_at(station)
 	spec.right_pole = arm.half_width + clampf(arm.sidewalk_right * 0.45, 0.15, 1.3)
 	spec.left_pole = -(arm.half_width + clampf(arm.sidewalk_left * 0.45, 0.15, 1.3))
+	if not spec.lane_slots.is_empty():
+		spec.vehicle_pole_pos = _far_signal_pole(spec, node, arm)
+
+
+func _far_signal_pole(spec: SignalSpec, node: NodeInfo, approach: ArmInfo) -> Vector3:
+	var near_pole := spec.pos - RoadGeometry.lateral(spec.dir) * spec.right_pole
+	var face_center := approach.c_left.lerp(approach.c_right, 0.5)
+	var far_depth := maxf((face_center - node.pos).dot(spec.dir), 0.0)
+	var target := near_pole - spec.dir * ((near_pole - node.pos).dot(spec.dir) + far_depth)
+	var target_xz := PointUtil.point_to_xz(target)
+	var best := near_pole
+	var best_dist := INF
+	# Follow the actual sidewalk bands so both skewed junctions and T junctions
+	# can mount the mast at the far curb.
+	for band in mini(node.corner_inner.size(), node.corner_outer.size()):
+		var inner := node.corner_inner[band]
+		var outer := node.corner_outer[band]
+		for i in range(1, mini(inner.size(), outer.size())):
+			var a := inner[i - 1].lerp(outer[i - 1], 0.45)
+			var b := inner[i].lerp(outer[i], 0.45)
+			var t := Geometry2DUtil.closest_param_on_segment(target_xz, PointUtil.point_to_xz(a), PointUtil.point_to_xz(b))
+			var point := a.lerp(b, t)
+			if (point - node.pos).dot(spec.dir) >= -MIN_EDGE_OFFSET:
+				continue
+			if inner[i - 1].lerp(inner[i], t).distance_squared_to(point) < 0.01:
+				continue
+			var dist := target_xz.distance_squared_to(PointUtil.point_to_xz(point))
+			if dist < best_dist:
+				best_dist = dist
+				best = RoadGeometry.at_height(point, CURB_HEIGHT)
+	if best_dist < INF:
+		return best
+	# A road without a corner sidewalk can still mount a pole beside a far arm.
+	for arm in node.arms:
+		if arm == approach or arm.absorbed or arm.c_left.is_equal_approx(arm.c_right):
+			continue
+		var outward := arm.tangent if arm.tangent != Vector3.ZERO else arm.dir
+		var lateral := RoadGeometry.lateral(outward)
+		for side: float in [-1.0, 1.0]:
+			var curb := arm.c_left if side > 0.0 else arm.c_right
+			var width := arm.sidewalk_left if side > 0.0 else arm.sidewalk_right
+			var point := curb + lateral * side * clampf(width * 0.45, 0.15, 1.3)
+			if (point - node.pos).dot(spec.dir) >= -MIN_EDGE_OFFSET:
+				continue
+			var dist := target_xz.distance_squared_to(PointUtil.point_to_xz(point))
+			if dist < best_dist:
+				best_dist = dist
+				best = RoadGeometry.at_height(point, CURB_HEIGHT if width >= 0.15 else 0.0)
+	return best
 
 
 # @AI:FN <=_cache_traffic_node ; exact field compare: equality keeps the cache and skips the rebuild

@@ -325,6 +325,23 @@ func _geom_for(lane: int) -> LaneGeom:
 	return geom
 
 
+# Use the same cached hop as the vehicle renderer, including hand-edited waits.
+func junction_trace(lane: int) -> PackedVector3Array:
+	var points := PackedVector3Array()
+	if sim == null or sim.lanes == null or not sim.lanes.is_valid(lane):
+		return points
+	_sync_table()
+	var geom := _geom_for(lane)
+	if not geom.hop:
+		return points
+	if geom.wait_path != null:
+		return geom.wait_path.points
+	const STEPS := 24
+	for i in STEPS + 1:
+		points.append(_bezier(geom.hop_p0, geom.hop_c1, geom.hop_c2, geom.hop_p3, float(i) / STEPS))
+	return points
+
+
 # @AI:FN <=_geom_for ; sampled curve of an edge, the provider Callable runs once per edge
 func _curve_for_edge(edge_id: int) -> CurveSample:
 	if _curves.has(edge_id):

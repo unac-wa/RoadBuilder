@@ -10,7 +10,7 @@ extends RefCounted
 # @AI:IMPL a blocked lane parks its nose HOLD_MIN .. HOLD_MIN + HOLD_SPAN behind the painted line
 # @AI:INVARIANT barrier_for and is_hard accept any int: an unknown id reads as no barrier
 # @AI:INVARIANT tick runs before FollowSystem.tick, so a car sees the light state of this frame
-# @AI:INVARIANT the three columns only resize when the lane table size changes; tick allocates nothing
+# @AI:INVARIANT lane columns only resize when the lane table size changes
 # @AI:WHY signature cache: a lamp holds for seconds, so rebuilding 8000 rows on every fixed step is pure waste
 # @AI:SPARE pedestrian request/yield arbitration is not implemented in this stage
 # @AI:CONSTRAINT no Node, no mesh, no Log; must run headless under --script
@@ -30,10 +30,12 @@ const SIG_UNSET := -1
 
 # @AI:VAR per lane id: stop line in metres, NO_BARRIER when the lane is released
 var stop_s := PackedFloat32Array()
-## On red, vehicles already past the approach line must still obey the inner line.
+## Vehicles queued beyond the original stop line still need full release.
 var inner_stop_s := PackedFloat32Array()
+## Current lamp state for lanes with a wait area. Other lanes use STATE_NONE.
+var wait_signal := PackedInt32Array()
 
-# @AI:VAR per lane id: 1 = red hard stop, 0 = yellow soft stop
+# @AI:VAR per lane id: 1 = hard primary line, 0 = soft or open primary line
 var hard := PackedByteArray()
 
 # @AI:VAR per lane id: random nose gap behind the line, so a queue never parks in a perfect row
@@ -64,7 +66,6 @@ func setup(lanes: LaneGraph) -> void:
 	_index_total = -1
 	_index_version = -1
 	_node_lanes.clear()
-	_node_sig.clear()
 
 
 # @AI:FN <=sim_world rebuild ; cheap barrier update after a lane table patch
@@ -130,7 +131,7 @@ func hold_gap(lane_id: int) -> float:
 	return hold[lane_id]
 
 
-# @AI:FN <=FollowSystem._apply_barrier ; true only on red: yellow yields when braking is impossible
+# @AI:FN <=FollowSystem._apply_barrier ; red and wait entry enforce their primary line
 func is_hard(lane_id: int) -> bool:
 	if lane_id < 0 or lane_id >= hard.size():
 		return DEFAULT_YELLOW_HARD
@@ -141,7 +142,9 @@ func is_hard(lane_id: int) -> bool:
 func clear() -> void:
 	stop_s.fill(NO_BARRIER)
 	inner_stop_s.fill(NO_BARRIER)
+	wait_signal.fill(SignalController.STATE_NONE)
 	hard.fill(0)
+	_node_sig.clear()
 
 
 # @AI:BLOCK tags=index,node.lanes,signal.signature ; per junction lane list for the barrier cache
@@ -154,7 +157,6 @@ func _build_index(lanes: LaneGraph) -> void:
 	_ensure(_index_total)
 	clear()
 	_node_lanes.clear()
-	_node_sig.clear()
 	for lane_id in _index_total:
 		if not lanes.is_valid(lane_id):
 			continue
@@ -175,12 +177,15 @@ func _apply_node(lanes: LaneGraph, signals: SignalController, node: int, signatu
 	for lane_id in list:
 		stop_s[lane_id] = NO_BARRIER
 		inner_stop_s[lane_id] = NO_BARRIER
+		wait_signal[lane_id] = SignalController.STATE_NONE
 		hard[lane_id] = 0
-		if signature == SignalController.SIG_NO_PLAN:
+		if signature == SignalController.SIG_NO_PLAN or lanes.stop_line[lane_id] < 0.0 or lanes.arm_index[lane_id] < 0:
 			continue
 		var key := SignalPlan.lane_key(lanes.edge_id_of[lane_id], lanes.slot_of[lane_id])
 		var inner := lanes.wait_stop_of(lane_id)
 		var state := signals.lane_state(node, lanes.arm_index[lane_id], key, inner >= 0.0)
+		if inner >= 0.0:
+			wait_signal[lane_id] = state
 		if state == SignalPlan.State.GREEN or state == SignalController.STATE_NONE:
 			continue
 		if state == SignalPlan.State.ENTER_WAIT:
@@ -189,8 +194,7 @@ func _apply_node(lanes: LaneGraph, signals: SignalController, node: int, signatu
 			continue
 		if lanes.turn_side[lane_id] < 0 and not plan.controls_lane(key):
 			continue
-		if state == SignalPlan.State.RED:
-			inner_stop_s[lane_id] = inner
+		inner_stop_s[lane_id] = inner
 		stop_s[lane_id] = lanes.stop_line[lane_id]
 		hard[lane_id] = 0 if state == SignalPlan.State.YELLOW else 1
 
@@ -200,15 +204,15 @@ func _release_all() -> void:
 	if _node_sig.is_empty():
 		return
 	clear()
-	_node_sig.clear()
 
 
 # @AI:FN <=setup, _build_index ; resize only when the lane table changed, so no per frame allocation
 func _ensure(total: int) -> void:
-	if stop_s.size() == total and hard.size() == total and hold.size() == total:
+	if stop_s.size() == total and wait_signal.size() == total and hard.size() == total and hold.size() == total:
 		return
 	stop_s.resize(total)
 	inner_stop_s.resize(total)
+	wait_signal.resize(total)
 	hard.resize(total)
 	hold.resize(total)
 	for lane_id in total:

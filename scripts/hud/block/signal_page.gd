@@ -6,6 +6,8 @@ extends HudBlock
 #@ai:tags=hud,signal,phase,timing,monitor,lane,clipboard,wait.area
 # @AI:INVARIANT the network only receives detached plans through signal_plan_saved
 
+signal draft_changed
+
 const SIGNAL_MONITOR_ROW_SCENE := preload("res://scenes/hud/rows/signal_monitor_row.tscn")
 const SIGNAL_STATE_LABELS: PackedStringArray = ["绿灯", "黄灯", "红灯", "可进区"]
 const SIGNAL_STATE_COLORS: Array[Color] = [
@@ -14,18 +16,10 @@ const SIGNAL_STATE_COLORS: Array[Color] = [
 	Color(1.0, 0.39, 0.34),
 	Color(0.40, 0.78, 1.0),
 ]
-const SIGNAL_MODE_CONFIG := 0
-const SIGNAL_MODE_MONITOR := 1
-
-@onready var _header: HBoxContainer = %Header
-@onready var _body: VBoxContainer = %Body
-@onready var _arrow: CollapseArrow = %SignalArrow
-@onready var _mode_config: Button = %ModeConfig
-@onready var _mode_monitor: Button = %ModeMonitor
-
-@onready var _config_box: VBoxContainer = %ConfigBox
 @onready var _hint: Label = %Hint
 @onready var _editor: VBoxContainer = %Editor
+@onready var _map_edit: Button = %MapEdit
+@onready var _details_toggle: Button = %DetailsToggle
 @onready var _cycle_label: Label = %CycleLabel
 @onready var _live_phase: Label = %LivePhase
 @onready var _conflict: Label = %Conflict
@@ -38,6 +32,7 @@ const SIGNAL_MODE_MONITOR := 1
 @onready var _lane_list: VBoxContainer = %LaneList
 
 @onready var _monitor_box: VBoxContainer = %MonitorBox
+@onready var _monitor_toggle: Button = %MonitorToggle
 @onready var _monitor_list: VBoxContainer = %MonitorList
 @onready var _monitor_placeholder: Label = %MonitorPlaceholder
 
@@ -61,16 +56,18 @@ var _clipboard := Vector3(-1.0, 0.0, 0.0)
 
 # @AI:FN <=hud.gd:_attach_blocks
 func build() -> void:
-	HudStyle.adopt_collapsible(_header, _body, _arrow, true)
-	_mode_config.toggled.connect(_on_mode_toggled.bind(SIGNAL_MODE_CONFIG))
-	_mode_monitor.toggled.connect(_on_mode_toggled.bind(SIGNAL_MODE_MONITOR))
-	_phase_select.item_selected.connect(_on_phase_selected)
-	_add_phase.pressed.connect(_on_add_phase)
-	_remove_phase.pressed.connect(_on_remove_phase)
+	_details_toggle.toggled.connect(_set_fold.bind(_details_toggle, _editor, "详细配时与车道指令"))
+	_monitor_toggle.toggled.connect(_set_fold.bind(_monitor_toggle, _monitor_box, "全部路口实时监控"))
+	_map_edit.pressed.connect(_on_map_edit_requested)
+	HudJunctionBus.junction_arms_changed.connect(_on_junction_arms_changed)
+	HudJunctionBus.junction_arms_cleared.connect(set_map_available.bind(false))
+	_phase_select.item_selected.connect(select_phase)
+	_add_phase.pressed.connect(add_phase)
+	_remove_phase.pressed.connect(remove_phase)
 	_phase_row.copy.pressed.connect(_on_copy_pressed)
 	_phase_row.paste.pressed.connect(_on_paste_pressed)
 	_phase_row.save.pressed.connect(_on_save_pressed.bind(false))
-	_phase_row.save_plan.pressed.connect(_on_save_pressed.bind(true))
+	_phase_row.save_plan.pressed.connect(save_plan)
 	for field in [_phase_row.red, _phase_row.yellow, _phase_row.green]:
 		field.validator = _valid_signal_time
 		field.value_changed.connect(_on_time_changed)
@@ -81,11 +78,73 @@ func build() -> void:
 	HudSignalBus.signal_monitor_changed.connect(_on_monitor_changed)
 
 
-# @AI:FN <=mode tab buttons
-func _on_mode_toggled(on: bool, mode: int) -> void:
-	if on:
-		_config_box.visible = mode == SIGNAL_MODE_CONFIG
-		_monitor_box.visible = mode == SIGNAL_MODE_MONITOR
+# @AI:FN <=detail and monitor buttons
+func _set_fold(expanded: bool, button: Button, body: VBoxContainer, title: String) -> void:
+	button.text = "%s %s" % ["▾" if expanded else "▸", title]
+	body.visible = expanded
+
+
+# @AI:FN <=HudJunctionBus.junction_arms_changed
+func _on_junction_arms_changed(arms: Array) -> void:
+	set_map_available(arms.size() >= 3)
+
+
+# @AI:FN <=hud.gd ; junction editing remains available with the signal disabled
+func set_map_available(available: bool) -> void:
+	_map_edit.disabled = not available
+	_refresh_availability_hint()
+
+
+# @AI:FN <=signal plan and junction availability updates
+func _refresh_availability_hint() -> void:
+	_hint.visible = _draft == null
+	_hint.text = "此路口信号灯未启用，可在路口图上启用。" if not _map_edit.disabled else "选择三岔及以上的路口。"
+
+
+# @AI:FN <=map edit button ; complete pending inspector text before entering the map
+func _on_map_edit_requested() -> void:
+	_phase_row.finish_input()
+	HudSignalBus.map_edit_requested.emit()
+
+
+# @AI:FN =>map editor ; the page owns the returned plan and all plan mutations
+func get_draft() -> SignalPlan:
+	return _draft
+
+
+# @AI:FN =>map editor
+func current_phase() -> int:
+	return -1 if _draft == null or _draft.phases.is_empty() else _phase_index
+
+
+# @AI:FN =>map editor
+func is_dirty() -> bool:
+	return _draft != null and (_phase_structure_dirty or not _dirty_phases.is_empty())
+
+
+# @AI:FN =>map editor ; priority mirrors the inspection panel
+func feedback() -> String:
+	if _draft == null:
+		return ""
+	if not _error_label.text.is_empty():
+		return _error_label.text
+	if not _conflict.text.is_empty():
+		return _conflict.text
+	return _status_label.text
+
+
+func discard_draft() -> void:
+	if _plan == null:
+		return
+	_draft = _plan.duplicate_plan()
+	_phase_index = mini(_phase_index, maxi(_draft.phases.size() - 1, 0))
+	_phase_structure_dirty = false
+	_dirty_phases.clear()
+	_error_label.text = ""
+	_status_label.text = "已放弃未保存修改"
+	_refresh_phase_select()
+	_fill_phase()
+	draft_changed.emit()
 
 
 # @AI:FN <=HudSignalBus.signal_editor_changed
@@ -94,11 +153,18 @@ func _on_editor_changed(node_id: int, plan: SignalPlan, lanes: Array[Dictionary]
 	var has_plan := node_id >= 0 and plan != null
 	var changed_node := node_id != _node
 	var reset := changed_node or (plan == null) != (_plan == null)
+	var wait_modes_changed := false
 	if not reset and has_plan:
-		reset = _plan.to_dict() != plan.to_dict()
+		var incoming := plan.to_dict()
+		if _plan.to_dict() != incoming:
+			var previous := _plan.duplicate_plan()
+			_clear_unavailable_wait_modes(previous, lanes)
+			# @AI:WHY wait availability can update the committed plan without replacing local edits
+			wait_modes_changed = previous.to_dict() == incoming
+			reset = not wait_modes_changed
+			if wait_modes_changed:
+				_plan = plan
 	_node = node_id
-	_editor.visible = has_plan
-	_hint.visible = not has_plan
 	if reset:
 		_live_phase.text = ""
 		_plan = plan
@@ -108,6 +174,10 @@ func _on_editor_changed(node_id: int, plan: SignalPlan, lanes: Array[Dictionary]
 		_dirty_phases.clear()
 		_error_label.text = ""
 		_status_label.text = ""
+	_details_toggle.visible = has_plan
+	_editor.visible = has_plan and _details_toggle.button_pressed
+	_live_phase.visible = has_plan
+	_refresh_availability_hint()
 	var descriptors: Array[Dictionary] = []
 	for lane in lanes:
 		var descriptor := lane.duplicate()
@@ -120,17 +190,27 @@ func _on_editor_changed(node_id: int, plan: SignalPlan, lanes: Array[Dictionary]
 	if reset and has_plan:
 		_refresh_phase_select()
 		_fill_phase()
-	elif rebuild_lanes and has_plan:
-		for lane in _lanes:
-			if bool(lane.get("wait_valid", true)):
-				continue
+	elif has_plan and (rebuild_lanes or wait_modes_changed):
+		_clear_unavailable_wait_modes(_draft, _lanes)
+		if not _phase_structure_dirty:
 			for i in _draft.phases.size():
-				if _draft.lane_mode(i, lane.key, lane.arm) == SignalPlan.Mode.ENTER_WAIT:
-					_draft.set_lane_mode(i, lane.key, SignalPlan.Mode.STOP)
+				_sync_dirty_phase(i)
 		_fill_lane_modes()
 		_refresh_draft_actions()
 	for lane in lanes:
 		_set_lane_lamp(str(lane.get("key", "")), int(lane.get("state", -1)))
+	if reset or rebuild_lanes or wait_modes_changed:
+		draft_changed.emit()
+
+
+# @AI:FN <=_on_editor_changed ; reconcile saved and pending lane commands independently
+func _clear_unavailable_wait_modes(plan: SignalPlan, lanes: Array[Dictionary]) -> void:
+	for lane in lanes:
+		if bool(lane.get("wait_valid", true)):
+			continue
+		for i in plan.phases.size():
+			if plan.lane_mode(i, lane.key, lane.arm) == SignalPlan.Mode.ENTER_WAIT:
+				plan.set_lane_mode(i, lane.key, SignalPlan.Mode.STOP)
 
 
 # @AI:FN <=_on_editor_changed ; build roads once per lane layout
@@ -180,7 +260,7 @@ func _add_lane_row(group: VBoxContainer, lane: Dictionary) -> void:
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.add_child(title)
 
-	var wait: Vector3 = lane.get("wait", Vector3.ZERO)
+	var wait: Vector2 = lane.get("wait", Vector2.ZERO)
 	var wait_valid := bool(lane.get("wait_valid", true))
 	if wait.x > JunctionDesign.WaitKind.NONE:
 		var wait_label := "直行待行区" if int(wait.x) == JunctionDesign.WaitKind.STRAIGHT else "左转待行区"
@@ -191,21 +271,21 @@ func _add_lane_row(group: VBoxContainer, lane: Dictionary) -> void:
 		info.add_child(details)
 
 	var lamp := HudUiFactory.label("—", HudStyle.FONT_SMALL, HudStyle.COLOR_MUTED)
-	lamp.custom_minimum_size.x = 48.0
+	lamp.custom_minimum_size.x = 56.0
 	lamp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	row.add_child(lamp)
 	_lane_lamps[key] = lamp
 
 	var mode := OptionButton.new()
-	mode.custom_minimum_size = Vector2(82.0, 28.0)
+	mode.custom_minimum_size = Vector2(88.0, 28.0)
 	mode.add_theme_font_size_override(&"font_size", HudStyle.FONT_SMALL)
 	mode.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	mode.tooltip_text = "此相位的车道指令"
-	mode.add_item("红灯", SignalPlan.Mode.STOP)
+	mode.add_item("停车", SignalPlan.Mode.STOP)
 	mode.add_item("放行", SignalPlan.Mode.GO)
 	if wait.x > JunctionDesign.WaitKind.NONE and wait_valid and str(lane["kind"]) != "walk":
-		mode.add_item("进区", SignalPlan.Mode.ENTER_WAIT)
-		mode.tooltip_text = "进区时可越过第一道停车线，仍需在待行区末端等候放行"
+		mode.add_item("只进区", SignalPlan.Mode.ENTER_WAIT)
+		mode.tooltip_text = "只进区允许车辆驶入待行区，并在第二道停车线等候放行"
 	elif wait.x > JunctionDesign.WaitKind.NONE:
 		mode.tooltip_text = "待行区无有效路径，请检查车道导向或交口空间"
 	row.add_child(mode)
@@ -223,15 +303,19 @@ func _refresh_phase_select() -> void:
 	_refresh_draft_actions()
 
 
-# @AI:FN <=phase select ; finish the former phase before reusing its numeric fields
-func _on_phase_selected(index: int) -> void:
+# @AI:FN <=phase selector,map editor ; finish former phase before reusing fields
+func select_phase(index: int) -> void:
 	if _draft == null or index < 0 or index >= _draft.phases.size():
 		return
 	_phase_row.finish_input()
+	_phase_select.select(index)
+	if index == _phase_index:
+		return
 	_phase_index = index
 	_error_label.text = ""
 	_status_label.text = ""
 	_fill_phase()
+	draft_changed.emit()
 
 
 # @AI:FN <=_on_editor_changed
@@ -258,14 +342,26 @@ func _fill_lane_modes() -> void:
 
 # @AI:FN <=lane mode dropdown
 func _on_lane_mode_selected(mode_id: int, key: String) -> void:
-	if _draft == null:
+	set_lane_mode(key, mode_id)
+
+
+# @AI:FN <=lane mode dropdown,map editor ; share the same commands as the inspector
+func set_lane_mode(key: String, mode: int) -> void:
+	if current_phase() < 0 or not _lane_modes.has(key):
 		return
-	_draft.set_lane_mode(_phase_index, key, mode_id)
+	var option := _lane_modes[key]
+	var index := option.get_item_index(mode)
+	if index < 0:
+		_error_label.text = "此车道无法使用该指令"
+		draft_changed.emit()
+		return
+	_draft.set_lane_mode(_phase_index, key, mode)
+	option.select(index)
 	_mark_phase_changed()
 
 
-# @AI:FN <=new phase button
-func _on_add_phase() -> void:
+# @AI:FN <=new phase button,map editor
+func add_phase() -> void:
 	if _draft == null:
 		return
 	_phase_row.finish_input()
@@ -278,11 +374,16 @@ func _on_add_phase() -> void:
 	_status_label.text = "已新增相位，点击保存方案提交"
 	_refresh_phase_select()
 	_fill_phase()
+	draft_changed.emit()
 
 
-# @AI:FN <=delete phase button ; plan invariant requires at least one phase
-func _on_remove_phase() -> void:
-	if _draft == null or _draft.phases.size() <= 1:
+# @AI:FN <=delete phase button,map editor ; require at least one phase
+func remove_phase() -> void:
+	if _draft == null:
+		return
+	if _draft.phases.size() <= 1:
+		_error_label.text = "请至少保留一个相位"
+		draft_changed.emit()
 		return
 	_phase_row.finish_input()
 	_draft.phases.remove_at(_phase_index)
@@ -297,6 +398,7 @@ func _on_remove_phase() -> void:
 	_status_label.text = "已删除相位，点击保存方案提交"
 	_refresh_phase_select()
 	_fill_phase()
+	draft_changed.emit()
 
 
 # @AI:FN <=copy timings button
@@ -310,19 +412,28 @@ func _on_copy_pressed() -> void:
 func _on_paste_pressed() -> void:
 	if _clipboard.x < 0.0:
 		_error_label.text = "请先复制一个相位的时长"
+		draft_changed.emit()
 		return
 	_phase_row.finish_input()
-	_phase_row.red.set_value(_clipboard.x)
-	_phase_row.yellow.set_value(_clipboard.y)
-	_phase_row.green.set_value(_clipboard.z)
-	_on_time_changed(0.0)
-	_status_label.text = "已粘贴时长，保存后生效"
+	set_timing(_clipboard.z, _clipboard.y, _clipboard.x)
 
 
 # @AI:FN <=DragNumber.value_changed
 func _on_time_changed(_value: float) -> void:
-	if _draft == null:
+	set_timing(_phase_row.green.get_value(), _phase_row.yellow.get_value(), _phase_row.red.get_value())
+
+
+# @AI:FN <=number fields,map editor ; apply the same timing precision on both surfaces
+func set_timing(green: float, yellow: float, red: float) -> void:
+	if current_phase() < 0:
 		return
+	if not (_valid_signal_time(green) and _valid_signal_time(yellow) and _valid_signal_time(red)):
+		_error_label.text = "绿灯、黄灯和全红时长须在 0–600 秒之间"
+		draft_changed.emit()
+		return
+	_phase_row.green.set_value(green)
+	_phase_row.yellow.set_value(yellow)
+	_phase_row.red.set_value(red)
 	var phase := _draft.phases[_phase_index]
 	phase["all_red"] = _phase_row.red.get_value()
 	phase["yellow"] = _phase_row.yellow.get_value()
@@ -332,19 +443,27 @@ func _on_time_changed(_value: float) -> void:
 
 # @AI:FN <=_on_time_changed,_on_lane_mode_selected
 func _mark_phase_changed() -> void:
-	_dirty_phases[_phase_index] = true
+	_sync_dirty_phase(_phase_index)
 	_error_label.text = ""
 	_status_label.text = ""
 	_refresh_draft_actions()
+	draft_changed.emit()
+
+
+# @AI:FN <=draft edits, lane layout updates
+func _sync_dirty_phase(index: int) -> void:
+	if not _phase_structure_dirty and _draft.phases[index] == _plan.phases[index]:
+		_dirty_phases.erase(index)
+	else:
+		_dirty_phases[index] = true
 
 
 # @AI:FN <=draft edits and save ; labels reflect the draft even when the running plan differs
 func _refresh_draft_actions() -> void:
 	_conflict.text = _crosswalk_warning()
 	_conflict.visible = not _conflict.text.is_empty()
-	var dirty := _phase_structure_dirty or not _dirty_phases.is_empty()
 	_cycle_label.text = "周期 %.1f 秒 · %d 个相位%s" % [
-		_draft.cycle_length(), _draft.phases.size(), " · 有未保存修改" if dirty else "",
+		_draft.cycle_length(), _draft.phases.size(), " · 有未保存修改" if is_dirty() else "",
 	]
 	for index in _draft.phases.size():
 		var title := "相位 %d%s" % [index + 1, " *" if _dirty_phases.has(index) else ""]
@@ -366,6 +485,11 @@ func _crosswalk_warning() -> String:
 	return ""
 
 
+# @AI:FN <=save plan button,map editor
+func save_plan() -> void:
+	_on_save_pressed(true)
+
+
 # @AI:FN <=save buttons ; validate the same full plan for both save scopes
 func _on_save_pressed(all_phases: bool) -> void:
 	if _draft == null or (not all_phases and _phase_structure_dirty):
@@ -382,6 +506,7 @@ func _on_save_pressed(all_phases: bool) -> void:
 		_error_label.text = error
 		if not all_phases and _dirty_phases.size() > 1:
 			_error_label.text += "。涉及多个相位时，可一并保存方案"
+		draft_changed.emit()
 		return
 	if all_phases:
 		_phase_structure_dirty = false
@@ -390,15 +515,18 @@ func _on_save_pressed(all_phases: bool) -> void:
 		_dirty_phases.erase(_phase_index)
 	_plan = submitted
 	_error_label.text = ""
-	_status_label.text = "已保存信号方案" if all_phases else "已保存相位 %d" % (_phase_index + 1)
-	_refresh_draft_actions()
 	HudSignalBus.signal_plan_saved.emit(_node, submitted.duplicate_plan())
+	_status_label.text = "已保存信号方案" if all_phases else "已保存相位 %d" % (_phase_index + 1)
+	if _draft != null:
+		_refresh_draft_actions()
+	draft_changed.emit()
 
 
 # @AI:FN <=DragNumber.input_rejected
 func _on_time_rejected(_value: float, label_name: String) -> void:
 	_time_rejected = true
 	_error_label.text = "%s时长须在 0–600 秒之间" % label_name
+	draft_changed.emit()
 
 
 # @AI:FN <=DragNumber.validator
@@ -408,7 +536,7 @@ func _valid_signal_time(value: float) -> bool:
 
 # @AI:FN <=HudSignalBus.signal_monitor_changed
 func _on_monitor_changed(rows: Array) -> void:
-	if _editor.is_visible_in_tree():
+	if _live_phase.is_visible_in_tree():
 		var states: Dictionary = {}
 		for entry: Dictionary in rows:
 			if int(entry.get("node", -1)) == _node:
@@ -416,13 +544,14 @@ func _on_monitor_changed(rows: Array) -> void:
 					states = entry.get("states", {})
 					var window := int(entry.get("state", SignalPlan.State.RED))
 					var name_text := "全红" if window == SignalPlan.State.RED else SIGNAL_STATE_LABELS[window]
-					_live_phase.text = "当前相位 %d · %s剩余 %.1f 秒" % [int(entry.get("index", 0)) + 1, name_text, float(entry.get("remaining", 0.0))]
+					_live_phase.text = "运行相位 %d · %s剩余 %.1f 秒" % [int(entry.get("index", 0)) + 1, name_text, float(entry.get("remaining", 0.0))]
 					_live_phase.add_theme_color_override(&"font_color", SIGNAL_STATE_COLORS[window])
 				else:
 					_live_phase.text = "信号机已停止"
 				break
-		for key in _lane_lamps:
-			_set_lane_lamp(key, int(states.get(key, -1)))
+		if _editor.is_visible_in_tree():
+			for key in _lane_lamps:
+				_set_lane_lamp(key, int(states.get(key, -1)))
 	if not _monitor_box.is_visible_in_tree():
 		return
 	var seen: Dictionary[int, bool] = {}
