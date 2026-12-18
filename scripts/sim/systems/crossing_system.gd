@@ -88,8 +88,8 @@ func refresh(lanes: LaneGraph) -> void:
 			# @AI:WHY skip: a lane without a line or an arm is never indexed, the next tick writes it as free
 			if lanes.stop_line_of(lane_id) < 0.0 or lanes.arm_index[lane_id] < 0:
 				continue
-			var list: PackedInt32Array = _node_lanes.get(lanes.exit_node[lane_id], PackedInt32Array())
-			if list.has(lane_id):
+			var node_lanes: PackedInt32Array = _node_lanes.get(lanes.exit_node[lane_id], PackedInt32Array())
+			if node_lanes.has(lane_id):
 				continue
 			setup(lanes)
 			return
@@ -165,16 +165,16 @@ func _build_index(lanes: LaneGraph) -> void:
 		if lanes.arm_index[lane_id] < 0:
 			continue
 		var node := lanes.exit_node[lane_id]
-		var list: PackedInt32Array = _node_lanes.get(node, PackedInt32Array())
-		list.append(lane_id)
-		_node_lanes[node] = list
+		var node_lanes: PackedInt32Array = _node_lanes.get(node, PackedInt32Array())
+		node_lanes.append(lane_id)
+		_node_lanes[node] = node_lanes
 
 
 # @AI:FN <=tick ; one junction worth of rows, called only when its lamp signature moved
 func _apply_node(lanes: LaneGraph, signals: SignalController, node: int, signature: int) -> void:
-	var list: PackedInt32Array = _node_lanes[node]
+	var node_lanes: PackedInt32Array = _node_lanes[node]
 	var plan := signals.plan_for(node)
-	for lane_id in list:
+	for lane_id in node_lanes:
 		stop_s[lane_id] = NO_BARRIER
 		inner_stop_s[lane_id] = NO_BARRIER
 		wait_signal[lane_id] = SignalController.STATE_NONE

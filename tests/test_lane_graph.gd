@@ -207,7 +207,7 @@ func _test_reversed_manual_target() -> void:
 
 	_graph.edges[2].lane_group.lanes[3].forward = true
 	var dirty := {"all": false, "edges": PackedInt32Array([2]), "nodes": PackedInt32Array()}
-	_assert(LaneGraphBuild.step(lanes, _graph, curves, dirty), "manual: reversing the target patches the table in place")
+	_assert(LaneGraphBuild.apply_patch(lanes, _graph, curves, dirty), "manual: reversing the target patches the table in place")
 	_assert(lanes.next_of(source) == fallback and not lanes.manual_next_of(source), "manual: patch ignores a target reversed toward the junction")
 	var fresh := LaneGraph.build(_graph, curves)
 	_assert(fresh.next_of(source) == fallback and not fresh.manual_next_of(source), "manual: full build ignores a target reversed toward the junction")

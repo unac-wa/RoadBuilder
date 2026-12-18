@@ -11,7 +11,7 @@ extends HudBlock
 
 # @AI:VAR lane row template: one instance per lane, the pool only hides the spare rows
 const LANE_ROW_SCENE := preload("res://scenes/hud/rows/lane_row.tscn")
-const MixedRoadFields := preload("res://scripts/hud/model/mixed_road_fields.gd")
+const MixedRoadFields := preload("res://scripts/game/app/model/mixed_road_fields.gd")
 const LaneSection := preload("res://scripts/hud/widget/lane_section.gd")
 const VISIBLE_LANE_ROWS := 4
 
@@ -233,8 +233,8 @@ func _rebuild_lane_buttons() -> void:
 
 # @AI:FN <=_rebuild_lane_buttons first use of a lane index ; row = lane_row.tscn instance
 # @AI:WHY add the row first: the @onready members of the row resolve on enter tree
-func _create_lane_row(index: int) -> LaneRowItem:
-	var row := LANE_ROW_SCENE.instantiate() as LaneRowItem
+func _create_lane_row(index: int) -> LaneRow:
+	var row := LANE_ROW_SCENE.instantiate() as LaneRow
 	_lane_buttons_box.add_child(row)
 	row.lane_button.button_group = _lane_button_group
 	# @AI:VAR per-row arrow selector: edits exactly this lane, no selection step needed

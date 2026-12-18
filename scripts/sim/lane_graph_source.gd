@@ -11,7 +11,7 @@ class_name LaneGraphSource
 
 
 # @AI:BLOCK tags=port.key,junction.rep,port.bucket ; physical node end to port key, one bucket per group
-# @AI:FN <=lane_graph_build.step, lane_graph_fill._ports ; port key of a physical end: the junction rep, else the node
+# @AI:FN <=lane_graph_build.apply_patch, lane_graph_fill._ports ; port key of a physical end: the junction rep, else the node
 # @AI:WHY guarded: a test fixture graph carries no junction table, then every node is its own key
 static func _key_of(graph, node: int) -> int:
 	if graph != null and graph.has_method("junction_rep"):
@@ -19,12 +19,12 @@ static func _key_of(graph, node: int) -> int:
 	return node
 
 
-# @AI:FN <=lane_graph_fill._ports, _fill_edge, lane_graph_build.step ; the two port keys of a curve, in curve a/b order
+# @AI:FN <=lane_graph_fill._ports, _fill_edge, lane_graph_build.apply_patch ; the two port keys of a curve, in curve a/b order
 static func _keys_of(graph, curve: CurveSample) -> Vector2i:
 	return Vector2i(_key_of(graph, int(curve.a)), _key_of(graph, int(curve.b)))
 
 
-# @AI:FN <=lane_graph_fill._ports, lane_graph_build.step ; group centre for a junction key, the given fallback otherwise
+# @AI:FN <=lane_graph_fill._ports, lane_graph_build.apply_patch ; group centre for a junction key, the given fallback otherwise
 static func _key_pos(graph, key: int, fallback: Vector3) -> Vector3:
 	if graph != null and graph.has_method("is_junction_member") and graph.has_method("junction_center"):
 		if graph.is_junction_member(key):
@@ -32,7 +32,7 @@ static func _key_pos(graph, key: int, fallback: Vector3) -> Vector3:
 	return fallback
 
 
-# @AI:FN <=lane_graph_build.step ; incident edge ids of a physical node, empty when the source cannot answer
+# @AI:FN <=lane_graph_build.apply_patch ; incident edge ids of a physical node, empty when the source cannot answer
 static func _incident_of(graph, node: int) -> PackedInt32Array:
 	if graph != null and graph.has_method("incident_edges"):
 		return graph.incident_edges(node)
@@ -69,7 +69,7 @@ static func _arms_of(graph, key: int) -> PackedInt32Array:
 	return PackedInt32Array()
 
 
-# @AI:FN <=lane_graph_build.guard, _snapshot ; graph node count, -1 when the source cannot answer
+# @AI:FN <=lane_graph_build.can_patch, _snapshot ; graph node count, -1 when the source cannot answer
 static func _node_count_of(graph) -> int:
 	var nodes: Variant = graph.get("nodes")
 	if nodes is Dictionary:
@@ -77,7 +77,7 @@ static func _node_count_of(graph) -> int:
 	return -1
 
 
-# @AI:FN <=lane_graph_build.guard, lane_graph_fill._fill_edge ; drivable slot list of one edge, medians skipped
+# @AI:FN <=lane_graph_build.can_patch, lane_graph_fill._fill_edge ; drivable slot list of one edge, medians skipped
 static func _drivable_slots(edge) -> PackedInt32Array:
 	var slots := PackedInt32Array()
 	var group: LaneGroup = edge.lane_group

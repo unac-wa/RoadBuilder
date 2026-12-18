@@ -250,7 +250,7 @@ static func get_value(key: String) -> float:
 
 
 # @AI:FN <=junction debug rows ; true while debug_log stays on
-static func debug_on() -> bool:
+static func is_debug_on() -> bool:
 	return debug_log
 
 

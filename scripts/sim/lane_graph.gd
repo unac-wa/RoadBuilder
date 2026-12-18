@@ -214,7 +214,7 @@ static func lane_centers(group: LaneGroup) -> PackedFloat32Array:
 	return JunctionPath.lane_centers(group)
 
 
-# @AI:FN <=LaneGraphBuild.full, step ; one version stamp per rebuild, never repeated by a later table
+# @AI:FN <=LaneGraphBuild.full, LaneGraphBuild.apply_patch ; one version stamp per rebuild, never repeated by a later table
 static func next_serial() -> int:
 	_serial += 1
 	return _serial

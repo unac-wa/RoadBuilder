@@ -2,7 +2,7 @@ class_name RoadPolygon
 extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=polygon_kernel|deps=geometry2d_util.gd|callers=junction_hull.gd,road_mesh_builder.gd,mesh_quality.gd|risk=4
+#@ai:role=polygon_kernel|deps=geometry2d_util.gd|callers=junction/junction_hull.gd,road_mesh_builder.gd,mesh_quality.gd|risk=4
 #@ai:tags=polygon,simple,collinear,winding,convex.hull,ear.clipping,triangulate,area
 # @AI:INVARIANT every entry point is static and pure: no node, no graph, no mesh, no log
 # @AI:INVARIANT planar XZ only: inputs are Vector2, y is carried by the caller

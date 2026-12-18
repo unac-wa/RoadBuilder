@@ -1,9 +1,9 @@
-class_name RoadBuildBar
+class_name HudBuildBar
 extends PanelContainer
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=hud_build_bar|deps=hud_build_bar.tscn,build_bus.gd,hud_style.gd,road_preset.gd,build_constraint.gd|callers=hud.gd|risk=2
-#@ai:tags=hud,build,panel,mode,constraint,preset,card,search,responsive,build.height,build.height.drag,build.preset.rename,build.preset.delete,blank.blur,wheel.gate,scene
+#@ai:role=hud_build_bar|deps=hud_build_bar.tscn,preset_card.tscn,build_bus.gd,hud_style.gd,road_preset.gd,build_constraint.gd|callers=hud.gd|risk=2
+#@ai:tags=hud,build,panel,mode,constraint,preset,card,search,responsive,build.height,build.height.drag,build.preset.rename,build.preset.delete,blank.blur,wheel.gate,scene,preset.card
 # @AI:INVARIANT the bar never writes the graph: every change leaves as a signal
 # @AI:INVARIANT every static row comes from hud_build_bar.tscn: this script only wires and filters
 # @AI:WHY its own scene: the build workflow must not bloat the inspector card
@@ -24,6 +24,9 @@ const HEIGHT_MIN := -50.0
 const HEIGHT_MAX := 200.0
 const HEIGHT_STEP := 0.25
 const HEIGHT_DECIMALS := 2
+
+# @AI:VAR card template: one toggle button per visible preset; size and focus live in the scene
+const PRESET_CARD_SCENE: PackedScene = preload("res://scenes/hud/widgets/preset_card.tscn")
 
 # @AI:VAR live preset list: built-ins + every saved row, filtered into cards
 var _presets: Array[RoadPreset] = []
@@ -158,12 +161,10 @@ func _refresh_cards() -> void:
 			continue
 		if not text.is_empty() and not (preset.name.to_lower().contains(text) or preset.category.to_lower().contains(text)):
 			continue
-		var card := Button.new()
+		var card := PRESET_CARD_SCENE.instantiate() as Button
 		card.text = "%s\n%s" % [preset.name, preset.summary()]
 		card.tooltip_text = "%s · %s" % [preset.category, preset.summary()]
-		card.toggle_mode = true
 		card.button_group = _card_group
-		card.focus_mode = Control.FOCUS_NONE
 		card.custom_minimum_size = CARD_MIN
 		card.pressed.connect(_on_card_pressed.bind(preset.id))
 		card.set_pressed_no_signal(preset.id == _selected_id)

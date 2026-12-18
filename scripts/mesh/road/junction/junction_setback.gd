@@ -874,7 +874,7 @@ static func _residual_pairs(slots: Array[ArmSlot], hit: Geometry2DUtil.SegmentHi
 
 # @AI:FN <=apply ; one row per adjusted arm plus residual crossing rows after the rounds settle
 static func _log(node: NodeInfo, graph: RoadGraph, kind: int, slots: Array[ArmSlot], residual: PackedInt32Array) -> void:
-	if not JunctionConfig.debug_on():
+	if not JunctionConfig.is_debug_on():
 		return
 	var gid := graph.junction_of(node.group)
 	var group: JunctionGroup = graph.junction_group(gid)

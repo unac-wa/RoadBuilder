@@ -2,7 +2,7 @@ class_name SelectionPresenter
 extends RoadBuilderBase
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=scene_part3_view|extends=main_base.gd|deps=main_base.gd,gizmo/marker_factory.gd,junction_arm.gd,junction_marking_entry.gd,crosswalk_entry.gd,median_pair_entry.gd,paint_mark.gd,lane.gd|callers=view/marking_popup.gd,main_ui.gd,main_input.gd,main.gd|risk=4
+#@ai:role=scene_part3_view|extends=main_base.gd|deps=main_base.gd,gizmo/marker_factory.gd,model/junction_arm_entry.gd,model/junction_marking_entry.gd,model/crosswalk_entry.gd,model/median_pair_entry.gd,marking_catalog.gd,paint_mark.gd,lane.gd|callers=view/marking_popup.gd,main_ui.gd,main_input.gd,main.gd|risk=4
 #@ai:split=part3/7|prev=main_base.gd|next=view/marking_popup.gd
 #@ai:tags=view,markers,info,gizmo.refresh,junction.rows,hud.stats,mileage,median,node.dot,multimesh,junction.design,preview.arms,guide.edit,lane.link,hint.wire,member.handle,junction.rep,junction.center
 # @AI:INVARIANT presentation only: this part never writes the graph except through inherited helpers
@@ -32,7 +32,7 @@ var _guide_handle_data: Array[Dictionary] = []
 
 # @AI:VAR lane link hints: thin ImmediateMesh wires, visible only while lane link edit is armed
 # @AI:SCHEMA _guide_click_row: edge:int ; lane:int ; pos:Vector3 ; dir:Vector3 ; in:bool ; empty = no source picked
-# @AI:SYNC main_input.gd:_guide_pick_click: one click-source state, alive only while guide edit is armed
+# @AI:SYNC main_ui.gd:_guide_pick_click: one click-source state, alive only while guide edit is armed
 var _guide_link_mesh: MeshInstance3D
 var _guide_click_row: Dictionary = {}
 var _guide_hover_pos := Vector3.ZERO
@@ -394,7 +394,7 @@ func _guide_endpoint_key(row: Dictionary) -> Vector2i:
 	return Vector2i(int(row.get("edge", -1)), int(row.get("lane", -1)))
 
 
-# @AI:FN <=_guide_state_material, main_input.gd:_guide_pick_click ; 归一为 (in_edge, in_lane, out_edge, out_lane)
+# @AI:FN <=_guide_state_material, main_ui.gd:_guide_pick_click ; 归一为 (in_edge, in_lane, out_edge, out_lane)
 # @AI:INVARIANT 目标必须方向相反且不同手臂: 进口只连出口, 出口只连进口; 不合法返回 (-1,-1,-1,-1)
 func _guide_pair(source: Dictionary, target: Dictionary) -> Vector4i:
 	var source_edge := int(source.get("edge", -1))
@@ -422,7 +422,7 @@ func _has_guide_link(pair: Vector4i) -> bool:
 	return design.has_guide_override(pair.x, pair.y, pair.z, pair.w)
 
 
-# @AI:FN <=main_input.gd:_select_click, _cancel_guide_click ; nearest lane endpoint, {} on a miss
+# @AI:FN <=input_select.gd:_select_click, main_ui.gd:_cancel_guide_click ; nearest lane endpoint, {} on a miss
 func pick_guide_point(point: Vector3, max_dist: float) -> Dictionary:
 	var best: Dictionary = {}
 	var best_dist := max_dist
@@ -436,7 +436,7 @@ func pick_guide_point(point: Vector3, max_dist: float) -> Dictionary:
 	return best.duplicate()
 
 
-# @AI:FN <=main_input.gd:_guide_pick_click, _cancel_guide_click ; 空字典 = 取消源, 非空 = 高亮可连/已连目标
+# @AI:FN <=main_ui.gd:_guide_pick_click, main_ui.gd:_cancel_guide_click ; 空字典 = 取消源, 非空 = 高亮可连/已连目标
 func set_guide_click_source(row: Dictionary) -> void:
 	_guide_click_row = row.duplicate()
 	if _guide_click_row.is_empty():
@@ -778,8 +778,8 @@ func _arm_at_b(nid: int, eid: int) -> bool:
 
 
 # @AI:FN <=_update_info, _apply_arm_drag ; arm rows shown in the junction card
-func _build_junction_arms(nid: int) -> Array[JunctionArm]:
-	var arms: Array[JunctionArm] = []
+func _build_junction_arms(nid: int) -> Array[JunctionArmEntry]:
+	var arms: Array[JunctionArmEntry] = []
 	if builder == null or not graph.nodes.has(nid):
 		return arms
 	var incidents := graph.junction_incident_edges(nid)
@@ -788,7 +788,7 @@ func _build_junction_arms(nid: int) -> Array[JunctionArm]:
 		var face := builder.get_arm_face(nid, eid)
 		if face == null:
 			continue
-		var arm := JunctionArm.new(eid, _arm_at_b(nid, eid))
+		var arm := JunctionArmEntry.new(eid, _arm_at_b(nid, eid))
 		arm.label = "道路 #%d · %s端" % [eid, "B" if arm.at_b else "A"]
 		arm.lateral = face.lateral
 		arm.slide = face.slide
@@ -812,7 +812,7 @@ func _build_junction_markings(nid: int) -> Array[JunctionMarkingEntry]:
 			# @AI:WHY AUTO text: the seam inherits the a-side road slot, so resolve against that edge
 			var auto_spec := Vector3i(-1, -1, -1)
 			if graph.edges.has(ea):
-				auto_spec = hud.auto_marking_spec(graph.edges[ea].lane_group.lanes, sa)
+				auto_spec = MarkingCatalog.auto_boundary(graph.edges[ea].lane_group.lanes, sa)
 			entries.append(JunctionMarkingEntry.new(
 				_junction_transition_key(nid, ea, sa, eb, sb),
 				seam_form,

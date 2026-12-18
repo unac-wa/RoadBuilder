@@ -1,8 +1,8 @@
-﻿class_name MeshContext
+class_name MeshContext
 extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=mesh_context|deps=road_graph.gd,mesh_snapshot.gd,cache/mesh_part_cache.gd,cache/mesh_node_info_cache.gd,cache/mesh_sector_index.gd,roadspatial_index.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|callers=road_mesh_builder.gd,job/mesh_pipeline.gd,job/mesh_dispatch.gd,paint/mesh_edge_paint.gd,paint/mesh_node_paint.gd,paint/mesh_marks.gd|risk=5
+#@ai:role=mesh_context|deps=road_graph.gd,mesh_snapshot.gd,cache/mesh_part_cache.gd,cache/mesh_node_info_cache.gd,cache/mesh_sector_index.gd,roadspatial_index.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd,marking_catalog.gd|callers=road_mesh_builder.gd,job/mesh_pipeline.gd,job/mesh_dispatch.gd,paint/mesh_edge_paint.gd,paint/mesh_node_paint.gd,paint/mesh_marks.gd|risk=5
 #@ai:tags=mesh,context,constant,snap,paint.primitive,spatial,overlay,anchor,curve.cache,job.scope,layer.mask,delete.set
 # @AI:INVARIANT no part holds a RoadMeshBuilder reference: this file is the only shared cell
 # @AI:INVARIANT constants are defined here only, every part aliases them with const
@@ -608,30 +608,9 @@ func paint_builder(painters: Dictionary[int, SurfaceBuilder], color: int) -> Sur
 
 
 # @AI:FN <=_build_edge_markings, _arm_marking_specs, _arm_anchor_specs ; AUTO form/colour/pattern of one boundary
-# @AI:VAR x=MarkingForm y=MarkingColor z=MarkingPattern ; lane_index = right lane of the boundary
-# @AI:WHY one table for road paint and junction seams: a seam must never disagree with its road
+# @AI:WHY single source: MarkingCatalog.auto_boundary keeps road paint, junction seams and HUD labels aligned
 func auto_boundary(edge: RoadEdge, lane_index: int) -> Vector3i:
-	var lanes := edge.lane_group.lanes
-	var left := lanes[lane_index - 1]
-	var right := lanes[lane_index]
-	# @AI:WHY median flanks: opposing road directions turn the pair yellow, always single strand
-	if Lane.is_median(left.kind) or Lane.is_median(right.kind):
-		var left_flow := MeshMarkingRules.flow_forward(lanes, lane_index - 1, -1)
-		var right_flow := MeshMarkingRules.flow_forward(lanes, lane_index, 1)
-		var median_color := RoadEdge.MarkingColor.WHITE
-		if left_flow >= 0 and right_flow >= 0 and left_flow != right_flow:
-			median_color = RoadEdge.MarkingColor.YELLOW
-		return Vector3i(RoadEdge.MarkingForm.SOLID, median_color, RoadEdge.MarkingPattern.SINGLE)
-	if left.forward != right.forward:
-		var each_way := mini(edge.lane_group.forward_count(), edge.lane_group.backward_count())
-		if each_way >= 2:
-			return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.YELLOW, RoadEdge.MarkingPattern.DOUBLE)
-		return Vector3i(RoadEdge.MarkingForm.DASH_4_6, RoadEdge.MarkingColor.YELLOW, RoadEdge.MarkingPattern.SINGLE)
-	if left.kind == Lane.Kind.BUS or right.kind == Lane.Kind.BUS:
-		return Vector3i(RoadEdge.MarkingForm.DASH_4_6, RoadEdge.MarkingColor.YELLOW, RoadEdge.MarkingPattern.SINGLE)
-	if left.kind == Lane.Kind.BIKE or right.kind == Lane.Kind.BIKE:
-		return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
-	return Vector3i(RoadEdge.MarkingForm.DASH_2_4, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+	return MarkingCatalog.auto_boundary(edge.lane_group.lanes, lane_index)
 
 
 # @AI:FN <=_arm_marking_specs, _arm_anchor_specs ; centre pairing needs opposing road lanes
@@ -687,7 +666,16 @@ func draw_dashed_boundary(boundary: float, s0: float, s1: float, curve: CurveSam
 # @AI:FN <=_build_edge_markings ; offset polyline + solid/dashed dispatch
 # @AI:WHY end dirs only when the clip reaches the real curve end: avoids kinks at trims
 # @AI:VAR clipped/offsets: optional row-shared cache; empty = clip and shift here
-func draw_offset_line(offset: float, s0: float, s1: float, curve: CurveSample, builder: SurfaceBuilder, width: float, dashed: bool, dash_len: float, dash_period: float, clipped := PackedVector3Array(), offsets := PackedFloat64Array()) -> void:
+func draw_offset_line(
+	offset: float, 
+	s0: float, s1: float, 
+	curve: CurveSample, 
+	builder: SurfaceBuilder,
+	width: float, 
+	dashed: bool, dash_len: float, dash_period: float, 
+	clipped := PackedVector3Array(), 
+	offsets := PackedFloat64Array()
+) -> void:
 	var pts := clipped
 	if pts.is_empty():
 		pts = RoadGeometry.clip_curve(curve, s0, s1)

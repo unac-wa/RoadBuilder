@@ -66,6 +66,30 @@ const CROSSWALK_PICK_BIAS := MeshContext.CROSSWALK_PICK_BIAS
 const CUSTOM_PICK_BIAS := MeshContext.CUSTOM_PICK_BIAS
 
 
+# @AI:VAR median run record: face fractions plus source edge-lane identity
+class MedianRun extends RefCounted:
+	var lo := 0.0
+	var hi := 0.0
+	var kind := 0
+	var edge := -1
+	var lane := -1
+
+
+class MedianBand extends RefCounted:
+	var lo0 := 0.0
+	var hi0 := 0.0
+	var lo1 := 0.0
+	var hi1 := 0.0
+	var kind := 0
+
+
+	# @AI:FN <=_pair_median_runs, _apply_manual_runs ; both faces plus the shared kind
+	func _init(p_lo0: float, p_hi0: float, p_lo1: float, p_hi1: float, p_kind: int) -> void:
+		lo0 = p_lo0
+		hi0 = p_hi0
+		lo1 = p_lo1
+		hi1 = p_hi1
+		kind = p_kind
 
 
 # @AI:BLOCK tags=transition.median,median.run,strip.points,pairing
@@ -82,17 +106,14 @@ func build_transition_median(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, lef
 	if start_runs.is_empty() and end_runs.is_empty():
 		return
 	for band in _pair_median_runs(start_runs, end_runs, ctx.snap_transition_median_pairs(nid)):
-		var builder := rail if int(band["kind"]) == Lane.Kind.MEDIAN_RAIL else green
-		_build_median_band(
-			left_points, right_points,
-			float(band["lo0"]), float(band["hi0"]), float(band["lo1"]), float(band["hi1"]),
-			int(band["kind"]), builder)
+		var builder := rail if band.kind == Lane.Kind.MEDIAN_RAIL else green
+		_build_median_band(left_points, right_points, band.lo0, band.hi0, band.lo1, band.hi1, band.kind, builder)
 
 
 # @AI:FN <=_build_transition_median ; one face-fraction run per median lane
 # @AI:INVARIANT same lane frame as _build_edge_median: offset + accumulated lane widths
-func _arm_median_runs(arm: ArmInfo, band_sign: float) -> Array[Dictionary]:
-	var runs: Array[Dictionary] = []
+func _arm_median_runs(arm: ArmInfo, band_sign: float) -> Array[MedianRun]:
+	var runs: Array[MedianRun] = []
 	if ctx.graph == null or arm.half_width <= RoadGeometry.EPS:
 		return runs
 	var edge: RoadEdge = ctx.snap_edge(arm.edge_id)
@@ -104,34 +125,34 @@ func _arm_median_runs(arm: ArmInfo, band_sign: float) -> Array[Dictionary]:
 	for lane_index in lanes.size():
 		var lane := lanes[lane_index]
 		var lo := cursor
-		var hi := cursor + lane.width
-		cursor = hi
+		cursor += lane.width
 		if not Lane.is_median(lane.kind):
 			continue
 		var f_lo := band_sign * (lo if arm.at_a else -lo) / arm.half_width
-		var f_hi := band_sign * (hi if arm.at_a else -hi) / arm.half_width
-		var run_lo := minf(f_lo, f_hi)
-		var run_hi := maxf(f_lo, f_hi)
+		var f_hi := band_sign * (cursor if arm.at_a else -cursor) / arm.half_width
+		var run := MedianRun.new()
+		run.lo = minf(f_lo, f_hi)
+		run.hi = maxf(f_lo, f_hi)
 		# @AI:WHY metre compare: the run span is a half-width ratio, a 0.25 m rail is only ~0.036
-		if (run_hi - run_lo) * arm.half_width < MIN_MEDIAN_WIDTH:
+		if (run.hi - run.lo) * arm.half_width < MIN_MEDIAN_WIDTH:
 			continue
-		runs.append({
-			"lo": run_lo, "hi": run_hi, "kind": lane.kind,
-			"edge": arm.edge_id, "lane": lane_index,
-		})
+		run.kind = lane.kind
+		run.edge = arm.edge_id
+		run.lane = lane_index
+		runs.append(run)
 	return runs
 
 
 # @AI:FN <=_build_transition_median ; manual links first, nearest-centre auto for the rest
 # @AI:WHY manual rows carry edge+lane identity: widths and centres drift, the lane itself does not
 # @AI:WHY drop an extra run when the far face has other medians: two strips would overlap
-func _pair_median_runs(start_runs: Array[Dictionary], end_runs: Array[Dictionary], manual: Array) -> Array[Dictionary]:
-	var bands: Array[Dictionary] = []
+func _pair_median_runs(start_runs: Array[MedianRun], end_runs: Array[MedianRun], manual: Array) -> Array[MedianBand]:
+	var bands: Array[MedianBand] = []
 	var taken_start: Dictionary[int, bool] = {}
 	var taken_end: Dictionary[int, bool] = {}
 	_apply_manual_runs(start_runs, end_runs, manual, bands, taken_start, taken_end)
-	var free_start: Array[Dictionary] = []
-	var free_end: Array[Dictionary] = []
+	var free_start: Array[MedianRun] = []
+	var free_end: Array[MedianRun] = []
 	for i in start_runs.size():
 		if not taken_start.has(i):
 			free_start.append(start_runs[i])
@@ -140,13 +161,13 @@ func _pair_median_runs(start_runs: Array[Dictionary], end_runs: Array[Dictionary
 			free_end.append(end_runs[j])
 	if free_end.is_empty():
 		for run in free_start:
-			var centre := _run_centre(run)
-			bands.append(_median_band_row(float(run["lo"]), float(run["hi"]), centre, centre, int(run["kind"])))
+			var centre := (run.lo + run.hi) * 0.5
+			bands.append(MedianBand.new(run.lo, run.hi, centre, centre, run.kind))
 		return bands
 	if free_start.is_empty():
 		for run in free_end:
-			var centre := _run_centre(run)
-			bands.append(_median_band_row(centre, centre, float(run["lo"]), float(run["hi"]), int(run["kind"])))
+			var centre := (run.lo + run.hi) * 0.5
+			bands.append(MedianBand.new(centre, centre, run.lo, run.hi, run.kind))
 		return bands
 	var used_end: Dictionary[int, bool] = {}
 	for run in free_start:
@@ -155,10 +176,10 @@ func _pair_median_runs(start_runs: Array[Dictionary], end_runs: Array[Dictionary
 		for j in free_end.size():
 			if used_end.has(j):
 				continue
-			var other := free_end[j]
-			var delta := absf(_run_centre(run) - _run_centre(other))
+			var other_run := free_end[j]
+			var delta := absf((run.lo + run.hi) * 0.5 - (other_run.lo + other_run.hi) * 0.5)
 			# @AI:WHY kind bonus: a green run must prefer a green partner over a closer rail
-			if int(other["kind"]) == int(run["kind"]):
+			if other_run.kind == run.kind:
 				delta -= TRANSITION_MARK_MATCH
 			if delta < best_delta:
 				best_delta = delta
@@ -167,14 +188,13 @@ func _pair_median_runs(start_runs: Array[Dictionary], end_runs: Array[Dictionary
 			continue
 		used_end[best] = true
 		var far := free_end[best]
-		bands.append(_median_band_row(
-			float(run["lo"]), float(run["hi"]), float(far["lo"]), float(far["hi"]), _band_kind(run, far)))
+		bands.append(MedianBand.new(run.lo, run.hi, far.lo, far.hi, run.kind if far.kind == run.kind or absf(far.hi - far.lo) <= absf(run.hi - run.lo) else far.kind))
 	return bands
 
 
 # @AI:FN <=_pair_median_runs ; consume the per node manual rows of ctx.graph.transition_median_pairs
 # @AI:INVARIANT row = [edge_a, lane_a, edge_b, lane_b]; lane_b < 0 means that run stays unjoined
-func _apply_manual_runs(start_runs: Array[Dictionary], end_runs: Array[Dictionary], manual: Array, bands: Array[Dictionary], taken_start: Dictionary[int, bool], taken_end: Dictionary[int, bool]) -> void:
+func _apply_manual_runs(start_runs: Array[MedianRun], end_runs: Array[MedianRun], manual: Array, bands: Array[MedianBand], taken_start: Dictionary[int, bool], taken_end: Dictionary[int, bool]) -> void:
 	for entry in manual:
 		if not entry is PackedInt32Array or entry.size() < 4:
 			continue
@@ -204,40 +224,15 @@ func _apply_manual_runs(start_runs: Array[Dictionary], end_runs: Array[Dictionar
 		taken_end[end_index] = true
 		var first := start_runs[start_index]
 		var second := end_runs[end_index]
-		bands.append(_median_band_row(
-			float(first["lo"]), float(first["hi"]), float(second["lo"]), float(second["hi"]), _band_kind(first, second)))
+		bands.append(MedianBand.new(first.lo, first.hi, second.lo, second.hi, first.kind if second.kind == first.kind or absf(second.hi - second.lo) <= absf(first.hi - first.lo) else second.kind))
 
 
 # @AI:FN <=_apply_manual_runs ; index of the run stored for one edge-lane pair, -1 = absent
-func _run_index(runs: Array[Dictionary], edge: int, lane: int) -> int:
+func _run_index(runs: Array[MedianRun], edge: int, lane: int) -> int:
 	for i in runs.size():
-		if int(runs[i]["edge"]) == edge and int(runs[i]["lane"]) == lane:
+		if runs[i].edge == edge and runs[i].lane == lane:
 			return i
 	return -1
-
-
-# @AI:FN <=_pair_median_runs, _apply_manual_runs ; shared profile of one band
-# @AI:WHY wider side wins: a rail meeting green keeps the heavier profile
-func _band_kind(near: Dictionary, far: Dictionary) -> int:
-	var kind := int(near["kind"])
-	if int(far["kind"]) == kind:
-		return kind
-	return int(far["kind"]) if _run_width(far) > _run_width(near) else kind
-
-
-# @AI:FN <=_pair_median_runs ; flat band record: both faces plus the shared kind
-func _median_band_row(lo0: float, hi0: float, lo1: float, hi1: float, kind: int) -> Dictionary:
-	return {"lo0": lo0, "hi0": hi0, "lo1": lo1, "hi1": hi1, "kind": kind}
-
-
-# @AI:FN <=_pair_median_runs ; mid fraction of one run
-func _run_centre(run: Dictionary) -> float:
-	return (float(run["lo"]) + float(run["hi"])) * 0.5
-
-
-# @AI:FN <=_pair_median_runs ; face fraction width of one run
-func _run_width(run: Dictionary) -> float:
-	return absf(float(run["hi"]) - float(run["lo"]))
 
 
 # @AI:FN <=_build_transition_median ; strip between two face fraction pairs
@@ -257,11 +252,6 @@ func _build_median_band(left_points: PackedVector3Array, right_points: PackedVec
 		hi_points.append(left_points[i].lerp(right_points[i], (1.0 - hi_f) * 0.5))
 	# @AI:WHY no caps: the edge strips cap the same face planes, a second cap would z-fight
 	edge_paint.build_median_strip_points(lo_points, hi_points, kind, builder, false)
-
-
-
-
-
 
 
 # @AI:BLOCK tags=transition.marking,anchor,spec
@@ -309,11 +299,11 @@ func pair_specs(start_specs: Array[SeamSpec], end_specs: Array[SeamSpec]) -> Arr
 		for j in end_specs.size():
 			if taken_end.has(j):
 				continue
-			var other := end_specs[j]
+			var other_spec := end_specs[j]
 			# @AI:WHY pair key must agree: nearest-only pairing made parallel lines cross itself
-			if spec.pair != other.pair:
+			if spec.pair != other_spec.pair:
 				continue
-			var delta := absf(spec.f - other.f)
+			var delta := absf(spec.f - other_spec.f)
 			if delta < best_delta:
 				best_delta = delta
 				best = j
@@ -580,9 +570,6 @@ func _draw_transition_dashes(painter: SurfaceBuilder, points: PackedVector3Array
 	MeshRibbon.draw_dashed_polyline(painter, draw_points, width, dash_len, dash_period, MARK_Y, advance - MeshRibbon.polyline_length(points))
 
 
-
-
-
 # @AI:BLOCK tags=anchor,cache
 # @AI:FN <=_build_transition_markings ; both faces' vertices as face-fraction samples
 # @AI:INVARIANT group 0 = start face, group 1 = end face; dir points into the node
@@ -609,9 +596,6 @@ func _anchor_from_spec(spec: SeamSpec, left: Vector3, right: Vector3, dir: Vecto
 	}
 
 
-
-
-
 # @AI:FN <=_build_intersection_surface ; one vertex group per junction arm face
 # @AI:INVARIANT frame mirrors _append_anchor_spec: band_sign 1 maps positive offsets to c_left
 # @AI:WHY slot geometry not paint rows: deleting a paint keeps its vertex pickable
@@ -635,11 +619,11 @@ func _resolve_anchor(ref: Dictionary) -> Dictionary:
 	var group := int(ref.get("group", -1))
 	if group < 0 or group >= groups.size():
 		return {}
-	var list: Array = groups[group]
+	var group_entries: Array = groups[group]
 	var index := int(ref.get("index", -1))
-	if index < 0 or index >= list.size():
+	if index < 0 or index >= group_entries.size():
 		return {}
-	var entry: Dictionary = list[index]
+	var entry: Dictionary = group_entries[index]
 	return entry
 
 
@@ -647,11 +631,7 @@ func _resolve_anchor(ref: Dictionary) -> Dictionary:
 func _same_anchor(a: Dictionary, b: Dictionary) -> bool:
 	if a.is_empty() and b.is_empty():
 		return true
-	return (
-		int(a.get("node", -1)) == int(b.get("node", -2))
-		and int(a.get("group", -1)) == int(b.get("group", -2))
-		and int(a.get("index", -1)) == int(b.get("index", -2))
-	)
+	return int(a.get("node", -1)) == int(b.get("node", -2)) and int(a.get("group", -1)) == int(b.get("group", -2)) and int(a.get("index", -1)) == int(b.get("index", -2))
 
 
 # @AI:FN <=main.gd line tool ; nearest face vertex under the cursor, empty when none
@@ -661,9 +641,9 @@ func pick_paint_anchor(point: Vector3, max_dist: float) -> Dictionary:
 	for nid in ctx.paint_anchors:
 		var groups: Array = ctx.paint_anchors[nid]
 		for group in groups.size():
-			var list: Array = groups[group]
-			for index in list.size():
-				var pos: Vector3 = list[index]["pos"]
+			var group_entries: Array = groups[group]
+			for index in group_entries.size():
+				var pos: Vector3 = group_entries[index]["pos"]
 				var distance := RoadGeometry.flat_distance(point, pos)
 				if distance < best_distance:
 					best_distance = distance
@@ -676,8 +656,7 @@ func pick_paint_anchor(point: Vector3, max_dist: float) -> Dictionary:
 func add_custom_line(a: Dictionary, b: Dictionary, form := RoadEdge.MarkingForm.SOLID, color := RoadEdge.MarkingColor.AUTO, pattern := RoadEdge.MarkingPattern.AUTO) -> bool:
 	if ctx.graph == null or a.is_empty() or b.is_empty():
 		return false
-	# @AI:WHY toggle: linking an already linked vertex pair deletes that paint
-	# @AI:WHY 循环删干净: 旧存档或重复写入会留下同一对的多行, 只删一行会让"再次点击即删除"失效
+	# @AI:WHY toggle deletes every row of the pair: old saves may hold duplicates of one link
 	var existing := ctx.graph.find_custom_marking(a, b)
 	if existing != -1:
 		while existing != -1:
@@ -686,11 +665,6 @@ func add_custom_line(a: Dictionary, b: Dictionary, form := RoadEdge.MarkingForm.
 		return false
 	ctx.graph.add_custom_marking(a, b, form, color, pattern, MeshContext.curve_percent_from_ratio(ctx.custom_line_curve_ratio))
 	return true
-
-
-
-# @AI:INVARIANT hover state lives in context/mesh_context.gd: this layer only reads and rewrites it
-# @AI:INVARIANT a hover change re-uploads the cyan layer only; no rebuild is triggered here
 
 
 # @AI:BLOCK tags=hover,highlight,lane.hover
@@ -746,7 +720,6 @@ func set_show_anchors(on: bool) -> void:
 		return
 	ctx.show_anchors = on
 	rebuild_highlight()
-
 
 
 # @AI:BLOCK tags=pick,marking,spatial
@@ -917,15 +890,10 @@ func _same_paint(a: PaintMark, b: PaintMark) -> bool:
 	if a.kind != b.kind:
 		return false
 	if a.kind == PaintMark.Kind.TRANSITION:
-		return (
-			a.node == b.node
-			and a.edge_a == b.edge_a and a.slot_a == b.slot_a
-			and a.edge_b == b.edge_b and a.slot_b == b.slot_b
-		)
+		return a.node == b.node and a.edge_a == b.edge_a and a.slot_a == b.slot_a and a.edge_b == b.edge_b and a.slot_b == b.slot_b
 	if a.kind == PaintMark.Kind.CUSTOM:
 		return a.id == b.id
 	return a.edge == b.edge and a.slot == b.slot
-
 
 
 # @AI:BLOCK tags=highlight,paint
@@ -963,13 +931,7 @@ func _build_paint_highlight(mark: PaintMark, builder: SurfaceBuilder) -> void:
 # @AI:FN <=_build_paint_highlight ; cached transition paint by its two source slots
 func _find_transition_paint(mark: PaintMark) -> Dictionary:
 	for paint in ctx.transition_paints:
-		if (
-			int(paint["node"]) == mark.node
-			and int(paint["edge_a"]) == mark.edge_a
-			and int(paint["slot_a"]) == mark.slot_a
-			and int(paint["edge_b"]) == mark.edge_b
-			and int(paint["slot_b"]) == mark.slot_b
-		):
+		if int(paint["node"]) == mark.node and int(paint["edge_a"]) == mark.edge_a and int(paint["slot_a"]) == mark.slot_a and int(paint["edge_b"]) == mark.edge_b and int(paint["slot_b"]) == mark.slot_b:
 			return paint
 	return {}
 
@@ -1037,8 +999,8 @@ func rebuild_highlight() -> void:
 		for nid in ctx.paint_anchors:
 			var groups: Array = ctx.paint_anchors[nid]
 			for group in groups.size():
-				var list: Array = groups[group]
-				for entry in list:
+				var group_entries: Array = groups[group]
+				for entry in group_entries:
 					var pos: Vector3 = entry["pos"]
 					_add_anchor_quad(pos, surface, ANCHOR_DOT_HALF)
 	if not ctx.hover_anchor_ref.is_empty():
@@ -1052,7 +1014,6 @@ func rebuild_highlight() -> void:
 	if ctx.hover_paint != null:
 		_build_paint_highlight(ctx.hover_paint, surface)
 	highlight_layer.upload(surface)
-
 
 
 # @AI:BLOCK tags=highlight,lane
@@ -1127,9 +1088,6 @@ func _add_anchor_quad(pos: Vector3, builder: SurfaceBuilder, half: float) -> voi
 		RoadGeometry.at_height(Vector3(pos.x - half, pos.y, pos.z + half), y),
 		RoadGeometry.at_height(Vector3(pos.x + half, pos.y, pos.z + half), y),
 		RoadGeometry.at_height(Vector3(pos.x + half, pos.y, pos.z - half), y), UP)
-
-
-
 
 
 # @AI:BLOCK tags=crosswalk,traffic,zebra
@@ -1378,8 +1336,7 @@ func _far_signal_pole(spec: SignalSpec, node: NodeInfo, approach: ArmInfo) -> Ve
 	var target_xz := PointUtil.point_to_xz(target)
 	var best := near_pole
 	var best_dist := INF
-	# Follow the actual sidewalk bands so both skewed junctions and T junctions
-	# can mount the mast at the far curb.
+	# Follow the sidewalk bands so skewed and T junctions mount the mast at the far curb.
 	for band in mini(node.corner_inner.size(), node.corner_outer.size()):
 		var inner := node.corner_inner[band]
 		var outer := node.corner_outer[band]
@@ -1422,9 +1379,9 @@ func _traffic_specs_equal(a: Array, b: Array) -> bool:
 	if a.size() != b.size():
 		return false
 	for i in a.size():
-		var x: SignalSpec = a[i]
-		var y: SignalSpec = b[i]
-		if x.node_id != y.node_id or x.edge_id != y.edge_id or not x.same_layout(y) or not x.same_placement(y):
+		var spec_a: SignalSpec = a[i]
+		var spec_b: SignalSpec = b[i]
+		if spec_a.node_id != spec_b.node_id or spec_a.edge_id != spec_b.edge_id or not spec_a.same_layout(spec_b) or not spec_a.same_placement(spec_b):
 			return false
 	return true
 
@@ -1433,9 +1390,6 @@ func _traffic_specs_equal(a: Array, b: Array) -> bool:
 func drop_traffic_node(nid: int) -> void:
 	if traffic_specs.erase(nid):
 		traffic_dirty = true
-
-
-
 
 
 # @AI:BLOCK tags=custom.line,bezier,tool

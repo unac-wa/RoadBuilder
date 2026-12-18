@@ -22,7 +22,7 @@ extends HudBlock
 @onready var _delete: Button = %Delete
 
 # @AI:VAR drag session: press on its blank area moves the window anywhere on the stack
-var _drag := false
+var _is_dragging := false
 var _drag_offset := Vector2.ZERO
 
 
@@ -68,7 +68,7 @@ func _on_popup_requested(pos: Vector2, _title: String, form: int, pattern: int, 
 	_curve_value.text = "%d %%" % int(_curve.value)
 	_delete.text = "隐藏斑马线" if is_crosswalk else "删除标线"
 	_delete.visible = can_delete
-	_drag = false
+	_is_dragging = false
 	visible = true
 	reset_size()
 	position = _stack_local(pos)
@@ -80,7 +80,7 @@ func _on_popup_requested(pos: Vector2, _title: String, form: int, pattern: int, 
 # @AI:FN <=HudMarkingBus.popup_closed ; hide the quick editor
 func _on_popup_closed() -> void:
 	visible = false
-	_drag = false
+	_is_dragging = false
 
 
 # @AI:BLOCK tags=popup,drag,clamp
@@ -96,17 +96,17 @@ func _on_gui_input(event: InputEvent) -> void:
 		# @AI:WHY interactive child owns the click: dropdowns/sliders must not move the panel
 		if hovered != null and hovered != self and is_ancestor_of(hovered) and _is_interactive(hovered):
 			return
-		_drag = true
+		_is_dragging = true
 		_drag_offset = position - _stack_local(get_viewport().get_mouse_position())
 		move_to_front()
 		accept_event()
 	else:
-		_drag = false
+		_is_dragging = false
 
 
 # @AI:FN engine global input ; motion outside the popup keeps dragging it
 func _input(event: InputEvent) -> void:
-	if not _drag:
+	if not _is_dragging:
 		return
 	if event is InputEventMouseMotion:
 		position = _stack_local(get_viewport().get_mouse_position()) + _drag_offset
@@ -115,7 +115,7 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton:
 		var button := event as InputEventMouseButton
 		if button.button_index == MOUSE_BUTTON_LEFT and not button.pressed:
-			_drag = false
+			_is_dragging = false
 			get_viewport().set_input_as_handled()
 
 

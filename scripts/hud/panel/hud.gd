@@ -2,8 +2,8 @@ class_name RoadHUD
 extends CanvasLayer
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=hud_shell|extends=CanvasLayer|deps=bus/*.gd,hud_style.gd,block_base.gd,hud_card.gd,hud_tab_bar.gd,hide_button.gd,ui_theme.gd,hud.tscn,hud_main_card.tscn,hud_inspector_card.tscn,hud_build_bar.tscn,radial_menu.gd,eyedropper_button.gd,save_confirm_button.gd|callers=main.gd,main_ui.gd,main_base.gd,main_input.gd|next=none|risk=3
-#@ai:tags=hud,shell,assembly,bus,card,tab,layout,ui.scale,hide,window,status,eyedropper,radial,wheel,facade,build.bar,lazy.slot
+#@ai:role=hud_shell|extends=CanvasLayer|deps=bus/*.gd,hud_style.gd,block_base.gd,hud_card.gd,hud_tab_bar.gd,hide_button.gd,ui_theme.gd,hud.tscn,hud_main_card.tscn,hud_inspector_card.tscn,hud_build_bar.tscn,signal_map_editor.tscn,radial_menu.gd,eyedropper_button.gd,save_confirm_button.gd,surface_page.gd,lane_page.gd,marking_page.gd,junction_markings.gd,junction_page.gd,signal_page.gd,presets_page.gd,props_page.gd,main_card_block.gd,marking_popup.gd,status_panel.gd,perf_readout.gd|callers=main.gd,main_ui.gd,main_base.gd,main_input.gd|next=none|risk=3
+#@ai:tags=hud,shell,assembly,bus,card,tab,layout,ui.scale,hide,window,status,eyedropper,radial,wheel,facade,build.bar,lazy.slot,typed.page
 # @AI:INVARIANT shell owns the eight region buses: blocks never reference each other
 # @AI:INVARIANT every public set_* turns into one bus emission, no widget is touched here
 # @AI:INVARIANT cards and tabs manage their own widgets; this file assembles, scales and persists
@@ -19,14 +19,18 @@ const BUILD_BAR_SCENE := "res://scenes/hud/hud_build_bar.tscn"
 
 # @AI:VAR inspector scene: loaded on the first selection, hud.tscn only keeps a placeholder slot
 const INSPECTOR_CARD_SCENE := "res://scenes/hud/hud_inspector_card.tscn"
-const JunctionEditor = preload("res://scripts/hud/panel/junction_editor.gd")
+
+# @AI:VAR signal map editor scene: instantiated on the first junction map request
+const SIGNAL_MAP_EDITOR_SCENE := preload("res://scenes/hud/signal_map_editor.tscn")
 
 signal wait_controls_changed(node: int, edge: int, slot: int, controls: PackedVector2Array)
 signal junction_setback_changed(node: int, edge: int, slot: int, value: float)
 signal junction_editor_toggled(open: bool)
 
-var _junction_editor: JunctionEditor
+# @AI:VAR signal map overlay: editor, floating entry button and selection box
+var _junction_editor: HudSignalMapEditor
 var _junction_button: Button
+var _selection_box: ColorRect
 
 # @AI:VAR shared tool ids; main.gd compares against RoadHUD.Tool
 enum Tool {
@@ -72,7 +76,7 @@ enum Tab {
 
 
 # @AI:VAR scene shell: root, stack, hide toggle and the radial wheel come from hud.tscn
-var radial_menu: RoadRadialMenu
+var radial_menu: HudRadialMenu
 var _root: Control
 var _stack: Control
 var _hide_button: HudHideButton
@@ -86,25 +90,25 @@ var _cards: Array[HudCard] = []
 var _tab_bar: HudTabBar
 
 # @AI:VAR blocks: attached in dependency order, floating ones also get layout calls
-var _blocks: Array[Node] = []
+var _blocks: Array[HudBlock] = []
 
 # @AI:VAR inspector pages: resolved and attached only when the card is first created
-var _inspector_blocks: Array[Node] = []
+var _inspector_blocks: Array[HudBlock] = []
 var _main_block: HudMainCardBlock
-var _surface_page: Node
-var _lane_page: Node
-var _marking_page: Node
-var _junction_markings: Node
-var _junction_page: Node
-var _signal_page: Node
-var _presets_page: Node
-var _props_page: Node
-var _marking_popup: Node
-var _status_block: Node
-var _perf_block: Node
+var _surface_page: HudSurfacePage
+var _lane_page: HudLanePage
+var _marking_page: HudMarkingPage
+var _junction_markings: HudJunctionMarkings
+var _junction_page: HudJunctionPage
+var _signal_page: HudSignalPage
+var _presets_page: HudPresetsPage
+var _props_page: HudPropsPage
+var _marking_popup: HudMarkingPopup
+var _status_block: HudStatusPanel
+var _perf_block: HudPerfReadout
 
 # @AI:VAR build bar: docked under HUDStack, instanced on the first build tool press
-var _build_bar: RoadBuildBar
+var _build_bar: HudBuildBar
 var _build_card: HudCard
 
 # @AI:VAR preset rows: owned by the shell so id lookups work before the bar exists
@@ -166,15 +170,17 @@ func _ready() -> void:
 func _bind_scene() -> void:
 	_root = %HUDRoot as Control
 	_stack = %HUDStack as Control
-	radial_menu = %RadialMenu as RoadRadialMenu
-	_status_block = %StatusBar
-	_marking_popup = %MarkingPopup
+	radial_menu = %RadialMenu as HudRadialMenu
+	_status_block = %StatusBar as HudStatusPanel
+	_marking_popup = %MarkingPopup as HudMarkingPopup
+	_junction_button = %JunctionMapButton as Button
+	_selection_box = %SelectionBox as ColorRect
 
 
 # @AI:FN <=_ready ; resolve the always-on blocks, the inspector pages wait for their card
 func _collect_blocks() -> void:
 	_main_block = _main_card.content as HudMainCardBlock
-	_perf_block = _main_block.get_node("%PerfReadout")
+	_perf_block = _main_block.get_node("%PerfReadout") as HudPerfReadout
 	_hide_button = _main_block.get_node("%HideButton") as HudHideButton
 	_eyedropper_button = _main_block.get_node("%EyedropperButton") as EyedropperButton
 	_blocks = [_main_block, _marking_popup, _status_block, _perf_block]
@@ -183,14 +189,14 @@ func _collect_blocks() -> void:
 # @AI:FN <=_ensure_inspector ; resolve the inspector pages once the card scene exists
 func _collect_inspector_blocks() -> void:
 	var inspector_box := _prop_card.content
-	_surface_page = inspector_box.get_node("SurfacePage")
-	_lane_page = inspector_box.get_node("LanePage")
-	_marking_page = inspector_box.get_node("MarkingsPage/RoadMarkings")
-	_junction_markings = inspector_box.get_node("MarkingsPage/JunctionMarkings")
-	_presets_page = inspector_box.get_node("PresetsPage")
-	_props_page = inspector_box.get_node("PropsPage")
-	_junction_page = inspector_box.get_node("JunctionPage")
-	_signal_page = inspector_box.get_node("SignalPage")
+	_surface_page = inspector_box.get_node("SurfacePage") as HudSurfacePage
+	_lane_page = inspector_box.get_node("LanePage") as HudLanePage
+	_marking_page = inspector_box.get_node("MarkingsPage/RoadMarkings") as HudMarkingPage
+	_junction_markings = inspector_box.get_node("MarkingsPage/JunctionMarkings") as HudJunctionMarkings
+	_presets_page = inspector_box.get_node("PresetsPage") as HudPresetsPage
+	_props_page = inspector_box.get_node("PropsPage") as HudPropsPage
+	_junction_page = inspector_box.get_node("JunctionPage") as HudJunctionPage
+	_signal_page = inspector_box.get_node("SignalPage") as HudSignalPage
 	_inspector_blocks = [
 		_surface_page, _lane_page, _marking_page, _junction_markings,
 		_junction_page, _signal_page, _presets_page, _props_page,
@@ -205,10 +211,10 @@ func _attach_blocks() -> void:
 
 
 # @AI:FN <=_attach_blocks, _ensure_inspector ; attach one block list, order inside the list matters
-func _attach_list(blocks: Array[Node]) -> void:
+func _attach_list(blocks: Array[HudBlock]) -> void:
 	for block in blocks:
-		if block != null and block.has_method("attach"):
-			block.call("attach", self)
+		if block != null:
+			block.attach(self)
 
 
 # @AI:BLOCK tags=tab,inspector
@@ -255,7 +261,7 @@ func show_tab(tab_id: int) -> void:
 		_tab_bar.show_tab(tab_id)
 
 
-func markings_open() -> bool:
+func is_markings_open() -> bool:
 	return _prop_card != null and _prop_card.panel.is_visible_in_tree() \
 		and _tab_bar != null and _tab_bar.current_tab() == Tab.MARKINGS
 
@@ -360,8 +366,8 @@ func _update_hud_scale() -> void:
 func _layout_floats() -> void:
 	var view := hud_view_size()
 	for block in _blocks:
-		if block != null and block.has_method("layout"):
-			block.call("layout", view)
+		if block != null:
+			block.layout(view)
 
 
 # @AI:FN <=main_card_block.gd ui scale row ; card offsets follow the zoom ratio
@@ -382,15 +388,15 @@ func _apply_ui_scale_percent(percent: float) -> void:
 		if absf(HudStyle.UI_SCALE_OPTIONS[i] - _ui_scale_percent) < absf(HudStyle.UI_SCALE_OPTIONS[best] - _ui_scale_percent):
 			best = i
 	_ui_scale_percent = HudStyle.UI_SCALE_OPTIONS[best]
-	if _main_block != null and _main_block.has_method("set_ui_scale_percent"):
-		_main_block.call("set_ui_scale_percent", _ui_scale_percent)
+	if _main_block != null:
+		_main_block.set_ui_scale_percent(_ui_scale_percent)
 
 
 # @AI:FN <=window size_changed ; mirror the live window size in the resolution dropdown
 func _on_window_resized() -> void:
 	_update_hud_scale()
-	if _main_block != null and _main_block.has_method("sync_resolution"):
-		_main_block.call("sync_resolution")
+	if _main_block != null:
+		_main_block.sync_resolution()
 
 
 # @AI:FN <=_ready, _update_hud_scale, _ensure_inspector ; every card refits its own height
@@ -424,11 +430,11 @@ func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or get_viewport().gui_get_focus_owner() is LineEdit:
 		return
 	var key := event as InputEventKey
-	if junction_editor_open():
+	if is_junction_editor_open():
 		if key.is_action_pressed(&"cancel"):
-			if dragging_wait_curve():
+			if is_dragging_wait_curve():
 				_junction_editor.canvas.cancel_drag()
-			elif _junction_editor.close_confirmation_open():
+			elif _junction_editor.is_close_confirmation_open():
 				_junction_editor.dismiss_close_confirmation()
 			else:
 				_junction_editor.close()
@@ -458,6 +464,25 @@ func _unhandled_input(event: InputEvent) -> void:
 # @AI:FN <=blocks ; leave text edit mode before a view change steals the field
 func release_input_focus() -> void:
 	_release_input_focus()
+
+
+# @AI:BLOCK tags=selection.box,overlay
+# @AI:FN <=main_input.gd:_begin_batch_pick ; show the rubber-band rect in viewport coordinates
+func show_selection_box(rect: Rect2) -> void:
+	_selection_box.position = rect.position
+	_selection_box.size = rect.size
+	_selection_box.show()
+
+
+# @AI:FN <=main_input.gd:_input ; follow the drag point
+func move_selection_box(rect: Rect2) -> void:
+	_selection_box.position = rect.position
+	_selection_box.size = rect.size
+
+
+# @AI:FN <=main_input.gd ; cancel or finish hides the rect
+func hide_selection_box() -> void:
+	_selection_box.hide()
 
 
 # @AI:BLOCK tags=eyedropper,radial
@@ -492,7 +517,7 @@ func radial_close(confirmed := false) -> void:
 # @AI:FN <=main.gd right release ; action id of the current ring state, NONE when nothing armed
 func radial_action() -> int:
 	if radial_menu == null:
-		return RoadRadialMenu.Action.NONE
+		return HudRadialMenu.Action.NONE
 	return radial_menu.current_action()
 
 
@@ -602,8 +627,8 @@ func set_curve_reset_enabled(on: bool) -> void:
 
 # @AI:FN <=main_base.gd lane ops ; true = road width follows lane total deltas
 func is_lane_width_locked() -> bool:
-	if _surface_page != null and _surface_page.has_method("is_lane_width_locked"):
-		return bool(_surface_page.call("is_lane_width_locked"))
+	if _surface_page != null:
+		return _surface_page.is_lane_width_locked()
 	return false
 
 
@@ -630,21 +655,14 @@ func close_marking_popup() -> void:
 
 # @AI:FN <=main_base.gd hover ; highlight one road marking row
 func highlight_marking_row(slot: int) -> void:
-	if _marking_page != null and _marking_page.has_method("highlight_row"):
-		_marking_page.call("highlight_row", slot)
-
-
-# @AI:FN <=main_base.gd hover ; AUTO spec of one slot, x=form y=color z=pattern
-func auto_marking_spec(lanes: Array[Lane], slot: int) -> Vector3i:
-	if _marking_page != null and _marking_page.has_method("auto_marking_spec"):
-		return _marking_page.call("auto_marking_spec", lanes, slot)
-	return Vector3i(-1, -1, -1)
+	if _marking_page != null:
+		_marking_page.highlight_row(slot)
 
 
 # @AI:FN <=main_base.gd popup ; short label of one road slot
 func marking_label(slot: int) -> String:
-	if _marking_page != null and _marking_page.has_method("marking_label"):
-		return str(_marking_page.call("marking_label", slot))
+	if _marking_page != null:
+		return _marking_page.marking_label(slot)
 	return ""
 
 
@@ -660,7 +678,7 @@ func clear_junction_design() -> void:
 
 
 # @AI:FN <=selection_presenter.gd ; incident arm rows
-func set_junction_arms(arms: Array[JunctionArm]) -> void:
+func set_junction_arms(arms: Array[JunctionArmEntry]) -> void:
 	HudJunctionBus.junction_arms_changed.emit(arms)
 
 
@@ -721,8 +739,8 @@ func clear_crosswalk_rows() -> void:
 
 # @AI:FN <=main_base.gd hover ; highlight one junction marking row
 func highlight_junction_marking_row(key: String) -> void:
-	if _junction_markings != null and _junction_markings.has_method("highlight_row"):
-		_junction_markings.call("highlight_row", key)
+	if _junction_markings != null:
+		_junction_markings.highlight_row(key)
 
 
 # @AI:BLOCK tags=facade,signal
@@ -733,21 +751,12 @@ func set_junction_map(node: int, rows: Array[Dictionary], arms: Dictionary[int, 
 	if _junction_editor == null:
 		if rows.is_empty() or _signal_page == null:
 			return
-		_junction_button = Button.new()
-		_junction_button.text = "在路口上编辑"
-		_junction_button.theme_type_variation = &"PrimaryButton"
-		_junction_button.tooltip_text = "打开路口俯视图，调整信号灯、斑马线、停车线和待行区"
-		_junction_button.custom_minimum_size = Vector2(158, 36)
-		_junction_button.focus_mode = Control.FOCUS_NONE
-		_junction_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		_stack.add_child(_junction_button)
-		_junction_button.hide()
-		_junction_editor = JunctionEditor.new()
+		_junction_editor = SIGNAL_MAP_EDITOR_SCENE.instantiate() as HudSignalMapEditor
 		_stack.add_child(_junction_editor)
 		_junction_editor.bind(_signal_page)
 		_junction_editor.controls_changed.connect(wait_controls_changed.emit)
 		_junction_editor.setback_changed.connect(junction_setback_changed.emit)
-		_junction_editor.visibility_changed.connect(func() -> void: junction_editor_toggled.emit(junction_editor_open()))
+		_junction_editor.visibility_changed.connect(func() -> void: junction_editor_toggled.emit(is_junction_editor_open()))
 		HudSignalBus.map_edit_requested.connect(_open_junction_editor)
 		HudJunctionBus.wait_curve_requested.connect(_open_junction_editor)
 		_junction_button.pressed.connect(_open_junction_editor)
@@ -767,10 +776,10 @@ func _open_junction_editor(edge := -1, slot := -1) -> void:
 
 
 func place_junction_button(point: Vector2) -> void:
-	if _junction_button == null:
+	if _junction_button == null or _junction_editor == null:
 		return
 	var view := _stack.size
-	_junction_button.visible = not junction_editor_open() and Rect2(Vector2.ZERO, view).has_point(point)
+	_junction_button.visible = not is_junction_editor_open() and Rect2(Vector2.ZERO, view).has_point(point)
 	if not _junction_button.visible:
 		return
 	var box := _junction_button.size
@@ -785,12 +794,12 @@ func place_junction_button(point: Vector2) -> void:
 	_junction_button.position = pos.clamp(Vector2(6, 6), view - box - Vector2(6, 6))
 
 
-func junction_editor_open() -> bool:
+func is_junction_editor_open() -> bool:
 	return _junction_editor != null and _junction_editor.is_visible_in_tree()
 
 
-func dragging_wait_curve() -> bool:
-	return junction_editor_open() and _junction_editor.canvas.dragging()
+func is_dragging_wait_curve() -> bool:
+	return is_junction_editor_open() and _junction_editor.canvas.is_dragging()
 
 
 # @AI:FN <=main.gd sim tick ; live signal monitor rows
@@ -806,8 +815,8 @@ func set_prop_context(override: SidewalkPropSettings, has_edge: bool) -> void:
 
 # @AI:FN <=main_base.gd:get_prop_edge_settings ; current override, null = global defaults
 func get_prop_edge_settings() -> SidewalkPropSettings:
-	if _props_page != null and _props_page.has_method("get_prop_edge_settings"):
-		return _props_page.call("get_prop_edge_settings")
+	if _props_page != null:
+		return _props_page.get_prop_edge_settings()
 	return null
 
 
@@ -886,12 +895,12 @@ func _ensure_build_bar() -> void:
 	# @AI:WHY placeholder: the engine defers the scene load until create_instance is called
 	if node is InstancePlaceholder:
 		node = (node as InstancePlaceholder).create_instance(true)
-	if node is RoadBuildBar:
+	if node is HudBuildBar:
 		# @AI:WHY reuse: the slot already holds a live instance, only the presets need sharing
-		_build_bar = node as RoadBuildBar
+		_build_bar = node as HudBuildBar
 		_build_bar.adopt_presets(_build_presets)
 	else:
-		_build_bar = (load(BUILD_BAR_SCENE) as PackedScene).instantiate() as RoadBuildBar
+		_build_bar = (load(BUILD_BAR_SCENE) as PackedScene).instantiate() as HudBuildBar
 		_build_bar.preset_seed = _build_presets
 		_stack.add_child(_build_bar)
 	_build_bar.set_active_preset(_active_build_id)
@@ -948,6 +957,6 @@ func set_save_slots(slots: Array[SaveSlot], select_index: int = -1) -> void:
 
 # @AI:FN <=lane page API ; insertion spot picked by the row buttons
 func lane_insert_index() -> int:
-	if _lane_page != null and _lane_page.has_method("lane_insert_index"):
-		return int(_lane_page.call("lane_insert_index"))
+	if _lane_page != null:
+		return _lane_page.lane_insert_index()
 	return InsertPos.BELOW

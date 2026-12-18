@@ -2,7 +2,7 @@ class_name RampProbe
 extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=ramp_probe|deps=ramp_port.gd,road_graph.gd,road_edge.gd,road_geometry.gd,curve_sample.gd,junction_config.gd,road_topology_state.gd|callers=input_build.gd|risk=4
+#@ai:role=ramp_probe|deps=ramp_port.gd,road_graph.gd,road_edge.gd,road_geometry.gd,curve_sample.gd,junction_config.gd,road_topology_base.gd|callers=input_build.gd|risk=4
 #@ai:tags=ramp,probe,mouth,edge.trigger,angle,height.gate,ambiguous,split.guard
 # @AI:INVARIANT pure detection: reads frozen curves and edges only, never mutates the graph
 # @AI:INVARIANT mouth requires -band_inside_tol <= e_edge <= mouth_tol and |d - offset| > near_center_ratio * hw
@@ -167,12 +167,12 @@ static func _half_width(edge: RoadEdge, curve: CurveSample) -> float:
 	return edge.width * 0.5
 
 
-# @AI:FN <=_evaluate_candidate ; split reach mirror of RoadTopologySplit._split_params
+# @AI:FN <=_evaluate_candidate ; split reach mirror of RoadTopologyBase._split_params
 static func _has_split_room(curve: CurveSample, station: float) -> bool:
 	var drawn := maxf(curve.total - curve.trim_a - curve.trim_b, 0.0)
 	if drawn <= 0.0001:
 		return false
-	var guard := minf(RoadTopologyState.MIN_STUB_SPLIT_OFFSET, drawn * 0.25)
+	var guard := minf(RoadTopologyBase.MIN_STUB_SPLIT_OFFSET, drawn * 0.25)
 	return station >= curve.trim_a + guard - EDGE_EPS and station <= curve.total - curve.trim_b - guard + EDGE_EPS
 
 

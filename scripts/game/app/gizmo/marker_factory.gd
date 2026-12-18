@@ -6,6 +6,7 @@ extends Node3D
 #@ai:split=part1/7|next=main_base.gd
 #@ai:tags=gizmo,marker,factory,ring,arrow,preview,hover,pole,guide.edit
 # @AI:INVARIANT every gizmo mesh is procedural and unlit: no textures, no shadows
+# @AI:INVARIANT shared handle meshes/materials are read-only after _setup_markers, never mutated per handle
 # @AI:INVARIANT marker lifts keep node > arm > handle > guide dot > hover > road surface
 # @AI:CONSTRAINT later parts may call this file; this file must never call them
 
@@ -63,7 +64,20 @@ const ARM_HEAD_LENGTH := 0.75
 const ARM_HEAD_SEGMENTS := 16
 const ARM_SLIDE_LENGTH := 2.6
 const ARM_SLIDE_STOP_WIDTH := 0.12
+const ARM_SLIDE_STOP_HEIGHT := 0.18
+const ARM_SLIDE_STOP_SEGMENTS := 8
 const ARM_SLIDE_BUTTON_SIZE := 0.8
+const ARM_SLIDE_BUTTON_DEPTH_RATIO := 0.72
+const ARM_SLIDE_INSET_SCALE := 0.70
+
+# @AI:VAR member badge: disc base + raised button under the junction index label
+const MEMBER_BASE_RADIUS := 0.48
+const MEMBER_BASE_HEIGHT := 0.20
+const MEMBER_BASE_SEGMENTS := 8
+const MEMBER_BUTTON_RADIUS := 0.40
+const MEMBER_BUTTON_HEIGHT := 0.19
+const MEMBER_BUTTON_LIFT := 0.14
+const MEMBER_LABEL_LIFT := 0.38
 
 # @AI:VAR guide endpoints: small sphere per entry lane while the guide edit mode is armed
 const GUIDE_HANDLE_RADIUS := 0.40
@@ -93,6 +107,14 @@ const COLOR_GUIDE_POINT_BAD := Color(0.55, 0.55, 0.58, 0.35)
 # @AI:VAR lane link hints: cyan wire per existing link, yellow wire follows the click source
 const COLOR_GUIDE_LINK := Color(0.3, 0.85, 0.95, 0.9)
 const COLOR_GUIDE_WIRE := Color(1.0, 0.85, 0.3, 1.0)
+
+# @AI:VAR arm slide + member badge palette: dark inset, warm orange spoke/button, cream label
+const COLOR_ARM_INSET := Color("#153039")
+const COLOR_MEMBER_SPOKE := Color("#ff9a38")
+const COLOR_MEMBER_BASE := Color("#2a2117")
+const COLOR_MEMBER_BUTTON := Color("#ff9a38")
+const COLOR_MEMBER_LABEL_OUTLINE := Color("#20170f")
+const COLOR_MEMBER_LABEL_TEXT := Color("#fff0dc")
 
 # @AI:VAR node dots: every graph node lights up while the split or merge tool is active
 const NODE_DOT_LIFT := 0.07
@@ -127,6 +149,19 @@ var _guide_mat_source: Material
 var _guide_mat_ok: Material
 var _guide_mat_linked: Material
 var _guide_mat_bad: Material
+
+# @AI:VAR arm slide handle parts: meshes + inset material shared by every rebuilt handle
+# @AI:WHY selection refresh frees and rebuilds handles -> share resources, never mutate per instance
+var _arm_stop_mesh: CylinderMesh
+var _arm_grip_mesh: BoxMesh
+var _arm_inset_mesh: BoxMesh
+var _arm_inset_mat: Material
+# @AI:VAR member badge parts: meshes + spoke/base/button materials shared by every rebuilt handle
+var _member_base_mesh: CylinderMesh
+var _member_button_mesh: CylinderMesh
+var _member_spoke_mat: StandardMaterial3D
+var _member_base_mat: Material
+var _member_button_mat: Material
 
 # @AI:VAR hovered gizmo: saved scale+material per part, restored when the cursor leaves
 var _hover_gizmo: Node3D
@@ -233,6 +268,37 @@ func _setup_markers() -> void:
 	_guide_mat_linked = ProceduralTextures.gizmo_material(COLOR_GUIDE_POINT_LINKED)
 	_guide_mat_bad = ProceduralTextures.gizmo_material(COLOR_GUIDE_POINT_BAD)
 
+	# @AI:VAR arm slide handle parts: shared cylinder caps, grip box, inset box + inset material
+	_arm_stop_mesh = CylinderMesh.new()
+	_arm_stop_mesh.top_radius = ARM_SLIDE_STOP_WIDTH
+	_arm_stop_mesh.bottom_radius = ARM_SLIDE_STOP_WIDTH
+	_arm_stop_mesh.height = ARM_SLIDE_STOP_HEIGHT
+	_arm_stop_mesh.radial_segments = ARM_SLIDE_STOP_SEGMENTS
+	_arm_grip_mesh = BoxMesh.new()
+	_arm_grip_mesh.size = Vector3(ARM_SLIDE_BUTTON_SIZE, ARM_SLIDE_BUTTON_SIZE, ARM_SLIDE_BUTTON_SIZE * ARM_SLIDE_BUTTON_DEPTH_RATIO)
+	_arm_inset_mesh = BoxMesh.new()
+	_arm_inset_mesh.size = Vector3(ARM_SLIDE_BUTTON_SIZE * ARM_SLIDE_INSET_SCALE, ARM_SLIDE_BUTTON_SIZE * ARM_SLIDE_INSET_SCALE, ARM_SLIDE_BUTTON_SIZE * ARM_SLIDE_BUTTON_DEPTH_RATIO * ARM_SLIDE_BUTTON_DEPTH_RATIO)
+	_arm_inset_mat = ProceduralTextures.gizmo_material(COLOR_ARM_INSET)
+
+	# @AI:VAR member badge parts: shared base/button cylinders + unshaded spoke material
+	_member_base_mesh = CylinderMesh.new()
+	_member_base_mesh.top_radius = MEMBER_BASE_RADIUS
+	_member_base_mesh.bottom_radius = MEMBER_BASE_RADIUS
+	_member_base_mesh.height = MEMBER_BASE_HEIGHT
+	_member_base_mesh.radial_segments = MEMBER_BASE_SEGMENTS
+	_member_button_mesh = CylinderMesh.new()
+	_member_button_mesh.top_radius = MEMBER_BUTTON_RADIUS
+	_member_button_mesh.bottom_radius = MEMBER_BUTTON_RADIUS
+	_member_button_mesh.height = MEMBER_BUTTON_HEIGHT
+	_member_button_mesh.radial_segments = MEMBER_BASE_SEGMENTS
+	_member_spoke_mat = StandardMaterial3D.new()
+	_member_spoke_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_member_spoke_mat.albedo_color = COLOR_MEMBER_SPOKE
+	_member_spoke_mat.no_depth_test = true
+	_member_spoke_mat.render_priority = 2
+	_member_base_mat = ProceduralTextures.gizmo_material(COLOR_MEMBER_BASE)
+	_member_button_mat = ProceduralTextures.gizmo_material(COLOR_MEMBER_BUTTON)
+
 
 # @AI:BLOCK tags=gizmo,factory
 # @AI:FN <=_setup_markers/_make_control_marker ; flat torus reads as a painted ring on the road
@@ -313,6 +379,7 @@ func _make_link(link_name: String, color: Color) -> MeshInstance3D:
 
 
 # @AI:FN <=selection_presenter.gd:_rebuild_arm_handles ; single headed arrow pointing away from the junction
+# @AI:WHY shared meshes + inset material: handles are rebuilt per selection refresh, never mutated here
 func _make_arm_handle(handle_name: String, material: Material, pos: Vector3, dir: Vector3) -> Node3D:
 	var handle := Node3D.new()
 	handle.name = handle_name
@@ -322,31 +389,22 @@ func _make_arm_handle(handle_name: String, material: Material, pos: Vector3, dir
 	for stop_at in [0.0, ARM_SLIDE_LENGTH]:
 		var stop := MeshInstance3D.new()
 		stop.name = "RailStop"
-		var mesh := CylinderMesh.new()
-		mesh.top_radius = ARM_SLIDE_STOP_WIDTH
-		mesh.bottom_radius = ARM_SLIDE_STOP_WIDTH
-		mesh.height = 0.18
-		mesh.radial_segments = 8
-		stop.mesh = mesh
+		stop.mesh = _arm_stop_mesh
 		stop.material_override = material
 		stop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		stop.position = Vector3(0, 0, stop_at)
 		handle.add_child(stop)
 	var grip := MeshInstance3D.new()
 	grip.name = "SlideGrip"
-	var grip_mesh := BoxMesh.new()
-	grip_mesh.size = Vector3(ARM_SLIDE_BUTTON_SIZE, ARM_SLIDE_BUTTON_SIZE, ARM_SLIDE_BUTTON_SIZE * 0.72)
-	grip.mesh = grip_mesh
+	grip.mesh = _arm_grip_mesh
 	grip.material_override = material
 	grip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	grip.position.z = 0.0
 	handle.add_child(grip)
 	var inset := MeshInstance3D.new()
 	inset.name = "SlideButtonInset"
-	var inset_mesh := BoxMesh.new()
-	inset_mesh.size = Vector3(ARM_SLIDE_BUTTON_SIZE * 0.70, ARM_SLIDE_BUTTON_SIZE * 0.70, ARM_SLIDE_BUTTON_SIZE * 0.72 * 0.72)
-	inset.mesh = inset_mesh
-	inset.material_override = ProceduralTextures.gizmo_material(Color("#153039"))
+	inset.mesh = _arm_inset_mesh
+	inset.material_override = _arm_inset_mat
 	inset.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	inset.position.z = -0.01
 	handle.add_child(inset)
@@ -359,6 +417,8 @@ func _make_arm_handle(handle_name: String, material: Material, pos: Vector3, dir
 	return handle
 
 
+# @AI:FN <=selection_presenter.gd:_rebuild_member_handles ; junction member badge with spoke + index label
+# @AI:WHY shared meshes + materials: badge is rebuilt per selection refresh, never mutated here
 func _make_member_button(
 	handle_name: String,
 	ordinal: int,
@@ -381,48 +441,33 @@ func _make_member_button(
 	spoke_mesh.surface_add_vertex(button_anchor)
 	spoke_mesh.surface_end()
 	spoke.mesh = spoke_mesh
-	var spoke_material := StandardMaterial3D.new()
-	spoke_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	spoke_material.albedo_color = Color("#ff9a38")
-	spoke_material.no_depth_test = true
-	spoke_material.render_priority = 2
-	spoke.material_override = spoke_material
+	spoke.material_override = _member_spoke_mat
 	spoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	handle.add_child(spoke)
 	var base := MeshInstance3D.new()
 	base.name = "Base"
-	var base_mesh := CylinderMesh.new()
-	base_mesh.top_radius = 0.48
-	base_mesh.bottom_radius = 0.48
-	base_mesh.height = 0.20
-	base_mesh.radial_segments = 8
-	base.mesh = base_mesh
-	base.material_override = ProceduralTextures.gizmo_material(Color("#2a2117"))
+	base.mesh = _member_base_mesh
+	base.material_override = _member_base_mat
 	base.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	handle.add_child(base)
 	var button := MeshInstance3D.new()
 	button.name = "Button"
-	var button_mesh := CylinderMesh.new()
-	button_mesh.top_radius = 0.40
-	button_mesh.bottom_radius = 0.40
-	button_mesh.height = 0.19
-	button_mesh.radial_segments = 8
-	button.mesh = button_mesh
-	button.material_override = ProceduralTextures.gizmo_material(Color("#ff9a38"))
+	button.mesh = _member_button_mesh
+	button.material_override = _member_button_mat
 	button.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	button.position.y = 0.14
+	button.position.y = MEMBER_BUTTON_LIFT
 	handle.add_child(button)
 	var index := Label3D.new()
 	index.name = "Index"
 	index.text = str(ordinal + 1)
 	index.font_size = 32
 	index.outline_size = 8
-	index.outline_modulate = Color("#20170f")
-	index.modulate = Color("#fff0dc")
+	index.outline_modulate = COLOR_MEMBER_LABEL_OUTLINE
+	index.modulate = COLOR_MEMBER_LABEL_TEXT
 	index.pixel_size = 0.008
 	index.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	index.no_depth_test = true
-	index.position.y = 0.38
+	index.position.y = MEMBER_LABEL_LIFT
 	index.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	handle.add_child(index)
 	add_child(handle)

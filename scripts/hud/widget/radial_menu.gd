@@ -1,7 +1,8 @@
-class_name RoadRadialMenu
+class_name HudRadialMenu
 extends Control
 
-#@ai:role=hud_radial_wheel|deps=none|callers=hud.gd,hud_base.gd,main.gd|risk=3
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
+#@ai:role=hud_radial_wheel|deps=none|callers=hud.gd,main_input.gd,test_editor_interaction.gd|risk=3
 #@ai:tags=radial,wheel,right.click,hud,tool,tool.split,tool.merge,tool.line,tween,animation,fade,expand,sub.menu,guide.line,guide.edit
 
 var _actions: Array = []

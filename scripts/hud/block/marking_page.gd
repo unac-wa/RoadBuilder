@@ -2,7 +2,7 @@ class_name HudMarkingPage
 extends HudBlock
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=hud_marking_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,marking_bus.gd,session_bus.gd,lane_bus.gd,marking_pick_row.gd|callers=hud.gd,main_base.gd|risk=3
+#@ai:role=hud_marking_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,marking_bus.gd,session_bus.gd,lane_bus.gd,marking_pick_row.gd,marking_catalog.gd|callers=hud.gd,main_base.gd|risk=3
 #@ai:tags=hud,marking,marking.row,road.paint,highlight,hover,auto.spec,lane.count,row.pool,scene.template
 # @AI:INVARIANT marking row index == RoadEdge slot id; option index == enum value
 # @AI:INVARIANT _is_syncing guards every programmatic write: mirroring never echoes intent
@@ -312,46 +312,15 @@ func _auto_spec(slot: int) -> Vector3i:
 	return auto_marking_spec(_lanes, slot)
 
 
-# @AI:FN <=_auto_spec, hud.gd:auto_marking_spec ; lane list in, resolved spec out
+# @AI:FN <=_auto_spec ; lane list in, resolved spec out
+# @AI:WHY single source: MarkingCatalog.auto_boundary is the mesh rule, HUD labels never drift from paint
 # @AI:INVARIANT interior slots are the right-lane index 1..n-1, negatives are group/curb/stop/crosswalk
 func auto_marking_spec(lanes: Array[Lane], slot: int) -> Vector3i:
 	if slot >= 1 and slot < lanes.size():
-		var left := lanes[slot - 1]
-		var right := lanes[slot]
-		# @AI:WHY median flanks: opposing road directions turn the pair yellow, always single strand
-		if Lane.is_median(left.kind) or Lane.is_median(right.kind):
-			var left_flow := _nearest_lane_forward(lanes, slot - 1, -1)
-			var right_flow := _nearest_lane_forward(lanes, slot, 1)
-			var median_color := RoadEdge.MarkingColor.WHITE
-			if left_flow >= 0 and right_flow >= 0 and left_flow != right_flow:
-				median_color = RoadEdge.MarkingColor.YELLOW
-			return Vector3i(RoadEdge.MarkingForm.SOLID, median_color, RoadEdge.MarkingPattern.SINGLE)
-		if left.forward != right.forward:
-			var forward := 0
-			for lane in lanes:
-				if lane.forward:
-					forward += 1
-			if mini(forward, lanes.size() - forward) >= 2:
-				return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.YELLOW, RoadEdge.MarkingPattern.DOUBLE)
-			return Vector3i(RoadEdge.MarkingForm.DASH_4_6, RoadEdge.MarkingColor.YELLOW, RoadEdge.MarkingPattern.SINGLE)
-		if left.kind == Lane.Kind.BUS or right.kind == Lane.Kind.BUS:
-			return Vector3i(RoadEdge.MarkingForm.DASH_4_6, RoadEdge.MarkingColor.YELLOW, RoadEdge.MarkingPattern.SINGLE)
-		if left.kind == Lane.Kind.BIKE or right.kind == Lane.Kind.BIKE:
-			return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
-		return Vector3i(RoadEdge.MarkingForm.DASH_2_4, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+		return MarkingCatalog.auto_boundary(lanes, slot)
 	if slot == RoadEdge.SLOT_CROSSWALK_A or slot == RoadEdge.SLOT_CROSSWALK_B:
 		return Vector3i(RoadEdge.MarkingForm.AUTO, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
 	return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
-
-
-# @AI:FN <=auto_marking_spec ; travel direction of the nearest non-median lane, -1 = none
-func _nearest_lane_forward(lanes: Array[Lane], index: int, step: int) -> int:
-	var i := index
-	while i >= 0 and i < lanes.size():
-		if not Lane.is_median(lanes[i].kind):
-			return 1 if lanes[i].forward else 0
-		i += step
-	return -1
 
 
 # @AI:BLOCK tags=marking.label

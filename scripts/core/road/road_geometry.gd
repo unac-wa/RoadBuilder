@@ -268,7 +268,7 @@ static func arm_outward_curve(curve: CurveSample, node_id: int) -> Vector3:
 	return Vector3.ZERO
 
 
-# @AI:FN <=main_input._arm_outward, road_mesh_builder._raw_outward ; flat unit chord tip minus base, ZERO when degenerate
+# @AI:FN <=main_ui.gd:_arm_outward, road_topology_base.gd:_arm_outward, road_mesh_builder.gd:_raw_outward ; flat unit chord tip minus base, ZERO when degenerate
 static func arm_outward_chord(tip: Vector3, base: Vector3) -> Vector3:
 	var dir := Vector3(tip.x - base.x, 0.0, tip.z - base.z)
 	if dir.length() < EPS:

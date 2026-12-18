@@ -1,4 +1,4 @@
-class_name WaitRowItem
+class_name WaitRow
 extends VBoxContainer
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md

@@ -2,7 +2,7 @@ class_name JunctionHull
 extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=junction_hull|deps=arm_info.gd,point_util.gd,geometry2d_util.gd|callers=junction/junction_panel.gd|risk=3
+#@ai:role=junction_hull|deps=arm_info.gd,point_util.gd,geometry2d_util.gd,road_polygon.gd|callers=junction/junction_panel.gd|risk=3
 #@ai:tags=junction.hull,convex.hull,nose,large.angle,simple.polygon,height.blend,arm.face
 # @AI:INVARIANT pure functions only: no node, no graph, no mesh, no log access
 # @AI:INVARIANT loop results are planar XZ; convex_hull is CCW and keeps no collinear point
@@ -27,30 +27,10 @@ static func arm_face_points(arms: Array[ArmInfo]) -> PackedVector3Array:
 	return result
 
 
-# @AI:FN <=junction/junction_panel.gd:_fallback_hull ; monotone chain, CCW, collinear points dropped
+# @AI:FN <=junction/junction_panel.gd:_fallback_hull ; <=road_polygon.gd:convex_hull
 # @AI:INVARIANT the result is the outer bound of every input point: a convex hull, never a star
 static func convex_hull(points: PackedVector2Array) -> PackedVector2Array:
-	if points.size() < 3:
-		return points.duplicate()
-	# @AI:WHY Array: PackedVector2Array has no sort_custom, the hull walk needs sorted input
-	var sorted: Array[Vector2] = []
-	sorted.assign(points)
-	sorted.sort_custom(_point_less)
-	var lower := PackedVector2Array()
-	for point in sorted:
-		while lower.size() >= 2 and _cross(lower[lower.size() - 2], lower[lower.size() - 1], point) <= EPS:
-			lower.remove_at(lower.size() - 1)
-		lower.append(point)
-	var upper := PackedVector2Array()
-	for index in range(sorted.size() - 1, -1, -1):
-		var point := sorted[index]
-		while upper.size() >= 2 and _cross(upper[upper.size() - 2], upper[upper.size() - 1], point) <= EPS:
-			upper.remove_at(upper.size() - 1)
-		upper.append(point)
-	lower.remove_at(lower.size() - 1)
-	upper.remove_at(upper.size() - 1)
-	lower.append_array(upper)
-	return lower
+	return RoadPolygon.convex_hull(points)
 
 
 # @AI:FN <=junction/junction_panel.gd:_loop_valid ; false when two non adjacent edges cross
@@ -105,15 +85,3 @@ static func blend_height(point: Vector3, center_a: Vector3, height_a: float, cen
 	var w_a := 1.0 / (d_a + 1e-4)
 	var w_b := 1.0 / (d_b + 1e-4)
 	return (w_a * height_a + w_b * height_b) / (w_a + w_b)
-
-
-# @AI:FN <=convex_hull ; 2D cross product of o->a and o->b
-static func _cross(o: Vector2, a: Vector2, b: Vector2) -> float:
-	return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
-
-
-# @AI:FN <=convex_hull ; lexicographic order: x first, then y
-static func _point_less(a: Vector2, b: Vector2) -> bool:
-	if is_equal_approx(a.x, b.x):
-		return a.y < b.y
-	return a.x < b.x

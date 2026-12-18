@@ -429,7 +429,7 @@ func last_job_edges() -> PackedInt32Array:
 
 
 # @AI:FN <=road_area_builder._mark_dirty ; true when the last job rebuilt the whole graph
-func last_job_all() -> bool:
+func is_last_job_full() -> bool:
 	return _job.all
 
 
@@ -525,7 +525,7 @@ func set_hover_anchor(anchor: Dictionary) -> void:
 	_marks.set_hover_anchor(anchor)
 
 
-# @AI:FN <=input_topology.gd ; first commit anchor of the pending custom line
+# @AI:FN <=main_input.gd ; first commit anchor of the pending custom line
 func set_pending_anchor(anchor: Dictionary) -> void:
 	_marks.set_pending_anchor(anchor)
 
@@ -540,7 +540,7 @@ func set_hover_paint(mark: PaintMark) -> void:
 	_marks.set_hover_paint(mark)
 
 
-# @AI:FN <=input_topology.gd ; yellow anchors reject a custom line
+# @AI:FN <=main_input.gd ; yellow anchors reject a custom line
 func anchor_is_yellow(ref: Dictionary) -> bool:
 	return _marks.anchor_is_yellow(ref)
 
@@ -555,7 +555,7 @@ func pick_marking(point: Vector3, max_dist: float) -> PaintMark:
 	return _marks.pick_marking(point, max_dist)
 
 
-# @AI:FN <=input_topology.gd ; append one custom marking link, the custom layers rebuild
+# @AI:FN <=main_input.gd ; append one custom marking link, the custom layers rebuild
 func add_custom_line(a: Dictionary, b: Dictionary, form := RoadEdge.MarkingForm.SOLID, color := RoadEdge.MarkingColor.AUTO, pattern := RoadEdge.MarkingPattern.AUTO) -> bool:
 	return _marks.add_custom_line(a, b, form, color, pattern)
 

@@ -2,7 +2,7 @@ class_name RoadBuilderBase
 extends MarkerFactory
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=scene_part2_foundation|extends=marker_factory.gd|deps=marker_factory.gd,ground_probe.gd,build_snap.gd,build_preview.gd,arm_pick.gd,chain_builder.gd,road_graph.gd,road_defaults.gd,road_edge.gd,lane.gd,road_mesh_builder.gd,road_topology.gd,hud.gd,camera_rig.gd,point_hit.gd,arm_handle_data.gd,junction_arm.gd,paint_mark.gd,undo_history.gd,sidewalk_prop_builder.gd|callers=view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd,main_input.gd,main.gd|risk=4
+#@ai:role=scene_part2_foundation|extends=marker_factory.gd|deps=marker_factory.gd,ground_probe.gd,build_snap.gd,build_preview.gd,arm_pick.gd,chain_builder.gd,road_graph.gd,road_defaults.gd,road_edge.gd,lane.gd,road_mesh_builder.gd,road_topology.gd,hud.gd,build_bus.gd,camera_rig.gd,point_hit.gd,arm_handle_data.gd,model/junction_arm_entry.gd,paint_mark.gd,undo_history.gd,sidewalk_prop_builder.gd|callers=view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd,main_input.gd,main.gd|risk=4
 #@ai:split=part2/7|next=view/selection_presenter.gd
 #@ai:tags=scene,scene.node,camera.node,state,build,build.height,elevation.gate,chain,input.snap,undo,history,autosave,junction.drag,member.drag
 # @AI:INVARIANT actions come from ProjectSettings input map
@@ -482,7 +482,7 @@ func _on_lane_arrow_changed(index: int, arrow: int) -> void:
 var _guide_propagating := false
 
 
-# @AI:FN <=_on_lane_arrow_changed, main_input.gd:_guide_pick_click, main_input.gd:_on_junction_guide_clear_requested
+# @AI:FN <=_on_lane_arrow_changed, main_ui.gd:_guide_pick_click, main.gd:_on_junction_guide_clear_requested
 # @AI:INVARIANT only deg-2 transition nodes are walked: a junction of degree > 2 stops the chain
 # @AI:WHY visited keys (node, in_edge, in_lane): one lane appears once per end, never twice
 func _propagate_guide_arrows_upstream(seeds: Array[Vector2i]) -> void:
@@ -516,7 +516,7 @@ func _propagate_guide_arrows_upstream(seeds: Array[Vector2i]) -> void:
 	_guide_propagating = false
 
 
-# @AI:FN <=_propagate_guide_arrows_upstream ; empty here, main_input.gd recomputes from the target lane
+# @AI:FN <=_propagate_guide_arrows_upstream ; empty here, main_ui.gd recomputes from the target lane
 func _refresh_guide_lane_arrow(_nid: int, _in_edge: int, _in_lane: int) -> void:
 	pass
 
@@ -1037,8 +1037,7 @@ class BuildPlacement:
 	var arm: Dictionary = {}
 
 
-const BuildReadout := preload("res://scripts/hud/widget/build_readout.gd")
-var _readout: BuildReadout
+var _readout_visible := false
 var _dimensions := preload("res://scripts/game/app/build/build_dimensions.gd").new()
 var _continuous_build := false
 var _tangent_enabled := false
@@ -1067,9 +1066,9 @@ func _reset_build_draft() -> void:
 	_transition_first.clear()
 	_curve_points.clear()
 	_hover_dirty = true
-	if _readout != null:
-		_readout.hide()
-		hud.set_measure("")
+	HudBuildBus.readout_hidden.emit()
+	_readout_visible = false
+	hud.set_measure("")
 	if _preview != null:
 		_preview.hide()
 	_hide_curve_preview()

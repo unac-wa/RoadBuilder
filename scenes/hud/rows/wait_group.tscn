@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/row/wait_group.gd" id="1_group"]
+
+[node name="WaitGroup" type="VBoxContainer"]
+theme_override_constants/separation = 6
+script = ExtResource("1_group")
+
+[node name="Heading" type="Label" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
+theme_override_font_sizes/font_size = 14
+text_overrun_behavior = 3

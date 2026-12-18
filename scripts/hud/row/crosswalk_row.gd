@@ -1,4 +1,4 @@
-class_name CrosswalkRowItem
+class_name CrosswalkRow
 extends HBoxContainer
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md

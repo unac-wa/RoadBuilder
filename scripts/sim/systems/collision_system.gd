@@ -34,11 +34,11 @@ static func tick(store: VehicleStore, lanes: LaneGraph) -> int:
 # @AI:FN <=tick ; one lane, walked from the frontmost car to the last
 # @AI:WHY backwards: the car ahead has already been placed, so the follower is corrected against it
 static func _separate_lane(store: VehicleStore, lanes: LaneGraph, lane_id: int) -> int:
-	var arr := FollowSystem.lane_slice(store, lane_id)
+	var car_ids := FollowSystem.lane_slice(store, lane_id)
 	var fixed := 0
 	var front := -1
-	for k in range(arr.size() - 1, -1, -1):
-		var id := arr[k]
+	for k in range(car_ids.size() - 1, -1, -1):
+		var id := car_ids[k]
 		if front >= 0:
 			var gap := store.s[front] - store.s[id] - FollowSystem.VEHICLE_LENGTH
 			if gap < MIN_BUMPER_GAP:

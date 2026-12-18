@@ -1,7 +1,7 @@
 extends RoadBuilderInput
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=scene_part7_bootstrap|extends=main_input.gd|deps=main_input.gd,sim_world.gd,sim_view.gd,signal_router.gd,point_util.gd|callers=none_root_node3d|risk=4
+#@ai:role=scene_part7_bootstrap|extends=main_input.gd|deps=main_input.gd,sim_world.gd,sim_view.gd,signal_router.gd,point_util.gd,build_hint.gd,build_bus.gd|callers=none_root_node3d|risk=4
 #@ai:split=part7/7|prev=main_input.gd|parts=gizmo/marker_factory.gd,main_base.gd,view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd,main_input.gd
 #@ai:tags=ready,scene.node,bootstrap,process,preview,preview.camera,measure,hover,signal,phase,timing,monitor,junction.design,probe
 # @AI:INVARIANT interaction handlers live in parts 5-6; this part boots, ticks, and owns the sim panel
@@ -184,7 +184,7 @@ func _process_frame(_delta: float) -> void:
 				print("PERF SPIKE sim %.2fms cars=%d" % [sim_usec / 1000.0, sim_world.vehicles.count()])
 	# @AI:WHY before the hover early return: the signal panel must refresh while the cursor rests
 	_tick_signal_ui(_delta)
-	if hud.junction_editor_open():
+	if hud.is_junction_editor_open():
 		return
 	# @AI:WHY before the hover gate: wheel zoom must refit the shadow range while the cursor stands still
 	_sync_shadow_range()
@@ -212,7 +212,7 @@ func _process_frame(_delta: float) -> void:
 	# @AI:VAR preview start: staged curve head, chain anchor, pending split or the first transition arm
 	_refresh_build_ghost(hit)
 	if _tool == RoadHUD.Tool.SELECT and not blocked:
-		var index := _lane_at(hit.point) if hit.is_hit() and not hud.markings_open() else -1
+		var index := _lane_at(hit.point) if hit.is_hit() and not hud.is_markings_open() else -1
 		if index != _hover_lane_index:
 			_hover_lane_index = index
 			_on_lane_hovered(index)
@@ -281,8 +281,9 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 	if _tool != RoadHUD.Tool.BUILD or not hit.is_hit():
 		_preview.visible = false
 		_hide_curve_preview()
-		if _readout != null and _readout.visible:
-			_readout.hide()
+		if _readout_visible:
+			HudBuildBus.readout_hidden.emit()
+			_readout_visible = false
 			hud.set_measure("")
 		return
 	var origin := _preview_origin()
@@ -294,24 +295,25 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 	_preview_height_b = placement.position.y
 	var reason := _build_error(placement)
 	var hint := ""
-	var tint := BuildReadout.NORMAL
+	var level := BuildHint.Level.NORMAL
 	if placement.junction >= 0:
 		hint = "吸附交口 #%d" % placement.junction
-		tint = BuildReadout.SNAP
+		level = BuildHint.Level.SNAP
 	elif placement.node >= 0:
 		hint = "吸附节点 #%d" % placement.node
-		tint = BuildReadout.SNAP
+		level = BuildHint.Level.SNAP
 	elif placement.edge >= 0:
 		hint = "吸附路段 #%d" % placement.edge
-		tint = BuildReadout.SNAP
+		level = BuildHint.Level.SNAP
 	elif auto_junction and builder != null:
 		var edge := builder.pick_edge_at(destination, edge_pick, _preview_height_b)
 		if edge >= 0:
 			hint = "路段 #%d · 落点时检查连接" % edge
-			tint = BuildReadout.WARNING
+			level = BuildHint.Level.WARNING
 	if not reason.is_empty():
 		hint = "禁止建造 · " + reason
-		tint = BuildReadout.ERROR
+		level = BuildHint.Level.ERROR
+	var tint := BuildHint.tint(level)
 	var material := _preview.material_override as ShaderMaterial
 	material.set_shader_parameter(&"base_color", Color(tint, 0.28))
 	material.set_shader_parameter(&"rim_color", Color(tint, 0.9))
@@ -340,7 +342,8 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 	end.y = _preview_height_b
 	var guides := _build_guides(camera, origin, end)
 	var marker := Vector2.INF if camera.is_position_behind(end) else camera.unproject_position(end)
-	_readout.display(caption, tint, marker, guides)
+	HudBuildBus.readout_changed.emit(level, caption, marker, guides)
+	_readout_visible = true
 
 
 # @AI:FN <=_process ; ghost box between chain anchor and cursor/nearest node
@@ -680,7 +683,7 @@ func _on_inspector_tab_selected(tab: int) -> void:
 
 
 func _editing_active() -> bool:
-	return hud.dragging_wait_curve() or _has_build_draft() or _dragging or _dragging_arm.is_active() or _drag_started \
+	return hud.is_dragging_wait_curve() or _has_build_draft() or _dragging or _dragging_arm.is_active() or _drag_started \
 		or _dragging_handle != HandleId.NONE or _road_overlay.previewing or _road_overlay.dragging() \
 		or not _line_first.is_empty() or not _guide_click_row.is_empty()
 

@@ -70,7 +70,7 @@ func setup(p_graph: RoadGraph, p_builder: RoadMeshBuilder) -> void:
 # @AI:WHY record the scope here: the builder still holds the job edges when the signal fires
 func _mark_dirty() -> void:
 	if builder != null:
-		if builder.last_job_all():
+		if builder.is_last_job_full():
 			_needs_full = true
 		else:
 			for eid in builder.last_job_edges():

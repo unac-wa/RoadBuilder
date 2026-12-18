@@ -1,17 +1,23 @@
 extends Control
 
-# HUD-only projected coordinates. Guides never intercept 3D mouse input.
-const SNAP := Color("5edceb")
-const NORMAL := Color("ff942e")
-const WARNING := Color("ffca53")
-const ERROR := Color("ff6158")
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
+#@ai:role=hud_build_readout|deps=build_bus.gd,build_hint.gd|callers=scenes/hud/build_readout.tscn|risk=2
+#@ai:tags=hud,readout,build.hint,caption,guide,tab,input,color
+# @AI:INVARIANT HUD-only projected coordinates; guides never intercept 3D mouse input
 
 @onready var _text: Label = $Caption
 @onready var _style: StyleBoxFlat = _text.get_theme_stylebox(&"normal")
 var _target := Vector2.INF
 var _lines := PackedVector2Array()
-var _color := NORMAL
+var _color := BuildHint.tint(BuildHint.Level.NORMAL)
 var edit_key: Callable
+
+
+# @AI:FN <=build_bus.gd:readout_changed ; <=build_bus.gd:readout_hidden ; <=build_bus.gd:build_key_handler_changed
+func _ready() -> void:
+	HudBuildBus.readout_changed.connect(_on_readout_changed)
+	HudBuildBus.readout_hidden.connect(_on_readout_hidden)
+	HudBuildBus.build_key_handler_changed.connect(_on_build_key_handler_changed)
 
 
 func _input(event: InputEvent) -> void:
@@ -20,6 +26,19 @@ func _input(event: InputEvent) -> void:
 	# Tab must reach the dimensional editor before Godot's focus navigation.
 	if event.keycode in [KEY_TAB, KEY_ESCAPE] and edit_key.is_valid() and edit_key.call(event):
 		get_viewport().set_input_as_handled()
+
+
+# @AI:FN <=_on_readout_changed ; level -> BuildHint.tint color, widget owns the projected markers
+func _on_readout_changed(level: int, caption: String, marker: Vector2, guides: PackedVector2Array) -> void:
+	display(caption, BuildHint.tint(level), marker, guides)
+
+
+func _on_readout_hidden() -> void:
+	hide()
+
+
+func _on_build_key_handler_changed(handler: Callable) -> void:
+	edit_key = handler
 
 
 func display(caption: String, color: Color, target: Vector2, guides: PackedVector2Array) -> void:
@@ -74,7 +93,7 @@ func _draw() -> void:
 		var a := _lines[i]
 		var b := _lines[i + 1]
 		if a.is_finite() and b.is_finite() and a.distance_to(b) > 1.0:
-			draw_dashed_line(a, b, Color(SNAP, 0.80), 1.5, 9)
+			draw_dashed_line(a, b, Color(BuildHint.tint(BuildHint.Level.SNAP), 0.80), 1.5, 9)
 	if _target.is_finite():
 		draw_circle(_target, 7.0, _color, false, 2.0, true)
 		draw_circle(_target, 2.5, _color)

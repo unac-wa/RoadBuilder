@@ -2,13 +2,15 @@ class_name HudSignalPage
 extends HudBlock
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=hud_signal_page|extends=HudBlock|deps=hud_style.gd,ui_factory.gd,signal_bus.gd,signal_plan.gd,signal_phase_row.gd,signal_monitor_row.gd|callers=hud.gd|risk=3
-#@ai:tags=hud,signal,phase,timing,monitor,lane,clipboard,wait.area
+#@ai:role=hud_signal_page|extends=HudBlock|deps=hud_style.gd,signal_bus.gd,signal_plan.gd,signal_phase_row.gd,signal_monitor_row.gd,signal_lane_row.gd,signal_lane_group.gd|callers=hud.gd|risk=3
+#@ai:tags=hud,signal,phase,timing,monitor,lane,clipboard,wait.area,row.scene
 # @AI:INVARIANT the network only receives detached plans through signal_plan_saved
 
 signal draft_changed
 
 const SIGNAL_MONITOR_ROW_SCENE := preload("res://scenes/hud/rows/signal_monitor_row.tscn")
+const SIGNAL_LANE_ROW_SCENE := preload("res://scenes/hud/rows/signal_lane_row.tscn")
+const SIGNAL_LANE_GROUP_SCENE := preload("res://scenes/hud/rows/signal_lane_group.tscn")
 const SIGNAL_STATE_LABELS: PackedStringArray = ["绿灯", "黄灯", "红灯", "可进区"]
 const SIGNAL_STATE_COLORS: Array[Color] = [
 	Color(0.30, 0.85, 0.40),
@@ -26,10 +28,11 @@ const SIGNAL_STATE_COLORS: Array[Color] = [
 @onready var _phase_select: OptionButton = %PhaseSelect
 @onready var _add_phase: Button = %AddPhase
 @onready var _remove_phase: Button = %RemovePhase
-@onready var _phase_row: SignalPhaseRowItem = %PhaseRow
+@onready var _phase_row: SignalPhaseRow = %PhaseRow
 @onready var _error_label: Label = %ErrorLabel
 @onready var _status_label: Label = %StatusLabel
 @onready var _lane_list: VBoxContainer = %LaneList
+@onready var _lane_empty: Label = %LaneEmptyLabel
 
 @onready var _monitor_box: VBoxContainer = %MonitorBox
 @onready var _monitor_toggle: Button = %MonitorToggle
@@ -48,7 +51,7 @@ var _time_rejected := false
 var _lanes: Array[Dictionary] = []
 var _lane_modes: Dictionary[String, OptionButton] = {}
 var _lane_lamps: Dictionary[String, Label] = {}
-var _monitor_rows: Dictionary[int, SignalMonitorRowItem] = {}
+var _monitor_rows: Dictionary[int, SignalMonitorRow] = {}
 
 # @AI:VAR clipboard x = red, y = yellow, z = green. Negative x means empty.
 var _clipboard := Vector3(-1.0, 0.0, 0.0)
@@ -215,37 +218,30 @@ func _clear_unavailable_wait_modes(plan: SignalPlan, lanes: Array[Dictionary]) -
 
 # @AI:FN <=_on_editor_changed ; build roads once per lane layout
 func _rebuild_lane_rows() -> void:
-	HudUiFactory.free_children(_lane_list)
+	for child in _lane_list.get_children():
+		if child != _lane_empty:
+			_lane_list.remove_child(child)
+			child.queue_free()
 	_lane_modes.clear()
 	_lane_lamps.clear()
-	var groups: Dictionary[int, VBoxContainer] = {}
+	_lane_empty.visible = _lanes.is_empty()
+	var groups: Dictionary[int, SignalLaneGroup] = {}
 	for lane in _lanes:
 		var edge_id := int(lane["edge"])
-		var group: VBoxContainer = groups.get(edge_id)
+		var group: SignalLaneGroup = groups.get(edge_id)
 		if group == null:
-			group = VBoxContainer.new()
-			group.add_theme_constant_override(&"separation", 4)
-			var road := HudUiFactory.label(str(lane.get("edge_label", "道路 #%d" % edge_id)), HudStyle.FONT_SUBTITLE, HudStyle.COLOR_SUBTITLE)
-			road.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			group = SIGNAL_LANE_GROUP_SCENE.instantiate() as SignalLaneGroup
 			_lane_list.add_child(group)
-			group.add_child(road)
+			group.heading.text = str(lane.get("edge_label", "道路 #%d" % edge_id))
 			groups[edge_id] = group
 		_add_lane_row(group, lane)
-	if _lanes.is_empty():
-		_lane_list.add_child(HudUiFactory.label("此路口没有可配置车道", HudStyle.FONT_SMALL, HudStyle.COLOR_MUTED))
 
 
-# @AI:FN <=_rebuild_lane_rows
-func _add_lane_row(group: VBoxContainer, lane: Dictionary) -> void:
+# @AI:FN <=_rebuild_lane_rows ; row = signal_lane_row.tscn, lane text and wait details come from the lane descriptor
+func _add_lane_row(group: SignalLaneGroup, lane: Dictionary) -> void:
 	var key := str(lane["key"])
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override(&"separation", 8)
+	var row := SIGNAL_LANE_ROW_SCENE.instantiate() as SignalLaneRow
 	group.add_child(row)
-
-	var info := VBoxContainer.new()
-	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info.add_theme_constant_override(&"separation", 0)
-	row.add_child(info)
 
 	var lane_label := str(lane["label"])
 	var kind := "机动车道"
@@ -256,9 +252,7 @@ func _add_lane_row(group: VBoxContainer, lane: Dictionary) -> void:
 			kind = "人行道"
 	if not lane_label.contains(kind) and not lane_label.contains("公交专用道") and not lane_label.contains("行人过街"):
 		lane_label += " · " + kind
-	var title := HudUiFactory.label(lane_label, HudStyle.FONT_SMALL, HudStyle.COLOR_ROW_LABEL)
-	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.add_child(title)
+	row.title.text = lane_label
 
 	var wait: Vector2 = lane.get("wait", Vector2.ZERO)
 	var wait_valid := bool(lane.get("wait_valid", true))
@@ -266,32 +260,18 @@ func _add_lane_row(group: VBoxContainer, lane: Dictionary) -> void:
 		var wait_label := "直行待行区" if int(wait.x) == JunctionDesign.WaitKind.STRAIGHT else "左转待行区"
 		if not wait_valid:
 			wait_label += "（无有效路径）"
-		var details := HudUiFactory.label(wait_label, HudStyle.FONT_SMALL, HudStyle.COLOR_MUTED)
-		details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		info.add_child(details)
+		row.details.text = wait_label
+		row.details.visible = true
+	_lane_lamps[key] = row.lamp
 
-	var lamp := HudUiFactory.label("—", HudStyle.FONT_SMALL, HudStyle.COLOR_MUTED)
-	lamp.custom_minimum_size.x = 56.0
-	lamp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	row.add_child(lamp)
-	_lane_lamps[key] = lamp
-
-	var mode := OptionButton.new()
-	mode.custom_minimum_size = Vector2(88.0, 28.0)
-	mode.add_theme_font_size_override(&"font_size", HudStyle.FONT_SMALL)
-	mode.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	mode.tooltip_text = "此相位的车道指令"
-	mode.add_item("停车", SignalPlan.Mode.STOP)
-	mode.add_item("放行", SignalPlan.Mode.GO)
 	if wait.x > JunctionDesign.WaitKind.NONE and wait_valid and str(lane["kind"]) != "walk":
-		mode.add_item("只进区", SignalPlan.Mode.ENTER_WAIT)
-		mode.tooltip_text = "只进区允许车辆驶入待行区，并在第二道停车线等候放行"
+		row.mode.add_item("只进区", SignalPlan.Mode.ENTER_WAIT)
+		row.mode.tooltip_text = "只进区允许车辆驶入待行区，并在第二道停车线等候放行"
 	elif wait.x > JunctionDesign.WaitKind.NONE:
-		mode.tooltip_text = "待行区无有效路径，请检查车道导向或交口空间"
-	row.add_child(mode)
+		row.mode.tooltip_text = "待行区无有效路径，请检查车道导向或交口空间"
 	# @AI:WHY selecting an already displayed fallback still records an explicit command
-	mode.get_popup().id_pressed.connect(_on_lane_mode_selected.bind(key))
-	_lane_modes[key] = mode
+	row.mode.get_popup().id_pressed.connect(_on_lane_mode_selected.bind(key))
+	_lane_modes[key] = row.mode
 
 
 # @AI:FN <=_on_editor_changed ; phase selector rows are indexed directly by plan phases
@@ -560,15 +540,15 @@ func _on_monitor_changed(rows: Array) -> void:
 		if node < 0 or seen.has(node):
 			continue
 		seen[node] = true
-		var row: SignalMonitorRowItem = _monitor_rows.get(node)
+		var row: SignalMonitorRow = _monitor_rows.get(node)
 		if row == null:
-			row = SIGNAL_MONITOR_ROW_SCENE.instantiate() as SignalMonitorRowItem
+			row = SIGNAL_MONITOR_ROW_SCENE.instantiate() as SignalMonitorRow
 			_monitor_list.add_child(row)
 			_monitor_rows[node] = row
 		_fill_monitor_row(row, entry)
 	for node in _monitor_rows.keys():
 		if not seen.has(node):
-			var row: SignalMonitorRowItem = _monitor_rows[node]
+			var row: SignalMonitorRow = _monitor_rows[node]
 			_monitor_list.remove_child(row)
 			row.queue_free()
 			_monitor_rows.erase(node)
@@ -588,7 +568,7 @@ func _set_lane_lamp(key: String, state: int) -> void:
 
 
 # @AI:FN <=_on_monitor_changed ; cached colors avoid shaping unchanged status labels
-func _fill_monitor_row(row: SignalMonitorRowItem, entry: Dictionary) -> void:
+func _fill_monitor_row(row: SignalMonitorRow, entry: Dictionary) -> void:
 	var node := int(entry.get("node", -1))
 	var online := bool(entry.get("online", false))
 	var phase_count := int(entry.get("phase_count", 0))

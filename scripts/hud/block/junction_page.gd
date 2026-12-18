@@ -2,8 +2,8 @@ class_name HudJunctionPage
 extends HudBlock
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=hud_junction_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,ui_factory.gd,junction_bus.gd,junction_arm.gd,junction_arm_row.gd,channel_row.gd,wait_row.gd,transition_pair_row.gd,median_pair_entry.gd,junction_design.gd,road_graph.gd|callers=hud.gd|risk=3
-#@ai:tags=hud,junction,page,arm,arm.row,arm.check,junction.design,guide.line,channelization,wait.area,crosswalk,lights,median.pair,row.scene,collapse
+#@ai:role=hud_junction_page|extends=HudBlock|deps=block_base.gd,hud_style.gd,hud_tree_util.gd,junction_bus.gd,model/junction_arm_entry.gd,junction_arm_row.gd,channel_row.gd,wait_row.gd,wait_group.gd,transition_pair_row.gd,model/median_pair_entry.gd,junction_design.gd,road_graph.gd|callers=hud.gd|risk=3
+#@ai:tags=hud,junction,page,arm,arm.row,arm.check,junction.design,guide.line,channelization,wait.area,crosswalk,lights,median.pair,row.scene,collapse,wait.group
 # @AI:INVARIANT the page never writes road_graph: every edit leaves through HudJunctionBus
 # @AI:INVARIANT arm row index stays parallel to _arm_rows / _arm_edges, signals bind by edge id
 # @AI:WHY page owns arm + design rows only: junction paint rows and signal rows live in their own blocks
@@ -17,6 +17,7 @@ const DEFAULT_WAIT_LENGTH := 8.0
 const ARM_ROW_SCENE: PackedScene = preload("res://scenes/hud/rows/junction_arm_row.tscn")
 const CHANNEL_ROW_SCENE: PackedScene = preload("res://scenes/hud/rows/channel_row.tscn")
 const WAIT_ROW_SCENE: PackedScene = preload("res://scenes/hud/rows/wait_row.tscn")
+const WAIT_GROUP_SCENE: PackedScene = preload("res://scenes/hud/rows/wait_group.tscn")
 const TRANSITION_PAIR_ROW_SCENE: PackedScene = preload("res://scenes/hud/rows/transition_pair_row.tscn")
 
 # @AI:VAR arm hint texts: empty list gets its own wording
@@ -63,21 +64,21 @@ var _arm_edges: PackedInt32Array = []
 var _arm_checked: PackedInt32Array = []
 
 # @AI:VAR manual median pairing rows of a transition node
-var _transition_pair_rows: Array[TransitionPairRowItem] = []
+var _transition_pair_rows: Array[TransitionPairRow] = []
 var _transition_pair_entries: Array[MedianPairEntry] = []
 
 # @AI:VAR junction design block: incident edge set of the rows currently built
 var _design_edges: PackedInt32Array = []
 
 # @AI:VAR right-turn channelization rows: one int-keyed row per incident edge
-var _channel_rows: Dictionary[int, ChannelRowItem] = {}
+var _channel_rows: Dictionary[int, ChannelRow] = {}
 var _channel_checks: Dictionary[int, CheckBox] = {}
 var _channel_lane_rows: Dictionary[int, DragNumber] = {}
 var _channel_taper_rows: Dictionary[int, DragNumber] = {}
 var _channel_island_rows: Dictionary[int, DragNumber] = {}
 
 # @AI:VAR wait area rows: edge id and lane slot key, in presented order
-var _wait_rows: Dictionary[Vector2i, WaitRowItem] = {}
+var _wait_rows: Dictionary[Vector2i, WaitRow] = {}
 var _wait_order: Array[Vector2i] = []
 var _wait_headings: Dictionary[int, Label] = {}
 
@@ -134,7 +135,7 @@ func _listen() -> void:
 func set_junction_arms(arms: Array) -> void:
 	var ids: PackedInt32Array = []
 	for item in arms:
-		var arm := item as JunctionArm
+		var arm := item as JunctionArmEntry
 		if arm != null:
 			ids.append(arm.edge_id)
 	var same := ids.size() == _arm_edges.size()
@@ -146,7 +147,7 @@ func set_junction_arms(arms: Array) -> void:
 	_is_syncing = true
 	if same:
 		for item in arms:
-			var arm := item as JunctionArm
+			var arm := item as JunctionArmEntry
 			if arm == null:
 				continue
 			var row: JunctionArmRow = _arm_rows.get(arm.edge_id)
@@ -159,7 +160,7 @@ func set_junction_arms(arms: Array) -> void:
 		_arm_checked = ids.duplicate()
 		_arm_edges = ids
 		for item in arms:
-			var arm := item as JunctionArm
+			var arm := item as JunctionArmEntry
 			if arm != null:
 				_arm_rows[arm.edge_id] = _make_arm_row(arm)
 	_is_syncing = false
@@ -241,10 +242,10 @@ func set_transition_median_pairs(entries: Array) -> void:
 # @AI:FN <=set_transition_median_pairs ; reuse row widgets so a sync keeps the panel layout
 func _ensure_transition_pair_rows(count: int) -> void:
 	while _transition_pair_rows.size() > count:
-		var extra: TransitionPairRowItem = _transition_pair_rows.pop_back()
+		var extra: TransitionPairRow = _transition_pair_rows.pop_back()
 		extra.queue_free()
 	while _transition_pair_rows.size() < count:
-		var row := TRANSITION_PAIR_ROW_SCENE.instantiate() as TransitionPairRowItem
+		var row := TRANSITION_PAIR_ROW_SCENE.instantiate() as TransitionPairRow
 		_transition_pair_box.add_child(row)
 		# @AI:WHY get_popup().id_pressed: OptionButton has no id_pressed signal; item_selected never fires on re-selecting the same item, so "unlink when already joined" would break
 		row.option.get_popup().id_pressed.connect(_on_transition_pair_selected.bind(_transition_pair_rows.size()))
@@ -252,7 +253,7 @@ func _ensure_transition_pair_rows(count: int) -> void:
 
 
 # @AI:FN <=set_transition_median_pairs ; label + items: auto, unjoined, same-kind partners
-func _fill_transition_pair_row(row: TransitionPairRowItem, entry: MedianPairEntry) -> void:
+func _fill_transition_pair_row(row: TransitionPairRow, entry: MedianPairEntry) -> void:
 	row.title.text = entry.label
 	row.option.clear()
 	row.option.add_item("自动(就近)")
@@ -331,7 +332,7 @@ func _set_number(rows: Dictionary[int, DragNumber], edge_id: int, value: float) 
 
 # @AI:FN <=set_junction_design, clear_junction_design ; free every per-arm row
 func _clear_design_rows() -> void:
-	HudUiFactory.free_children(_channel_box)
+	HudTreeUtil.clear_children(_channel_box)
 	_channel_rows.clear()
 	_channel_checks.clear()
 	_channel_lane_rows.clear()
@@ -357,7 +358,7 @@ func _configure_number(field: DragNumber, minimum: float, maximum: float) -> voi
 
 # @AI:FN <=_rebuild_design_rows ; 启用 + 道路标签 + 渠化车道宽 + 渐变长 + 导流岛宽
 func _make_channel_row(edge_id: int) -> void:
-	var row := CHANNEL_ROW_SCENE.instantiate() as ChannelRowItem
+	var row := CHANNEL_ROW_SCENE.instantiate() as ChannelRow
 	_channel_box.add_child(row)
 	row.title.text = "道路 #%d" % edge_id
 	row.check.tooltip_text = "启用道路 #%d 的右转渠化" % edge_id
@@ -383,25 +384,21 @@ func _set_wait_lanes(lanes: Array[Dictionary]) -> void:
 	if _wait_order != order:
 		_clear_wait_rows()
 		_wait_order = order
-		var groups: Dictionary[int, VBoxContainer] = {}
+		var groups: Dictionary[int, WaitGroup] = {}
 		for i in lanes.size():
 			var key := order[i]
-			var group: VBoxContainer = groups.get(key.x)
+			var group: WaitGroup = groups.get(key.x)
 			if group == null:
-				group = VBoxContainer.new()
-				group.add_theme_constant_override(&"separation", 6)
-				var road := str(lanes[i].get("edge_label", "道路 #%d" % key.x))
-				var heading := HudUiFactory.label(road, HudStyle.FONT_SUBTITLE, HudStyle.COLOR_SUBTITLE)
-				heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+				group = WAIT_GROUP_SCENE.instantiate() as WaitGroup
 				_wait_box.add_child(group)
-				group.add_child(heading)
-				_wait_headings[key.x] = heading
+				group.heading.text = str(lanes[i].get("edge_label", "道路 #%d" % key.x))
+				_wait_headings[key.x] = group.heading
 				groups[key.x] = group
 			_wait_rows[key] = _make_wait_row(group, key)
 	_is_syncing = true
 	for i in lanes.size():
 		var lane := lanes[i]
-		var row: WaitRowItem = _wait_rows[order[i]]
+		var row: WaitRow = _wait_rows[order[i]]
 		var heading := _wait_headings[order[i].x]
 		heading.text = str(lane.get("edge_label", "道路 #%d" % order[i].x))
 		row.title.text = str(lane["label"])
@@ -425,7 +422,7 @@ func _set_wait_lanes(lanes: Array[Dictionary]) -> void:
 
 # @AI:FN <=clear_junction_design,_set_wait_lanes
 func _clear_wait_rows() -> void:
-	HudUiFactory.free_children(_wait_box)
+	HudTreeUtil.clear_children(_wait_box)
 	_wait_rows.clear()
 	_wait_headings.clear()
 	_wait_order.clear()
@@ -433,8 +430,8 @@ func _clear_wait_rows() -> void:
 
 
 # @AI:FN <=_set_wait_lanes ; lane-level kind, length and map curve editing
-func _make_wait_row(group: VBoxContainer, key: Vector2i) -> WaitRowItem:
-	var row := WAIT_ROW_SCENE.instantiate() as WaitRowItem
+func _make_wait_row(group: WaitGroup, key: Vector2i) -> WaitRow:
+	var row := WAIT_ROW_SCENE.instantiate() as WaitRow
 	group.add_child(row)
 	for text in DESIGN_WAIT_LABELS:
 		row.kind.add_item(text)
@@ -447,7 +444,7 @@ func _make_wait_row(group: VBoxContainer, key: Vector2i) -> WaitRowItem:
 
 # @AI:BLOCK tags=arm.row,slider,arm.check,row.scene
 # @AI:FN <=set_junction_arms ; one row scene instance per incident edge: check + name + lateral/slide
-func _make_arm_row(arm: JunctionArm) -> JunctionArmRow:
+func _make_arm_row(arm: JunctionArmEntry) -> JunctionArmRow:
 	var row := ARM_ROW_SCENE.instantiate() as JunctionArmRow
 	_junction_arms_box.add_child(row)
 	row.title.text = arm.label
@@ -595,7 +592,7 @@ func _emit_channel(edge_id: int) -> void:
 
 # @AI:FN <=wait kind dropdown ; gated emit through the row snapshot
 func _on_wait_kind_selected(index: int, key: Vector2i) -> void:
-	var row: WaitRowItem = _wait_rows.get(key)
+	var row: WaitRow = _wait_rows.get(key)
 	if row != null:
 		row.set_enabled(index != JunctionDesign.WaitKind.NONE)
 	_emit_wait(key)
@@ -610,7 +607,7 @@ func _on_wait_number(_value: float, key: Vector2i) -> void:
 func _emit_wait(key: Vector2i) -> void:
 	if _is_syncing:
 		return
-	var row: WaitRowItem = _wait_rows.get(key)
+	var row: WaitRow = _wait_rows.get(key)
 	if row == null:
 		return
 	# @AI:SIG emit=HudJunctionBus.junction_wait_changed ; connect=main.gd:_connect_hud
@@ -619,7 +616,7 @@ func _emit_wait(key: Vector2i) -> void:
 
 # @AI:FN <=wait curve button ; commit length before handing the lane to the map
 func _on_wait_curve_requested(key: Vector2i) -> void:
-	var row: WaitRowItem = _wait_rows.get(key)
+	var row: WaitRow = _wait_rows.get(key)
 	if row == null or row.curve_button.disabled:
 		return
 	if row.length.has_focus():

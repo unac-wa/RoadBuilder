@@ -6,16 +6,16 @@ extends Node
 # @AI:INVARIANT region bus: shell owns one instance, blocks only emit or listen
 # @AI:INVARIANT plain signals carry UI intent; *_state_* signals carry data layer state back
 
-const MixedRoadFields := preload("res://scripts/hud/model/mixed_road_fields.gd")
+const MixedRoadFields := preload("res://scripts/game/app/model/mixed_road_fields.gd")
 
 # @AI:VAR UI intent: road surface parameters of the selected edge
-signal width_changed(value: float)  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
-signal sidewalk_left_changed(value: float)  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
-signal sidewalk_right_changed(value: float)  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
-signal stop_solid_changed(value: float)  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
-signal node_height_changed(at_b: bool, value: float)  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
-signal vertical_curve_changed(at_b: bool, value: float)  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
-signal lane_offset_changed(value: float)  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
+signal width_changed(value: float)  # @AI:SIG emit=block_base.gd:_emit_value ; connect=main.gd:_connect_hud
+signal sidewalk_left_changed(value: float)  # @AI:SIG emit=block_base.gd:_emit_value ; connect=main.gd:_connect_hud
+signal sidewalk_right_changed(value: float)  # @AI:SIG emit=block_base.gd:_emit_value ; connect=main.gd:_connect_hud
+signal stop_solid_changed(value: float)  # @AI:SIG emit=block_base.gd:_emit_value ; connect=main.gd:_connect_hud
+signal node_height_changed(at_b: bool, value: float)  # @AI:SIG emit=block_base.gd:_emit_pair ; connect=main.gd:_connect_hud
+signal vertical_curve_changed(at_b: bool, value: float)  # @AI:SIG emit=block_base.gd:_emit_pair ; connect=main.gd:_connect_hud
+signal lane_offset_changed(value: float)  # @AI:SIG emit=block_base.gd:_emit_value ; connect=main.gd:_connect_hud
 signal curve_reset_requested  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
 
 # @AI:VAR view state kept inside the HUD: width lock is a UI preference, lanes react to it

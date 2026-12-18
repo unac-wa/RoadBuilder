@@ -1,11 +1,14 @@
 extends RefCounted
 
-const MixedRoadFields := preload("res://scripts/hud/model/mixed_road_fields.gd")
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
+#@ai:role=scene_batch_selection|deps=road_graph.gd,road_mesh_builder.gd,mixed_road_fields.gd|callers=main_input.gd,main_base.gd,main_ui.gd,selection_presenter.gd,input_select.gd|risk=2
+#@ai:tags=selection,batch,rubber.band,box,mixed,road
+# @AI:VAR batch selection: ids holds the group, box_start is the rubber-band origin
+const MixedRoadFields := preload("res://scripts/game/app/model/mixed_road_fields.gd")
 
 # A single selection stays in the editor. This list contains the whole group during a batch.
 var ids := PackedInt32Array()
 var box_start := Vector2.INF
-var _box: ColorRect
 
 
 func targets(primary: int) -> PackedInt32Array:
@@ -24,27 +27,18 @@ func add(primary: int, edge_id: int) -> int:
 	return edge_id
 
 
-func begin_box(parent: Node, start: Vector2) -> void:
-	if _box == null:
-		_box = ColorRect.new()
-		_box.color = Color(1.0, 0.51, 0.09, 0.23)
-		_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		parent.add_child(_box)
+# @AI:FN <=main_input.gd:_begin_batch_pick ; caller shows the returned rect through the HUD
+func begin_box(start: Vector2) -> Rect2:
 	box_start = start
-	_box.visible = true
-	update_box(start)
+	return update_box(start)
 
 
-func update_box(point: Vector2) -> void:
-	var rect := Rect2(box_start, point - box_start).abs()
-	_box.position = rect.position
-	_box.size = rect.size
+func update_box(point: Vector2) -> Rect2:
+	return Rect2(box_start, point - box_start).abs()
 
 
 func cancel_box() -> void:
 	box_start = Vector2.INF
-	if _box != null:
-		_box.hide()
 
 
 func finish_box(graph: RoadGraph, builder: RoadMeshBuilder, camera: Camera3D, point: Vector2) -> int:

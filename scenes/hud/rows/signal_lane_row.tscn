@@ -1,0 +1,53 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/row/signal_lane_row.gd" id="1_row"]
+
+[node name="SignalLaneRow" type="HBoxContainer"]
+theme_override_constants/separation = 8
+script = ExtResource("1_row")
+
+[node name="Info" type="VBoxContainer" parent="."]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 0
+
+[node name="Title" type="Label" parent="Info"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 13
+autowrap_mode = 3
+
+[node name="Details" type="Label" parent="Info"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.627451, 0.627451, 0.627451, 1)
+theme_override_font_sizes/font_size = 13
+autowrap_mode = 3
+
+[node name="Lamp" type="Label" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(56, 0)
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.627451, 0.627451, 0.627451, 1)
+theme_override_font_sizes/font_size = 13
+text = "—"
+horizontal_alignment = 1
+
+[node name="Mode" type="OptionButton" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(88, 28)
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "此相位的车道指令"
+theme_override_font_sizes/font_size = 13
+item_count = 2
+popup/item_0/text = "停车"
+popup/item_0/id = 0
+popup/item_1/text = "放行"
+popup/item_1/id = 1
+selected = 0

@@ -1,0 +1,729 @@
+[gd_scene format=3 uid="uid://5dhqwhohs1hu"]
+
+[ext_resource type="Script" uid="uid://dsqbwfitku0af" path="res://scripts/hud/panel/signal_map_editor.gd" id="1_editor"]
+[ext_resource type="Script" uid="uid://bkjbykpt5br85" path="res://scripts/hud/widget/drag_number.gd" id="2_number"]
+[ext_resource type="Script" uid="uid://b77xhelucwsxt" path="res://scripts/hud/widget/junction_canvas.gd" id="3_canvas"]
+[ext_resource type="Script" uid="uid://ipdqknl2wqp8" path="res://scripts/hud/widget/collapse_arrow.gd" id="4_arrow"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_card"]
+content_margin_left = 12.0
+content_margin_top = 12.0
+content_margin_right = 12.0
+content_margin_bottom = 12.0
+bg_color = Color(0.09, 0.09, 0.098, 0.95)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.28, 0.28, 0.3, 0.9)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+shadow_color = Color(0, 0, 0, 0.5)
+shadow_size = 12
+shadow_offset = Vector2(0, 4)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_choice_stop"]
+bg_color = Color(0.268941, 0.174745, 0.191843, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(1, 0.47451, 0.454902, 1)
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_right = 5
+corner_radius_bottom_left = 5
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_choice_wait"]
+bg_color = Color(0.131765, 0.253255, 0.311765, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.376471, 0.831373, 1, 1)
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_right = 5
+corner_radius_bottom_left = 5
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_choice_go"]
+bg_color = Color(0.132627, 0.26102, 0.22549, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.380392, 0.866667, 0.607843, 1)
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_right = 5
+corner_radius_bottom_left = 5
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_choice_value"]
+bg_color = Color(0.268941, 0.211153, 0.146765, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(1, 0.64, 0.25, 1)
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_right = 5
+corner_radius_bottom_left = 5
+
+[node name="SignalMapEditor" type="ColorRect" unique_id=1370114375]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_force_pass_scroll_events = false
+color = Color(0.025, 0.035, 0.05, 0.8)
+script = ExtResource("1_editor")
+
+[node name="Card" type="PanelContainer" parent="." unique_id=227311663]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 20.0
+offset_top = 20.0
+offset_right = -20.0
+offset_bottom = -20.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_card")
+
+[node name="Stack" type="VBoxContainer" parent="Card" unique_id=1270381590]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Header" type="HBoxContainer" parent="Card/Stack" unique_id=1967524115]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Title" type="Label" parent="Card/Stack/Header" unique_id=1329775541]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.95, 0.95, 1)
+theme_override_font_sizes/font_size = 21
+text = "路口"
+vertical_alignment = 1
+
+[node name="Cycle" type="Label" parent="Card/Stack/Header" unique_id=522277295]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.627451, 0.627451, 0.627451, 1)
+theme_override_font_sizes/font_size = 15
+vertical_alignment = 1
+
+[node name="Live" type="Label" parent="Card/Stack/Header" unique_id=197315693]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.627451, 0.627451, 0.627451, 1)
+theme_override_font_sizes/font_size = 15
+vertical_alignment = 1
+
+[node name="SaveButton" type="Button" parent="Card/Stack/Header" unique_id=1429322380]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"PrimaryButton"
+theme_override_font_sizes/font_size = 15
+text = "保存方案"
+
+[node name="BackButton" type="Button" parent="Card/Stack/Header" unique_id=639867520]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+tooltip_text = "Esc"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_font_sizes/font_size = 15
+text = "返回路网"
+
+[node name="Phases" type="HBoxContainer" parent="Card/Stack" unique_id=1725012039]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="PhaseScroll" type="ScrollContainer" parent="Card/Stack/Phases" unique_id=21026915]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+vertical_scroll_mode = 0
+
+[node name="PhaseList" type="HBoxContainer" parent="Card/Stack/Phases/PhaseScroll" unique_id=1222156723]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="AddPhase" type="Button" parent="Card/Stack/Phases" unique_id=873516670]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_font_sizes/font_size = 15
+text = "新增相位"
+
+[node name="RemovePhase" type="Button" parent="Card/Stack/Phases" unique_id=1512725625]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_font_sizes/font_size = 15
+text = "删除相位"
+
+[node name="Work" type="HBoxContainer" parent="Card/Stack" unique_id=1974986086]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 14
+
+[node name="MapBox" type="VBoxContainer" parent="Card/Stack/Work" unique_id=346696130]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Tools" type="HBoxContainer" parent="Card/Stack/Work/MapBox" unique_id=283201244]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="EnableSwitch" type="CheckButton" parent="Card/Stack/Work/MapBox/Tools" unique_id=829077585]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+text = "信号灯"
+
+[node name="CrosswalksSwitch" type="CheckButton" parent="Card/Stack/Work/MapBox/Tools" unique_id=1333220877]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "所选道路的斑马线"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+text = "斑马线"
+
+[node name="TracesSwitch" type="CheckButton" parent="Card/Stack/Work/MapBox/Tools" unique_id=98723230]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+text = "车流路径"
+
+[node name="Spacer" type="Control" parent="Card/Stack/Work/MapBox/Tools" unique_id=707017142]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="ZoomOutButton" type="Button" parent="Card/Stack/Work/MapBox/Tools" unique_id=1568889709]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+tooltip_text = "缩小"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_font_sizes/font_size = 15
+text = "−"
+
+[node name="ZoomInButton" type="Button" parent="Card/Stack/Work/MapBox/Tools" unique_id=486925597]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+tooltip_text = "放大"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_font_sizes/font_size = 15
+text = "＋"
+
+[node name="FitButton" type="Button" parent="Card/Stack/Work/MapBox/Tools" unique_id=1980192671]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+tooltip_text = "滚轮缩放，拖动空白处或按住中键平移"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_font_sizes/font_size = 15
+text = "适应视图"
+
+[node name="MapCanvas" type="Control" parent="Card/Stack/Work/MapBox" unique_id=1719778512]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+script = ExtResource("3_canvas")
+
+[node name="Footer" type="HBoxContainer" parent="Card/Stack/Work/MapBox" unique_id=1887074453]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Hint" type="Label" parent="Card/Stack/Work/MapBox/Footer" unique_id=1400664291]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 24)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(1, 0.64, 0.25, 1)
+theme_override_font_sizes/font_size = 14
+vertical_alignment = 1
+text_overrun_behavior = 3
+
+[node name="Legend" type="HBoxContainer" parent="Card/Stack/Work/MapBox/Footer" unique_id=2121049127]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="LegendStop" type="Label" parent="Card/Stack/Work/MapBox/Footer/Legend" unique_id=823821922]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.47451, 0.454902, 1)
+theme_override_font_sizes/font_size = 13
+text = "● 停车"
+vertical_alignment = 1
+
+[node name="LegendWait" type="Label" parent="Card/Stack/Work/MapBox/Footer/Legend" unique_id=1318066549]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.376471, 0.831373, 1, 1)
+theme_override_font_sizes/font_size = 13
+text = "● 进入待行区"
+vertical_alignment = 1
+
+[node name="LegendGo" type="Label" parent="Card/Stack/Work/MapBox/Footer/Legend" unique_id=1656981284]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.380392, 0.866667, 0.607843, 1)
+theme_override_font_sizes/font_size = 13
+text = "● 放行"
+vertical_alignment = 1
+
+[node name="SidebarScroll" type="ScrollContainer" parent="Card/Stack/Work" unique_id=1824305924]
+custom_minimum_size = Vector2(354, 0)
+layout_mode = 2
+horizontal_scroll_mode = 0
+
+[node name="Sidebar" type="VBoxContainer" parent="Card/Stack/Work/SidebarScroll" unique_id=371037308]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="LaneHeader" type="HBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar" unique_id=1474903169]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="LaneCaption" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/LaneHeader" unique_id=448738959]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.95, 0.95, 0.95, 1)
+theme_override_font_sizes/font_size = 16
+text = "所选车道"
+vertical_alignment = 1
+
+[node name="LaneLive" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/LaneHeader" unique_id=1713589525]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.627451, 0.627451, 0.627451, 1)
+theme_override_font_sizes/font_size = 14
+vertical_alignment = 1
+
+[node name="LaneSelect" type="OptionButton" parent="Card/Stack/Work/SidebarScroll/Sidebar" unique_id=449357496]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 39)
+layout_mode = 2
+tooltip_text = "也可直接点选图中的车道或斑马线"
+fit_to_longest_item = false
+
+[node name="Route" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar" unique_id=1282858172]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.376471, 0.831373, 1, 1)
+theme_override_font_sizes/font_size = 16
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="Commands" type="VBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar" unique_id=426817122]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 7
+
+[node name="CommandsSep" type="HSeparator" parent="Card/Stack/Work/SidebarScroll/Sidebar/Commands" unique_id=302049585]
+layout_mode = 2
+
+[node name="CommandsTitle" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/Commands" unique_id=1352366530]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.95, 0.95, 1)
+theme_override_font_sizes/font_size = 16
+text = "相位指令"
+vertical_alignment = 1
+
+[node name="CommandRow" type="HBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/Commands" unique_id=385978872]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="ModeStop" type="Button" parent="Card/Stack/Work/SidebarScroll/Sidebar/Commands/CommandRow" unique_id=702960686]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "在入口停车线前等候"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_colors/font_pressed_color = Color(1, 0.47451, 0.454902, 1)
+theme_override_colors/font_hover_pressed_color = Color(1, 0.47451, 0.454902, 1)
+theme_override_font_sizes/font_size = 15
+theme_override_styles/pressed = SubResource("StyleBoxFlat_choice_stop")
+theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_choice_stop")
+toggle_mode = true
+text = "停车"
+
+[node name="ModeEnterWait" type="Button" parent="Card/Stack/Work/SidebarScroll/Sidebar/Commands/CommandRow" unique_id=235293971]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "到橙线等候，由放行相位通过路口"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_colors/font_pressed_color = Color(0.376471, 0.831373, 1, 1)
+theme_override_colors/font_hover_pressed_color = Color(0.376471, 0.831373, 1, 1)
+theme_override_font_sizes/font_size = 15
+theme_override_styles/pressed = SubResource("StyleBoxFlat_choice_wait")
+theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_choice_wait")
+toggle_mode = true
+text = "进入待行区"
+
+[node name="ModeGo" type="Button" parent="Card/Stack/Work/SidebarScroll/Sidebar/Commands/CommandRow" unique_id=2073534567]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "通过路口"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_colors/font_pressed_color = Color(0.380392, 0.866667, 0.607843, 1)
+theme_override_colors/font_hover_pressed_color = Color(0.380392, 0.866667, 0.607843, 1)
+theme_override_font_sizes/font_size = 15
+theme_override_styles/pressed = SubResource("StyleBoxFlat_choice_go")
+theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_choice_go")
+toggle_mode = true
+text = "放行"
+
+[node name="Feedback" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar" unique_id=1563993342]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.64, 0.25, 1)
+theme_override_font_sizes/font_size = 15
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="Timing" type="VBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar" unique_id=593429029]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 7
+
+[node name="TimingSep" type="HSeparator" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing" unique_id=91125463]
+layout_mode = 2
+
+[node name="TimingTitle" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing" unique_id=1577902308]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.95, 0.95, 1)
+theme_override_font_sizes/font_size = 16
+text = "相位时长（秒）"
+vertical_alignment = 1
+
+[node name="TimingRow" type="HBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing" unique_id=1299950757]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="GreenColumn" type="VBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing/TimingRow" unique_id=412674834]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="GreenLabel" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing/TimingRow/GreenColumn" unique_id=873565862]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.380392, 0.866667, 0.607843, 1)
+theme_override_font_sizes/font_size = 14
+text = "绿灯"
+vertical_alignment = 1
+
+[node name="GreenField" type="LineEdit" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing/TimingRow/GreenColumn" unique_id=964161916]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(72, 30)
+layout_mode = 2
+tooltip_text = "直接输入数值
+按住左键左右拖动可调整"
+script = ExtResource("2_number")
+
+[node name="YellowColumn" type="VBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing/TimingRow" unique_id=399429158]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="YellowLabel" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing/TimingRow/YellowColumn" unique_id=1693236847]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.815686, 0.407843, 1)
+theme_override_font_sizes/font_size = 14
+text = "黄灯"
+vertical_alignment = 1
+
+[node name="YellowField" type="LineEdit" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing/TimingRow/YellowColumn" unique_id=697637962]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(72, 30)
+layout_mode = 2
+tooltip_text = "直接输入数值
+按住左键左右拖动可调整"
+script = ExtResource("2_number")
+
+[node name="AllRedColumn" type="VBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing/TimingRow" unique_id=579425731]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="AllRedLabel" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing/TimingRow/AllRedColumn" unique_id=812647515]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.47451, 0.454902, 1)
+theme_override_font_sizes/font_size = 14
+text = "全红"
+vertical_alignment = 1
+
+[node name="AllRedField" type="LineEdit" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing/TimingRow/AllRedColumn" unique_id=598639433]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(72, 30)
+layout_mode = 2
+tooltip_text = "相位切换前保持全红，供已进入路口的车辆驶离"
+script = ExtResource("2_number")
+
+[node name="Waiting" type="VBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar" unique_id=1206480273]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 7
+
+[node name="WaitingSep" type="HSeparator" parent="Card/Stack/Work/SidebarScroll/Sidebar/Waiting" unique_id=1379588118]
+layout_mode = 2
+
+[node name="WaitingTitle" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/Waiting" unique_id=793499191]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.95, 0.95, 1)
+theme_override_font_sizes/font_size = 16
+text = "待行区"
+vertical_alignment = 1
+
+[node name="KindRow" type="HBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/Waiting" unique_id=1410287987]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="KindOff" type="Button" parent="Card/Stack/Work/SidebarScroll/Sidebar/Waiting/KindRow" unique_id=1236654375]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_colors/font_pressed_color = Color(1, 0.64, 0.25, 1)
+theme_override_colors/font_hover_pressed_color = Color(1, 0.64, 0.25, 1)
+theme_override_font_sizes/font_size = 15
+theme_override_styles/pressed = SubResource("StyleBoxFlat_choice_value")
+theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_choice_value")
+toggle_mode = true
+text = "关闭"
+
+[node name="KindStraight" type="Button" parent="Card/Stack/Work/SidebarScroll/Sidebar/Waiting/KindRow" unique_id=123363010]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_colors/font_pressed_color = Color(1, 0.64, 0.25, 1)
+theme_override_colors/font_hover_pressed_color = Color(1, 0.64, 0.25, 1)
+theme_override_font_sizes/font_size = 15
+theme_override_styles/pressed = SubResource("StyleBoxFlat_choice_value")
+theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_choice_value")
+toggle_mode = true
+text = "直行"
+
+[node name="KindLeft" type="Button" parent="Card/Stack/Work/SidebarScroll/Sidebar/Waiting/KindRow" unique_id=311845183]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_colors/font_pressed_color = Color(1, 0.64, 0.25, 1)
+theme_override_colors/font_hover_pressed_color = Color(1, 0.64, 0.25, 1)
+theme_override_font_sizes/font_size = 15
+theme_override_styles/pressed = SubResource("StyleBoxFlat_choice_value")
+theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_choice_value")
+toggle_mode = true
+text = "左转"
+
+[node name="LengthRow" type="HBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/Waiting" unique_id=1704660784]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 7
+
+[node name="LengthCaption" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/Waiting/LengthRow" unique_id=701799150]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.909804, 0.909804, 0.909804, 1)
+theme_override_font_sizes/font_size = 15
+text = "长度（米）"
+vertical_alignment = 1
+
+[node name="LengthField" type="LineEdit" parent="Card/Stack/Work/SidebarScroll/Sidebar/Waiting/LengthRow" unique_id=780939274]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(108, 30)
+layout_mode = 2
+tooltip_text = "直接输入数值
+按住左键左右拖动可调整"
+script = ExtResource("2_number")
+
+[node name="ResetButton" type="Button" parent="Card/Stack/Work/SidebarScroll/Sidebar/Waiting/LengthRow" unique_id=883578249]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_font_sizes/font_size = 15
+text = "重置曲线"
+
+[node name="Details" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/Waiting" unique_id=822912476]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.909804, 0.909804, 0.909804, 1)
+theme_override_font_sizes/font_size = 14
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="RoadHeader" type="HBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar" unique_id=1294331468]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 0
+mouse_default_cursor_shape = 2
+theme_override_constants/separation = 6
+
+[node name="RoadAccent" type="ColorRect" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadHeader" unique_id=1593323716]
+custom_minimum_size = Vector2(3, 12)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(1, 0.501961, 0.094118, 1)
+
+[node name="RoadTitle" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadHeader" unique_id=912125108]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
+theme_override_font_sizes/font_size = 14
+text = "道路设置"
+
+[node name="RoadSpacer" type="Control" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadHeader" unique_id=2074111623]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="RoadArrow" type="Control" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadHeader" unique_id=203953918]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+script = ExtResource("4_arrow")
+
+[node name="RoadBody" type="VBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar" unique_id=1394125559]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="RoadRow" type="HBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody" unique_id=1022576578]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="RoadCaption" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/RoadRow" unique_id=1449651456]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.909804, 0.909804, 0.909804, 1)
+theme_override_font_sizes/font_size = 15
+vertical_alignment = 1
+
+[node name="RoadField" type="LineEdit" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/RoadRow" unique_id=762260009]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(108, 30)
+layout_mode = 2
+tooltip_text = "直接输入数值
+按住左键左右拖动可调整"
+script = ExtResource("2_number")
+
+[node name="Channel" type="VBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody" unique_id=827787215]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="ChannelEnabled" type="CheckButton" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/Channel" unique_id=1126993993]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+text = "右转专用道"
+
+[node name="ChannelRow" type="HBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/Channel" unique_id=661091180]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="WidthColumn" type="VBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/Channel/ChannelRow" unique_id=1421148783]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="WidthLabel" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/Channel/ChannelRow/WidthColumn" unique_id=1150702813]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.627451, 0.627451, 0.627451, 1)
+theme_override_font_sizes/font_size = 13
+text = "宽度（米）"
+vertical_alignment = 1
+
+[node name="ChannelWidth" type="LineEdit" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/Channel/ChannelRow/WidthColumn" unique_id=1858536413]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(108, 30)
+layout_mode = 2
+tooltip_text = "直接输入数值
+按住左键左右拖动可调整"
+script = ExtResource("2_number")
+
+[node name="TaperColumn" type="VBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/Channel/ChannelRow" unique_id=416245794]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="TaperLabel" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/Channel/ChannelRow/TaperColumn" unique_id=1744775237]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.627451, 0.627451, 0.627451, 1)
+theme_override_font_sizes/font_size = 13
+text = "渐变长度（米）"
+vertical_alignment = 1
+
+[node name="ChannelTaper" type="LineEdit" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/Channel/ChannelRow/TaperColumn" unique_id=1448333159]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(108, 30)
+layout_mode = 2
+tooltip_text = "直接输入数值
+按住左键左右拖动可调整"
+script = ExtResource("2_number")
+
+[node name="IslandColumn" type="VBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/Channel/ChannelRow" unique_id=250204236]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="IslandLabel" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/Channel/ChannelRow/IslandColumn" unique_id=1994525387]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.627451, 0.627451, 0.627451, 1)
+theme_override_font_sizes/font_size = 13
+text = "安全岛（米）"
+vertical_alignment = 1
+
+[node name="ChannelIsland" type="LineEdit" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/Channel/ChannelRow/IslandColumn" unique_id=556399482]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(108, 30)
+layout_mode = 2
+tooltip_text = "直接输入数值
+按住左键左右拖动可调整"
+script = ExtResource("2_number")
+
+[node name="CloseConfirm" type="ConfirmationDialog" parent="." unique_id=661072078]
+unique_name_in_owner = true
+title = "未保存的灯控修改"
+ok_button_text = "放弃修改"
+dialog_text = "放弃修改并返回路网？"
+cancel_button_text = "继续编辑"

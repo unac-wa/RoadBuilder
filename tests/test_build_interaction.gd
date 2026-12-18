@@ -232,7 +232,7 @@ func _test_alignment_priority() -> void:
 	HudBuildBus.build_constraint_toggled.emit(BuildConstraint.Kind.COLLINEAR, true)
 	_place(Vector3.ZERO)
 	var cursor := Vector3(30.0, 0.0, 40.0)
-	var caption := _editor._readout.get_node("Caption") as Label
+	var caption := _editor.hud.get_node("HUDRoot/HUDStack/BuildReadout/Caption") as Label
 	_shift(true)
 	_check(_straight_preview_end(cursor).is_equal_approx(Vector3(0.0, 0.0, 40.0)), "Shift leaves the selected alignment in effect")
 	_check(caption.text.contains("共线对齐") and not caption.text.contains("Shift"), "the readout reports the applied alignment while Shift is held")
@@ -475,7 +475,7 @@ func _click_build_elevation(point: Vector3) -> void:
 
 func _build_preview_caption(point: Vector3) -> String:
 	_editor.call(&"_refresh_build_ghost", PointHit.hit(point))
-	return (_editor._readout.get_node("Caption") as Label).text
+	return (_editor.hud.get_node("HUDRoot/HUDStack/BuildReadout/Caption") as Label).text
 
 
 func _test_junction_capture_preview() -> void:

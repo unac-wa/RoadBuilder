@@ -2,7 +2,7 @@ class_name HudJunctionMarkings
 extends HudBlock
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=hud_junction_markings|extends=HudBlock|deps=block_base.gd,hud_style.gd,ui_factory.gd,junction_bus.gd,session_bus.gd,junction_marking_entry.gd,crosswalk_entry.gd,save_confirm_button.gd,marking_pick_row.gd,crosswalk_row.gd|callers=hud.gd,main_base.gd|risk=3
+#@ai:role=hud_junction_markings|extends=HudBlock|deps=block_base.gd,hud_style.gd,hud_tree_util.gd,junction_bus.gd,session_bus.gd,model/junction_marking_entry.gd,model/crosswalk_entry.gd,save_confirm_button.gd,marking_pick_row.gd,crosswalk_row.gd|callers=hud.gd,main_base.gd|risk=3
 #@ai:tags=hud,junction,junction.marking,crosswalk,row,row.pool,row.budget,highlight,hover,clear.all,auto.label,scene.template
 # @AI:INVARIANT junction row key is "x:edge:slot" for crosswalks, "c:id" / "t:..." for custom and seam links
 # @AI:INVARIANT row widgets come from marking_row.tscn: form, pattern, colour, remove
@@ -82,7 +82,7 @@ func _on_markings_changed(entries: Array) -> void:
 	var keys := PackedStringArray()
 	for entry: JunctionMarkingEntry in entries:
 		keys.append(entry.key)
-	var same := HudUiFactory.keys_match(keys, _keys) and not _build_pending
+	var same := HudTreeUtil.has_same_keys(keys, _keys) and not _build_pending
 	_abort_clear()
 	_is_syncing = true
 	_keys = keys
@@ -397,7 +397,7 @@ func _on_crosswalk_changed(entries: Array) -> void:
 	var keys := PackedStringArray()
 	for entry: CrosswalkEntry in entries:
 		keys.append(entry.key)
-	var same := HudUiFactory.keys_match(keys, _crosswalk_keys)
+	var same := HudTreeUtil.has_same_keys(keys, _crosswalk_keys)
 	_is_syncing = true
 	_crosswalk_keys = keys
 	if same:
@@ -417,18 +417,18 @@ func _on_crosswalk_cleared() -> void:
 	_crosswalk_length_rows.clear()
 	_crosswalk_color_rows.clear()
 	_crosswalk_rows.clear()
-	HudUiFactory.free_children(_crosswalk_box)
+	HudTreeUtil.clear_children(_crosswalk_box)
 
 
 # @AI:FN <=_on_crosswalk_changed ; one template row per arm: length field + unit + colour
 func _rebuild_crosswalk_rows(entries: Array) -> void:
-	HudUiFactory.free_children(_crosswalk_box)
+	HudTreeUtil.clear_children(_crosswalk_box)
 	_crosswalk_length_rows.clear()
 	_crosswalk_color_rows.clear()
 	_crosswalk_rows.clear()
 	for entry: CrosswalkEntry in entries:
 		var key := entry.key
-		var row := CROSSWALK_ROW_SCENE.instantiate() as CrosswalkRowItem
+		var row := CROSSWALK_ROW_SCENE.instantiate() as CrosswalkRow
 		_crosswalk_box.add_child(row)
 		var field := row.length_field
 		field.set_value(entry.length)

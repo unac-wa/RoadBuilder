@@ -3,7 +3,7 @@ extends Control
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_block_base|deps=none|callers=all hud blocks|risk=1
-#@ai:tags=hud,block,base,attach,sync.guard
+#@ai:tags=hud,block,base,attach,sync.guard,emit
 # @AI:INVARIANT a block owns only its own widgets and never reaches into another block
 # @AI:INVARIANT cross block traffic goes through the region buses owned by the shell
 # @AI:WHY separate base: bars and pages share the attach contract without a class chain
@@ -29,3 +29,18 @@ func build() -> void:
 # @AI:FN <=hud.gd:_layout_floats ; floating blocks reposition themselves in design units
 func layout(_view: Vector2) -> void:
 	pass
+
+
+# @AI:FN <=surface_page.gd:build ; forward one field edit to its bus unless mirroring is active
+# @AI:WHY bind order: the field value arrives first, the bound bus signal follows
+func _emit_value(value: float, bus_signal: Signal) -> void:
+	if _is_syncing:
+		return
+	bus_signal.emit(value)
+
+
+# @AI:FN <=surface_page.gd:build ; forward a two-argument field edit (at_b, value) unless mirroring
+func _emit_pair(value: float, at_b: bool, bus_signal: Signal) -> void:
+	if _is_syncing:
+		return
+	bus_signal.emit(at_b, value)

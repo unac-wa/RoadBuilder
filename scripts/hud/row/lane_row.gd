@@ -1,4 +1,4 @@
-class_name LaneRowItem
+class_name LaneRow
 extends HBoxContainer
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md

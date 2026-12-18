@@ -1,6 +1,6 @@
 extends Node
 
-const MixedRoadFields := preload("res://scripts/hud/model/mixed_road_fields.gd")
+const MixedRoadFields := preload("res://scripts/game/app/model/mixed_road_fields.gd")
 
 # Exercise real GUI dispatch with a detached presentation model, without the road scene or a save file.
 var _failures := 0

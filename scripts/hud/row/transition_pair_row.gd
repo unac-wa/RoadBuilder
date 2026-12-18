@@ -1,4 +1,4 @@
-class_name TransitionPairRowItem
+class_name TransitionPairRow
 extends HBoxContainer
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md

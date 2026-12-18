@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_choice"]
+bg_color = Color(0.268941, 0.211153, 0.146765, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(1, 0.64, 0.25, 1)
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_right = 5
+corner_radius_bottom_left = 5
+
+[node name="SignalPhaseTab" type="Button"]
+custom_minimum_size = Vector2(0, 36)
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_colors/font_pressed_color = Color(1, 0.64, 0.25, 1)
+theme_override_colors/font_hover_pressed_color = Color(1, 0.64, 0.25, 1)
+theme_override_font_sizes/font_size = 15
+theme_override_styles/pressed = SubResource("StyleBoxFlat_choice")
+theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_choice")
+toggle_mode = true

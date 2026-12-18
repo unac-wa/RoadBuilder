@@ -1,6 +1,10 @@
 extends RefCounted
 
-# A snapshot of the differences from the primary road in a batch selection.
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
+#@ai:role=model_mixed_road_fields|deps=none|callers=road_selection.gd,surface_bus.gd,surface_page.gd,lane_page.gd,lane_section.gd|risk=1
+#@ai:tags=model,mixed,road.fields,batch,selection
+# @AI:WHY snapshot: differences from the primary road in a batch selection
+
 var width := false
 var sidewalk_left := false
 var sidewalk_right := false

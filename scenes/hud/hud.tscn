@@ -63,6 +63,17 @@ layout_mode = 0
 [node name="BuildReadout" parent="HUDRoot/HUDStack" instance=ExtResource("11_build_readout")]
 layout_mode = 1
 
+[node name="JunctionMapButton" type="Button" parent="HUDRoot/HUDStack"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(158, 36)
+layout_mode = 0
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"PrimaryButton"
+tooltip_text = "打开路口俯视图，调整信号灯、斑马线、停车线和待行区"
+text = "在路口上编辑"
+
 [node name="RadialMenu" type="Control" parent="HUDRoot" unique_id=82262907]
 unique_name_in_owner = true
 layout_mode = 1
@@ -73,3 +84,9 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("4_radial")
+
+[node name="SelectionBox" type="ColorRect" parent="."]
+unique_name_in_owner = true
+visible = false
+mouse_filter = 2
+color = Color(1, 0.51, 0.09, 0.23)

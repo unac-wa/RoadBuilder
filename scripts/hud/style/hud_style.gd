@@ -2,7 +2,7 @@ class_name HudStyle
 extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=hud_style|deps=ui_factory.gd,drag_number.gd,collapse_arrow.gd,marking_catalog.gd,road_graph.gd,lane.gd|callers=all hud blocks|risk=2
+#@ai:role=hud_style|deps=drag_number.gd,collapse_arrow.gd,marking_catalog.gd,road_graph.gd,lane.gd|callers=all hud blocks|risk=2
 #@ai:tags=hud,style,theme,palette,metric,builder,section,number.field,option
 # @AI:INVARIANT one palette and one metric table for every block: no block declares its own
 # @AI:INVARIANT builders only create widgets, they never read or write data layer state
@@ -187,53 +187,7 @@ const LANE_DIRECTION_FORWARD := 0
 const LANE_DIRECTION_REVERSE := 1
 
 
-# @AI:BLOCK tags=builder,section
-# @AI:FN <=blocks ; accent bar + title row shared by every section
-static func section_header(title: String) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override(&"separation", 6)
-	row.add_child(HudUiFactory.accent_bar(12.0, COLOR_ACCENT))
-	row.add_child(HudUiFactory.label(title, FONT_SECTION, COLOR_SUBTITLE))
-	return row
-
-
-# @AI:FN <=section_header ; adds the header row to a card body
-static func section(parent: Control, title: String) -> void:
-	parent.add_child(section_header(title))
-
-
-# @AI:FN <=blocks ; header toggles its own body, expanded by default
-static func collapsible_section(parent: Control, title: String, extra: Label = null, expanded := true) -> VBoxContainer:
-	var header := section_header(title)
-	for child in header.get_children():
-		(child as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if extra != null:
-		extra.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		extra.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		extra.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		extra.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		header.add_child(extra)
-	else:
-		var spacer := Control.new()
-		spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		header.add_child(spacer)
-	var arrow := CollapseArrow.new()
-	arrow.tint = COLOR_MUTED
-	header.add_child(arrow)
-	header.mouse_filter = Control.MOUSE_FILTER_STOP
-	header.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	parent.add_child(header)
-	var body := VBoxContainer.new()
-	body.add_theme_constant_override(&"separation", LANE_ROW_SEPARATION)
-	body.visible = expanded
-	parent.add_child(body)
-	arrow.set_expanded(expanded)
-	body.set_meta("fold_arrow", arrow)
-	header.gui_input.connect(_toggle_collapsible.bind(body, arrow))
-	return body
-
-
+# @AI:BLOCK tags=section,fold,adopt
 # @AI:FN <=collapsible header gui_input ; left press folds or unfolds the body
 static func _toggle_collapsible(event: InputEvent, body: VBoxContainer, arrow: CollapseArrow) -> void:
 	if not (event is InputEventMouseButton):
@@ -267,13 +221,8 @@ static func card_style() -> StyleBoxFlat:
 	return style
 
 
-# @AI:BLOCK tags=builder,number.field,option
-# @AI:FN <=number_row, blocks ; configured drag-number field, no parent row
-static func make_number_field(min_v: float, max_v: float, step_v: float, value: float, decimals: int, show_plus := false, clamp_range := true) -> DragNumber:
-	return bind_number_field(DragNumber.new(), min_v, max_v, step_v, value, decimals, show_plus, clamp_range)
-
-
-# @AI:FN <=make_number_field, scene fields ; same config on a field that already exists
+# @AI:BLOCK tags=number.field,option
+# @AI:FN <=scene fields, junction_page.gd, surface_page.gd ; same config on a field that already exists
 static func bind_number_field(field: DragNumber, min_v: float, max_v: float, step_v: float, value: float, decimals: int, show_plus := false, clamp_range := true) -> DragNumber:
 	field.min_value = min_v
 	field.max_value = max_v
@@ -284,23 +233,6 @@ static func bind_number_field(field: DragNumber, min_v: float, max_v: float, ste
 	field.custom_minimum_size = Vector2(NUMBER_FIELD_WIDTH, CONTROL_HEIGHT - 8.0)
 	field.tooltip_text = "直接输入数值\n按住左键左右拖动可调整"
 	field.set_value(value)
-	return field
-
-
-# @AI:FN <=blocks ; label + drag-number field + unit, replaces the old slider row
-static func number_row(parent: Control, title: String, min_v: float, max_v: float, step_v: float, value: float, decimals: int, show_plus := false, clamp_range := true) -> DragNumber:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override(&"separation", CARD_SEPARATION)
-	parent.add_child(row)
-	var title_label := HudUiFactory.label(title, FONT_ROW, COLOR_ROW_LABEL)
-	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(title_label)
-	var field := make_number_field(min_v, max_v, step_v, value, decimals, show_plus, clamp_range)
-	row.add_child(field)
-	var unit := HudUiFactory.label("m", FONT_SMALL, COLOR_MUTED)
-	unit.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(unit)
 	return field
 
 

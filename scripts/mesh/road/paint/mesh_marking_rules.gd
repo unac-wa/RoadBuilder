@@ -42,13 +42,9 @@ static func stop_solid_zone(deg: int, approach: bool, length: float, span: float
 
 # @AI:BLOCK tags=marking.style,form,slot,median
 # @AI:FN <=context/mesh_context.gd:_auto_boundary, _boundary_trim, paint/mesh_edge_paint.gd:_build_gap_markings ; travel direction of the nearest non-median lane
+# @AI:WHY catalog owned: one walk feeds MarkingCatalog.auto_boundary for road paint and HUD labels
 static func flow_forward(lanes: Array[Lane], index: int, step: int) -> int:
-	var i := index
-	while i >= 0 and i < lanes.size():
-		if not Lane.is_median(lanes[i].kind):
-			return 1 if lanes[i].forward else 0
-		i += step
-	return -1
+	return MarkingCatalog.flow_forward(lanes, index, step)
 
 
 # @AI:FN <=context/mesh_context.gd:_slot_geometry, paint/mesh_edge_paint.gd, paint/mesh_marks.gd

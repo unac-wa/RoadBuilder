@@ -84,10 +84,10 @@ func _ready() -> void:
 	for selected_lane in [false, true]:
 		wheel.configure(RoadHUD.SelectionMode.ROAD, selected_lane)
 		var canvas := wheel.get_global_transform_with_canvas()
-		var center := Vector2.ONE * RoadRadialMenu.EDGE_MARGIN
+		var center := Vector2.ONE * HudRadialMenu.EDGE_MARGIN
 		wheel.open(canvas * center)
-		wheel.set_cursor(canvas * (center + Vector2.UP * RoadRadialMenu.LABEL_RADIUS))
-		_check(wheel.current_action() == RoadRadialMenu.Action.MARKINGS, "road and lane share marking shortcut")
+		wheel.set_cursor(canvas * (center + Vector2.UP * HudRadialMenu.LABEL_RADIUS))
+		_check(wheel.current_action() == HudRadialMenu.Action.MARKINGS, "road and lane share marking shortcut")
 		_app._wheel_edge = a
 		_app._lane_active = selected_lane
 		_app._apply_radial_action(wheel.current_action())
@@ -101,7 +101,7 @@ func _ready() -> void:
 	_app._on_lane_selected(0)
 	HudLaneBus.lane_markings_requested.emit(0)
 	_check(not _app._lane_active and _app.builder._ctx.selected_lane_highlight == -1, "lane menu clears lane highlight")
-	_check(_app.hud.markings_open(), "markings tab suppresses lane hover")
+	_check(_app.hud.is_markings_open(), "markings tab suppresses lane hover")
 	_test_radial_motion(a)
 	_app._clear_selection()
 	var preset := RoadPreset.from_edge(graph.edges[a], "Test", RoadPreset.CATEGORY_CUSTOM)
@@ -130,9 +130,9 @@ func _ready() -> void:
 func _test_radial_motion(edge: int) -> void:
 	var wheel := _app.hud.radial_menu
 	var canvas := wheel.get_global_transform_with_canvas()
-	var center := Vector2.ONE * RoadRadialMenu.EDGE_MARGIN
+	var center := Vector2.ONE * HudRadialMenu.EDGE_MARGIN
 	var anchor := canvas * center
-	var first_slot := canvas * (center + Vector2.UP * RoadRadialMenu.LABEL_RADIUS)
+	var first_slot := canvas * (center + Vector2.UP * HudRadialMenu.LABEL_RADIUS)
 	wheel.configure(RoadHUD.SelectionMode.ROAD, false)
 	wheel.open(anchor)
 	wheel._motion.custom_step(0.1)
@@ -151,7 +151,7 @@ func _test_radial_motion(edge: int) -> void:
 	_check(wheel.visible and wheel.modulate.a > 0.0 and wheel.modulate.a < 1.0, "confirmed wheel fades")
 	_check(is_equal_approx(wheel._spread, spread) and is_equal_approx(wheel._sector_lifts[0], lift),
 		"confirmation freezes geometry during fade")
-	wheel._motion.custom_step(RoadRadialMenu.FADE_TIME)
+	wheel._motion.custom_step(HudRadialMenu.FADE_TIME)
 	_check(not wheel.visible, "fade completes by hiding the wheel")
 	wheel.open(anchor)
 	wheel.set_cursor(first_slot)

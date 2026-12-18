@@ -221,8 +221,8 @@ func _raw_outward(nid: int, eid: int) -> Vector3:
 		var offset := edge.ctrl_a if nid == edge.a else edge.ctrl_b
 		if offset.length() > RoadGeometry.EPS:
 			return offset.normalized()
-	var other := ctx.snap_other(eid, nid)
-	var chord := RoadGeometry.arm_outward_chord(ctx.snap_node(other), ctx.snap_node(nid))
+	var other_node := ctx.snap_other(eid, nid)
+	var chord := RoadGeometry.arm_outward_chord(ctx.snap_node(other_node), ctx.snap_node(nid))
 	if chord == Vector3.ZERO:
 		return Vector3.FORWARD
 	return chord
@@ -548,11 +548,11 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 			continue
 		# @AI:WHY ramp port trim is fixed: shrink only the ordinary far end to fit the budget
 		if node_a.ramp or node_b.ramp:
-			var other := node_b if node_a.ramp else node_a
+			var other_node := node_b if node_a.ramp else node_a
 			var ramp_trim := node_a.get_trim(eid) if node_a.ramp else node_b.get_trim(eid)
 			var allowance := maxf(budget - ramp_trim, 0.0)
-			if other.get_trim(eid) > allowance:
-				other.trim[eid] = allowance
+			if other_node.get_trim(eid) > allowance:
+				other_node.trim[eid] = allowance
 			continue
 		var scale := budget / sum
 		node_a.trim[eid] = node_a.get_trim(eid) * scale

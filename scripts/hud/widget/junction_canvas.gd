@@ -1,5 +1,10 @@
+class_name HudJunctionCanvas
 extends Control
 
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
+#@ai:role=hud_junction_canvas|extends=Control|deps=junction_lane_path.gd,lane.gd,signal_plan.gd,junction_design.gd,hud_style.gd|callers=signal_map_editor.gd|risk=4
+#@ai:tags=junction,canvas,map,pick,drag,wait.curve,zoom,pan,top.down
+# @AI:INVARIANT drag previews never mutate a live lane path
 # Top-down XZ projection in metres. Drag previews never mutate a live lane path.
 const JunctionPath = preload("res://scripts/core/road/junction_lane_path.gd")
 const INK := Color("#10171e")
@@ -403,7 +408,7 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		if _drag == Drag.PAN:
 			_pan += event.relative
-		elif dragging():
+		elif is_dragging():
 			_move(event.position)
 		else:
 			var handle := _handle(event.position)
@@ -451,7 +456,7 @@ func _gui_input(event: InputEvent) -> void:
 						_start_pan(MOUSE_BUTTON_LEFT)
 			elif _pan_button == MOUSE_BUTTON_LEFT:
 				cancel_drag()
-			elif dragging():
+			elif is_dragging():
 				_move(pos)
 				if _moved and not _invalid:
 					if _drag == Drag.STOP:
@@ -497,14 +502,14 @@ func _move(pos: Vector2) -> void:
 	hint_changed.emit("曲线回折或超出范围" if _invalid else "待行长度 %.1f 米" % _preview.stop)
 
 
-func dragging() -> bool:
+func is_dragging() -> bool:
 	return _drag != Drag.NONE and _drag != Drag.PAN
 
 
 func _leave() -> void:
 	_hover = -1
 	_hover_handle = Drag.NONE
-	if not dragging():
+	if not is_dragging():
 		mouse_default_cursor_shape = CURSOR_DRAG if _drag == Drag.PAN else CURSOR_ARROW
 		hint_changed.emit("")
 	queue_redraw()

@@ -8,7 +8,7 @@ signal width_committed(value: float)
 signal order_requested(from_index: int, to_index: int)
 signal menu_requested(position: Vector2)
 
-const MixedRoadFields := preload("res://scripts/hud/model/mixed_road_fields.gd")
+const MixedRoadFields := preload("res://scripts/game/app/model/mixed_road_fields.gd")
 
 const GRIP := 4.0
 const DRAG_THRESHOLD := 4.0

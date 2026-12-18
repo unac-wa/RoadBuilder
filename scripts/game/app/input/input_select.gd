@@ -1,9 +1,9 @@
 class_name RoadBuilderInputSelect
-extends RoadBuilderInputPaint
+extends RoadBuilderUI
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=input_select|extends=input/input_paint.gd|deps=input/input_guide.gd,selection_presenter.gd,main_base.gd|next=input/input_delete.gd|risk=4
-#@ai:tags=select,pick,node.drag,member.drag,arm.drag,curve.handle,junction.ring
+#@ai:role=input_select|extends=main_ui.gd|deps=main_ui.gd,selection_presenter.gd,main_base.gd,road_replace.gd,road_preset.gd,road_graph.gd,road_geometry.gd|next=input/input_build.gd|risk=4
+#@ai:tags=select,pick,node.drag,member.drag,arm.drag,curve.handle,junction.ring,replace,replace.rect,box.pick,road.preset,delete,node.delete,edge.delete,junction.delete
 
 # @AI:VAR junction ring pick: the drawn ring is the pick area, radius must cover its outer edge plus margin
 const NODE_RING_PICK_MARGIN := 0.5
@@ -224,3 +224,80 @@ func _finish_shape_drag(commit: bool) -> void:
 		_update_markers()
 		if commit:
 			_update_info(false)
+
+
+# @AI:FN <=_line_click replace branch ; one click swaps the road under the cursor
+func _replace_click(point: Vector3) -> void:
+	var edge_id := builder.pick_edge_at(point, edge_pick, point.y)
+	if edge_id == -1:
+		hud.set_info("道路替换: 点击道路直接替换,或按住左键拖出选框批量替换")
+		return
+	_apply_replace(PackedInt32Array([edge_id]))
+
+
+# @AI:FN <=_replace_click, box release ; belongs to the caller mouse transaction
+func _apply_replace(edge_ids: PackedInt32Array) -> void:
+	if _replace_preset == null:
+		hud.set_info("道路替换: 先在顶部选择目标道路类型")
+		return
+	if edge_ids.is_empty():
+		hud.set_info("道路替换: 这个范围内没有道路")
+		return
+	var applied := RoadReplace.apply_many(graph, edge_ids, _replace_preset, _replace_keep_width)
+	_update_info()
+	hud.set_info("已替换 %d 条道路为 %s,走向与曲线保持不变" % [applied, _replace_preset.name])
+
+
+# @AI:FN delete tool: node or whole junction first (cascades its edges), then edge
+func _delete_click(point: Vector3) -> void:
+	_cancel_guide_click()
+	var node_id := graph.nearest_node(point, node_pick)
+	if node_id != -1:
+		# @AI:WHY junction: deleting one member alone would leave an armless hull and orphan arms
+		if graph.is_junction_member(node_id):
+			Log.info("delete junction jid=%d member=%d" % [graph.junction_of(node_id), node_id], "main", "_delete_click")
+			graph.remove_junction(graph.junction_of(node_id))
+		else:
+			Log.info("delete node=%d" % node_id, "main", "_delete_click")
+			graph.remove_node(node_id)
+		_clear_selection()
+		_update_markers()
+		_update_info()
+		return
+	# @AI:WHY curve pick: the straight node-to-node rectangle missed bent roads and their ends
+	var edge_id := -1 if builder == null else builder.pick_edge_at(point, edge_pick, point.y)
+	if edge_id != -1:
+		Log.info("delete edge=%d" % edge_id, "main", "_delete_click")
+		graph.remove_edge_cascade(edge_id)
+		_clear_selection()
+		_update_markers()
+		_update_info()
+	else:
+		Log.debug("delete miss at (%.1f, %.1f)" % [point.x, point.z], "main", "_delete_click")
+
+
+# @AI:FN <=delete_selected action ; node branch wins over edge branch
+func _delete_selection() -> void:
+	# @AI:WHY before the removal: a wire pointing at a deleted lane must not survive
+	_cancel_guide_click()
+	_begin_edit()
+	if _selected_node != -1 and graph.nodes.has(_selected_node):
+		# @AI:WHY junction: the selection holds the rep, the whole group must go with it
+		if graph.is_junction_member(_selected_node):
+			Log.info("delete selection junction jid=%d rep=%d" % [graph.junction_of(_selected_node), _selected_node], "main", "_delete_selection")
+			graph.remove_junction(graph.junction_of(_selected_node))
+		else:
+			Log.info("delete selection node=%d" % _selected_node, "main", "_delete_selection")
+			graph.remove_node(_selected_node)
+		_clear_selection()
+		_update_markers()
+		_update_info()
+	elif _selected_edge != -1 and graph.edges.has(_selected_edge):
+		Log.info("delete selection edge=%d" % _selected_edge, "main", "_delete_selection")
+		graph.remove_edge_cascade(_selected_edge)
+		_selected_edge = -1
+		_selected_lane = -1
+		_update_markers()
+		_update_info()
+	_end_edit("delete")
+	_sync_history_buttons()

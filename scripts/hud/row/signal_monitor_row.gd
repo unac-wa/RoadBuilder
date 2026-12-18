@@ -1,4 +1,4 @@
-class_name SignalMonitorRowItem
+class_name SignalMonitorRow
 extends HBoxContainer
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md

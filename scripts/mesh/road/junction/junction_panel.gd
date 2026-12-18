@@ -540,7 +540,7 @@ static func _append_corner_curve(loop: PackedVector2Array, elevations: PackedFlo
 	if has_band:
 		node.corner_inner.append(points)
 		node.corner_outer.append(outer)
-	if JunctionConfig.debug_on():
+	if JunctionConfig.is_debug_on():
 		Log.debug("group=%d rep=%d members=%d arm=edge:%d angle=%.1f gap=%.2f reason=corner_cubic" % [node.group, node.group, node.arms.size(), arm.edge_id, rad_to_deg(arm.dir.angle_to(next.dir)), absf(points[int(points.size() * 0.5)].distance_to(arm.c_left.lerp(next.c_right, 0.5)))], "junction", "_append_corner_curve")
 
 

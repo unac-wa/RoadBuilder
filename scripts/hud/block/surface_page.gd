@@ -9,7 +9,7 @@ extends HudBlock
 # @AI:WHY width mirror: the lane page shows the lane total against the road width, it needs the
 # current value even when the push came from set_values rather than from the lock delta path
 
-const MixedRoadFields := preload("res://scripts/hud/model/mixed_road_fields.gd")
+const MixedRoadFields := preload("res://scripts/game/app/model/mixed_road_fields.gd")
 
 # @AI:VAR scene chrome: the road section header, body and fold arrow are built by the .tscn
 @onready var _road_header: HBoxContainer = %RoadHeader
@@ -65,37 +65,37 @@ func _build_width_lock() -> void:
 # @AI:FN <=build ; range/step/decimals come from HudStyle, the widgets come from the scene
 func _build_fields() -> void:
 	HudStyle.bind_number_field(_width_field, HudStyle.WIDTH_MIN, HudStyle.WIDTH_MAX, HudStyle.WIDTH_STEP, RoadEdge.DEFAULT_WIDTH, 2, false, false)
-	_width_field.value_changed.connect(_on_width_changed)
+	_width_field.value_changed.connect(_emit_value.bind(HudSurfaceBus.width_changed))
 	HudStyle.bind_number_field(_sidewalk_left_field, HudStyle.SIDEWALK_MIN, HudStyle.SIDEWALK_MAX, HudStyle.SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK, 2)
 	_sidewalk_left_field.custom_minimum_size.x = HudStyle.SIDEWALK_FIELD_WIDTH
 	_sidewalk_left_field.tooltip_text = "左人行道宽度\n直接输入，或按住左键左右拖动"
-	_sidewalk_left_field.value_changed.connect(_on_sidewalk_left_changed)
+	_sidewalk_left_field.value_changed.connect(_emit_value.bind(HudSurfaceBus.sidewalk_left_changed))
 	HudStyle.bind_number_field(_sidewalk_right_field, HudStyle.SIDEWALK_MIN, HudStyle.SIDEWALK_MAX, HudStyle.SIDEWALK_STEP, RoadEdge.DEFAULT_SIDEWALK, 2)
 	_sidewalk_right_field.custom_minimum_size.x = HudStyle.SIDEWALK_FIELD_WIDTH
 	_sidewalk_right_field.tooltip_text = "右人行道宽度\n直接输入，或按住左键左右拖动"
-	_sidewalk_right_field.value_changed.connect(_on_sidewalk_right_changed)
+	_sidewalk_right_field.value_changed.connect(_emit_value.bind(HudSurfaceBus.sidewalk_right_changed))
 	HudStyle.bind_number_field(_stop_solid_field, HudStyle.STOP_SOLID_MIN, HudStyle.STOP_SOLID_MAX, HudStyle.STOP_SOLID_STEP, RoadEdge.DEFAULT_STOP_SOLID, 2)
-	_stop_solid_field.value_changed.connect(_on_stop_solid_changed)
+	_stop_solid_field.value_changed.connect(_emit_value.bind(HudSurfaceBus.stop_solid_changed))
 	# @AI:VAR elevation row: node heights are shared by every incident road
 	HudStyle.bind_number_field(_height_a_field, HudStyle.HEIGHT_MIN, HudStyle.HEIGHT_MAX, HudStyle.HEIGHT_STEP, 0.0, 2)
 	_height_a_field.custom_minimum_size.x = HudStyle.SIDEWALK_FIELD_WIDTH
 	_height_a_field.tooltip_text = "起点节点高程\n高程由相连道路共享,改一处两边同步抬升"
-	_height_a_field.value_changed.connect(_on_height_a_changed)
+	_height_a_field.value_changed.connect(_emit_pair.bind(false, HudSurfaceBus.node_height_changed))
 	HudStyle.bind_number_field(_height_b_field, HudStyle.HEIGHT_MIN, HudStyle.HEIGHT_MAX, HudStyle.HEIGHT_STEP, 0.0, 2)
 	_height_b_field.custom_minimum_size.x = HudStyle.SIDEWALK_FIELD_WIDTH
 	_height_b_field.tooltip_text = "终点节点高程\n高程由相连道路共享,改一处两边同步抬升"
-	_height_b_field.value_changed.connect(_on_height_b_changed)
+	_height_b_field.value_changed.connect(_emit_pair.bind(true, HudSurfaceBus.node_height_changed))
 	# @AI:VAR transition row: 0 = follow the auto shared grade, larger = flatter entry
 	HudStyle.bind_number_field(_ramp_a_field, HudStyle.RAMP_MIN, HudStyle.RAMP_MAX, HudStyle.RAMP_STEP, 0.0, 2)
 	_ramp_a_field.custom_minimum_size.x = HudStyle.SIDEWALK_FIELD_WIDTH
 	_ramp_a_field.tooltip_text = "起点竖曲线长度\n0 = 跟随相邻道路坡度,数值越大进出越平缓"
-	_ramp_a_field.value_changed.connect(_on_ramp_a_changed)
+	_ramp_a_field.value_changed.connect(_emit_pair.bind(false, HudSurfaceBus.vertical_curve_changed))
 	HudStyle.bind_number_field(_ramp_b_field, HudStyle.RAMP_MIN, HudStyle.RAMP_MAX, HudStyle.RAMP_STEP, 0.0, 2)
 	_ramp_b_field.custom_minimum_size.x = HudStyle.SIDEWALK_FIELD_WIDTH
 	_ramp_b_field.tooltip_text = "终点竖曲线长度\n0 = 跟随相邻道路坡度,数值越大进出越平缓"
-	_ramp_b_field.value_changed.connect(_on_ramp_b_changed)
+	_ramp_b_field.value_changed.connect(_emit_pair.bind(true, HudSurfaceBus.vertical_curve_changed))
 	HudStyle.bind_number_field(_lane_offset_field, HudStyle.LANE_OFFSET_MIN, HudStyle.LANE_OFFSET_MAX, HudStyle.LANE_OFFSET_STEP, 0.0, 2, true, false)
-	_lane_offset_field.value_changed.connect(_on_lane_offset_changed)
+	_lane_offset_field.value_changed.connect(_emit_value.bind(HudSurfaceBus.lane_offset_changed))
 	_fields = {
 		&"width": _width_field,
 		&"sidewalk_left": _sidewalk_left_field,
@@ -129,69 +129,6 @@ func _on_mixed_fields(fields: MixedRoadFields) -> void:
 
 
 # @AI:BLOCK tags=hud.surface,edit
-# Only the application's accepted width can update the shared readout.
-func _on_width_changed(value: float) -> void:
-	if _is_syncing:
-		return
-	HudSurfaceBus.width_changed.emit(value)
-
-
-# @AI:FN <=left sidewalk field ; emit gated, the field already shows the value
-func _on_sidewalk_left_changed(value: float) -> void:
-	if _is_syncing:
-		return
-	HudSurfaceBus.sidewalk_left_changed.emit(value)
-
-
-# @AI:FN <=right sidewalk field ; emit gated, the field already shows the value
-func _on_sidewalk_right_changed(value: float) -> void:
-	if _is_syncing:
-		return
-	HudSurfaceBus.sidewalk_right_changed.emit(value)
-
-
-# @AI:FN <=stop solid field ; emit gated, the field already shows the value
-func _on_stop_solid_changed(value: float) -> void:
-	if _is_syncing:
-		return
-	HudSurfaceBus.stop_solid_changed.emit(value)
-
-
-# @AI:FN <=height field ; elevation lives on the shared node of the selected edge
-func _on_height_a_changed(value: float) -> void:
-	if _is_syncing:
-		return
-	HudSurfaceBus.node_height_changed.emit(false, value)
-
-
-# @AI:FN <=height field ; elevation lives on the shared node of the selected edge
-func _on_height_b_changed(value: float) -> void:
-	if _is_syncing:
-		return
-	HudSurfaceBus.node_height_changed.emit(true, value)
-
-
-# @AI:FN <=ramp field ; edge-scoped transition length
-func _on_ramp_a_changed(value: float) -> void:
-	if _is_syncing:
-		return
-	HudSurfaceBus.vertical_curve_changed.emit(false, value)
-
-
-# @AI:FN <=ramp field ; edge-scoped transition length
-func _on_ramp_b_changed(value: float) -> void:
-	if _is_syncing:
-		return
-	HudSurfaceBus.vertical_curve_changed.emit(true, value)
-
-
-# @AI:FN <=lane offset field ; shifts the whole lane group inside the carriageway
-func _on_lane_offset_changed(value: float) -> void:
-	if _is_syncing:
-		return
-	HudSurfaceBus.lane_offset_changed.emit(value)
-
-
 # @AI:FN <=width lock ; locked disables typing and dragging the width field
 func _on_width_lock_toggled(pressed: bool) -> void:
 	_lane_width_locked = pressed

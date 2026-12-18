@@ -1,14 +1,13 @@
 class_name RoadBuilderInputBuild
-extends RoadBuilderInputDelete
+extends RoadBuilderInputSelect
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=input_build|extends=input/input_delete.gd|deps=main_base.gd,road_topology.gd,build_mode.gd,road_geometry.gd,road_graph.gd,curve_util.gd,junction_config.gd,ramp_probe.gd,ramp_port.gd|next=input/input_topology.gd|risk=5
+#@ai:role=input_build|extends=input/input_select.gd|deps=main_base.gd,build_bus.gd,road_topology.gd,build_mode.gd,road_geometry.gd,road_graph.gd,curve_util.gd,junction_config.gd,ramp_probe.gd,ramp_port.gd|next=main_input.gd|risk=5
 #@ai:tags=build,curve.build,curve.arc,transition,junction.capture,height.gate,chain,ramp,ramp.probe
 
 
 func _setup_build_assist() -> void:
-	_readout = hud.get_node("HUDRoot/HUDStack/BuildReadout")
-	_readout.edit_key = _build_key
+	HudBuildBus.build_key_handler_changed.emit(_build_key)
 	_preview.material_override = _preview.material_override.duplicate()
 	HudBuildBus.continuous_toggled.connect(_set_continuous_build)
 	HudBuildBus.tangent_toggled.connect(_set_tangent_enabled)
@@ -640,7 +639,7 @@ func _on_curve_reset_requested() -> void:
 # @AI:FN <=_confirm_build curve branch ; sampled arc or complex curve
 # @AI:SCHEMA curve stages: ARC start + quadratic ctrl + end ; COMPLEX start + 2 ctrl + end
 # @AI:INVARIANT no graph write until the last click: cancel leaves the network untouched
-# @AI:SYNC road_topology_crossings.gd:curve_crossings
+# @AI:SYNC road_topology_ops.gd:curve_crossings
 # @AI:SYNC road_topology.gd:split_curve_at_targets
 func _build_curve(placement: BuildPlacement, original_ids: PackedInt32Array) -> String:
 	var start := _snap_point(placement.start.position) if placement.start != null else _curve_points[0]

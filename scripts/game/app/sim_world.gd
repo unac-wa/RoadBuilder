@@ -138,7 +138,7 @@ func set_signals_enabled(value: bool) -> void:
 
 
 # @AI:FN <=main HUD ; current signal switch
-func signals_enabled() -> bool:
+func are_signals_enabled() -> bool:
 	return _signals_enabled
 
 

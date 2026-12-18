@@ -1,6 +1,6 @@
 extends Node
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=hud_junction_bus|deps=junction_arm.gd,junction_design.gd,junction_marking_entry.gd,crosswalk_entry.gd,median_pair_entry.gd|callers=hud.gd,junction_page.gd,junction_markings.gd,main_card_block.gd,main.gd|risk=3
+#@ai:role=hud_junction_bus|deps=model/junction_arm_entry.gd,junction_design.gd,model/junction_marking_entry.gd,model/crosswalk_entry.gd,model/median_pair_entry.gd|callers=hud.gd,junction_page.gd,junction_markings.gd,main_card_block.gd,main.gd|risk=3
 #@ai:tags=hud,bus,signal,junction,arm,crosswalk,median,channel,wait,guide,marking
 # @AI:INVARIANT region bus: shell owns one instance, blocks only emit or listen
 # @AI:INVARIANT plain signals carry UI intent; *_state_* signals carry data layer state back

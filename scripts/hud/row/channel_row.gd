@@ -1,4 +1,4 @@
-class_name ChannelRowItem
+class_name ChannelRow
 extends HBoxContainer
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md

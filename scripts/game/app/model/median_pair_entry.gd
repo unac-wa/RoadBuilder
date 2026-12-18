@@ -2,8 +2,8 @@ class_name MedianPairEntry
 extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=median_pair_entry|callers=main_ui.gd,hud.gd|risk=1
-#@ai:tags=hud,transition.median,pairing,row,entry
+#@ai:role=model_median_pair_entry|deps=road_graph.gd|callers=view/selection_presenter.gd,hud.gd,junction_page.gd|risk=1
+#@ai:tags=model,median.pair,transition.median,pairing,row,entry
 
 # @AI:INVARIANT one entry per median lane run of the two transition arms
 # @AI:INVARIANT mode uses RoadGraph.MedianLink; peer_edge < 0 means the run stays unjoined
@@ -22,7 +22,7 @@ var peers: Array[Vector2i] = []
 var peer_labels: PackedStringArray = PackedStringArray()
 
 
-# @AI:FN <=selection_presenter.gd:_build_median_pair_entries ; positional record copy
+# @AI:FN <=view/selection_presenter.gd:_build_median_pair_entries ; positional record copy
 func _init(p_edge: int = -1, p_lane: int = -1, p_kind: int = 0, p_label: String = "") -> void:
 	edge = p_edge
 	lane = p_lane

@@ -1,4 +1,4 @@
-class_name SignalPhaseRowItem
+class_name SignalPhaseRow
 extends VBoxContainer
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md

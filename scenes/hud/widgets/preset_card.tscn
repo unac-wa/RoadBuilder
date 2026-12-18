@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[node name="PresetCard" type="Button"]
+custom_minimum_size = Vector2(128, 58)
+focus_mode = 0
+toggle_mode = true

@@ -18,7 +18,7 @@ extends Node
 # @AI:WHY the paint maps live in stores: this class owns topology, signals and the dirty set only
 # @AI:SYNC custom_marking_store.gd:links ; transition_override_store.gd:markings,colors,patterns,medians,pairs ; junction_switch_store.gd:crosswalks,lights
 
-signal changed  # @AI:SIG emit=clear,add_custom_marking,remove_custom_marking,set_custom_marking_form,set_custom_marking_color,set_custom_marking_pattern,set_custom_marking_curve,set_transition_form,set_transition_color,set_transition_pattern,set_transition_median,set_transition_median_link,set_junction_crosswalk,set_junction_lights,clear_junction_markings,move_node,set_node_height,remove_node,remove_edge_cascade,weld_node,explode_pending_junctions,commit_scoped,_commit_edge_added,remove_edge,set_edge_param,set_marking_form,set_marking_color,set_crosswalk_length,set_marking_pattern,set_lane_offset,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,set_lane_width,set_lane_setback,set_bike_setback,set_lane_forward,set_lane_kind,add_lane,add_median,remove_lane,set_lane_speed,set_lane_speeds,apply_lane_preset,apply_road_presets,reverse_lane_group,set_node_prop_override,set_junction_design,toggle_junction_guide_override,rebuild,merge_nodes,_commit_all,move_junction,seed_pending_transition_guides,set_edge_prop_override,set_lane_arrow,set_lane_arrow_size ; connect=main.gd:_ready,road_mesh_builder.gd:setup
+signal changed  # @AI:SIG emit=_commit_all,_commit_node,_commit_node_face,_commit_edge,commit_scoped,set_junction_crosswalk,set_junction_lights,move_node,set_node_height,move_junction,set_edge_param,toggle_junction_guide_override,seed_pending_transition_guides,set_marking_form,set_marking_color,set_marking_pattern,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,edit_lane_shape,reorder_lane,set_lane_arrow,set_lane_arrow_size,_insert_lane,remove_lane,apply_road_presets,merge_nodes ; connect=main.gd:_ready,road_mesh_builder.gd:setup
 
 # @AI:VAR custom link bulge default, percent of chord; stored per link so links never share a curve
 const DEFAULT_CUSTOM_CURVE := 50.0
@@ -284,8 +284,7 @@ func get_transition_form(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b
 func set_transition_form(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int, form: int) -> void:
 	if not _transitions.set_form(nid, edge_a, slot_a, edge_b, slot_b, form):
 		return
-	mark_node_face(nid)
-	changed.emit()
+	_commit_node_face(nid)
 
 
 # @AI:FN <=context/mesh_context.gd:_snap_transition_color, marking_popup.gd:_open_marking_popup ; AUTO when no override
@@ -297,8 +296,7 @@ func get_transition_color(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_
 func set_transition_color(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int, color: int) -> void:
 	if not _transitions.set_color(nid, edge_a, slot_a, edge_b, slot_b, color):
 		return
-	mark_node_face(nid)
-	changed.emit()
+	_commit_node_face(nid)
 
 
 # @AI:FN <=context/mesh_context.gd:_snap_transition_pattern, marking_popup.gd:_open_marking_popup ; AUTO when no override
@@ -310,8 +308,7 @@ func get_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slo
 func set_transition_pattern(nid: int, edge_a: int, slot_a: int, edge_b: int, slot_b: int, pattern: int) -> void:
 	if not _transitions.set_pattern(nid, edge_a, slot_a, edge_b, slot_b, pattern):
 		return
-	mark_node_face(nid)
-	changed.emit()
+	_commit_node_face(nid)
 
 
 # @AI:FN <=context/mesh_context.gd:_snap_transition_median, selection_presenter.gd:_update_info ; default off
@@ -323,8 +320,7 @@ func get_transition_median(nid: int) -> bool:
 func set_transition_median(nid: int, on: bool) -> void:
 	if not _transitions.set_median(nid, on):
 		return
-	mark_node_face(nid)
-	changed.emit()
+	_commit_node_face(nid)
 
 
 # @AI:FN <=context/mesh_context.gd:_snap_transition_median_pairs, selection_presenter.gd:_build_median_pair_entries ; raw manual rows, empty = fully auto
@@ -341,8 +337,7 @@ func set_transition_median_link(nid: int, edge: int, lane: int, mode: int, peer_
 	if mode == MedianLink.PAIR and (peer_edge < 0 or peer_lane < 0):
 		return
 	_transitions.set_median_link(nid, edge, lane, mode, peer_edge, peer_lane)
-	mark_node_face(nid)
-	changed.emit()
+	_commit_node_face(nid)
 
 
 # @AI:BLOCK tags=junction.switch,crosswalk,traffic.light
@@ -747,8 +742,7 @@ func set_edge_prop_override(eid: int, settings: SidewalkPropSettings) -> void:
 		return
 	var edge: RoadEdge = edges[eid]
 	edge.set_prop_override(settings)
-	mark_edge(eid)
-	changed.emit()
+	_commit_edge(eid)
 
 
 # @AI:FN <=sidewalk_prop_builder.rebuild node pass, HUD node panel ; null = follow the global record
@@ -766,8 +760,7 @@ func set_node_prop_override(nid: int, settings: SidewalkPropSettings) -> void:
 		node_prop_overrides[nid] = settings.copy()
 	else:
 		node_prop_overrides.erase(nid)
-	mark_node(nid)
-	changed.emit()
+	_commit_node(nid)
 
 
 # @AI:BLOCK tags=junction.design,guide.line,channelization,wait.area
@@ -798,11 +791,10 @@ func set_junction_design(nid: int, design: JunctionDesign) -> void:
 		node_designs[nid] = design.copy()
 	else:
 		node_designs.erase(nid)
-	mark_node(nid)
-	changed.emit()
+	_commit_node(nid)
 
 
-# @AI:FN <=main_input.gd:_guide_pick_click ; 已存在则删除, 否则追加; true = 新增, false = 删除
+# @AI:FN <=main_ui.gd:_guide_pick_click ; 已存在则删除, 否则追加; true = 新增, false = 删除
 # @AI:SIG emit=main.gd:_on_graph_changed ; precedes=mark_node
 func toggle_junction_guide_override(nid: int, in_edge: int, in_lane: int, out_edge: int, out_lane: int) -> bool:
 	if not nodes.has(nid):
@@ -938,8 +930,7 @@ func set_crosswalk_length(edge_id: int, at_b: bool, length: float) -> void:
 	if edge == null:
 		return
 	edge.set_crosswalk_length(at_b, length)
-	mark_edge(edge_id)
-	changed.emit()
+	_commit_edge(edge_id)
 
 
 # @AI:FN <=main.gd marking pattern handler ; sparse override, rebuilds paint
@@ -959,8 +950,7 @@ func set_lane_offset(edge_id: int, value: float) -> void:
 	if edge == null:
 		return
 	edge.lane_group.offset = value
-	mark_edge(edge_id)
-	changed.emit()
+	_commit_edge(edge_id)
 
 
 # @AI:FN <=main.gd arm row spin + gizmo drag
@@ -1106,8 +1096,7 @@ func set_lane_width(edge_id: int, lane_index: int, width: float) -> void:
 	if lane == null:
 		return
 	lane.width = width
-	mark_edge(edge_id)
-	changed.emit()
+	_commit_edge(edge_id)
 
 
 # @AI:FN <=main_base.gd:_on_lane_setback_changed ; manual junction stop-line retreat
@@ -1116,8 +1105,7 @@ func set_lane_setback(edge_id: int, lane_index: int, value: float) -> void:
 	if lane == null:
 		return
 	lane.setback = clampf(snappedf(value, 0.5), 0.0, Lane.SETBACK_MAX)
-	mark_edge(edge_id)
-	changed.emit()
+	_commit_edge(edge_id)
 
 
 # @AI:FN <=main_base.gd:_on_lane_arrow_changed ; per lane guidance arrow shape
@@ -1154,8 +1142,7 @@ func set_bike_setback(edge_id: int, left: bool, value: float) -> void:
 		edge.bike_setback_left = clamped
 	else:
 		edge.bike_setback_right = clamped
-	mark_edge(edge_id)
-	changed.emit()
+	_commit_edge(edge_id)
 
 
 # @AI:FN <=main.gd lane direction toggle
@@ -1164,8 +1151,7 @@ func set_lane_forward(edge_id: int, lane_index: int, forward: bool) -> void:
 	if lane == null:
 		return
 	lane.forward = forward
-	mark_edge(edge_id)
-	changed.emit()
+	_commit_edge(edge_id)
 
 
 # @AI:FN <=main_base.gd:_on_lane_group_reverse_requested ; mirror the whole lane stack
@@ -1177,8 +1163,7 @@ func reverse_lane_group(edge_id: int) -> void:
 		return
 	edge.lane_group.reverse_order()
 	edge.mirror_markings(edge.lane_group.lanes.size())
-	mark_edge(edge_id)
-	changed.emit()
+	_commit_edge(edge_id)
 
 
 # @AI:FN <=main.gd lane kind option, demo overrides
@@ -1191,8 +1176,7 @@ func set_lane_kind(edge_id: int, lane_index: int, kind: int) -> void:
 	# @AI:WHY median only: road lanes keep their width until the HUD clamps and re-emits it
 	if Lane.is_median(lane.kind):
 		lane.width = Lane.fit_width(lane.kind, lane.width)
-	mark_edge(edge_id)
-	changed.emit()
+	_commit_edge(edge_id)
 
 
 # @AI:FN <=main_ui.gd lane add handler ; insert_at is absolute, -1 appends
@@ -1259,8 +1243,7 @@ func set_lane_speed(edge_id: int, lane_index: int, speed: int) -> void:
 	if edge == null:
 		return
 	edge.lane_group.set_speed_limit(lane_index, speed)
-	mark_edge(edge_id)
-	changed.emit()
+	_commit_edge(edge_id)
 
 
 # @AI:FN <=main_base.gd:_on_lane_speeds_changed ; whole group in one rebuild
@@ -1271,8 +1254,7 @@ func set_lane_speeds(edge_id: int, speeds: PackedInt32Array) -> void:
 	var group := edge.lane_group
 	for i in mini(speeds.size(), group.lanes.size()):
 		group.set_speed_limit(i, speeds[i])
-	mark_edge(edge_id)
-	changed.emit()
+	_commit_edge(edge_id)
 
 
 # @AI:FN <=main_ui.gd:_on_lane_preset_apply_requested ; bulk replace, one rebuild
@@ -1281,8 +1263,7 @@ func apply_lane_preset(edge_id: int, preset: LanePreset) -> void:
 	if edge == null or preset == null or preset.lanes.is_empty():
 		return
 	preset.apply_to(edge)
-	mark_edge(edge_id)
-	changed.emit()
+	_commit_edge(edge_id)
 
 
 # @AI:FN <=road_replace.gd:apply_many ; swap type + markings on many roads, one rebuild
@@ -2060,7 +2041,28 @@ func _commit_all() -> void:
 	changed.emit()
 
 
-# @AI:FN =>junction_capture.gd:junction_pair_from_seam ; one scoped dirty commit for structural edits
+# @AI:FN <=set_node_prop_override, set_junction_design ; node mark + changed broadcast
+# @AI:WHY pair: store classes never emit, the graph is the single notification source
+func _commit_node(nid: int) -> void:
+	mark_node(nid)
+	changed.emit()
+
+
+# @AI:FN <=set_transition_form, set_transition_color, set_transition_pattern, set_transition_median, set_transition_median_link ; face mark + changed broadcast
+# @AI:WHY pair: store classes never emit, the graph is the single notification source
+func _commit_node_face(nid: int) -> void:
+	mark_node_face(nid)
+	changed.emit()
+
+
+# @AI:FN <=set_edge_prop_override, set_crosswalk_length, set_lane_offset, set_lane_width, set_lane_setback, set_bike_setback, set_lane_forward, reverse_lane_group, set_lane_kind, set_lane_speed, set_lane_speeds, apply_lane_preset ; edge mark + changed broadcast
+# @AI:WHY pair: store classes never emit, the graph is the single notification source
+func _commit_edge(eid: int) -> void:
+	mark_edge(eid)
+	changed.emit()
+
+
+# @AI:FN =>road_topology.gd:junction_pair_from_seam ; one scoped dirty commit for structural edits
 # @AI:WHY scoped: mark_all cleared every part cache and rebuilt every node for one delete or weld
 # @AI:INVARIANT every seed node gets a face mark, plain nodes also a node mark, every seed edge feeds the closure
 # @AI:INVARIANT the closure still refreshes every touched junction group and its sibling arms

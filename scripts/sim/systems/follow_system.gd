@@ -166,35 +166,35 @@ static func tick(store: VehicleStore, lane_graph: LaneGraph, dt: float, noise_st
 	# @AI:WHY bounds: a net rebuild remaps lane ids one step later, a stale id must not index the lane tables
 	var lane_total := lane_graph.total_lanes if lane_graph != null else -1
 	for lane in order.keys():
-		var arr: PackedInt32Array = order[lane]
+		var car_ids: PackedInt32Array = order[lane]
 		var valid: bool = lane_total < 0 or lane < lane_total
 		var write := 0
-		for read in arr.size():
-			var id := arr[read]
+		for read in car_ids.size():
+			var id := car_ids[read]
 			if valid and store.lane[id] == lane:
 				# Reuse the packed array until a departure actually changes its contents.
 				if write != read:
-					arr[write] = id
+					car_ids[write] = id
 				write += 1
 			elif member[id] == lane + 1:
 				member[id] = 0
 		if write == 0:
 			order.erase(lane)
-		elif write != arr.size():
-			arr.resize(write)
-			order[lane] = arr
+		elif write != car_ids.size():
+			car_ids.resize(write)
+			order[lane] = car_ids
 
 	for id in rows:
 		var lane := store.lane[id]
 		if lane < 0 or (lane_total >= 0 and lane >= lane_total) or member[id] == lane + 1:
 			continue
 		# @AI:INVARIANT ascending s inside a lane, so index k+1 is the nearest car ahead
-		var arr: PackedInt32Array = order.get(lane, PackedInt32Array())
-		var pos := arr.size()
-		while pos > 0 and store.s[arr[pos - 1]] > store.s[id]:
+		var car_ids: PackedInt32Array = order.get(lane, PackedInt32Array())
+		var pos := car_ids.size()
+		while pos > 0 and store.s[car_ids[pos - 1]] > store.s[id]:
 			pos -= 1
-		arr.insert(pos, id)
-		order[lane] = arr
+		car_ids.insert(pos, id)
+		order[lane] = car_ids
 		member[id] = lane + 1
 	cache["member"] = member
 	_fill_front(lane_graph, order)
@@ -203,17 +203,17 @@ static func tick(store: VehicleStore, lane_graph: LaneGraph, dt: float, noise_st
 	# @AI:BLOCK tags=idm,accel_pass ; every leader reads the state before any integration
 	_accel.resize(rows)
 	for lane in order:
-		var arr: PackedInt32Array = order[lane]
-		var last := arr.size() - 1
+		var car_ids: PackedInt32Array = order[lane]
+		var last := car_ids.size() - 1
 		var approach := _lane_wait_approach[lane] if _lane_cache_ready else NO_BARRIER
-		for k in arr.size():
-			var id := arr[k]
+		for k in car_ids.size():
+			var id := car_ids[k]
 			var pass_lane := store.signal_pass_lane[id]
 			if pass_lane >= 0 and (pass_lane != lane or approach < 0.0 or store.s[id] + VEHICLE_LENGTH * 0.5 <= approach):
 				store.signal_pass_lane[id] = -1
 			var leader := -1
 			if k < last:
-				leader = arr[k + 1]
+				leader = car_ids[k + 1]
 			var accel := _accel_for(store, id, leader, barriers, lane, lane_graph)
 			# @AI:WHY residual on top of IDM: a deterministic chain never seeds a stop-and-go wave
 			if has_noise:
@@ -223,11 +223,11 @@ static func tick(store: VehicleStore, lane_graph: LaneGraph, dt: float, noise_st
 	var steps := ceili(dt / MAX_STEP)
 	var step_duration := dt / float(steps)
 	for lane in order:
-		var arr: PackedInt32Array = order[lane]
+		var car_ids: PackedInt32Array = order[lane]
 		var length := lane_graph.lane_length(lane) if lane_graph != null else 0.0
 		var approach := _lane_wait_approach[lane] if _lane_cache_ready else NO_BARRIER
 		var wait_signal := _lane_wait_signal[lane] if _lane_cache_ready else SignalController.STATE_NONE
-		for id in arr:
+		for id in car_ids:
 			var before := store.s[id]
 			_integrate(store, id, _accel[id], steps, step_duration, length)
 			if _lane_cache_ready and (_lane_hard[lane] != 0 or _lane_inner_stop[lane] >= 0.0):
@@ -262,10 +262,10 @@ static func _fill_front(lanes: LaneGraph, order: Dictionary) -> void:
 			_front[lane] = -1
 		_front_lanes.resize(0)
 	for lane in order:
-		var arr: PackedInt32Array = order[lane]
-		if arr.is_empty():
+		var car_ids: PackedInt32Array = order[lane]
+		if car_ids.is_empty():
 			continue
-		_front[lane] = arr[0]
+		_front[lane] = car_ids[0]
 		_front_lanes.append(lane)
 
 
@@ -565,10 +565,10 @@ static func lane_slice(store: VehicleStore, lane_id: int) -> PackedInt32Array:
 static func front_on(store: VehicleStore, lane_id: int) -> int:
 	if lane_id < 0:
 		return -1
-	var arr := lane_slice(store, lane_id)
-	if arr.is_empty():
+	var car_ids := lane_slice(store, lane_id)
+	if car_ids.is_empty():
 		return -1
-	return arr[0]
+	return car_ids[0]
 
 
 # @AI:FN <=change_system ; leader and follower around a station, self excluded
@@ -577,24 +577,24 @@ static func neighbors(store: VehicleStore, lane_id: int, s: float, skip_id: int 
 	if cache.is_empty():
 		return Vector2i(-1, -1)
 	var order: Dictionary = cache["order"]
-	var arr: PackedInt32Array = order.get(lane_id, PackedInt32Array())
-	var count := arr.size()
+	var car_ids: PackedInt32Array = order.get(lane_id, PackedInt32Array())
+	var count := car_ids.size()
 	if count == 0:
 		return Vector2i(-1, -1)
 	var lo := 0
 	var hi := count
 	while lo < hi:
 		var mid := (lo + hi) >> 1
-		if store.s[arr[mid]] <= s:
+		if store.s[car_ids[mid]] <= s:
 			lo = mid + 1
 		else:
 			hi = mid
-	var leader := arr[lo] if lo < count else -1
-	var follower := arr[lo - 1] if lo > 0 else -1
+	var leader := car_ids[lo] if lo < count else -1
+	var follower := car_ids[lo - 1] if lo > 0 else -1
 	if leader == skip_id:
-		leader = arr[lo + 1] if lo + 1 < count else -1
+		leader = car_ids[lo + 1] if lo + 1 < count else -1
 	if follower == skip_id:
-		follower = arr[lo - 2] if lo > 1 else -1
+		follower = car_ids[lo - 2] if lo > 1 else -1
 	return Vector2i(leader, follower)
 
 
