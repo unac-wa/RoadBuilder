@@ -107,7 +107,7 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 			continue
 		var pair := FollowSystem.neighbors(store, lane, s, id)
 		var a_now := FollowSystem.accel_for(store, id, pair.x)
-		var route_edge := _route_edge_ahead(store, lanes, routes, id, lane)
+		var route_edge := route_edge_ahead(store, lanes, routes, id, lane)
 		var onward := _onward_edge(lanes, lane)
 		var strategic := _strategic_edge(lanes, route_edge, lane)
 		var goal := -1
@@ -116,7 +116,10 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 		if strategic != -1:
 			var reach := maxf(MIN_LOOKAHEAD, store.speed[id] * LOOKAHEAD_TIME)
 			# @AI:WHY gate by distance: a strategic change far from the lane end would only churn lanes
-			if lanes.lane_length(lane) - s < reach:
+			var ramp := lanes.ramps.has(lanes.exit_node[lane])
+			if ramp:
+				reach += maxi(0, _ramp_distance(lanes, lane, route_edge) - 1) * store.speed[id] * COOLDOWN
+			if (run if ramp else lanes.lane_length(lane)) - s < reach:
 				goal = strategic
 				threshold = STRATEGIC_THRESHOLD + store.stay_bias[id]
 		# @AI:BLOCK tags=transition,lane.drop,merge ; a lane that tapers off is left before the face
@@ -147,7 +150,7 @@ static func _try_candidates(store: VehicleStore, lanes: LaneGraph, id: int, lane
 	for target in candidates:
 		if not _can_continue(lanes, lane, target, goal):
 			continue
-		if not _route_ok(lanes, target, goal, onward, route_edge):
+		if not _route_ok(lanes, lane, target, goal, onward, route_edge):
 			continue
 		var tpair := FollowSystem.neighbors(store, target, s, id)
 		var gap_front := FAR_GAP
@@ -182,6 +185,7 @@ static func _try_candidates(store: VehicleStore, lanes: LaneGraph, id: int, lane
 			bias = BIAS_RIGHT
 		if gain - POLITENESS * loss + bias > threshold:
 			store.lane[id] = target
+			store.ramp_next[id] = -1
 			store.signal_pass_lane[id] = -1
 			return true
 	return false
@@ -199,7 +203,11 @@ static func _can_continue(lanes: LaneGraph, lane: int, target: int, goal: int) -
 # @AI:BLOCK tags=route,turn.lane,transition,onward ; keep a change on the lane's locked turn
 # @AI:FN <=_try_candidates ; keep the change on the same turn unless it moves toward the route
 # @AI:INVARIANT two lanes of the same turn may always exchange, a turn lane needs the route target
-static func _route_ok(lanes: LaneGraph, target: int, goal: int, onward: int, route_edge: int) -> bool:
+static func _route_ok(lanes: LaneGraph, lane: int, target: int, goal: int, onward: int, route_edge: int) -> bool:
+	if route_edge >= 0 and lanes.ramps.has(lanes.exit_node[lane]):
+		var distance := _ramp_distance(lanes, lane, route_edge)
+		var after := _ramp_distance(lanes, target, route_edge)
+		return after == 0 or (goal >= 0 and after < distance)
 	if goal == ANY_DOWNSTREAM or goal == MERGE_AHEAD:
 		return true
 	if goal >= 0:
@@ -211,9 +219,19 @@ static func _route_ok(lanes: LaneGraph, target: int, goal: int, onward: int, rou
 	return route_edge >= 0 and _passes_edge(lanes, target, route_edge)
 
 
+# 跨多条主线车道时逐条靠近出口，最终仍由正常的前后车距判定放行。
+static func _ramp_distance(lanes: LaneGraph, lane: int, goal: int) -> int:
+	var ramp := lanes.ramps[lanes.exit_node[lane]]
+	var distance := LaneGraph.MAX_SLOTS
+	for source in ramp.targets:
+		if lanes.edge_id_of[source] == lanes.edge_id_of[lane] and ramp.to_edge(source, goal) >= 0:
+			distance = mini(distance, absi(lanes.slot_of[source] - lanes.slot_of[lane]))
+	return distance
+
+
 # @AI:FN <=tick ; edge after the current one on the planned route, -1 when unknown
 # @AI:WHY find: route_pos only advances at a dead end, so the stored cursor goes stale on a linked lane
-static func _route_edge_ahead(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, id: int, lane: int) -> int:
+static func route_edge_ahead(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, id: int, lane: int) -> int:
 	var route := store.route[id]
 	if route < 0 or routes == null or not routes.is_valid(route):
 		return -1
@@ -247,6 +265,8 @@ static func _onward_edge(lanes: LaneGraph, lane: int) -> int:
 static func _passes_edge(lanes: LaneGraph, lane: int, goal: int) -> bool:
 	var cur := lane
 	for _hop in TURN_HOPS:
+		if lanes.ramps.has(lanes.exit_node[cur]) and lanes.ramps[lanes.exit_node[cur]].to_edge(cur, goal) >= 0:
+			return true
 		var nxt := lanes.next_of(cur)
 		if nxt < 0:
 			return false

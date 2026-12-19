@@ -215,6 +215,11 @@ static func tick(store: VehicleStore, lane_graph: LaneGraph, dt: float, noise_st
 			if k < last:
 				leader = car_ids[k + 1]
 			var accel := _accel_for(store, id, leader, barriers, lane, lane_graph)
+			if lane_graph != null and not lane_graph.ramps.is_empty():
+				var ahead := merge_leader(store, lane_graph, id)
+				if ahead >= 0:
+					var gap := lane_graph.length[lane] - store.s[id] - (lane_graph.length[store.lane[ahead]] - store.s[ahead])
+					accel = minf(accel, accel_gap(store, id, gap - VEHICLE_LENGTH, store.speed[ahead]))
 			# @AI:WHY residual on top of IDM: a deterministic chain never seeds a stop-and-go wave
 			if has_noise:
 				accel = clampf(accel + _advance_noise(store, id), -BRAKE_MAX, maxf(store.accel_max[id], ACCEL_MAX) + NOISE_STD)
@@ -245,6 +250,37 @@ static func tick(store: VehicleStore, lane_graph: LaneGraph, dt: float, noise_st
 					store.signal_pass_lane[id] = lane
 
 	_step += 1
+
+
+# 不同进路汇入同一条车道时，以距共用出口的余程排序。等距时主线优先。
+static func merge_leader(store: VehicleStore, lanes: LaneGraph, id: int) -> int:
+	var lane := store.lane[id]
+	var remaining := lanes.length[lane] - store.s[id]
+	if remaining > SPILL_RANGE or not lanes.ramps.has(lanes.exit_node[lane]):
+		return -1
+	var ramp := lanes.ramps[lanes.exit_node[lane]]
+	var target := store.ramp_next[id] if store.ramp_next[id] >= 0 else lanes.next_lane[lane]
+	if not ramp.feeders.has(target):
+		return -1
+	var sources := ramp.feeders[target]
+	var best := -1
+	var closest := -INF
+	for other in sources:
+		if other == lane:
+			continue
+		var ids := lane_slice(store, other)
+		for k in range(ids.size() - 1, -1, -1):
+			var vehicle := ids[k]
+			var distance := lanes.length[other] - store.s[vehicle]
+			if distance > remaining:
+				break
+			if distance == remaining and sources.find(other) > sources.find(lane):
+				continue
+			var dest := store.ramp_next[vehicle] if store.ramp_next[vehicle] >= 0 else lanes.next_lane[other]
+			if dest == target and distance > closest:
+				closest = distance
+				best = vehicle
+	return best
 
 
 # @AI:BLOCK tags=front.table,spill,junction.gate ; one pass per tick over the occupied lanes
@@ -374,7 +410,7 @@ static func _accel_for(store: VehicleStore, id: int, leader: int, barriers: RefC
 		accel = _apply_exit_gate(store, id, lanes, lane_id, accel)
 	else:
 		# @AI:BLOCK tags=spill,junction.gate ; no leader in this lane: look across the junction mouth
-		var spill := _spill_pair(store, lanes, lane_id, store.s[id])
+		var spill := _spill_pair(store, lanes, lane_id, store.s[id], store.ramp_next[id])
 		if spill.x >= 0.0:
 			accel = _idm_pair(store, id, spill.x, spill.y, a_max, free_term)
 			accel = _avoid(store, id, spill.x, spill.y, accel)
@@ -509,11 +545,13 @@ static func _turn_limit(store: VehicleStore, id: int, lanes: LaneGraph, lane_id:
 # @AI:BLOCK tags=spill,junction.gate ; the downstream queue seen through the junction mouth
 # @AI:FN <=_accel_for ; nearest car on the next lane as (bumper gap, speed), x < 0 when none
 # @AI:WHY folded gap: length already includes the junction interior, so it is the true remaining distance
-static func _spill_pair(store: VehicleStore, lanes: LaneGraph, lane_id: int, s: float) -> Vector2:
+static func _spill_pair(store: VehicleStore, lanes: LaneGraph, lane_id: int, s: float, selected := -1) -> Vector2:
 	if lanes == null or lane_id < 0:
 		return Vector2(-1.0, 0.0)
 	# @AI:WHY the tick front table: the same downstream leader is asked for by every car of this lane
 	var front := _lane_next_front[lane_id] if _lane_cache_ready else _front_of(lanes.next_lane[lane_id])
+	if selected >= 0:
+		front = _front_of(selected)
 	if front < 0:
 		return Vector2(-1.0, 0.0)
 	var ahead := store.s[front]
@@ -531,6 +569,8 @@ static func _apply_exit_gate(store: VehicleStore, id: int, lanes: LaneGraph, lan
 	if lanes == null or lane_id < 0:
 		return accel
 	var front := _lane_next_front[lane_id] if _lane_cache_ready else _front_of(lanes.next_lane[lane_id])
+	if store.ramp_next[id] >= 0:
+		front = _front_of(store.ramp_next[id])
 	if front < 0 or store.s[front] >= EXIT_CLEAR or store.speed[front] > EXIT_CLEAR_SPEED:
 		return accel
 	var s := store.s[id]

@@ -269,6 +269,17 @@ static func _link_next_lane(table: LaneGraph, graph, lane_id: int) -> void:
 	table.wait_paths.erase(lane_id)
 	var key := table.exit_node[lane_id]
 	var design = graph.get_junction_design(key) if graph.has_method("get_junction_design") else null
+	if table.ramps.has(key):
+		table.stop_line[lane_id] = LaneGraph.NO_STOP_LINE
+		table.solid_s[lane_id] = LaneGraph.NO_SOLID
+		var ramp := table.ramps[key]
+		if ramp.targets.has(lane_id):
+			var choices := ramp.targets[lane_id]
+			var override := _manual_next(table, design, lane_id)
+			var manual := choices.has(override)
+			table.next_lane[lane_id] = override if manual else choices[0]
+			table.manual[lane_id] = 1 if manual else 0
+		return
 	if design is JunctionDesign and table.arm_count(key) >= 3:
 		var path := _wait_path(table, graph, lane_id, design)
 		if path != null:
@@ -387,5 +398,9 @@ static func _link_gap_lane(table: LaneGraph, lane_id: int) -> void:
 		return
 	var path: JunctionPath.Wait = table.wait_paths.get(lane_id)
 	var gap := path.total if path != null else table._out_p[lane_id].distance_to(table._in_p[next])
+	if table.ramps.has(table.exit_node[lane_id]):
+		var trajectory := table.ramp_path(lane_id, next)
+		if trajectory != null:
+			gap = trajectory.total
 	table.next_gap[lane_id] = gap
 	table.length[lane_id] += gap

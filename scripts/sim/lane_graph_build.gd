@@ -28,6 +28,8 @@ static func full(graph, curve_of: Callable) -> LaneGraph:
 	_allocate(table, graph)
 	LaneGraphFill._ports(table, graph, curves)
 	LaneGraphFill._fill_lanes(table, graph, curves)
+	for key in table.ports:
+		LaneGraphSource.refresh_ramp(table, graph, curve_of, key)
 	LaneGraphFill._link_next(table, graph)
 	LaneGraphFill._link_gaps(table)
 	_compute_turn_caps(table)
@@ -120,6 +122,8 @@ static func apply_patch(table: LaneGraph, graph, curve_of: Callable, dirty: Dict
 		LaneGraphFill._fill_edge(table, graph, curves[edge_id], edge_id)
 	var refresh := _refresh_set(table, curves, dirty_keys)
 	_reset_rows(table, graph, curves, refresh)
+	for key: int in dirty_keys:
+		LaneGraphSource.refresh_ramp(table, graph, curve_of, key)
 	for lane_id in refresh:
 		LaneGraphFill._link_next_lane(table, graph, lane_id)
 	for lane_id in refresh:

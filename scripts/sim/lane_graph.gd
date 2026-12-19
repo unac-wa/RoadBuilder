@@ -35,6 +35,7 @@ const SLOT_BITS := 5
 const SLOT_MASK := (1 << SLOT_BITS) - 1
 const MAX_SLOTS := 1 << SLOT_BITS
 const JunctionPath = preload("res://scripts/core/road/junction_lane_path.gd")
+const RampConnection = preload("res://scripts/sim/ramp_connection.gd")
 
 # @AI:VAR fallback when speed_limits[i] is 0 (unset): 50 km/h in m/s
 const DEFAULT_SPEED := 13.9
@@ -105,6 +106,7 @@ var trim_entry := PackedFloat32Array()
 # @AI:INVARIANT length = run + next_gap, so the turn is covered at the car's own speed
 var next_gap := PackedFloat32Array()
 var wait_paths: Dictionary[int, JunctionPath.Wait] = {}
+var ramps: Dictionary[int, RampConnection] = {}
 
 # @AI:VAR per lane: desired speed in m/s, 1 = forward (b->a), 0 = backward
 var speed_limit := PackedFloat32Array()
@@ -459,6 +461,13 @@ func next_of(lane_id: int) -> int:
 	if lane_id < 0 or lane_id >= total_lanes:
 		return -1
 	return next_lane[lane_id]
+
+
+func ramp_path(lane_id: int, target: int) -> RampConnection.Path:
+	if not is_valid(lane_id):
+		return null
+	var ramp := ramps.get(exit_node[lane_id]) as RampConnection
+	return ramp.paths.get(Vector2i(lane_id, target)) if ramp != null else null
 
 
 # @AI:FN <=sim_world, crossing_system ; stop line distance in metres, NO_STOP_LINE when absent

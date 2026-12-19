@@ -39,6 +39,15 @@ static func _separate_lane(store: VehicleStore, lanes: LaneGraph, lane_id: int) 
 	var front := -1
 	for k in range(car_ids.size() - 1, -1, -1):
 		var id := car_ids[k]
+		if not lanes.ramps.is_empty() and lanes.length[lane_id] - store.s[id] < FollowSystem.VEHICLE_LENGTH * 2.0:
+			var ahead := FollowSystem.merge_leader(store, lanes, id)
+			if ahead >= 0:
+				var remaining := lanes.length[store.lane[ahead]] - store.s[ahead]
+				var limit := lanes.length[lane_id] - remaining - FollowSystem.VEHICLE_LENGTH - MIN_BUMPER_GAP
+				if store.s[id] > limit:
+					store.s[id] = maxf(limit, 0.0)
+					store.speed[id] = minf(store.speed[id], store.speed[ahead])
+					fixed += 1
 		if front >= 0:
 			var gap := store.s[front] - store.s[id] - FollowSystem.VEHICLE_LENGTH
 			if gap < MIN_BUMPER_GAP:

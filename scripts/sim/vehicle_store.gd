@@ -22,6 +22,8 @@ var route := PackedInt32Array()
 # @AI:VAR lane change debounce: extra threshold on the current lane, m/s^2, decays to 0
 # @AI:VAR manoeuvre: seconds left of the lateral blend, the speed cap is lowered while it runs
 var route_pos := PackedInt32Array()
+# 匝道口共享车道上按路线选择的出口。-1 沿用车道默认直行。
+var ramp_next := PackedInt32Array()
 var change_cool := PackedFloat32Array()
 var stay_bias := PackedFloat32Array()
 var manoeuvre := PackedFloat32Array()
@@ -49,6 +51,7 @@ func columns() -> Dictionary:
 		"desired_speed": desired_speed,
 		"route": route,
 		"route_pos": route_pos,
+		"ramp_next": ramp_next,
 		"change_cool": change_cool,
 		"stay_bias": stay_bias,
 		"manoeuvre": manoeuvre,
@@ -69,6 +72,7 @@ func release(id: int) -> void:
 	noise[id] = 0.0
 	route[id] = -1
 	route_pos[id] = -1
+	ramp_next[id] = -1
 	change_cool[id] = 0.0
 	stay_bias[id] = 0.0
 	manoeuvre[id] = 0.0
@@ -84,6 +88,7 @@ func _push_row() -> void:
 	desired_speed.append(0.0)
 	route.append(-1)
 	route_pos.append(-1)
+	ramp_next.append(-1)
 	change_cool.append(0.0)
 	stay_bias.append(0.0)
 	manoeuvre.append(0.0)

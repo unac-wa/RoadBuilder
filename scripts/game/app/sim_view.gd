@@ -326,7 +326,7 @@ func _geom_for(lane: int) -> LaneGeom:
 
 
 # Use the same cached hop as the vehicle renderer, including hand-edited waits.
-func junction_trace(lane: int) -> PackedVector3Array:
+func junction_trace(lane: int, target: int = -1) -> PackedVector3Array:
 	var points := PackedVector3Array()
 	if sim == null or sim.lanes == null or not sim.lanes.is_valid(lane):
 		return points
@@ -336,6 +336,9 @@ func junction_trace(lane: int) -> PackedVector3Array:
 		return points
 	if geom.wait_path != null:
 		return geom.wait_path.points
+	var ramp := sim.lanes.ramp_path(lane, target if target >= 0 else sim.lanes.next_of(lane))
+	if ramp != null:
+		return ramp.points
 	const STEPS := 24
 	for i in STEPS + 1:
 		points.append(_bezier(geom.hop_p0, geom.hop_c1, geom.hop_c2, geom.hop_p3, float(i) / STEPS))
@@ -373,6 +376,8 @@ func _pose(view: CarView, id: int, lane: int, s: float, dt: float) -> Transform3
 		if geom == null or fresh.edge != geom.edge:
 			# @AI:WHY anchored on the hop end: the sim may land the car one lane beside the drawn hop
 			var anchor := geom.hop_to if geom != null and geom.hop else fresh.centre
+			if geom != null and sim.lanes.ramps.has(sim.lanes.exit_node[view.lane]):
+				anchor = fresh.centre
 			var limit := ENTRY_BLEND_MAX
 			if geom != null and sim.lanes.arm_count(sim.lanes.exit_node[view.lane]) < TRANSITION_ARMS:
 				limit = TRANSITION_BLEND_MAX
@@ -420,8 +425,15 @@ func _pose(view: CarView, id: int, lane: int, s: float, dt: float) -> Transform3
 	elif geom.hop and s > geom.run:
 		# @AI:BLOCK tags=turn,junction,bezier ; guide wire curve, driven by the real s metres
 		var u := clampf((s - geom.run) / geom.gap, 0.0, 1.0)
-		pos = _bezier(geom.hop_p0, geom.hop_c1, geom.hop_c2, geom.hop_p3, u)
-		heading = _bezier_dir(geom.hop_p0, geom.hop_c1, geom.hop_c2, geom.hop_p3, u, geom.hop_d0, geom.hop_d3)
+		var selected := sim.vehicles.ramp_next[id] if id < sim.vehicles.ramp_next.size() else -1
+		var path := sim.lanes.ramp_path(lane, selected if selected >= 0 else sim.lanes.next_of(lane))
+		if path != null:
+			var pose := path.pose_at(u)
+			pos = pose.origin
+			heading = pose.basis.x
+		else:
+			pos = _bezier(geom.hop_p0, geom.hop_c1, geom.hop_c2, geom.hop_p3, u)
+			heading = _bezier_dir(geom.hop_p0, geom.hop_c1, geom.hop_c2, geom.hop_p3, u, geom.hop_d0, geom.hop_d3)
 	else:
 		# @AI:VAR station: forward lanes run b->a, and s starts on the trimmed entry face
 		var station := s

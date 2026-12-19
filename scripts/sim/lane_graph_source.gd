@@ -39,6 +39,21 @@ static func _incident_of(graph, node: int) -> PackedInt32Array:
 	return PackedInt32Array()
 
 
+static func refresh_ramp(table: LaneGraph, graph, curve_of: Callable, key: int) -> void:
+	table.ramps.erase(key)
+	if not table.ports.has(key) or table.arm_count(key) != 3 or not graph.has_method("junction_group") or not graph.has_method("junction_of"):
+		return
+	var group = graph.junction_group(graph.junction_of(key))
+	if group == null or not group.ramp or group.members.size() != 2:
+		return
+	var member: int = group.members[1] if group.members[0] == key else group.members[0]
+	var provider := curve_of.get_object()
+	var plan = provider.get_ramp_plan(key) if provider != null and provider.has_method("get_ramp_plan") else null
+	var ramp := LaneGraph.RampConnection.new()
+	ramp.build(table, graph, key, member, plan)
+	table.ramps[key] = ramp
+
+
 # 逻辑合并只共享灯控，不在两个独立面板之间生成待行区。匝道没有交口面板。
 static func _wait_arms(graph, key: int, edge_id: int, at_a: bool, ports: PackedInt32Array) -> PackedInt32Array:
 	if not graph.has_method("junction_group") or not graph.has_method("junction_of"):

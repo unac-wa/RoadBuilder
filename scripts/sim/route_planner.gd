@@ -4,7 +4,7 @@ extends RefCounted
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim.route_planner|deps=lane_graph.gd|callers=sim_world.gd,change_system.gd|risk=3
 #@ai:tags=sim,route,planner,dijkstra,edge.route,congestion,turn.cost,heap,cache
-# @AI:IMPL edge level Dijkstra over LaneGraph.next_states, one cached edge route per (from edge, to edge)
+# @AI:IMPL edge level Dijkstra over LaneGraph.next_states, one cached route per directed start and destination
 # @AI:IMPL own binary heap on Packed*Array: sort_custom would build a Variant array on every push
 # @AI:INVARIANT a route is the edge sequence from the start edge to the target edge, both included
 # @AI:INVARIANT congestion only biases the cost, the cache key ignores it, so a pair keeps one route
@@ -38,8 +38,8 @@ const MIN_CONGESTION := 0.001
 # @AI:VAR route table: route id -> edge sequence, ids never get reused after clear
 var _routes: Array[PackedInt32Array] = []
 
-# @AI:VAR cache: (from edge << 32) | to edge -> route id, the reason a repeat plan is free
-var _keys: Dictionary[int, int] = {}
+# @AI:VAR cache: (from edge, exit node, to edge) -> route id
+var _keys: Dictionary[Vector3i, int] = {}
 
 # @AI:VAR congestion: edge id -> 0..1 density, missing means free flow
 var _congestion: Dictionary[int, float] = {}
@@ -47,7 +47,9 @@ var _congestion: Dictionary[int, float] = {}
 # @AI:VAR binary heap: parallel state / cost columns, root is the cheapest state
 # @AI:INVARIANT the state column is 64 bit: a state is (edge << 32) | exit node
 var _heap_state: PackedInt64Array = PackedInt64Array()
-var _heap_cost: PackedFloat32Array = PackedFloat32Array()
+# Dijkstra compares popped costs to float64 best costs. Float32 heap rounding can
+# increase a valid path cost enough to make the stale-entry check discard it.
+var _heap_cost := PackedFloat64Array()
 
 # @AI:VAR cost of the state returned by the last _heap_pop
 var _top_cost := 0.0
@@ -61,7 +63,8 @@ func plan(lanes: LaneGraph, from_lane: int, to_edge: int) -> int:
 	if not lanes.is_valid(from_lane):
 		return NO_ROUTE
 	var from_edge: int = lanes.edge_id_of[from_lane]
-	var key := (from_edge << 32) | (to_edge & 0xFFFFFFFF)
+	# 双向主线上，只有驶向分流口的那一端可以进入匝道。
+	var key := Vector3i(from_edge, lanes.exit_node[from_lane], to_edge)
 	var cached: int = _keys.get(key, NO_ROUTE)
 	if cached != NO_ROUTE and cached < _routes.size():
 		return cached
@@ -186,7 +189,7 @@ func _backtrack(parents: Dictionary[int, int], goal: int) -> PackedInt32Array:
 
 
 # @AI:FN <=plan ; append a solved route, clearing the table first when it is full
-func _store(key: int, route: PackedInt32Array) -> int:
+func _store(key: Vector3i, route: PackedInt32Array) -> int:
 	if _routes.size() >= MAX_ROUTES:
 		clear()
 	_routes.append(route)

@@ -114,9 +114,34 @@ func _ready() -> void:
 
 # @AI:FN <=_ready ; store the road source, the first build waits for the first step
 func setup(p_graph, p_curves: Callable) -> void:
+	var old := curves.get_object() as RoadMeshBuilder if curves.is_valid() else null
+	if old != null and old.mesh_rebuilt.is_connected(_sync_lane_faces):
+		old.mesh_rebuilt.disconnect(_sync_lane_faces)
 	graph = p_graph
 	curves = p_curves
 	_needs_build = true
+	var builder := curves.get_object() as RoadMeshBuilder if curves.is_valid() else null
+	if builder != null:
+		builder.mesh_rebuilt.connect(_sync_lane_faces)
+
+
+# 车道表可能早于异步网格发布。端面未变时，也要换掉旧补片上的轨迹。
+func _sync_lane_faces() -> void:
+	if lanes == null:
+		return
+	var builder := curves.get_object() as RoadMeshBuilder
+	for eid in builder.last_job_edges():
+		if not graph.edges.has(eid):
+			continue
+		var curve := builder.get_edge_curve(eid)
+		if curve != null and not lanes.matches_curve(eid, curve):
+			graph.mark_sim_edge(eid)
+		var ends: Vector2i = lanes.edge_nodes.get(eid, Vector2i(-1, -1))
+		for key: int in [ends.x, ends.y]:
+			if lanes.ramps.has(key):
+				var plan := builder.get_ramp_plan(key)
+				if plan != null and plan.get_instance_id() != lanes.ramps[key].plan_id:
+					graph.mark_sim_node(key)
 
 
 # @AI:FN <=main HUD ; 0 freezes the clock, values above 1 only change the accumulator
@@ -275,6 +300,8 @@ func step(dt: float) -> void:
 	if lanes == null:
 		return
 	crossing.tick(lanes, signals)
+	if not lanes.ramps.is_empty():
+		_select_ramp_exits()
 	FollowSystem.tick(vehicles, lanes, dt, FollowSystem.NOISE_STD, crossing)
 	# @AI:WHY after IDM: overlap is corrected on the integrated result, never fed back into the model
 	CollisionSystem.tick(vehicles, lanes)
@@ -294,7 +321,7 @@ func step(dt: float) -> void:
 
 # @AI:FN <=_consume_dirty ; patch the lane table for the dirty set, full pass when the set is too big
 # @AI:WHY pass the previous table: LaneGraph patches it in place, so the view keeps its lane caches
-# @AI:WHY skip spawn and sinks: they only follow the topology, a parameter edit cannot move them
+# 匝道车道方向的局部改动也会改变可到达的入口和出口。
 func rebuild(dirty: Dictionary = {}) -> void:
 	if graph == null or not curves.is_valid():
 		return
@@ -304,7 +331,7 @@ func rebuild(dirty: Dictionary = {}) -> void:
 	crossing.refresh(lanes)
 	_rebuild_signals()
 	crossing.tick(lanes, signals)
-	if full:
+	if full or not lanes.ramps.is_empty():
 		_rebuild_spawn_lanes()
 		_rebuild_sinks()
 	# @AI:WHY drop routes on rebuild: an edge may be gone, replanning at the next lane end is cheap
@@ -359,7 +386,7 @@ func _rebuild_signals() -> void:
 	if not _signals_enabled or lanes == null:
 		return
 	for node in lanes.ports:
-		if lanes.arm_count(node) < SIGNAL_MIN_ARMS:
+		if lanes.arm_count(node) < SIGNAL_MIN_ARMS or lanes.ramps.has(node):
 			continue
 		if not _junction_lights_on(node):
 			continue
@@ -448,6 +475,35 @@ func _clear_routes() -> void:
 	for id in rows:
 		vehicles.route[id] = -1
 		vehicles.route_pos[id] = -1
+		# 在补片上行驶时保留仍有效的出口，其他路段的重建不应让车突然改道。
+		var lane := vehicles.lane[id]
+		if vehicles.ramp_next[id] >= 0 and lanes.is_valid(lane) and vehicles.s[id] >= lanes.run_of(lane):
+			var ramp := lanes.ramps.get(lanes.exit_node[lane]) as LaneGraph.RampConnection
+			if ramp != null and ramp.targets.has(lane) and ramp.targets[lane].has(vehicles.ramp_next[id]):
+				continue
+		vehicles.ramp_next[id] = -1
+
+
+# 共用出口的车辆在到达裁剪面前完成选路。跟驰、动画和转入下游使用同一目标。
+func _select_ramp_exits() -> void:
+	for id in vehicles.lane.size():
+		var lane := vehicles.lane[id]
+		if not lanes.is_valid(lane) or not lanes.ramps.has(lanes.exit_node[lane]):
+			continue
+		if vehicles.ramp_next[id] >= 0 or lanes.manual_next_of(lane):
+			continue
+		var ramp := lanes.ramps[lanes.exit_node[lane]]
+		if not ramp.targets.has(lane) or ramp.targets[lane].size() < 2:
+			continue
+		var goal := ChangeSystem.route_edge_ahead(vehicles, lanes, routes, id, lane)
+		if goal < 0:
+			goal = lanes.edge_id_of[lanes.next_of(lane)]
+		var selected := ramp.to_edge(lane, goal)
+		# 同一主路车道可能扇出至两条匝道车道，仅在同向候选中选择。
+		for candidate in ramp.targets[lane]:
+			if candidate != selected and lanes.edge_id_of[candidate] == goal and _entry_load(candidate) < _entry_load(selected):
+				selected = candidate
+		vehicles.ramp_next[id] = selected if selected >= 0 else lanes.next_of(lane)
 
 
 # @AI:FN <=step ; a released edge leaves its cars without a lane, those cars leave the sim
@@ -490,12 +546,16 @@ func _advance_lanes() -> void:
 			continue
 		vehicles.s[id] = maxf(vehicles.s[id] - total, 0.0)
 		vehicles.lane[id] = next
+		vehicles.ramp_next[id] = -1
 
 
 # @AI:FN <=_advance_lanes ; the lane topology owns the exit, the route only covers a lane with no link
 # @AI:WHY locked exit: once the car is on the lane its turn is fixed, so no direction change mid junction
 func _next_lane(id: int, lane: int) -> int:
 	var locked := lanes.next_of(lane)
+	if lanes.ramps.has(lanes.exit_node[lane]):
+		# 不能在通过鼻端后重新选队列短的车道，否则会横跳或跨越隔离带。
+		return vehicles.ramp_next[id] if vehicles.ramp_next[id] >= 0 else locked
 	if locked >= 0:
 		if lanes.wait_stop_of(lane) >= 0.0:
 			vehicles.route[id] = -1
