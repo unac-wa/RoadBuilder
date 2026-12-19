@@ -152,7 +152,7 @@ static func drop_nose_corners(node: NodeInfo, corners: PackedVector3Array, split
 # @AI:WHY absorbed arms are bridged: their deep notch used to shift every neighbour face
 # @AI:WHY large angle: a ramp wedge gets a nose instead of a reversed fillet
 # @AI:HAZARD a crossing or too small loop falls back to the convex hull of the arm faces
-static func build_loop(node: NodeInfo, corners: PackedVector3Array, split: bool) -> PackedVector2Array:
+static func build_loop(node: NodeInfo, corners: PackedVector3Array, split: bool, relaxed := false) -> PackedVector2Array:
 	var loop := PackedVector2Array()
 	# @AI:VAR absolute y per loop vertex: the panel follows the graded arm faces
 	var elevations := PackedFloat32Array()
@@ -192,7 +192,7 @@ static func build_loop(node: NodeInfo, corners: PackedVector3Array, split: bool)
 		MeshRibbon.loop_append(loop, elevations, next.c_right)
 		i += step
 	MeshRibbon.close_ring(loop, elevations)
-	var valid := _loop_valid(loop)
+	var valid := _loop_valid(loop, relaxed)
 	if not valid or not _elevations_valid(loop, elevations):
 		node.degradation_reason = "loop_invalid" if not valid else "elevation_invalid"
 		node.corner_inner.clear()
@@ -200,8 +200,8 @@ static func build_loop(node: NodeInfo, corners: PackedVector3Array, split: bool)
 		loop = _fallback_hull(node)
 		elevations = _fallback_elevations(node, loop)
 		_fallback_bands(node, loop, elevations)
-		valid = _loop_valid(loop)
-		node.geometry_valid = valid and _elevations_valid(loop, elevations) and _faces_on_boundary(node, loop, elevations)
+		valid = _loop_valid(loop, relaxed)
+		node.geometry_valid = valid and _elevations_valid(loop, elevations) and (relaxed or _faces_on_boundary(node, loop, elevations))
 		if not node.geometry_valid:
 			node.degradation_reason = "face_outside_hull" if valid else "hull_invalid"
 			loop.clear()
@@ -280,15 +280,15 @@ static func _append_nose_band(node: NodeInfo, arm: ArmInfo, next: ArmInfo, tip: 
 
 
 # @AI:FN <=build_loop ; simple polygon with enough area, else the hull fallback wins
-static func _loop_valid(loop: PackedVector2Array) -> bool:
+static func _loop_valid(loop: PackedVector2Array, relaxed := false) -> bool:
 	if loop.size() < 3:
 		return false
 	for point in loop:
 		if not is_finite(point.x) or not is_finite(point.y):
 			return false
-	if RoadGeometry.signed_area(loop) < JunctionConfig.min_hull_area:
+	if not relaxed and RoadGeometry.signed_area(loop) < JunctionConfig.min_hull_area:
 		return false
-	if not JunctionHull.is_simple(loop):
+	if not relaxed and not JunctionHull.is_simple(loop):
 		return false
 	return not RoadPolygon.triangulate(loop).is_empty()
 

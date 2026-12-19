@@ -9,6 +9,7 @@ extends RefCounted
 # @AI:WHY copy the scope: workers then read immutable lane data while the user keeps dragging
 
 var info: Dictionary[int, NodeInfo] = {}
+var relaxed_build := false
 
 var nodes: Dictionary[int, Vector3] = {}
 var edges: Dictionary[int, RoadEdge] = {}

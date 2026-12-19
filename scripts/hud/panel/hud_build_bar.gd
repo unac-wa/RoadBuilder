@@ -86,6 +86,7 @@ func _ready() -> void:
 func _wire_bus() -> void:
 	%Continuous.toggled.connect(HudBuildBus.continuous_toggled.emit)
 	%Tangent.toggled.connect(HudBuildBus.tangent_toggled.emit)
+	%RelaxedBuild.toggled.connect(HudBuildBus.relaxed_build_toggled.emit)
 	HudBuildBus.heights_updated.connect(set_build_heights)
 	mode_changed.connect(func(mode: int) -> void: HudBuildBus.build_mode_changed.emit(mode))
 	constraint_toggled.connect(_forward_constraint_toggled)

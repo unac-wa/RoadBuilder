@@ -108,7 +108,7 @@ func _run_mesh_task(task: MeshTask) -> void:
 			edge_paint.build_edge(paint, eid, curve, task.paint_only)
 			var edge_row := paint.take_parts()
 			if not task.paint_only and task.geometry_error.is_empty() and edge_feeds_connection(ctx, curve):
-				task.geometry_error = structural_surface_error("路段 #%d" % eid, edge_row)
+				task.geometry_error = structural_surface_error("路段 #%d" % eid, edge_row, ctx.snap.relaxed_build)
 			paint.layers.clear()
 			task.edge_results.append({"eid": eid, "curve": curve, "parts": edge_row, "paint_only": task.paint_only})
 		return
@@ -121,7 +121,7 @@ func _run_mesh_task(task: MeshTask) -> void:
 func _build_node(nid: int, task: MeshTask, paint: MeshPaintJob) -> void:
 	var node: NodeInfo = ctx.snap.info.get(nid)
 	if node == null:
-		if task.geometry_error.is_empty():
+		if not ctx.snap.relaxed_build and task.geometry_error.is_empty():
 			task.geometry_error = "节点 #%d 缺少冻结的连接数据" % nid
 		return
 	node_paint.build_node(paint, nid)
@@ -134,7 +134,7 @@ func _build_node(nid: int, task: MeshTask, paint: MeshPaintJob) -> void:
 		crosswalk_row = zebra.take_parts()
 	var parts := paint.take_parts()
 	if node.is_junction() and task.geometry_error.is_empty():
-		task.geometry_error = structural_surface_error("节点 #%d 的连接" % nid, parts)
+		task.geometry_error = structural_surface_error("节点 #%d 的连接" % nid, parts, ctx.snap.relaxed_build)
 	task.node_results.append({"nid": nid, "parts": parts, "crosswalks": crosswalk_row})
 	paint.layers.clear()
 
@@ -143,7 +143,9 @@ static func edge_feeds_connection(context: MeshContext, curve: CurveSample) -> b
 	return context.snap_degree(curve.a) >= 3 or context.snap_degree(curve.b) >= 3
 
 
-static func structural_surface_error(owner: String, parts: Dictionary) -> String:
+static func structural_surface_error(owner: String, parts: Dictionary, relaxed := false) -> String:
+	if relaxed:
+		return ""
 	var asphalt: SurfaceBuilder = parts.get(MeshContext.LAYER_ASPHALT)
 	if asphalt == null or asphalt.is_empty():
 		return "%s没有路面" % owner

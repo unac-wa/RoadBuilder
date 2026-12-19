@@ -499,7 +499,7 @@ func _reject_rebuild(error: String) -> void:
 
 
 static func pending_connection_error(graph: RoadGraph) -> String:
-	if graph == null:
+	if graph == null or graph.relaxed_build:
 		return ""
 	# Build confirmation derives the same scoped faces without reading or editing a running job.
 	var check := MeshPipeline.new()
@@ -535,7 +535,7 @@ func _check_pending_surfaces() -> String:
 		if not job.info[nid].is_junction():
 			continue
 		node_paint.build_node(paint, nid)
-		var error := MeshDispatch.structural_surface_error("节点 #%d 的连接" % nid, paint.take_parts())
+		var error := MeshDispatch.structural_surface_error("节点 #%d 的连接" % nid, paint.take_parts(), ctx.snap.relaxed_build)
 		if not error.is_empty():
 			return error
 		paint.layers.clear()
@@ -548,13 +548,15 @@ func _check_pending_surfaces() -> String:
 		edge_paint.build_edge_surface(eid, curve, asphalt, sidewalk)
 		var error := MeshDispatch.structural_surface_error("路段 #%d" % eid, {
 			MeshContext.LAYER_ASPHALT: asphalt, MeshContext.LAYER_SIDEWALK: sidewalk,
-		})
+		}, ctx.snap.relaxed_build)
 		if not error.is_empty():
 			return error
 	return ""
 
 
 func _connection_error() -> String:
+	if ctx.graph.relaxed_build:
+		return ""
 	for nid in node_paint.last_scope_nodes:
 		var node: NodeInfo = job.info.get(nid)
 		if node != null and not node.geometry_valid:
@@ -697,6 +699,7 @@ func _scope_layers() -> int:
 # @AI:WHY copy the scope edges: a lane edit mutates the live RoadEdge a worker would otherwise read
 func _freeze_snapshot() -> void:
 	var frozen := MeshSnapshot.new()
+	frozen.relaxed_build = ctx.graph.relaxed_build
 	frozen.info = job.info
 	frozen.nodes = ctx.graph.nodes.duplicate()
 	frozen.node_heights = ctx.graph.node_heights.duplicate()

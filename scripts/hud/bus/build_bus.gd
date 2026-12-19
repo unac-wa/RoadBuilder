@@ -1,6 +1,7 @@
 extends Node
 signal continuous_toggled(on: bool)
 signal tangent_toggled(on: bool)
+signal relaxed_build_toggled(on: bool)
 signal heights_updated(height_a: float, height_b: float)  # @AI:SIG emit=input_build.gd:_finish_segment,_confirm_build ; connect=hud_build_bar.gd:_wire_bus
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_build_bus|deps=build_mode.gd,build_constraint.gd,road_preset.gd,build_hint.gd|callers=hud.gd,main_card_block.gd,main.gd,main_base.gd,input_build.gd,build_readout.gd|risk=2

@@ -13,7 +13,7 @@ extends RoadTopologyBase
 # @AI:INVARIANT a group member is skipped: one member owns one arm, welding it would swallow that leg
 # @AI:WHY a strip shorter than the junction body reads as a broken spur, so it is absorbed
 func prune_short_stubs(node_id: int) -> void:
-	if not graph.nodes.has(node_id) or graph.is_junction_member(node_id):
+	if graph.relaxed_build or not graph.nodes.has(node_id) or graph.is_junction_member(node_id):
 		return
 	var strips := graph.incident_edges(node_id)
 	var doomed: PackedInt32Array = []
@@ -61,7 +61,7 @@ func _can_absorb(far: int, keep: PackedInt32Array) -> bool:
 # @AI:INVARIANT a group member is skipped: its arms are the group, not a sliver of another junction
 # @AI:WHY a blocked arm stays listed: retrying the same refused weld every pass would spin forever
 func absorb_short_arms(node_id: int, keep: PackedInt32Array = [], planned: Array[Vector3] = [], planned_half := 0.0) -> void:
-	if graph.is_junction_member(node_id):
+	if graph.relaxed_build or graph.is_junction_member(node_id):
 		return
 	var blocked: PackedInt32Array = []
 	for _pass in ABSORB_PASSES:
@@ -106,7 +106,7 @@ func absorb_short_arms(node_id: int, keep: PackedInt32Array = [], planned: Array
 # @AI:INVARIANT a group member is skipped: the group owns its arms, the trim rule is not applied to it
 # @AI:HAZARD needs a junction: below degree 3 there is no body, so the arm reach test is used instead
 func absorb_inside_trim(node_id: int, keep: PackedInt32Array = []) -> void:
-	if graph.is_junction_member(node_id):
+	if graph.relaxed_build or graph.is_junction_member(node_id):
 		return
 	var blocked: PackedInt32Array = []
 	for _pass in ABSORB_PASSES:
