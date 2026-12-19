@@ -20,3 +20,7 @@ models/boader_trees/**/*.blend
 models/boader_trees/**/*.blend1
 # Godot unwrap cache
 *.unwrap_cache
+
+# Local agent config, not shared
+.trae/
+.codex/
