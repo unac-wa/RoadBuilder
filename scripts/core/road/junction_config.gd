@@ -44,7 +44,7 @@ const BOOL_KEYS: Array[StringName] = [&"migration_enabled", &"debug_log", &"setb
 # @AI:VAR junction tuning: read by the capture rules, the hull builder and the migration switch
 static var weld_radius := 2.0
 static var capture_margin := 1.0
-static var min_arm_angle_deg := 25.0
+static var min_arm_angle_deg := 15.0
 static var min_arm_gap := 1.0
 static var short_stub_length := 12.0
 static var max_trim_ratio := 0.45
@@ -63,7 +63,7 @@ static var ramp_band_margin := 0.5
 static var ramp_tangent_dot_min := 0.5
 static var ramp_gore_min_width := 0.5
 static var ramp_gore_line_width := 0.45
-static var ramp_gore_line_pitch := 1.5
+static var ramp_gore_line_pitch := 1.45
 static var migration_enabled := true
 static var debug_log := true
 static var setback_enabled := true

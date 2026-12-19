@@ -394,6 +394,14 @@ func get_edge_curve(eid: int) -> CurveSample:
 	return _sample_live_edge(eid, info)
 
 
+# 车流和碰撞只读同一份端面与补片，查询时不触发几何重建。
+func get_ramp_plan(rep: int) -> RampPlan:
+	if _ctx == null or _ctx.graph == null or not _ctx.graph.nodes.has(rep):
+		return null
+	var node := _query_entry(rep)
+	return node.ramp_plan if node != null and node.ramp and node.geometry_valid else null
+
+
 # @AI:FN <=get_edge_curve, get_edge_control_points, get_arm_face, get_transition_seams ; one cached node entry
 # @AI:WHY no collect: calling collect_node_info outside COLLECT rebuilds every node on the main thread
 # @AI:WHY targeted entry: duplicating the whole cache per edge made a sim full pass O(E*N)
@@ -426,6 +434,10 @@ func _sample_live_edge(eid: int, info: Dictionary[int, NodeInfo]) -> CurveSample
 # @AI:WHY accessor: the collision pass must not rebuild every edge for one edited marking row
 func last_job_edges() -> PackedInt32Array:
 	return _job.edges
+
+
+func last_deleted_edges() -> PackedInt32Array:
+	return _job.deleted_edges
 
 
 # @AI:FN <=road_area_builder._mark_dirty ; true when the last job rebuilt the whole graph

@@ -23,6 +23,7 @@ func _ready() -> void:
 	_test_near_center_rejected()
 	_test_height_gate()
 	_test_ambiguous_rejected()
+	_test_side_and_flow()
 	if _failures == 0:
 		print("ramp connection: ALL PASS")
 		get_tree().quit(0)
@@ -42,6 +43,7 @@ func _check(condition: bool, message: String) -> void:
 # @AI:FN <=_test_straight_ramp_attach_and_save ; straight main road on +X with default width
 func _setup_route() -> Dictionary:
 	_graph = RoadGraph.new()
+	add_child(_graph)
 	var a := _graph.add_node(Vector3.ZERO)
 	var b := _graph.add_node(Vector3(MAIN_LENGTH, 0.0, 0.0))
 	var eid := _graph.add_edge(a, b)
@@ -115,7 +117,7 @@ func _probe(endpoint: Vector3, tangent: Vector3, height: float) -> RampProbe.Res
 func _test_straight_ramp_attach_and_save() -> void:
 	var route := _setup_route()
 	var hw := WIDTH * 0.5
-	var tangent := Vector3(-cos(deg_to_rad(RAMP_DEG)), 0.0, -sin(deg_to_rad(RAMP_DEG)))
+	var tangent := Vector3(cos(deg_to_rad(RAMP_DEG)), 0.0, -sin(deg_to_rad(RAMP_DEG)))
 	var endpoint := Vector3(SPLIT_X, 0.0, hw)
 	var result := _probe(endpoint, tangent, 0.0)
 	_check(result.ok, "shallow boundary endpoint probes ok, reason=%s" % result.reason)
@@ -159,6 +161,7 @@ func _test_straight_ramp_attach_and_save() -> void:
 	_check(_graph.merge_nodes(branch, int(route["a"])) == -1, "merge tool refuses ramp member")
 	var state := RoadState.capture(_graph)
 	var restored := RoadGraph.new()
+	add_child(restored)
 	state.apply_to(restored)
 	var saved := restored.junction_group(jid)
 	_check(saved != null and saved.ramp and saved.members.size() == 2, "save roundtrip keeps ramp group and members")
@@ -168,7 +171,7 @@ func _test_straight_ramp_attach_and_save() -> void:
 func _test_mouth_tolerance() -> void:
 	_setup_route()
 	var hw := WIDTH * 0.5
-	var tangent := Vector3(-cos(deg_to_rad(RAMP_DEG)), 0.0, -sin(deg_to_rad(RAMP_DEG)))
+	var tangent := Vector3(cos(deg_to_rad(RAMP_DEG)), 0.0, -sin(deg_to_rad(RAMP_DEG)))
 	var outside := _probe(Vector3(SPLIT_X, 0.0, hw + 0.5), tangent, 0.0)
 	_check(outside.ok, "endpoint 0.5 m outside boundary triggers, reason=%s" % outside.reason)
 	if outside.ok:
@@ -193,7 +196,7 @@ func _test_steep_angle_rejected() -> void:
 # @AI:FN case: centreline endpoint rejects with near_center for legacy T junction
 func _test_near_center_rejected() -> void:
 	_setup_route()
-	var tangent := Vector3(-cos(deg_to_rad(RAMP_DEG)), 0.0, -sin(deg_to_rad(RAMP_DEG)))
+	var tangent := Vector3(cos(deg_to_rad(RAMP_DEG)), 0.0, -sin(deg_to_rad(RAMP_DEG)))
 	var center := _probe(Vector3(SPLIT_X, 0.0, 0.0), tangent, 0.0)
 	_check(not center.ok, "centreline endpoint rejected")
 	_check(center.reason == "near_center", "centreline reason near_center, got %s" % center.reason)
@@ -203,7 +206,7 @@ func _test_near_center_rejected() -> void:
 func _test_height_gate() -> void:
 	_setup_route()
 	var hw := WIDTH * 0.5
-	var tangent := Vector3(-cos(deg_to_rad(RAMP_DEG)), 0.0, -sin(deg_to_rad(RAMP_DEG)))
+	var tangent := Vector3(cos(deg_to_rad(RAMP_DEG)), 0.0, -sin(deg_to_rad(RAMP_DEG)))
 	var high := _probe(Vector3(SPLIT_X, 0.0, hw), tangent, 12.0)
 	_check(not high.ok, "height gate rejects far deck")
 	_check(high.reason == "height", "height reason, got %s" % high.reason)
@@ -217,8 +220,29 @@ func _test_ambiguous_rejected() -> void:
 	var second := _graph.add_edge(c, d)
 	_graph.set_edge_param(second, RoadEdge.Param.WIDTH, WIDTH)
 	var hw := WIDTH * 0.5
-	var tangent := Vector3(-cos(deg_to_rad(RAMP_DEG)), 0.0, -sin(deg_to_rad(RAMP_DEG)))
+	var tangent := Vector3(cos(deg_to_rad(RAMP_DEG)), 0.0, -sin(deg_to_rad(RAMP_DEG)))
 	var tied := _probe(Vector3(SPLIT_X, 0.0, hw + 0.15), tangent, 0.0)
 	_check(not tied.ok, "near-tied candidates rejected")
 	_check(tied.reason == "ambiguous", "ambiguous reason, got %s" % tied.reason)
 	_check(int(route["edge"]) != second, "fixture keeps two distinct edges")
+
+
+func _test_side_and_flow() -> void:
+	var route := _setup_route()
+	var left := Vector3(SPLIT_X, 0.0, WIDTH * 0.5)
+	var right := Vector3(SPLIT_X, 0.0, -WIDTH * 0.5)
+	var flow := Vector3(1.0, 0.0, -0.2)
+	_check(_probe(right, -flow, 0.0).ok, "the opposite shoulder follows the opposite traffic direction")
+	_check(_probe(left, Vector3(-1.0, 0.0, -0.2), 0.0).reason == "side_conflict", "a one-way ramp cannot reach across opposing traffic")
+	_check(_probe(left, Vector3(1.0, 0.0, 0.2), 0.0).reason == "inward", "a branch crossing the trunk is not a ramp")
+	var diverge := RampProbe.probe_endpoint(_graph, _candidates, _curve_of, left, Vector3.RIGHT, 0.0, RampPort.Kind.DIVERGE, WIDTH)
+	_check(diverge.ok, "a curve can leave tangent to the main road")
+	var bidir := RampProbe.probe_endpoint(_graph, _candidates, _curve_of, left, Vector3(-1.0, 0.0, -0.2), 0.0, RampPort.Kind.BIDIR, WIDTH)
+	_check(bidir.ok and bidir.port.primary_kind == RampPort.Kind.DIVERGE, "two-way branch uses the near lane to choose primary flow")
+	var main := _graph.edges[int(route["edge"])]
+	main.lane_group.insert_lane(2, Lane.new(1.0, Lane.Kind.MEDIAN_GREEN))
+	bidir = RampProbe.probe_endpoint(_graph, _candidates, _curve_of, left, flow, 0.0, RampPort.Kind.BIDIR, WIDTH)
+	_check(not bidir.ok, "a two-way branch cannot cross the trunk's median")
+	main.lane_group.replace_lanes([Lane.new(3.5, Lane.Kind.MOTOR, true)])
+	_check(not _probe(left, flow, 0.0).ok, "custom one-way trunk takes precedence over the default side")
+	_check(_probe(left, Vector3(-1.0, 0.0, -0.2), 0.0).ok, "a compatible left-hand ramp is valid on a one-way trunk")

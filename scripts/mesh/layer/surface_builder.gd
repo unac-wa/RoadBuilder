@@ -66,6 +66,11 @@ func add_quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3) -
 	_append_quad(a, b, c, d, normal, _uv(a), _uv(b), _uv(c), _uv(d))
 
 
+# Clipped paint keeps the original band's bevel coordinates across triangle cuts.
+func add_band_tri(a: Vector3, b: Vector3, c: Vector3, normal: Vector3, ua: Vector2, ub: Vector2, uc: Vector2) -> void:
+	_append_tri(a, b, c, normal, ua, ub, uc)
+
+
 # @AI:FN <=_marking_quad, _add_stop_band, crosswalk stripes ; explicit band-local uv for paint bevels
 func add_band_quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, ud: Vector2) -> void:
 	_append_quad(a, b, c, d, normal, ua, ub, uc, ud)

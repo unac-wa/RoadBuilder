@@ -61,6 +61,8 @@ func _ready() -> void:
 	_editor._history_undo()
 	_check(_editor.graph.nodes.is_empty(), "undoing both segments leaves no orphan nodes")
 	_test_world_alignment()
+	# 等清空路网的任务结束，避免把上一轮发布信号当作旋转道路已就绪。
+	await _editor.builder.mesh_rebuilt
 	await _test_rotated_start()
 	await _test_curve_alignment()
 	await _test_curve_interior_alignment()
@@ -76,9 +78,66 @@ func _ready() -> void:
 	await _test_junction_capture_preview()
 	await _test_crossing_near_ordinary_node()
 	await _test_curve_ramp_approach()
+	await _test_one_way_ramps()
+	await _test_curve_ramp_pair()
 	await _test_failed_connections_rollback()
+	await _test_collision_and_capture()
 	print("build interaction: ALL PASS" if _failures == 0 else "build interaction: %d FAILURES" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
+
+
+func _test_collision_and_capture() -> void:
+	_editor._on_clear_requested()
+	var graph := _editor.graph
+	var hub := graph.add_node(Vector3.ZERO)
+	for direction: Vector3 in [Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+		graph.add_edge(hub, graph.add_node(direction * 100.0))
+	var jid := graph.explode_junction_node(hub)
+	await _editor.builder.mesh_rebuilt
+	var areas := _editor.get_node("%RoadAreaBuilder") as RoadAreaBuilder
+	var toggle := _editor.hud.find_child("RelaxedBuild", true, false) as CheckButton
+	areas.rebuild_areas()
+	_check(not toggle.button_pressed and areas._bodies.size() == 3, "road collisions start enabled")
+	var short_dir := Vector3.RIGHT * 16.0
+	_check(not _editor._topology.junction_try_capture(Vector3.ZERO, jid, short_dir, 7.0, false).ok, "strict mode rejects a short approach")
+	toggle.button_pressed = true
+	await get_tree().process_frame
+	_check(areas.get_child_count() == 0, "no collision removes both bodies and areas")
+	var approach := Vector3(sin(deg_to_rad(20.0)), 0.0, cos(deg_to_rad(20.0)))
+	for dir: Vector3 in [Vector3.RIGHT, approach]:
+		var result := _editor._topology.junction_try_capture(Vector3.ZERO, jid, dir * 100.0, 7.0, false)
+		_check(result.ok, "a long leg can separate beyond a standard junction mouth")
+	var short_leg := _editor._topology.junction_try_capture(Vector3.ZERO, jid, short_dir, 7.0, false)
+	_check(short_leg.ok and graph.relaxed_build, "relaxed mode accepts a short approach")
+	var inside := _editor._topology.junction_try_capture(Vector3.ZERO, jid, Vector3.RIGHT * 5.0, 7.0, false)
+	_check(inside.ok and inside.point == Vector3.ZERO, "relaxed mode keeps a short endpoint before the usual seam")
+	var asphalt := SurfaceBuilder.new()
+	var parts := {MeshContext.LAYER_ASPHALT: asphalt}
+	_check(MeshDispatch.structural_surface_error("test", parts, true).is_empty(), "relaxed mode skips missing surface checks")
+	asphalt.add_tri(Vector3.ZERO, Vector3.RIGHT, Vector3.RIGHT, Vector3.UP)
+	_check(MeshDispatch.structural_surface_error("test", parts, true).is_empty(), "relaxed mode skips degenerate surface checks")
+	for i in 2:
+		asphalt.add_tri(Vector3.ZERO, Vector3.RIGHT, Vector3.BACK, Vector3.UP)
+	_check(MeshDispatch.structural_surface_error("test", parts, graph.relaxed_build).is_empty(), "relaxed mode permits overlapping triangles")
+	_editor._reset_build_draft()
+	var minimum := JunctionConfig.min_hull_area
+	JunctionConfig.min_hull_area = 1.0e6
+	_place(approach * 100.0)
+	_place(Vector3.ZERO)
+	var added := graph.edges.size() == 4 and graph.junction_group(jid).member_count() == 4
+	_check(added, "relaxed mode commits a junction beyond the strict mesh limits")
+	if added:
+		await _editor.builder.mesh_rebuilt
+		var rep := graph.junction_group(jid).rep
+		var panel: SurfaceBuilder = _editor.builder.parts.node_parts.get(rep, {}).get(RoadMeshBuilder.LAYER_ASPHALT)
+		_check(panel != null and not panel.is_empty(), "relaxed mode publishes the panel beyond the strict minimum area")
+	JunctionConfig.min_hull_area = minimum
+	areas.rebuild_areas()
+	_check(areas.get_child_count() == 0, "new roads stay collision free")
+	toggle.button_pressed = false
+	areas.rebuild_areas()
+	_check(not graph.relaxed_build and not MeshDispatch.structural_surface_error("test", parts, graph.relaxed_build).is_empty(), "strict validation returns when disabled")
+	_check(areas._areas.size() == 4 and areas._bodies.size() == 4, "collision restoration includes new roads")
 
 
 func _test_world_alignment() -> void:
@@ -606,6 +665,107 @@ func _test_curve_ramp_approach() -> void:
 				branch_port.y = graph.get_node_height(nid)
 				ramp_found = ramp_found or branch_port.distance_to(preview.position) < 0.01
 	_check(ramp_found, "curve confirmation creates the same ramp port shown in the preview, status %s" % str(notices))
+
+
+func _select_ramp() -> void:
+	for preset in RoadPreset.seeds():
+		if preset.id == "builtin.ramp":
+			_editor._set_build_preset(preset)
+			return
+	_check(false, "the built-in highway ramp exists")
+
+
+func _test_one_way_ramps() -> void:
+	_editor._on_clear_requested()
+	_editor._on_build_mode_changed(BuildMode.Kind.STRAIGHT)
+	_select_ramp()
+	var graph := _editor.graph
+	var main := RoadEdge.new()
+	RoadPreset.seeds()[0].write_to(main)
+	var trunk := graph.add_edge_from_template(graph.add_node(Vector3(-105.0, 0.0, 0.0)), graph.add_node(Vector3(105.0, 0.0, 0.0)), main)
+	await _editor.builder.mesh_rebuilt
+	var port := Vector3(0.0, 0.0, main.width * 0.5)
+	var requested := port + Vector3.BACK * 0.5
+	var outside := port + Vector3(68.0, 0.0, 18.0)
+	HudBuildBus.continuous_toggled.emit(true)
+	_place(requested)
+	var caption := _build_preview_caption(outside)
+	var start := _editor._preview.position - _editor._preview.basis.z * 0.5
+	_check(caption.contains("匝道分流") and RoadGeometry.flat_distance(start, port) < 0.01,
+		"a departure preview begins on the asphalt boundary and identifies a diverge")
+	_check(graph.edges.has(trunk) and graph.nodes.size() == 2, "ramp preview leaves the trunk intact")
+	var reverse := port + Vector3(-68.0, 0.0, 18.0)
+	_check(_build_preview_caption(reverse).contains("方向不符"), "a ramp cannot cross a median to reach oncoming lanes")
+	_place(reverse)
+	_check(graph.edges.has(trunk) and graph.nodes.size() == 2 and _editor._has_build_draft(), "a wrong-way ramp cannot split the trunk")
+	_place(outside)
+	var nid := graph.nearest_node(port, 0.01)
+	var group := graph.junction_group(graph.junction_of(nid))
+	_check(group != null and group.ramp and group.kind == JunctionGroup.Kind.DIVERGE and graph.edges.size() == 3,
+		"a straight ramp commits one split and one departing lane")
+	if group == null:
+		_editor._reset_build_draft()
+		_editor._set_build_preset(null)
+		return
+	_check(_editor._chain_origin().is_equal_approx(outside), "continuous build can extend the free end of a departure")
+	_editor._reset_build_draft()
+	_editor._history_undo()
+	_check(graph.edges.has(trunk) and graph.edges.size() == 1 and graph.junctions.is_empty(), "undo removes the ramp and heals the trunk")
+	_editor._history_redo()
+	_check(graph.edges.size() == 3 and graph.junctions.size() == 1, "redo restores one ramp")
+	_editor._history_undo()
+	await _editor.builder.mesh_rebuilt
+	_place(reverse)
+	caption = _build_preview_caption(requested)
+	_check(caption.contains("匝道合流") and _strip_end(_editor._preview).distance_to(port) < 0.01,
+		"the same preset approaches the trunk on the near traffic side")
+	_place(requested)
+	nid = graph.nearest_node(port, 0.01)
+	group = graph.junction_group(graph.junction_of(nid))
+	_check(group != null and group.ramp and group.kind == JunctionGroup.Kind.MERGE and graph.edges.size() == 3,
+		"the incoming lane joins the main road at the previewed position")
+	_check(not _editor._has_build_draft(), "continuous build stops at the protected ramp port")
+	HudBuildBus.continuous_toggled.emit(false)
+	_editor._history_undo()
+	await _editor.builder.mesh_rebuilt
+	var previous := RoadPreset.from_dict(_editor._build_preset.to_dict().duplicate(true))
+	previous.lane_group["lanes"][0]["forward"] = true
+	_editor._set_build_preset(previous)
+	_check(_build_preview_caption(outside).contains("逆车流绘制"), "saved reverse presets announce the required click order")
+	_place(outside)
+	_check(_build_preview_caption(port).contains("匝道分流"), "the stored reverse lane leaves the trunk at the drawn end")
+	_place(port)
+	nid = graph.nearest_node(port, 0.01)
+	group = graph.junction_group(graph.junction_of(nid))
+	_check(group != null and group.ramp and group.kind == JunctionGroup.Kind.DIVERGE,
+		"backward drawing with a saved preset commits a diverge")
+	_editor._reset_build_draft()
+	_editor._set_build_preset(null)
+
+
+func _test_curve_ramp_pair() -> void:
+	_editor._on_clear_requested()
+	_editor._on_build_mode_changed(BuildMode.Kind.COMPLEX)
+	_select_ramp()
+	var graph := _editor.graph
+	var trunk := graph.add_edge(graph.add_node(Vector3(-160.0, 0.0, 0.0)), graph.add_node(Vector3(160.0, 0.0, 0.0)))
+	await _editor.builder.mesh_rebuilt
+	var start := Vector3(-75.0, 0.0, 7.0)
+	var end := Vector3(75.0, 0.0, 7.0)
+	_place(start)
+	_place(Vector3(-25.0, 0.0, 32.0))
+	_place(Vector3(25.0, 0.0, 32.0))
+	var caption := _build_preview_caption(end)
+	_check(graph.edges.has(trunk) and caption.contains("匝道分流") and caption.contains("匝道合流"),
+		"a cubic can preview a departure and a return on the same trunk before either split")
+	_place(end)
+	_check(graph.junctions.size() == 2 and graph.edges.size() == 4, "one curve creates exactly two ramp ports on one trunk")
+	for point: Vector3 in [start, end]:
+		var group := graph.junction_group(graph.junction_of(graph.nearest_node(point, 0.01)))
+		var kind := JunctionGroup.Kind.DIVERGE if point == start else JunctionGroup.Kind.MERGE
+		_check(group != null and group.ramp and group.kind == kind, "the curve keeps the previewed role at each end")
+	_editor._reset_build_draft()
+	_editor._set_build_preset(null)
 
 
 func _test_failed_connections_rollback() -> void:

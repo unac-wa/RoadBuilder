@@ -67,7 +67,6 @@ func _ready() -> void:
 	add_child(_road_overlay)
 	get_window().focus_exited.connect(_cancel_pointer_gestures)
 	builder.mesh_rebuilt.connect(_sync_road_overlay)
-	builder.mesh_rebuilt.connect(_sync_lane_faces)
 	builder.set_signal_state_provider(sim_world.signal_state_for)
 	builder.mesh_rebuild_rejected.connect(func(reason: String) -> void: hud.set_info(reason))
 	_connect_hud()
@@ -310,6 +309,12 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 		if edge >= 0:
 			hint = "路段 #%d · 落点时检查连接" % edge
 			level = BuildHint.Level.WARNING
+	if placement.ramp != null:
+		hint = _ramp_hint(placement.ramp)
+	if placement.start != null and placement.start.ramp != null:
+		var start_hint := _ramp_hint(placement.start.ramp)
+		hint = start_hint if hint.is_empty() else start_hint + " · " + hint
+		level = BuildHint.Level.SNAP
 	if not reason.is_empty():
 		hint = "禁止建造 · " + reason
 		level = BuildHint.Level.ERROR
@@ -344,6 +349,13 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 	var marker := Vector2.INF if camera.is_position_behind(end) else camera.unproject_position(end)
 	HudBuildBus.readout_changed.emit(level, caption, marker, guides)
 	_readout_visible = true
+
+
+func _ramp_hint(port: RampPort) -> String:
+	var flow := "合流" if port.primary_kind == RampPort.Kind.MERGE else "分流"
+	if port.ramp_kind == RampPort.Kind.BIDIR:
+		flow = "双向 · 近侧" + flow
+	return "匝道%s #%d · %.1f°" % [flow, port.main_edge, port.angle_deg]
 
 
 # @AI:FN <=_process ; ghost box between chain anchor and cursor/nearest node
@@ -428,20 +440,6 @@ func _on_junction_guide_clear_requested() -> void:
 
 
 # @AI:BLOCK tags=signal,phase,timing,monitor
-# A grouped junction publishes each arm separately. The simulation can already
-# have sampled the provisional, untrimmed curve before the first waiting edit.
-func _sync_lane_faces() -> void:
-	var lanes := sim_world.lanes
-	if lanes == null:
-		return
-	for eid in builder.last_job_edges():
-		if not graph.edges.has(eid):
-			continue
-		var curve := builder.get_edge_curve(eid)
-		if curve != null and not lanes.matches_curve(eid, curve):
-			graph.mark_sim_edge(eid)
-
-
 func _on_junction_editor_toggled(open: bool) -> void:
 	camera_rig.set_process(not open)
 	if open:

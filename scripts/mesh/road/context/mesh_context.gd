@@ -676,11 +676,22 @@ func draw_offset_line(
 	clipped := PackedVector3Array(), 
 	offsets := PackedFloat64Array()
 ) -> void:
+	var line_points := marking_points(offset, s0, s1, curve, clipped, offsets)
+	if line_points.size() < 2:
+		return
+	if dashed and dash_len > 0.0:
+		MeshRibbon.draw_dashed_polyline(builder, line_points, width, dash_len, dash_period)
+	else:
+		MeshRibbon.draw_solid_polyline(builder, line_points, width)
+
+
+# 匝道补片与路段共用标线轨迹，保证带坡度、偏移的曲线也按实际绘制长度续接虚线。
+func marking_points(offset: float, s0: float, s1: float, curve: CurveSample, clipped := PackedVector3Array(), offsets := PackedFloat64Array()) -> PackedVector3Array:
 	var pts := clipped
 	if pts.is_empty():
 		pts = RoadGeometry.clip_curve(curve, s0, s1)
 	if pts.size() < 2:
-		return
+		return PackedVector3Array()
 	var start_dir := Vector3.ZERO
 	var end_dir := Vector3.ZERO
 	if s0 <= END_DIR_TOLERANCE:
@@ -689,11 +700,12 @@ func draw_offset_line(
 		end_dir = curve.end_dir
 	var line_points := MeshRibbon.offset_points(pts, offset, start_dir, end_dir, curve, s0, offsets)
 	if line_points.size() < 2:
-		return
-	if dashed and dash_len > 0.0:
-		MeshRibbon.draw_dashed_polyline(builder, line_points, width, dash_len, dash_period)
-	else:
-		MeshRibbon.draw_solid_polyline(builder, line_points, width)
+		return line_points
+	if absf(s0 - curve.trim_a) < RoadGeometry.EPS and is_ramp_node(curve.a):
+		line_points[0] = RoadGeometry.point_at_station(curve, s0) + RoadMeshGeometry.face_lateral(curve, s0) * (offset + curve.offset_at(s0))
+	if absf(s1 - (curve.total - curve.trim_b)) < RoadGeometry.EPS and is_ramp_node(curve.b):
+		line_points[-1] = RoadGeometry.point_at_station(curve, s1) + RoadMeshGeometry.face_lateral(curve, s1) * (offset + curve.offset_at(s1))
+	return line_points
 
 
 # @AI:FN <=tests/test_lane_marking.gd ; delegation kept for the out-of-chain test caller

@@ -39,6 +39,8 @@ enum MedianLink {
 }
 
 # @AI:VAR id -> node position (y=0); id -> edge; ids start at 1 (0 == invalid)
+# 编辑会话开关，不随路网存档或撤销操作改变。
+var relaxed_build := false
 var nodes: Dictionary[int, Vector3] = {}
 var edges: Dictionary[int, RoadEdge] = {}
 
@@ -525,6 +527,7 @@ func remove_node(id: int) -> void:
 	_adjacency.invalidate()
 	_forget_node(id)
 	var seed_nodes := touched.duplicate()
+	_detach_incomplete_ramps(seed_nodes)
 	for member in group_members:
 		if nodes.has(member) and not seed_nodes.has(member):
 			seed_nodes.append(member)
@@ -550,10 +553,12 @@ func remove_junction(jid: int) -> void:
 	if group == null:
 		return
 	var doomed := PackedInt32Array()
+	var touched := PackedInt32Array()
 	for nid in group.members:
 		for eid in incident_edges(nid):
 			if not doomed.has(eid):
 				doomed.append(eid)
+				touched.append(other_node(eid, nid))
 	for eid in doomed:
 		_spatial.touch_edge(self, edges[eid])
 		edges.erase(eid)
@@ -562,6 +567,7 @@ func remove_junction(jid: int) -> void:
 	_adjacency.invalidate()
 	_spatial.touch_group(jid)
 	junctions.erase(jid)
+	_detach_incomplete_ramps(touched)
 	for nid in group.members:
 		node_junction.erase(nid)
 		if nodes.has(nid):
@@ -706,6 +712,7 @@ func remove_edge_cascade(id: int) -> void:
 					seed_nodes.append(member)
 		elif not seed_nodes.has(nid):
 			seed_nodes.append(nid)
+	_detach_incomplete_ramps(seed_nodes)
 	var seed_edges := PackedInt32Array()
 	for nid in seed_nodes:
 		if not nodes.has(nid):
@@ -718,6 +725,22 @@ func remove_edge_cascade(id: int) -> void:
 	Log.info("edge cascade remove id=%d pruned_nodes=%d" % [id, pruned], "road_graph", "remove_edge_cascade")
 	# @AI:WHY always emit: the delete queue alone still needs one scoped mesh job
 	commit_scoped(seed_nodes, seed_edges)
+
+
+# 删除一条主路臂后两个成员可能都还存在。此时解除连接，让剩余道路各自重建端面。
+# 仅在删除操作结束时处理，避免切分道路的中间状态拆掉完整匝道。
+func _detach_incomplete_ramps(touched: PackedInt32Array) -> void:
+	for nid in touched.duplicate():
+		var group := junction_group(junction_of(nid))
+		if group == null or not group.ramp:
+			continue
+		var expected := 2 if nid == group.rep else 1
+		if degree(nid) == expected:
+			continue
+		for member in group.members:
+			if not touched.has(member):
+				touched.append(member)
+		remove_junction_member(group.id, nid)
 
 
 # @AI:FN <=main_ui.gd:_on_setting_changed ; RoadEdge.Param whitelist
@@ -2058,8 +2081,18 @@ func _commit_node_face(nid: int) -> void:
 # @AI:FN <=set_edge_prop_override, set_crosswalk_length, set_lane_offset, set_lane_width, set_lane_setback, set_bike_setback, set_lane_forward, reverse_lane_group, set_lane_kind, set_lane_speed, set_lane_speeds, apply_lane_preset ; edge mark + changed broadcast
 # @AI:WHY pair: store classes never emit, the graph is the single notification source
 func _commit_edge(eid: int) -> void:
-	mark_edge(eid)
+	# 匝道方向、车道宽度等编辑会改变相邻端面的裁剪和补片碰撞范围。
+	var edge: RoadEdge = edges.get(eid)
+	if edge != null and (_is_ramp_member(edge.a) or _is_ramp_member(edge.b)):
+		_mark_tangent_scope(eid)
+	else:
+		mark_edge(eid)
 	changed.emit()
+
+
+func _is_ramp_member(nid: int) -> bool:
+	var group := junction_group(junction_of(nid))
+	return group != null and group.ramp
 
 
 # @AI:FN =>road_topology.gd:junction_pair_from_seam ; one scoped dirty commit for structural edits

@@ -1033,7 +1033,7 @@ class BuildPlacement:
 	var capture: Dictionary = {}
 	var start: BuildPlacement
 	var ramp: RampPort
-	var ramp_checked := false
+	var ramp_error := ""
 	var arm: Dictionary = {}
 
 

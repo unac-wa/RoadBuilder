@@ -193,7 +193,8 @@ static func seeds() -> Array[RoadPreset]:
 		[3.5, Lane.Kind.MOTOR, true],
 	]))
 	result.append(_seed("builtin.ramp", "高速匝道", "快速路", 7.5, 0.5, 0.5, [
-		[3.75, Lane.Kind.MOTOR, true],
+		# LaneGraph 中 false 从 a 驶向 b，按绘制顺序行驶。
+		[3.75, Lane.Kind.MOTOR, false],
 	]))
 	result.append(_seed("builtin.bike", "非机动车道", "支路", 4.0, 1.0, 1.0, [
 		[2.5, Lane.Kind.BIKE, true],

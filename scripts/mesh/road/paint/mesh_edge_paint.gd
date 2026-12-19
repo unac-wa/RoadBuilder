@@ -88,8 +88,26 @@ func build_edge_surface(eid: int, curve: CurveSample, asphalt: SurfaceBuilder, s
 	# @AI:WHY both sidewalks empty => skip wall work entirely (lane-only visual)
 	if edge.sidewalk_left <= MIN_SIDEWALK and edge.sidewalk_right <= MIN_SIDEWALK:
 		return
-	_build_sidewalk_side(curve, span, sidewalk, 1.0, edge.sidewalk_left)
-	_build_sidewalk_side(curve, span, sidewalk, -1.0, edge.sidewalk_right)
+	var port_a := _gore_port(eid, curve.a)
+	var port_b := _gore_port(eid, curve.b)
+	_build_sidewalk_side(curve, span, sidewalk, 1.0, edge.sidewalk_left, port_a, port_b)
+	_build_sidewalk_side(curve, span, sidewalk, -1.0, edge.sidewalk_right, port_a, port_b)
+
+
+# 预检和网格工作线程读取同一份冻结的补片端面。单断面两侧均由补片延续。
+func _gore_port(eid: int, nid: int) -> RampPlan.Port:
+	if ctx.snap == null:
+		return null
+	var group := ctx.snap.junction(nid)
+	if group == null or not group.ramp:
+		return null
+	var node: NodeInfo = ctx.snap.info.get(group.rep)
+	if node == null or node.ramp_plan == null:
+		return null
+	var plan := node.ramp_plan
+	if eid == plan.double_edge:
+		return plan.port_double
+	return plan.port_branch if eid == plan.branch_edge else null
 
 
 func _set_sweep_end(span: SweepSpan, curve: CurveSample, index: int, station: float) -> void:
@@ -185,7 +203,7 @@ func _build_asphalt_ribbon(span: SweepSpan, half_width: float, road_y: float, as
 
 # @AI:FN <=build_edge_surface twice (left/right) ; one sidewalk ribbon + walls + caps
 # @AI:WHY inset per side: corner patch owns the pocket square, ribbon starts past it
-func _build_sidewalk_side(curve: CurveSample, span: SweepSpan, sidewalk: SurfaceBuilder, sign: float, sw_width: float) -> void:
+func _build_sidewalk_side(curve: CurveSample, span: SweepSpan, sidewalk: SurfaceBuilder, sign: float, sw_width: float, port_a: RampPlan.Port, port_b: RampPlan.Port) -> void:
 	if sw_width <= MIN_SIDEWALK:
 		return
 	var from_inset := curve.inset_left_a if sign > 0.0 else curve.inset_right_a
@@ -207,6 +225,12 @@ func _build_sidewalk_side(curve: CurveSample, span: SweepSpan, sidewalk: Surface
 	outer_foot.resize(count)
 	inner_top.resize(count)
 	outer_top.resize(count)
+	var gore_a := port_a != null and port_a.gore_side == sign
+	var gore_b := port_b != null and port_b.gore_side == sign
+	var dead_a := ctx.snap_degree(curve.a) <= 1
+	var dead_b := ctx.snap_degree(curve.b) <= 1
+	var last := count - 1
+	var narrowing := (gore_a and not port_a.walk_normal.is_zero_approx()) or (gore_b and not port_b.walk_normal.is_zero_approx())
 	for i in count:
 		var point := slice.points[i]
 		var lateral := slice.laterals[i]
@@ -214,19 +238,39 @@ func _build_sidewalk_side(curve: CurveSample, span: SweepSpan, sidewalk: Surface
 		inner_foot[i] = point + lateral * (offset + half_width * sign)
 		outer_foot[i] = point + lateral * (offset + (half_width + sw_width) * sign)
 		inner_top[i] = RoadGeometry.at_height(inner_foot[i], CURB_HEIGHT)
+	if narrowing:
+		if gore_a:
+			_taper_sidewalk(port_a, sw_width, slice, inner_foot, outer_foot, dead_b)
+		if gore_b:
+			_taper_sidewalk(port_b, sw_width, slice, inner_foot, outer_foot, dead_a)
+	for i in count:
 		outer_top[i] = RoadGeometry.at_height(outer_foot[i], CURB_HEIGHT)
 	for i in range(count - 1):
 		sidewalk.add_quad(inner_top[i], inner_top[i + 1], outer_top[i + 1], outer_top[i], UP)
 		sidewalk.add_wall(inner_foot[i], inner_foot[i + 1], CURB_HEIGHT, -slice.laterals[i] * sign)
-		sidewalk.add_wall(outer_foot[i], outer_foot[i + 1], CURB_HEIGHT, slice.laterals[i] * sign)
-	# @AI:WHY dead-end caps: degree<=1 has no junction patch, the ribbon would float open
-	var last := count - 1
-	if ctx.snap_degree(curve.a) <= 1:
+		var normal := slice.laterals[i] * sign
+		if narrowing:
+			normal = RoadGeometry.lateral(RoadGeometry.flat_normalized(outer_foot[i + 1] - outer_foot[i])) * sign
+		sidewalk.add_wall(outer_foot[i], outer_foot[i + 1], CURB_HEIGHT, normal)
+	if dead_a or gore_a:
 		sidewalk.add_wall(inner_foot[0], outer_foot[0], CURB_HEIGHT,
 			-RoadGeometry.travel_from_lateral(slice.laterals[0]))
-	if ctx.snap_degree(curve.b) <= 1:
+	if dead_b or gore_b:
 		sidewalk.add_wall(inner_foot[last], outer_foot[last], CURB_HEIGHT,
 			RoadGeometry.travel_from_lateral(slice.laterals[last]))
+
+
+# 从端面向外，仅收窄到第一处可恢复原宽的横断面。远端有接缝时保留其原宽。
+func _taper_sidewalk(port: RampPlan.Port, width: float, slice: SweepSpan, inner: PackedVector3Array, outer: PackedVector3Array, free_end: bool) -> void:
+	var last := inner.size() - 1
+	for step in (inner.size() if free_end else last):
+		var i := step if port.at_a else last - step
+		var across := slice.laterals[i] * port.gore_side
+		var limit := port.sidewalk_width(inner[i], across, width)
+		if limit >= width:
+			break
+		if limit < inner[i].distance_to(outer[i]):
+			outer[i] = inner[i] + across * limit
 
 
 # @AI:FN <=road_mesh_builder._flush_selection when ctx.selected_edge valid ; translucent ribbon inset from trims

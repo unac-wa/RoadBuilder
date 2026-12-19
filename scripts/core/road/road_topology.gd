@@ -124,7 +124,7 @@ func junction_pair_from_seam(seam_node: int, jid: int) -> PackedInt32Array:
 # @AI:FN <=junction_try_capture, junction_add_leg_node, junction_add_leg_pair ; the shared capture rule
 # @AI:VAR allow_stub: the pair path has road on both sides, so only the endpoint leg is stub checked
 # @AI:INVARIANT the four rules run in a fixed order: reach, angle, gap, stub
-# @AI:WHY acute angle: two arms are lines, so the sign of the caller direction must not decide the verdict
+# 单端接入用指向另一端的位移。穿过交口的双端道路才同时占用两个方向。
 # @AI:WHY ramp groups own no hull body: legacy capture must never add legs to them
 func _capture(point: Vector3, jid: int, dir: Vector3, half_width: float, allow_stub: bool, report := true) -> Dictionary:
 	var group := graph.junction_group(jid)
@@ -134,15 +134,23 @@ func _capture(point: Vector3, jid: int, dir: Vector3, half_width: float, allow_s
 		return _capture_miss(point, "ramp", group, -1, 0.0, 0.0, report)
 	var centre := group.center
 	var max_half := _group_arm_half(jid)
-	var outward := _capture_outward(point, centre, dir)
+	var outward := _capture_outward(point, centre, dir) if allow_stub else RoadGeometry.flat_normalized(dir)
 	var distance := RoadGeometry.flat_distance(point, centre)
-	if distance > max_half + JunctionConfig.capture_margin:
+	if not graph.relaxed_build and distance > max_half + JunctionConfig.capture_margin:
 		return _capture_miss(point, "reach", group, -1, 0.0, distance, report)
 	# @AI:WHY snap to the hull face: a leg starting inside the body has no visible asphalt of its own
 	# @AI:WHY pair path keeps point: its two members must stay on the drawn leg to keep the road straight
 	var seam := point
 	if not allow_stub and distance < max_half and outward.length() > RoadGeometry.EPS:
 		seam = centre + outward * max_half
+	# 用可退缩范围内的端面估计分离距离。交口内部的中心线本就会相交。
+	var remaining := (point + dir - seam).dot(outward)
+	if graph.relaxed_build:
+		# 如果吸附会越过另一端，直接使用落点以保留短路段。
+		return {"ok": true, "point": point if remaining <= RoadGeometry.EPS else seam, "node": group.rep, "reason": "ok", "angle": 0.0, "gap": 0.0}
+	var probe := seam
+	if not allow_stub:
+		probe += outward * maxf(remaining, 0.0) * JunctionConfig.max_trim_ratio
 	var angle := 180.0
 	var arm_edge := -1
 	var gap := INF
@@ -153,19 +161,21 @@ func _capture(point: Vector3, jid: int, dir: Vector3, half_width: float, allow_s
 		for arm in _member_arms(member):
 			var arm_dir: Vector3 = arm["dir"]
 			var arm_far: Vector3 = arm["far"]
-			var deg := rad_to_deg(acos(clampf(absf(outward.dot(arm_dir)), 0.0, 1.0)))
+			var alignment := outward.dot(arm_dir)
+			var deg := rad_to_deg(acos(clampf(absf(alignment) if allow_stub else alignment, -1.0, 1.0)))
 			if deg < angle:
 				angle = deg
 				arm_edge = int(arm["edge"])
-			gap = minf(gap, RoadGeometry.distance_to_segment(seam, graph.nodes[member], arm_far))
+			gap = minf(gap, RoadGeometry.distance_to_segment(probe, graph.nodes[member], arm_far))
 	if gap == INF:
 		gap = distance
+	if not allow_stub and remaining <= RoadGeometry.EPS:
+		return _capture_miss(point, "stub", group, arm_edge, angle, gap, report)
 	if angle < JunctionConfig.min_arm_angle_deg:
 		return _capture_miss(point, "angle", group, arm_edge, angle, gap, report)
 	if gap < (half_width + max_half) * 0.5 + JunctionConfig.min_arm_gap:
 		return _capture_miss(point, "gap", group, arm_edge, angle, gap, report)
-	# @AI:WHY stub rule: a snap that barely moves the point leaves no leg past the group body
-	if not allow_stub and RoadGeometry.flat_distance(point, seam) < JunctionConfig.short_stub_length:
+	if not allow_stub and remaining < JunctionConfig.short_stub_length:
 		return _capture_miss(point, "stub", group, arm_edge, angle, gap, report)
 	return {"ok": true, "point": seam, "node": group.rep, "reason": "ok", "angle": angle, "gap": gap}
 
@@ -331,7 +341,8 @@ func attach_ramp_port(port: RampPort, branch_node: int) -> Dictionary:
 	if RoadGeometry.flat_distance(graph.nodes[branch_node], port.port_point) > RoadGeometry.EPS:
 		graph.move_node(branch_node, port.port_point)
 	graph.set_node_height(branch_node, port.port_point.y)
-	var kind := JunctionGroup.Kind.DIVERGE if port.ramp_kind == RampPort.Kind.DIVERGE else JunctionGroup.Kind.MERGE
+	var flow := port.primary_kind if port.ramp_kind == RampPort.Kind.BIDIR else port.ramp_kind
+	var kind := JunctionGroup.Kind.DIVERGE if flow == RampPort.Kind.DIVERGE else JunctionGroup.Kind.MERGE
 	var jid := graph.create_junction(PackedInt32Array([split_node, branch_node]), kind, split_node)
 	if jid < 0:
 		Log.warn("ramp attach rejected edge=%d station=%.2f angle=%.1f side=%d ramp_kind=%d reason=group" % [port.main_edge, port.split_station, port.angle_deg, port.side, port.ramp_kind], "junction", "attach_ramp_port")
@@ -345,7 +356,7 @@ func attach_ramp_port(port: RampPort, branch_node: int) -> Dictionary:
 	Log.info("group=%d rep=%d members=%d edge=%d station=%.2f angle=%.1f side=%d ramp_kind=%d reason=attached split=%d branch=%d" % [
 		jid, group.rep, group.member_count(), port.main_edge, port.split_station, port.angle_deg, port.side, port.ramp_kind, split_node, branch_node,
 	], "junction", "attach_ramp_port")
-	return {"split_node": split_node, "group": jid, "rep": group.rep}
+	return {"split_node": split_node, "group": jid, "rep": group.rep, "lower": split["lower"], "upper": split["upper"]}
 
 
 # @AI:FN <=join_edges ; nearest centreline crossing between two edges

@@ -40,6 +40,20 @@ var _last_rebuild_msec := 0
 var _pending_edges: Dictionary[int, bool] = {}
 # @AI:VAR full flag: startup and structural jobs still need every edge
 var _needs_full := true
+var _no_collision := false
+
+
+func set_no_collision(on: bool) -> void:
+	if _no_collision == on:
+		return
+	_no_collision = on
+	_pending_edges.clear()
+	_needs_full = true
+	_dirty = not on
+	if on:
+		_clear_all()
+	else:
+		_last_rebuild_msec = 0
 
 
 # @AI:FN scene node of main.tscn ; self-wires to %RoadGraph + %RoadMeshBuilder
@@ -69,11 +83,15 @@ func setup(p_graph: RoadGraph, p_builder: RoadMeshBuilder) -> void:
 # @AI:FN <=setup, road_mesh_builder.gd:_finish_rebuild ; signal body stays empty: rebuild is throttled
 # @AI:WHY record the scope here: the builder still holds the job edges when the signal fires
 func _mark_dirty() -> void:
+	if _no_collision:
+		return
 	if builder != null:
 		if builder.is_last_job_full():
 			_needs_full = true
 		else:
 			for eid in builder.last_job_edges():
+				_pending_edges[eid] = true
+			for eid in builder.last_deleted_edges():
 				_pending_edges[eid] = true
 	_dirty = true
 
@@ -92,6 +110,8 @@ func _process(_delta: float) -> void:
 # @AI:INVARIANT nodes are reused per eid so names and physics state survive a drag
 # @AI:WHY scoped: a marking row edit used to rebuild every collision prism in the network
 func rebuild_areas() -> void:
+	if _no_collision:
+		return
 	_dirty = false
 	_last_rebuild_msec = Time.get_ticks_msec()
 	if graph == null or builder == null:
@@ -223,6 +243,12 @@ func _build_edge_shape(eid: int) -> ConcavePolygonShape3D:
 	if points.size() < 2:
 		return null
 	var laterals := _point_laterals(points, curve, from_s, to_s)
+	var plan_a := builder.get_ramp_plan(graph.junction_rep(edge.a))
+	var plan_b := builder.get_ramp_plan(graph.junction_rep(edge.b))
+	if plan_a != null:
+		laterals[0] = RoadMeshGeometry.face_lateral(curve, from_s)
+	if plan_b != null:
+		laterals[-1] = RoadMeshGeometry.face_lateral(curve, to_s)
 	var stations := _point_stations(points, from_s, to_s)
 	var left := PackedVector3Array()
 	var right := PackedVector3Array()
@@ -235,6 +261,10 @@ func _build_edge_shape(eid: int) -> ConcavePolygonShape3D:
 		left[i] = p + lat * (off - half)
 		right[i] = p + lat * (off + half)
 	var faces := _prism_faces(left, right)
+	# 三臂各自止于端面。补片由双断面侧主路携带，每处只生成一份碰撞体。
+	for plan in [plan_a, plan_b]:
+		if plan != null and plan.double_edge == eid:
+			_append_ramp_faces(faces, plan.surface)
 	if faces.is_empty() or faces.size() % 3 != 0:
 		return null
 	var shape := ConcavePolygonShape3D.new()
@@ -243,6 +273,24 @@ func _build_edge_shape(eid: int) -> ConcavePolygonShape3D:
 	shape.backface_collision = true
 	shape.set_faces(faces)
 	return shape
+
+
+func _append_ramp_faces(faces: PackedVector3Array, surface: RampSurface) -> void:
+	var up := Vector3.UP * ROAD_AREA_HEIGHT
+	var triangles := surface.asphalt_triangles
+	for i in range(0, triangles.size(), 3):
+		faces.append(triangles[i])
+		faces.append(triangles[i + 1])
+		faces.append(triangles[i + 2])
+		faces.append(triangles[i + 2] + up)
+		faces.append(triangles[i + 1] + up)
+		faces.append(triangles[i] + up)
+	var at := faces.size()
+	faces.resize(at + surface.boundary.size() * 6)
+	for i in surface.boundary.size():
+		var a := surface.boundary[i - 1]
+		var b := surface.boundary[i]
+		at = _write_quad(faces, at, a, a + up, b + up, b)
 
 
 # @AI:FN <=_build_edge_shape ; linear subdivision, keeps every collider face short

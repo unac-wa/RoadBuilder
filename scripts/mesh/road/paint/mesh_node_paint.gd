@@ -609,7 +609,7 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 		# @AI:WHY ramp: synthetic node paints a RampPlan grid, no hull loop
 		if node.ramp:
 			continue
-		node.hull = JunctionPanel.build_loop(node, corners_by_node.get(nid, PackedVector3Array()), _junction_split(node))
+		node.hull = JunctionPanel.build_loop(node, corners_by_node.get(nid, PackedVector3Array()), _junction_split(node), ctx.graph.relaxed_build)
 	ctx.info_cache.dirty = false
 	return info
 
@@ -808,7 +808,7 @@ func _build_intersection_surface(nid: int, asphalt: SurfaceBuilder, sidewalk: Su
 	# @AI:WHY ramp: patch replaces hull, corner bands, transition, junction design and anchor caches
 	if node.ramp:
 		if node.ramp_plan != null:
-			RampPaint.build(ctx, node.ramp_plan, asphalt, sidewalk, white, yellow, orange, green, rail, sink)
+			RampPaint.build(ctx, node.ramp_plan, asphalt, sidewalk, white, yellow, orange, green, rail, marks.edge_paint)
 		return
 	# @AI:WHY merged rep: 重建 rep 时补齐全部成员端面的顶点与导向端点, 否则成员交互器会随 rep 重浇丢失
 	if _is_merged_rep(nid):

@@ -12,17 +12,19 @@ extends RefCounted
 # @AI:VAR frozen config defaults when JunctionConfig has no ramp key yet
 const DEFAULT_GORE_MIN_WIDTH := 0.5
 const DEFAULT_GORE_LINE_WIDTH := 0.45
-const DEFAULT_GORE_LINE_PITCH := 1.5
+const DEFAULT_GORE_LINE_PITCH := 1.45
 const MIN_PORT_TRIM := 0.5
 const MIN_WIDTH := 0.05
 const MIN_PATCH_LENGTH := 1.0
 const MAX_DOUBLE_TRIM := 24.0
 const MAX_SINGLE_TRIM := 16.0
 const MAX_BRANCH_TRIM := 12.0
-const GORE_PARALLEL_EPS := 0.0001
-const GORE_FALLBACK_STEPS := 16
-const PORT_SEARCH_STEPS := 24
+const PORT_SEARCH_STEPS := 40
 const MIN_PORT_GAP := 0.15
+const TARGET_GORE_WIDTH := 4.0
+const TARGET_GORE_LENGTH := 18.0
+const TARGET_MERGE_LENGTH := 36.0
+const TARGET_DIVERGE_LENGTH := 30.0
 
 # @AI:VAR reasons logged once per rep + reason so a broken ramp never spams the log
 static var _warned: Dictionary[String, bool] = {}
@@ -43,6 +45,17 @@ class Port extends RefCounted:
 	var grade := 0.0
 	var sidewalk_plus := 0.0
 	var sidewalk_minus := 0.0
+	# 双断面内侧的人行道截止于端面。窄口用两条路缘之间的分隔平面约束外缘。
+	var gore_side := 0.0
+	var walk_limit := Vector3.ZERO
+	var walk_normal := Vector3.ZERO
+
+
+	func sidewalk_width(foot: Vector3, across: Vector3, width: float) -> float:
+		var projection := across.dot(walk_normal)
+		if projection <= RoadGeometry.EPS:
+			return width
+		return clampf((walk_limit - foot).dot(walk_normal) / projection, MeshContext.MIN_SIDEWALK, width)
 
 
 # @AI:VAR identity and validation
@@ -74,6 +87,7 @@ var trunk_lane_count := 0
 var branch_lane_count := 0
 var single_branch_taper := false
 var lane_count_mismatch := false
+var auxiliary_width := 0.0
 
 # @AI:VAR paint metadata frozen at collect: slot index of column j = j or count - j
 var trunk_slot_reversed := false
@@ -155,7 +169,7 @@ func _place_fallback_gore(fraction: float) -> void:
 	var base := (trunk_double_cols[-1] + branch_double_cols[0]) * 0.5
 	gore_fraction = fraction
 	gore_tip = base.lerp(seam_end, fraction)
-	gore_height = gore_tip.y
+	_set_gore_height()
 	gore_degraded = true
 
 
@@ -206,11 +220,7 @@ func _populate(ctx: MeshContext, node: NodeInfo, curves: Dictionary[int, CurveSa
 	if edge_a == null or edge_b == null or edge_br == null:
 		reason = "edge_missing"
 		return false
-	# @AI:WHY lane flow decides merge/diverge; the group kind is the fallback when lanes are ambiguous
-	var lane_kind := _branch_kind(edge_br, branch_end)
-	kind = group.kind if group.kind == JunctionGroup.Kind.MERGE or group.kind == JunctionGroup.Kind.DIVERGE else lane_kind
-	if kind != lane_kind:
-		kind = lane_kind
+	kind = _branch_kind(edge_br, branch_end, group.kind)
 	# @AI:WHY travel hint: merge traffic enters along -branch_out, diverge leaves along +branch_out
 	var travel_hint := -dir_br if kind == JunctionGroup.Kind.MERGE else dir_br
 	var arm_down := arm_a
@@ -272,6 +282,9 @@ func _populate(ctx: MeshContext, node: NodeInfo, curves: Dictionary[int, CurveSa
 	if not _trim_ok(curve_br, trim_branch_final, trim_br):
 		reason = "short_branch"
 		return false
+	# 单断面一侧为加减速和渐变留出空间，短路按可用长度缩短，保留对端裁剪预算。
+	var target_run := TARGET_MERGE_LENGTH if kind == JunctionGroup.Kind.MERGE else TARGET_DIVERGE_LENGTH
+	trim_single_final = maxf(trim_single_final, minf(curve_single.total * 0.45, target_run + slide_sgl))
 	var double_port := _make_port(double_arm.edge_id, double_edge_row, curve_double, double_end, trim_double_final)
 	var single_port := _make_port(single_arm.edge_id, single_edge_row, curve_single, single_end, trim_single_final)
 	var branch_port := _make_port(branch_arm.edge_id, edge_br, curve_br, branch_node_end, trim_branch_final)
@@ -279,28 +292,41 @@ func _populate(ctx: MeshContext, node: NodeInfo, curves: Dictionary[int, CurveSa
 		reason = "port"
 		return false
 	var branch_side := lat_main * float(side)
-	if _port_gap(double_port, branch_port, branch_side) < MIN_PORT_GAP:
+	var gap := _port_gap(double_port, branch_port, branch_side)
+	var main_walk := double_port.sidewalk_plus if double_port.lateral.dot(branch_side) > 0.0 else double_port.sidewalk_minus
+	var branch_walk := branch_port.sidewalk_minus if branch_port.lateral.dot(branch_side) > 0.0 else branch_port.sidewalk_plus
+	var desired_gap := maxf(TARGET_GORE_WIDTH, main_walk + branch_walk + MIN_PORT_GAP)
+	if gap < desired_gap:
 		var max_double := _port_budget(ctx, curve_double, double_end)
 		var max_branch := _port_budget(ctx, curve_br, branch_node_end)
-		var separated := false
+		# 沿实际曲线搜索。近平行或短路可以缩小导流楔，不能留下相交的路面。
 		for i in range(1, PORT_SEARCH_STEPS + 1):
-			var progress := float(i) / float(PORT_SEARCH_STEPS)
+			# 优先检查近处的端面，长路也不会一步跳过几十米。
+			var progress := pow(float(i) / float(PORT_SEARCH_STEPS), 2.0)
 			var branch_trim := lerpf(trim_branch_final, max_branch, progress)
 			var next_branch := _make_port(branch_edge, edge_br, curve_br, branch_node_end, branch_trim)
 			if next_branch == null:
 				continue
 			var station := (next_branch.center - split_pos).dot(double_out_dir) + slide_dbl
+			if station > max_double + branch_port.half_width:
+				break
 			var double_trim := clampf(station, trim_double_final, max_double)
 			var next_double := _make_port(double_edge, double_edge_row, curve_double, double_end, double_trim)
-			if next_double != null and _port_gap(next_double, next_branch, branch_side) >= MIN_PORT_GAP:
-				double_port = next_double
-				branch_port = next_branch
-				separated = true
+			if next_double == null:
+				continue
+			var next_gap := _port_gap(next_double, next_branch, branch_side)
+			if next_gap <= gap:
+				continue
+			double_port = next_double
+			branch_port = next_branch
+			gap = next_gap
+			if gap >= desired_gap:
 				break
-		if not separated:
+		if gap < MIN_PORT_GAP:
 			reason = "port_overlap"
 			return false
-		reason = "port_separation"
+		if gap < desired_gap:
+			reason = "compact_gore"
 	port_double = double_port
 	port_single = single_port
 	port_branch = branch_port
@@ -320,14 +346,45 @@ func _populate(ctx: MeshContext, node: NodeInfo, curves: Dictionary[int, CurveSa
 	length_double = double_port.center.distance_to(single_port.center)
 	length_branch = branch_port.center.distance_to(single_port.center)
 	patch_length = maxf(maxf(length_double, length_branch), MIN_PATCH_LENGTH)
-	if not _map_lanes(edge_up if kind == JunctionGroup.Kind.MERGE else edge_down, edge_br, single_edge_row, double_port, single_port, branch_port, lat_main):
+	if not _map_lanes(double_edge_row, edge_br, single_edge_row, double_port, single_port, branch_port, lat_main):
 		return false
-	return _build_gore(double_port, single_port, branch_port, lat_main, edge_br)
+	_plan_inner_sidewalks()
+	return _build_gore(double_port, single_port, branch_port)
+
+
+func _plan_inner_sidewalks() -> void:
+	port_double.gore_side = -double_outer_sign
+	port_branch.gore_side = -branch_outer_sign
+	var main_across := port_double.lateral * port_double.gore_side
+	var branch_across := port_branch.lateral * port_branch.gore_side
+	var normal := RoadGeometry.flat_normalized(main_across - branch_across)
+	var main_walk := port_double.sidewalk_plus if port_double.gore_side > 0.0 else port_double.sidewalk_minus
+	var branch_walk := port_branch.sidewalk_plus if port_branch.gore_side > 0.0 else port_branch.sidewalk_minus
+	var main_span := main_across.dot(normal) * main_walk
+	var branch_span := -branch_across.dot(normal) * branch_walk
+	var main_foot := trunk_double_cols[-1]
+	var branch_foot := branch_double_cols[0]
+	var gap := (branch_foot - main_foot).dot(normal)
+	# 端面纵向错开时，用主路法线与裁剪搜索的净空判定保持一致。
+	if gap < MIN_PORT_GAP:
+		normal = main_across
+		main_span = main_walk
+		branch_span = -branch_across.dot(normal) * branch_walk
+		gap = (branch_foot - main_foot).dot(normal)
+	if gap >= main_span + branch_span + MIN_PORT_GAP or main_span + branch_span <= RoadGeometry.EPS:
+		return
+	# 按原宽的横向投影分配净空，沿两臂外展时逐步恢复常宽。
+	var available := gap - minf(gap * 0.5, MIN_PORT_GAP)
+	var scale := available / (main_span + branch_span)
+	port_double.walk_normal = normal
+	port_branch.walk_normal = -normal
+	port_double.walk_limit = main_foot + normal * (main_span * scale)
+	port_branch.walk_limit = branch_foot - normal * (branch_span * scale)
 
 
 func _port_budget(ctx: MeshContext, curve: CurveSample, connected_end: int) -> float:
 	var far_end := curve.b if connected_end == curve.a else curve.a
-	if ctx.is_ramp_node(far_end):
+	if ctx.is_ramp_node(far_end) or ctx.graph.degree(far_end) >= 2 or ctx.graph.is_junction_member(far_end):
 		return curve.total * 0.45
 	return curve.total - MeshContext.MIN_MID_SEGMENT
 
@@ -351,19 +408,22 @@ func _trim_ok(curve: CurveSample, final_trim: float, geometric_trim: float) -> b
 	return final_trim < curve.total - 0.25
 
 
-# @AI:FN <=_populate ; lane flow of the branch: true lanes approach the branch member = merge
-func _branch_kind(edge: RoadEdge, branch_end: int) -> int:
+# 单向分支按实际来向分类，双向分支按接入侧的主路车流分类。
+func _branch_kind(edge: RoadEdge, branch_end: int, primary: int) -> int:
 	var toward := 0
 	var away := 0
 	for lane in edge.lane_group.lanes:
-		if Lane.is_median(lane.kind):
+		if Lane.is_median(lane.kind) or lane.kind == Lane.Kind.BIKE:
 			continue
-		var moves_to_end := lane.forward if branch_end == edge.b else not lane.forward
+		# 与 LaneGraph 一致，正向车道从 b 驶向 a。
+		var moves_to_end := lane.forward == (branch_end == edge.a)
 		if moves_to_end:
 			toward += 1
 		else:
 			away += 1
-	return JunctionGroup.Kind.MERGE if toward >= away else JunctionGroup.Kind.DIVERGE
+	if toward > 0 and away > 0:
+		return primary
+	return JunctionGroup.Kind.MERGE if toward > 0 else JunctionGroup.Kind.DIVERGE
 
 
 # @AI:FN <=_populate ; port frame and lane boundary offsets frozen from the edge curve at trim
@@ -446,10 +506,7 @@ func _map_lanes(edge_double: RoadEdge, edge_br: RoadEdge, edge_single: RoadEdge,
 	var single_aligned := single_port.lateral.dot(lat_main) * float(side) > 0.0
 	var double_pts := _section_points(double_port, not double_aligned)
 	var single_pts := _section_points(single_port, not single_aligned)
-	var branch_to_main := RoadGeometry.flat_normalized(port_split_point(double_port, single_port) - branch_port.center)
-	if branch_to_main.length() < RoadGeometry.EPS:
-		branch_to_main = -branch_port.outward
-	var branch_inner_positive := branch_port.lateral.dot(branch_to_main) > 0.0
+	var branch_inner_positive := branch_port.lateral.dot(lat_main) * float(side) < 0.0
 	branch_slot_reversed = branch_inner_positive
 	var branch_pts := _section_points(branch_port, branch_inner_positive)
 	if double_pts.size() != trunk_lane_count + 1 or single_pts.size() != single_count + 1 or branch_pts.size() != branch_lane_count + 1:
@@ -458,8 +515,8 @@ func _map_lanes(edge_double: RoadEdge, edge_br: RoadEdge, edge_single: RoadEdge,
 	trunk_double_cols = double_pts
 	branch_double_cols = branch_pts
 	var remaining := single_count - trunk_lane_count
-	var taper_zero := remaining == 0 or branch_lane_count > remaining
-	single_branch_taper = taper_zero
+	single_branch_taper = remaining == 0
+	auxiliary_width = clampf(edge_br.lane_group.total_width(), MIN_WIDTH, edge_br.width)
 	lane_count_mismatch = remaining > 0 and branch_lane_count > remaining
 	double_outer_sign = -1.0 if double_aligned else 1.0
 	single_main_sign = -1.0 if single_aligned else 1.0
@@ -469,56 +526,17 @@ func _map_lanes(edge_double: RoadEdge, edge_br: RoadEdge, edge_single: RoadEdge,
 	single_main_sw = edge_single.sidewalk_right if single_main_sign < 0.0 else edge_single.sidewalk_left
 	single_branch_sw = edge_single.sidewalk_right if single_branch_sign < 0.0 else edge_single.sidewalk_left
 	branch_outer_sw = edge_br.sidewalk_right if branch_outer_sign < 0.0 else edge_br.sidewalk_left
-	var trunk_single := PackedVector3Array()
-	var branch_single := PackedVector3Array()
-	if taper_zero:
-		seam_end = single_pts[single_count]
-		if single_count == trunk_lane_count:
-			trunk_single = single_pts
+	# 主路保留实际槽位。单断面有额外车道时，分支只接入这部分宽度。
+	trunk_single_cols = single_pts.slice(0, trunk_lane_count + 1)
+	seam_end = trunk_single_cols[-1]
+	branch_single_cols.resize(branch_lane_count + 1)
+	for j in branch_lane_count + 1:
+		if remaining <= branch_lane_count:
+			branch_single_cols[j] = single_pts[trunk_lane_count + mini(j, remaining)]
 		else:
-			# @AI:WHY branch lanes vanish: trunk widens across the whole single cross-section by lane fraction
-			var widths := _ordered_lane_widths(edge_double.lane_group, double_aligned, trunk_lane_count)
-			var total := 0.0
-			for w in widths:
-				total += w
-			var acc := 0.0
-			trunk_single.resize(trunk_lane_count + 1)
-			for j in trunk_lane_count + 1:
-				if j == 0:
-					trunk_single[0] = single_pts[0]
-				elif j == trunk_lane_count:
-					trunk_single[j] = single_pts[single_count]
-				else:
-					acc += widths[j - 1]
-					var frac := acc / maxf(total, 0.001)
-					trunk_single[j] = single_pts[0].lerp(single_pts[single_count], frac)
-		branch_single.resize(branch_lane_count + 1)
-		for j in branch_lane_count + 1:
-			branch_single[j] = seam_end
-	else:
-		seam_end = single_pts[trunk_lane_count]
-		trunk_single.resize(trunk_lane_count + 1)
-		for j in trunk_lane_count + 1:
-			trunk_single[j] = single_pts[j]
-		branch_single.resize(branch_lane_count + 1)
-		if branch_lane_count == remaining:
-			for j in branch_lane_count + 1:
-				branch_single[j] = single_pts[trunk_lane_count + j]
-		else:
-			# @AI:WHY lane add: branch lanes scale proportionally across the remaining single-side lanes
-			var widths_b := _ordered_lane_widths(edge_br.lane_group, not branch_inner_positive, branch_lane_count)
-			var total_b := 0.0
-			for w in widths_b:
-				total_b += w
-			var acc_b := 0.0
-			branch_single[0] = seam_end
-			branch_single[branch_lane_count] = single_pts[single_count]
-			for j in range(1, branch_lane_count):
-				acc_b += widths_b[j - 1]
-				var frac_b := acc_b / maxf(total_b, 0.001)
-				branch_single[j] = seam_end.lerp(single_pts[single_count], frac_b)
-	trunk_single_cols = trunk_single
-	branch_single_cols = branch_single
+			var ratio := flat_distance(branch_pts[0], branch_pts[j]) / maxf(branch_port.half_width * 2.0, MIN_WIDTH)
+			branch_single_cols[j] = seam_end.lerp(single_pts[-1], clampf(ratio, 0.0, 1.0))
+	branch_single_cols[-1] = single_pts[-1]
 	for p in trunk_double_cols:
 		if not _finite3(p):
 			reason = "column_nan"
@@ -544,21 +562,6 @@ func _map_lanes(edge_double: RoadEdge, edge_br: RoadEdge, edge_single: RoadEdge,
 	return true
 
 
-# @AI:FN <=_map_lanes ; center anchor of the connection used to pick the branch main-side direction
-func port_split_point(double_port: Port, single_port: Port) -> Vector3:
-	return (double_port.center + single_port.center) * 0.5
-
-
-# @AI:FN <=_map_lanes ; lane widths in strip column order from main non-branch to branch side
-func _ordered_lane_widths(lane_group: LaneGroup, aligned: bool, count: int) -> PackedFloat32Array:
-	var widths := PackedFloat32Array()
-	widths.resize(count)
-	for i in count:
-		var index := i if aligned else count - 1 - i
-		widths[i] = lane_group.lanes[index].width
-	return widths
-
-
 # @AI:FN <=_map_lanes ; world boundary points of one port in the requested column direction
 func _section_points(port: Port, reverse: bool) -> PackedVector3Array:
 	var result := PackedVector3Array()
@@ -571,79 +574,40 @@ func _section_points(port: Port, reverse: bool) -> PackedVector3Array:
 	return result
 
 
-# @AI:FN <=_populate ; gore tip from inner boundary lines, seam end, elevation anchors and sweep config
-func _build_gore(double_port: Port, single_port: Port, branch_port: Port, lat_main: Vector3, _edge_br: RoadEdge) -> bool:
-	var r_u := trunk_double_cols[trunk_double_cols.size() - 1]
-	var l_b := branch_double_cols[0]
-	var dir_main := -double_port.outward
-	var dir_branch := -branch_port.outward
-	var patch_span := double_port.center.distance_to(single_port.center)
-	var budget := maxf(patch_span * 1.2 + 1.0, 4.0)
-	var tip := Vector3.ZERO
-	var degraded := false
-	var found := false
-	var d1 := Vector2(dir_main.x, dir_main.z)
-	var d2 := Vector2(dir_branch.x, dir_branch.z)
-	var denom := _cross2(d1, d2)
-	if absf(denom) > GORE_PARALLEL_EPS:
-		var delta := Vector2(l_b.x - r_u.x, l_b.z - r_u.z)
-		var t1 := _cross2(delta, d2) / denom
-		var t2 := _cross2(delta, d1) / denom
-		if t1 >= -0.5 and t1 <= budget and t2 >= -0.5 and t2 <= budget * 1.5:
-			tip = r_u + dir_main * t1
-			found = true
-	if not found:
-		degraded = true
-		var step_len := maxf(patch_span * 0.5, 1.0)
-		var best := INF
-		var best_mid := (r_u + l_b) * 0.5
-		for i in GORE_FALLBACK_STEPS + 1:
-			var p1 := r_u + dir_main * (step_len * float(i) / float(GORE_FALLBACK_STEPS))
-			for j in GORE_FALLBACK_STEPS + 1:
-				var p2 := l_b + dir_branch * (step_len * float(j) / float(GORE_FALLBACK_STEPS))
-				var dist := flat_distance(p1, p2)
-				if dist < best:
-					best = dist
-					best_mid = (p1 + p2) * 0.5
-		tip = best_mid
-		var base_mid := (r_u + l_b) * 0.5
-		if (tip - base_mid).dot(axis_double_to_single) < patch_span * 0.05:
-			tip += axis_double_to_single * patch_span * 0.3
-	tip.y = 0.0
-	if not _finite3(tip):
-		reason = "gore_nan"
-		return false
-	var gore_len := (tip - double_port.center).dot(axis_double_to_single)
-	var frac := gore_len / maxf(length_double, MIN_PATCH_LENGTH)
-	if frac < -0.25 or frac > 1.15:
-		degraded = true
-		frac = clampf(frac, 0.1, 0.9)
-	gore_fraction = clampf(frac, 0.05, 0.95)
-	gore_degraded = degraded
-	gore_height = 0.5 * (lerpf(h_double, h_single, gore_fraction) + lerpf(h_branch, h_single, gore_fraction))
-	gore_tip = Vector3(tip.x, gore_height, tip.z)
-	var s_end := seam_end
-	seam_end = Vector3(s_end.x, h_single, s_end.z)
+# 用两条内缘的切线估算鼻端站位，再将鼻端约束在主路边界上，避免弯道主线随匝道偏移。
+func _build_gore(double_port: Port, single_port: Port, branch_port: Port) -> bool:
+	var start := trunk_double_cols[-1]
+	var delta := branch_double_cols[0] - start
+	var main_dir := -double_port.outward
+	var branch_dir := -branch_port.outward
+	var denom := main_dir.cross(branch_dir).y
+	var estimate := -1.0
+	if absf(denom) > RoadGeometry.EPS:
+		estimate = delta.cross(branch_dir).y / denom
+	gore_degraded = estimate <= 0.0 or estimate >= length_double
+	var desired := maxf(TARGET_GORE_LENGTH, delta.dot(axis_double_to_single) + MIN_PATCH_LENGTH)
+	if gore_degraded:
+		estimate = length_double * 0.35
+	gore_fraction = clampf(maxf(estimate, desired) / length_double, 0.08, 0.55)
+	gore_tip = RampSurface.hermite_xz(start, seam_end, main_dir, single_port.outward, 1.0, gore_fraction)
+	_set_gore_height()
 	gore_min_width = _config_value("ramp_gore_min_width", DEFAULT_GORE_MIN_WIDTH)
 	gore_line_width = _config_value("ramp_gore_line_width", DEFAULT_GORE_LINE_WIDTH)
 	gore_line_pitch = _config_value("ramp_gore_line_pitch", DEFAULT_GORE_LINE_PITCH)
-	if gore_degraded:
-		Log.debug("ramp gore degraded rep=%d reason=gore_fallback" % rep, "ramp", "_build_gore")
-	return _validate_gore(lat_main)
-
-
-# @AI:FN <=_build_gore ; post checks: seam end on single face and gore tip distinct from ports
-func _validate_gore(_lat_main: Vector3) -> bool:
 	if not _finite3(seam_end) or not _finite3(gore_tip):
 		reason = "gore_nan"
 		return false
 	if gore_tip.distance_to(seam_end) < MIN_WIDTH:
 		reason = "seam_short"
 		return false
-	if trunk_single_cols.is_empty() or branch_single_cols.is_empty():
-		reason = "columns_empty"
-		return false
 	return true
+
+
+func _set_gore_height() -> void:
+	var start_slope := RoadMeshGeometry.limit_tangent(-grade_double * length_double, h_double, h_single)
+	var end_slope := RoadMeshGeometry.limit_tangent(grade_single * length_double, h_double, h_single)
+	gore_height = MeshChunkMath.hermite_scalar(h_double, h_single, start_slope, end_slope, gore_fraction)
+	gore_tip.y = gore_height
 
 
 # @AI:FN <=_build_gore ; config read frozen here so workers never touch static tuning
@@ -662,11 +626,6 @@ static func _warn_once(p_rep: int, reason_text: String) -> void:
 		return
 	_warned[key] = true
 	Log.warn("ramp plan fallback rep=%d reason=%s" % [p_rep, reason_final], "ramp", "build")
-
-
-# @AI:FN <=_build_gore ; 2D cross product in XZ
-static func _cross2(a: Vector2, b: Vector2) -> float:
-	return a.x * b.y - a.y * b.x
 
 
 # @AI:FN <=_build_gore, _map_lanes ; flat XZ distance

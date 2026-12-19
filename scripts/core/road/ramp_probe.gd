@@ -7,7 +7,7 @@ extends RefCounted
 # @AI:INVARIANT pure detection: reads frozen curves and edges only, never mutates the graph
 # @AI:INVARIANT mouth requires -band_inside_tol <= e_edge <= mouth_tol and |d - offset| > near_center_ratio * hw
 # @AI:INVARIANT angle is acos(|t_branch dot t_old|) in [0, 90] degrees
-# @AI:WHY side-aware dot gate: right-hand traffic forward lanes sit on the -side; -side * dot is the same-side travel
+# 车道从负横向到正横向排列，forward=true 从 b 驶向 a。以近侧实际车道判定方向。
 
 const EDGE_EPS := 0.0001
 const ORDER_EDGE_TOL := 0.0001
@@ -21,6 +21,7 @@ const REASON_ORDER: Array[StringName] = [
 	&"near_center",
 	&"angle_too_large",
 	&"side_conflict",
+	&"inward",
 	&"height",
 	&"near_junction",
 	&"split_guard",
@@ -49,11 +50,11 @@ class Candidate:
 
 
 # @AI:BLOCK tags=ramp,probe,mouth,edge.trigger,angle,height.gate,ambiguous,split.guard
-# @AI:FN <=input_build.gd:_ramp_probe_point ; endpoint mouth probe against old asphalt bands
+# @AI:FN <=input_build.gd:_resolve_ramp ; endpoint mouth probe against old asphalt bands
 # @AI:SCHEMA probe_result: ok:bool ; port:RampPort ; reason:String
-# @AI:VAR branch_tangent: branch traffic direction at the endpoint (into port for merge, out for diverge)
+# @AI:VAR branch_tangent: into port for merge or BIDIR, out for diverge. A control gives the exact tangent after snap.
 # @AI:VAR skip_nodes: old edges touching these nodes are not candidates
-static func probe_endpoint(graph: RoadGraph, candidate_source: Callable, curve_source: Callable, endpoint: Vector3, branch_tangent: Vector3, branch_height: float, ramp_kind: int = RampPort.Kind.MERGE, branch_width: float = 0.0, skip_nodes: PackedInt32Array = PackedInt32Array(), report := true) -> Result:
+static func probe_endpoint(graph: RoadGraph, candidate_source: Callable, curve_source: Callable, endpoint: Vector3, branch_tangent: Vector3, branch_height: float, ramp_kind: int = RampPort.Kind.MERGE, branch_width: float = 0.0, skip_nodes: PackedInt32Array = PackedInt32Array(), report := true, control := Vector3.INF) -> Result:
 	var result := Result.new()
 	var tangent := RoadGeometry.flat_normalized(branch_tangent)
 	if not candidate_source.is_valid() or not curve_source.is_valid() or tangent.length() < RoadGeometry.EPS:
@@ -65,7 +66,7 @@ static func probe_endpoint(graph: RoadGraph, candidate_source: Callable, curve_s
 	var candidates: Array[Candidate] = []
 	var reasons: Dictionary[StringName, bool] = {}
 	for raw_id in raw_ids:
-		var reason := _evaluate_candidate(graph, curve_source, int(raw_id), endpoint, tangent, branch_height, ramp_kind, skip_nodes, candidates)
+		var reason := _evaluate_candidate(graph, curve_source, int(raw_id), endpoint, tangent, branch_height, ramp_kind, skip_nodes, candidates, control)
 		if not reason.is_empty():
 			reasons[reason] = true
 	if candidates.is_empty():
@@ -86,7 +87,7 @@ static func probe_endpoint(graph: RoadGraph, candidate_source: Callable, curve_s
 
 # @AI:FN <=probe_endpoint ; validate one candidate edge and append its port record
 # @AI:INVARIANT reason order mirrors doc 3.2: height, mouth, near center, angle, tangent dot, split room, junction body
-static func _evaluate_candidate(graph: RoadGraph, curve_source: Callable, edge_id: int, endpoint: Vector3, branch_tangent: Vector3, branch_height: float, ramp_kind: int, skip_nodes: PackedInt32Array, candidates: Array[Candidate]) -> StringName:
+static func _evaluate_candidate(graph: RoadGraph, curve_source: Callable, edge_id: int, endpoint: Vector3, branch_tangent: Vector3, branch_height: float, ramp_kind: int, skip_nodes: PackedInt32Array, candidates: Array[Candidate], control: Vector3) -> StringName:
 	if graph == null or not graph.edges.has(edge_id):
 		return &"no_edge"
 	var edge: RoadEdge = graph.edges[edge_id]
@@ -122,13 +123,22 @@ static func _evaluate_candidate(graph: RoadGraph, curve_source: Callable, edge_i
 		return &"no_edge"
 	if edge_distance < -half_width * JunctionConfig.ramp_band_inside_tol:
 		return &"near_center"
+	var side := 1 if lateral > 0.0 else -1
+	var boundary := center + lat * (offset_old + float(side) * half_width)
+	if control.is_finite():
+		branch_tangent = RoadGeometry.flat_normalized(control - boundary if ramp_kind == RampPort.Kind.DIVERGE else boundary - control)
 	var dot := branch_tangent.dot(tangent_old)
 	var angle := rad_to_deg(acos(clampf(absf(dot), 0.0, 1.0)))
 	if angle > JunctionConfig.ramp_max_angle_deg:
 		return &"angle_too_large"
-	var side := 1 if lateral > 0.0 else -1
-	# @AI:WHY same-side travel: forward lanes sit on -lateral side, so -side * dot is their travel dot
-	if dot * (-float(side)) < JunctionConfig.ramp_tangent_dot_min:
+	# 允许端点与主路相切，但朝主路内部延伸的支路仍按普通交口处理。
+	var outward := branch_tangent if ramp_kind == RampPort.Kind.DIVERGE else -branch_tangent
+	if outward.dot(lat) * side < -RoadGeometry.EPS:
+		return &"inward"
+	var bidirectional := ramp_kind == RampPort.Kind.BIDIR
+	var travel_sign := _near_lane_direction(edge.lane_group, side, bidirectional)
+	var alignment := dot * travel_sign
+	if travel_sign == 0 or (absf(alignment) if bidirectional else alignment) < JunctionConfig.ramp_tangent_dot_min:
 		return &"side_conflict"
 	var station_room := _has_split_room(curve, station)
 	if not station_room:
@@ -142,13 +152,15 @@ static func _evaluate_candidate(graph: RoadGraph, curve_source: Callable, edge_i
 	port.side = side
 	port.angle_deg = angle
 	port.ramp_kind = clampi(ramp_kind, RampPort.Kind.MERGE, RampPort.Kind.BIDIR)
+	port.primary_kind = port.ramp_kind
+	if bidirectional:
+		port.primary_kind = RampPort.Kind.MERGE if alignment > 0.0 else RampPort.Kind.DIVERGE
 	port.half_width = half_width
 	port.offset = offset_old
 	port.port_tangent = tangent_old
 	port.branch_edge_end = -1
 	port.lane_map = []
-	var boundary_lateral := offset_old + float(side) * half_width
-	port.port_point = Vector3(center.x + lat.x * boundary_lateral, center.y, center.z + lat.z * boundary_lateral)
+	port.port_point = boundary
 	var candidate := Candidate.new()
 	candidate.edge_id = edge_id
 	candidate.port = port
@@ -158,6 +170,25 @@ static func _evaluate_candidate(graph: RoadGraph, curve_source: Callable, edge_i
 	candidate.has_room = station_room
 	candidates.append(candidate)
 	return &""
+
+
+# 双向分支还需要能到达反向车道，不能跨过主路隔离带。
+static func _near_lane_direction(group: LaneGroup, side: int, bidirectional: bool) -> int:
+	var direction := 0
+	for i in group.lanes.size():
+		var lane := group.lanes[i if side < 0 else group.lanes.size() - i - 1]
+		if Lane.is_median(lane.kind):
+			break
+		if lane.kind != Lane.Kind.MOTOR and lane.kind != Lane.Kind.BUS:
+			continue
+		var travel := -1 if lane.forward else 1
+		if not bidirectional:
+			return travel
+		if direction == 0:
+			direction = travel
+		elif direction != travel:
+			return direction
+	return 0
 
 
 # @AI:FN <=_evaluate_candidate ; half width from the curve sample, falling back to the edge width
@@ -225,14 +256,18 @@ static func _nearest_on_curve(curve: CurveSample, endpoint: Vector3) -> Dictiona
 			best_frac = frac
 			best_station = acc + seg_len * frac
 		acc += seg_len
-	var ia := points[best_i]
-	var ib := points[best_i + 1]
-	var tangent := ib - ia
-	if tangent.length() < RoadGeometry.EPS:
-		tangent = Vector3.RIGHT
+	var point := points[best_i].lerp(points[best_i + 1], best_frac)
+	var tangent := points[best_i + 1] - points[best_i]
+	# 与拓扑切分共用精确贝塞尔参数。纵断面仍由采样的里程表提供。
+	if curve.params.size() == points.size() and curve.cum.size() == points.size() and curve.p0 != curve.p3:
+		var param := RoadGeometry.refine_planar_param(curve, endpoint, RoadGeometry.param_between(curve, best_i, best_frac))
+		best_station = RoadGeometry.station_at_param(curve, param)
+		point = RoadGeometry.bezier_point(curve.p0, curve.ctrl_a, curve.ctrl_b, curve.p3, param)
+		point.y = RoadGeometry.point_at_station(curve, best_station).y
+		tangent = curve.p0.bezier_derivative(curve.ctrl_a, curve.ctrl_b, curve.p3, param)
 	return {
 		"ok": true,
-		"point": ia.lerp(ib, best_frac),
+		"point": point,
 		"station": best_station,
 		"tangent": tangent,
 	}

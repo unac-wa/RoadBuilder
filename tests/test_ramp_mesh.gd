@@ -24,6 +24,10 @@ var _rep := -1
 func _ready() -> void:
 	await _verify_ramp(_make_ramp_graph(), JunctionGroup.Kind.MERGE, true)
 	await _verify_ramp(_make_ramp_graph(RampPort.Kind.DIVERGE, 10.0, true), JunctionGroup.Kind.DIVERGE)
+	await _verify_ramp(_make_ramp_graph(RampPort.Kind.MERGE, 6.0), JunctionGroup.Kind.MERGE)
+	await _verify_lane_edit()
+	await _verify_removal(false)
+	await _verify_removal(true)
 	var bidirectional := _make_ramp_graph(RampPort.Kind.BIDIR, 7.0, true)
 	if bidirectional != null:
 		var ordinary := bidirectional.nearest_node(Vector3(MAIN_LENGTH, 0.0, 0.0), 0.1)
@@ -35,7 +39,7 @@ func _ready() -> void:
 	_report()
 
 
-func _verify_ramp(graph: RoadGraph, expected_kind: int, expect_degradation := false, ordinary_nid := -1) -> void:
+func _verify_ramp(graph: RoadGraph, expected_kind: int, check_rebuild := false, ordinary_nid := -1) -> void:
 	if graph == null:
 		_fail("ramp fixture failed")
 		return
@@ -67,7 +71,19 @@ func _verify_ramp(graph: RoadGraph, expected_kind: int, expect_degradation := fa
 			if surface.valid:
 				for row in range(surface.gore_row, surface.rows + 1):
 					_check(surface.trunk[row][-1] == surface.branch[row][0], "both strips share seam row %d in 3D" % row)
-			if plan.gore_degraded or expect_degradation:
+				_check(surface.gore_triangles.size() == (2 * surface.gore_row - 1) * 3, "gore triangles cover the matching rows")
+				if check_rebuild:
+					_check(not plan.linear_fallback and surface.gore_width_max > 2.5, "the regular merge has room for a painted gore")
+					var mid := surface.gore_row + int((surface.rows - surface.gore_row) * 0.3)
+					var previous := INF
+					for i in range(surface.gore_row, surface.rows + 1):
+						var width := surface.branch[i][0].distance_to(surface.branch[i][-1])
+						if i <= mid:
+							_check(absf(width - plan.auxiliary_width) < 0.001, "full auxiliary lane before taper")
+						_check(width <= previous + 0.001, "branch width never grows again during taper")
+						previous = width
+					_check(previous < 0.001, "the taper ends on the main edge")
+			if plan.gore_degraded:
 				_check(not node.degradation_reason.is_empty(), "a recoverable gore fallback is recorded")
 			_check(plan.trims.size() == 3, "plan has trims for three edges, got %d" % plan.trims.size())
 			var branch_trim := plan.trim_for(plan.branch_edge)
@@ -94,15 +110,97 @@ func _verify_ramp(graph: RoadGraph, expected_kind: int, expect_degradation := fa
 			_check_sidewalk_face(builder, plan.port_branch, plan.branch_outer_sign, plan.branch_outer_sw, sidewalk)
 			_check_sidewalk_face(builder, plan.port_single, plan.single_main_sign, plan.single_main_sw, sidewalk)
 			_check_sidewalk_face(builder, plan.port_single, plan.single_branch_sign, plan.single_branch_sw, sidewalk)
+			_check_inner_walks(builder, plan)
 		var white: SurfaceBuilder = parts.get(RoadMeshBuilder.LAYER_WHITE)
 		_check(white != null and not white.is_empty(), "ramp white markings emitted")
-		if expect_degradation and plan != null and asphalt != null:
+		if check_rebuild and plan != null and asphalt != null:
 			await _verify_failed_ramp_rebuild(builder, graph, plan, asphalt)
 	if ordinary_nid >= 0:
 		var ordinary_panel: SurfaceBuilder = builder.parts.node_parts.get(ordinary_nid, {}).get(RoadMeshBuilder.LAYER_ASPHALT)
 		_check(ordinary_panel != null and not ordinary_panel.is_empty() and info[ordinary_nid].geometry_valid, "ordinary panel at the other end of the ramp road is published")
 		if ordinary_panel != null and not ordinary_panel.is_empty():
 			_check_port_edges(builder, info[ordinary_nid], ordinary_panel, "ordinary panel beside a ramp")
+	builder.queue_free()
+	await get_tree().process_frame
+
+
+func _verify_lane_edit() -> void:
+	var graph := _make_ramp_graph()
+	if graph == null:
+		return
+	var builder := RoadMeshBuilder.new()
+	add_child(builder)
+	_rebuild_pulse = 0
+	builder.mesh_rebuilt.connect(_on_mesh_rebuilt)
+	builder.setup(graph)
+	await _settle()
+	var plan := builder.get_ramp_plan(_rep)
+	if plan == null:
+		_fail("initial plan before editing")
+		builder.queue_free()
+		return
+	_rebuild_pulse = 0
+	graph.add_median(plan.double_edge, 2)
+	graph.add_median(plan.single_edge, 2)
+	graph.add_lane(plan.single_edge)
+	graph.set_edge_param(plan.single_edge, RoadEdge.Param.WIDTH, 19.0)
+	graph.set_edge_param(plan.double_edge, RoadEdge.Param.WIDTH, 15.5)
+	await _settle()
+	var edited := builder.get_ramp_plan(_rep)
+	_check(_rebuild_pulse > 0 and edited != null and edited != plan, "lane edits rebuild the ramp")
+	if edited != null:
+		_check(not edited.linear_fallback, "a wider single face keeps a tangent-continuous gore")
+		_check(not edited.single_branch_taper and edited.lane_count_mismatch, "a two-lane branch keeps the one available added lane")
+		_check(edited.branch_single_cols[0].distance_to(edited.branch_single_cols[-1]) > 3.0, "the added lane remains open on the single face")
+		_check(edited.surface.branch[-1][1] == edited.surface.branch[-1][-1], "the redundant lane ends at the edge of the retained lane")
+		var parts: Dictionary = builder.parts.node_parts.get(_rep, {})
+		var median: SurfaceBuilder = parts.get(MeshContext.LAYER_MEDIAN_GREEN)
+		_check(median != null and not median.is_empty() and median.quality_report().is_clean(), "the raised median crosses the ramp intact")
+		var outline := edited.surface.boundary
+		var ends := _check_inner_walks(builder, edited)
+		_rebuild_pulse = 0
+		graph.mark_all()
+		graph.changed.emit()
+		await _settle()
+		_check(_rebuild_pulse > 0 and builder.get_ramp_plan(_rep).surface.boundary == outline, "incremental and full ramp boundaries match")
+		_check(_check_inner_walks(builder, builder.get_ramp_plan(_rep)) == ends, "incremental and full inner sidewalk ends match")
+	builder.queue_free()
+	await get_tree().process_frame
+
+
+func _verify_removal(delete_main: bool) -> void:
+	var graph := _make_ramp_graph()
+	if graph == null:
+		return
+	var builder := RoadMeshBuilder.new()
+	add_child(builder)
+	_rebuild_pulse = 0
+	builder.mesh_rebuilt.connect(_on_mesh_rebuilt)
+	builder.setup(graph)
+	await _settle()
+	var areas := RoadAreaBuilder.new()
+	# 核对构造出的碰撞形状，不向物理世界注册相邻的凹面体。
+	areas.setup(graph, builder)
+	areas.rebuild_areas()
+	var plan := builder.get_ramp_plan(_rep)
+	_check(plan != null, "published ramp data available")
+	if plan != null:
+		var shape := areas._build_edge_shape(plan.double_edge)
+		_check(shape != null and shape.get_faces().has(plan.gore_tip), "ramp collision follows the published gore tip")
+		var removed := plan.single_edge if delete_main else plan.branch_edge
+		_rebuild_pulse = 0
+		graph.remove_edge_cascade(removed)
+		await _settle()
+		areas.rebuild_areas()
+		_check(_rebuild_pulse > 0 and graph.junctions.is_empty(), "removing a ramp arm releases the group and publishes new road faces")
+		_check(not areas._bodies.has(removed), "removed arm leaves no collision")
+		var body: StaticBody3D = areas._bodies.get(plan.double_edge)
+		if body != null:
+			var collision := body.get_node("Shape") as CollisionShape3D
+			var remaining := collision.shape as ConcavePolygonShape3D
+			_check(not remaining.get_faces().has(plan.gore_tip), "the surviving arm sheds the obsolete patch collider")
+		_check(builder.get_ramp_plan(_rep) == null, "removed ramp releases the patch")
+	areas.free()
 	builder.queue_free()
 	await get_tree().process_frame
 
@@ -139,7 +237,7 @@ func _make_ramp_graph(kind := RampPort.Kind.MERGE, angle := RAMP_DEG, curved := 
 	var main_travel := RoadGeometry.flat_normalized(RoadCurveFrames.dir_at(curve, SPLIT_X))
 	var endpoint := center + RoadGeometry.lateral(main_travel) * (MAIN_WIDTH * 0.5)
 	var diverge := kind == RampPort.Kind.DIVERGE
-	var out_dir := -main_travel.rotated(Vector3.UP, deg_to_rad(angle)) if diverge else main_travel.rotated(Vector3.UP, -deg_to_rad(angle))
+	var out_dir := main_travel.rotated(Vector3.UP, -deg_to_rad(angle)) if diverge else -main_travel.rotated(Vector3.UP, deg_to_rad(angle))
 	var direction := out_dir if diverge else -out_dir
 	var result := RampProbe.probe_endpoint(graph, Callable(self, "_candidates"), Callable(self, "_curve_of"), endpoint, direction, center.y, kind, RAMP_WIDTH)
 	_check(result.ok, "probe accepts shallow boundary endpoint, reason=%s" % result.reason)
@@ -155,7 +253,7 @@ func _make_ramp_graph(kind := RampPort.Kind.MERGE, angle := RAMP_DEG, curved := 
 	var outer := result.port.port_point + out_dir * RAMP_LENGTH
 	var outer_node := graph.add_node(outer, outer.y + (4.0 if curved else 0.0))
 	var lanes := LaneGroup.new()
-	lanes.replace_lanes([Lane.new(4.0, Lane.Kind.MOTOR, true), Lane.new(4.0, Lane.Kind.MOTOR, kind != RampPort.Kind.BIDIR)])
+	lanes.replace_lanes([Lane.new(4.0, Lane.Kind.MOTOR, false), Lane.new(4.0, Lane.Kind.MOTOR, kind == RampPort.Kind.BIDIR)])
 	var branch_defaults := RoadDefaults.new()
 	branch_defaults.width = RAMP_WIDTH
 	var branch_eid := graph.add_edge(branch_node if diverge else outer_node, outer_node if diverge else branch_node, branch_defaults, lanes)
@@ -286,6 +384,33 @@ func _check_sidewalk_face(builder: RoadMeshBuilder, port: RampPlan.Port, side: f
 	var road: SurfaceBuilder = edge_parts.get(RoadMeshBuilder.LAYER_SIDEWALK)
 	_check(_boundary_segment_count(patch, inner, outer) == 1, "sidewalk patch matches the port on edge %d" % port.edge_id)
 	_check(road != null and _boundary_segment_count(road, inner, outer) == 1, "sidewalk sweep matches the port on edge %d" % port.edge_id)
+
+
+func _check_inner_walks(builder: RoadMeshBuilder, plan: RampPlan) -> PackedVector3Array:
+	var ends := PackedVector3Array()
+	var width_sum := 0.0
+	for port: RampPlan.Port in [plan.port_double, plan.port_branch]:
+		var sign := -plan.double_outer_sign if port == plan.port_double else -plan.branch_outer_sign
+		var across := port.lateral * sign
+		var base := port.center + port.lateral * port.face_offset + across * port.half_width
+		var original := port.sidewalk_plus if sign > 0.0 else port.sidewalk_minus
+		var width := port.sidewalk_width(base, across, original)
+		width_sum += original
+		var tip := base + across * width
+		ends.append(tip)
+		var road: SurfaceBuilder = builder.parts.edge_parts[port.edge_id][MeshContext.LAYER_SIDEWALK]
+		var curb := Vector3.UP * MeshContext.CURB_HEIGHT
+		_check(road.quality_report().is_clean(), "the tapered sidewalk is structurally clean")
+		_check(_boundary_segment_count(road, base + curb, tip + curb) == 2, "gore-facing sidewalk top meets the cap")
+		_check(_boundary_segment_count(road, base, base + curb) == 2, "inner wall meets the cap")
+		_check(_boundary_segment_count(road, tip, tip + curb) == 2, "outer wall meets the cap")
+	var lateral := plan.port_double.lateral * -plan.double_outer_sign
+	var gap := (plan.surface.branch[0][0] - plan.surface.trunk[0][-1]).dot(lateral)
+	var clearance := (ends[1] - ends[0]).dot(lateral)
+	_check(clearance > 0.0, "inner sidewalks stop before meeting in the gore")
+	if gap < width_sum:
+		_check(clearance < gap, "the compact gore preserves positive width for the two walks")
+	return ends
 
 
 func _boundary_segment_count(part: SurfaceBuilder, a: Vector3, b: Vector3) -> int:

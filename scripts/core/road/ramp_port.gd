@@ -27,6 +27,8 @@ var side := 0
 var angle_deg := 0.0
 # @AI:VAR ramp kind: MERGE enters main, DIVERGE leaves main, BIDIR lane refined in mesh
 var ramp_kind := Kind.MERGE
+# 双向口按主路近侧车流记录主方向，连接组仍沿用 MERGE / DIVERGE 两种取值。
+var primary_kind := Kind.MERGE
 
 # @AI:VAR endpoint index of the branch edge; -1 = new edge not created yet
 var branch_edge_end := -1

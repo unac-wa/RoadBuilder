@@ -11,7 +11,7 @@ extends RefCounted
 const STEP_LENGTH := 0.8
 const MIN_ROWS := 4
 const MAX_ROWS := 64
-const HANDLE_RATIO := 0.4
+const PARALLEL_SHARE := 0.42
 const FOLD_DOT := -0.5
 const MIN_TRIANGLE_AREA_XZ := 0.000001
 
@@ -31,7 +31,9 @@ var branch: Array[PackedVector3Array] = []
 var gore_points := PackedVector3Array()
 var gore_polygon := PackedVector2Array()
 var gore_width_max := 0.0
+var gore_triangles := PackedVector3Array()
 var asphalt_triangles := PackedVector3Array()
+var boundary := PackedVector3Array()
 var _winding := 0.0
 
 
@@ -62,62 +64,73 @@ func _solve() -> void:
 	var trunk_start_dir := RoadGeometry.flat_normalized(-p.port_double.outward)
 	var trunk_end_dir := RoadGeometry.flat_normalized(p.port_single.outward)
 	var branch_start_dir := RoadGeometry.flat_normalized(-p.port_branch.outward)
-	var branch_end_dir := trunk_end_dir
-	var axis := p.axis_double_to_single
-	var handle := 0.0 if p.linear_fallback else HANDLE_RATIO
-	var seam_dir := RoadGeometry.flat_normalized(p.seam_end - p.gore_tip)
-	if seam_dir.length() < RoadGeometry.EPS:
-		seam_dir = axis
-	# @AI:VAR shared seam samples G -> S_d ; both strips read the exact same points after the gore tip
-	var seam_pts: Array[Vector3] = []
-	seam_pts.resize(rows - gore_row + 1)
-	for i in range(gore_row, rows + 1):
-		var u := float(i - gore_row) / float(maxi(rows - gore_row, 1))
-		var point := _hermite_xz(p.gore_tip, p.seam_end, axis, trunk_end_dir, handle, u)
-		point.y = trunk_y[i]
-		seam_pts[i - gore_row] = point
-	# @AI:VAR pre-gore gore-side boundaries R_u -> G and L_b -> G, meeting exactly at G on gore_row
+	var handle := 0.0 if p.linear_fallback else 1.0
+	var opposite := hermite_xz(p.trunk_double_cols[0], p.trunk_single_cols[0], trunk_start_dir, trunk_end_dir, handle, p.gore_fraction)
+	var lateral := RoadGeometry.flat_normalized(p.gore_tip - opposite)
+	var at_gore := RoadGeometry.travel_from_lateral(lateral)
+	if at_gore.dot(p.axis_double_to_single) < 0.0:
+		at_gore = -at_gore
+	var gore_outer := p.gore_tip + lateral * p.auxiliary_width
+	var end_width := RampPlan.flat_distance(p.seam_end, p.branch_single_cols[-1])
 	var a_pts: Array[Vector3] = []
 	var b_pts: Array[Vector3] = []
-	a_pts.resize(gore_row + 1)
-	b_pts.resize(gore_row + 1)
 	var r_u := p.trunk_double_cols[n_t]
 	var l_b := p.branch_double_cols[0]
-	for i in range(0, gore_row + 1):
-		var u := float(i) / float(maxi(gore_row, 1))
-		var pa := _hermite_xz(r_u, p.gore_tip, trunk_start_dir, axis, handle, u)
-		pa.y = trunk_y[i]
-		var pb := _hermite_xz(l_b, p.gore_tip, branch_start_dir, seam_dir, handle, u)
-		pb.y = branch_y[i]
-		a_pts[i] = pa
-		b_pts[i] = pb
-	a_pts[gore_row] = Vector3(p.gore_tip.x, p.gore_height, p.gore_tip.z)
-	b_pts[gore_row] = Vector3(p.gore_tip.x, p.gore_height, p.gore_tip.z)
+	# 用相对主路边界的位移描述导流区。两条内缘在鼻端必须具有同一条切线，
+	# 否则主路宽度有变化时，最后几个采样会交叉。
+	var opening := l_b - r_u
+	var main_reach := RampPlan.flat_distance(r_u, p.seam_end) * p.gore_fraction
+	var branch_reach := RampPlan.flat_distance(l_b, p.gore_tip)
+	var near_side := RoadGeometry.flat_normalized(r_u - p.trunk_double_cols[0])
+	var closing_rate := -branch_start_dir.dot(near_side)
+	if closing_rate > RoadGeometry.EPS:
+		branch_reach = minf(branch_reach, 2.5 * maxf(opening.dot(near_side), 0.0) / closing_rate)
+	var relative_slope := branch_start_dir * branch_reach - trunk_start_dir * main_reach
 	trunk.resize(rows + 1)
 	branch.resize(rows + 1)
 	for i in range(rows + 1):
-		var u_row := float(i) / float(rows)
+		var before := i <= gore_row
+		var t := float(i) / float(gore_row) if before else float(i - gore_row) / float(rows - gore_row)
+		var u_row := p.gore_fraction * t if before else lerpf(p.gore_fraction, 1.0, t)
 		var trunk_row := PackedVector3Array()
 		trunk_row.resize(n_t + 1)
-		var main_outer := _hermite_xz(p.trunk_double_cols[0], p.trunk_single_cols[0], trunk_start_dir, trunk_end_dir, handle, u_row)
+		var main_outer := hermite_xz(p.trunk_double_cols[0], p.trunk_single_cols[0], trunk_start_dir, trunk_end_dir, handle, u_row)
 		main_outer.y = trunk_y[i]
 		trunk_row[0] = main_outer
-		if i <= gore_row:
-			trunk_row[n_t] = a_pts[i]
-		else:
-			trunk_row[n_t] = seam_pts[i - gore_row]
+		var seam := hermite_xz(r_u, p.seam_end, trunk_start_dir, trunk_end_dir, handle, u_row)
+		if p.linear_fallback:
+			seam = r_u.lerp(p.gore_tip, t) if before else p.gore_tip.lerp(p.seam_end, t)
+		seam.y = trunk_y[i]
+		trunk_row[n_t] = seam
 		_place_lane_columns(trunk_row, p.trunk_double_cols, p.trunk_single_cols, u_row)
 		trunk[i] = trunk_row
 		var branch_row := PackedVector3Array()
 		branch_row.resize(n_b + 1)
-		if i <= gore_row:
-			branch_row[0] = b_pts[i]
+		var branch_outer: Vector3
+		if before:
+			var inner := seam + (opening * (1.0 + 2.0 * t) + relative_slope * t) * (1.0 - t) * (1.0 - t)
+			if p.linear_fallback:
+				inner = l_b.lerp(p.gore_tip, t)
+			if i == 0:
+				inner = l_b
+			inner.y = branch_y[i]
+			branch_row[0] = seam if i == gore_row else inner
+			a_pts.append(seam)
+			b_pts.append(branch_row[0])
+			branch_outer = hermite_xz(p.branch_double_cols[n_b], gore_outer, branch_start_dir, at_gore, handle, t)
 		else:
-			branch_row[0] = seam_pts[i - gore_row]
-		var branch_outer := _hermite_xz(p.branch_double_cols[n_b], p.branch_single_cols[n_b], branch_start_dir, branch_end_dir, handle, u_row)
+			# 鼻端后先保持可用车道宽度，再沿主路法向渐变。保留的附加车道不断头。
+			branch_row[0] = seam
+			var width := lerpf(p.auxiliary_width, end_width, smoothstep(PARALLEL_SHARE, 1.0, t))
+			branch_outer = seam + RoadGeometry.flat_normalized(seam - main_outer) * width
+			if i == rows:
+				branch_outer = p.branch_single_cols[-1]
+		if p.linear_fallback:
+			branch_outer = p.branch_double_cols[n_b].lerp(p.branch_single_cols[-1], u_row)
 		branch_outer.y = branch_y[i]
 		branch_row[n_b] = branch_outer
-		_place_lane_columns(branch_row, p.branch_double_cols, p.branch_single_cols, u_row)
+		var taper := smoothstep(PARALLEL_SHARE, 1.0, t) if not before else 0.0
+		_place_lane_columns(branch_row, p.branch_double_cols, p.branch_single_cols, taper if p.lane_count_mismatch else u_row)
 		branch[i] = branch_row
 	_build_gore_loop(a_pts, b_pts)
 	if not _all_finite():
@@ -139,13 +152,15 @@ func _tessellate(n_t: int, n_b: int) -> bool:
 	if not JunctionHull.is_simple(gore_polygon):
 		reason = "gore_boundary"
 		return false
-	var outline := PackedVector2Array()
 	for row in trunk:
-		outline.append(PointUtil.point_to_xz(row[0]))
+		boundary.append(row[0])
 	for i in range(rows, -1, -1):
-		outline.append(PointUtil.point_to_xz(branch[i][n_b]))
-	outline.append(PointUtil.point_to_xz(branch[0][0]))
-	outline.append(PointUtil.point_to_xz(trunk[0][n_t]))
+		boundary.append(branch[i][n_b])
+	boundary.append(branch[0][0])
+	boundary.append(trunk[0][n_t])
+	var outline := PackedVector2Array()
+	for point in boundary:
+		outline.append(PointUtil.point_to_xz(point))
 	_winding = signf(RoadPolygon.signed_area(outline))
 	if is_zero_approx(_winding) or not JunctionHull.is_simple(outline):
 		reason = "patch_boundary"
@@ -177,16 +192,14 @@ func _tessellate(n_t: int, n_b: int) -> bool:
 
 
 func _append_gore_triangles() -> bool:
-	var indices := RoadPolygon.triangulate(gore_polygon)
-	# Keep each original sample so both strip edges match the gore exactly.
-	if indices.size() != (gore_points.size() - 2) * 3:
-		return false
-	for i in range(0, indices.size(), 3):
-		var a := gore_points[indices[i]]
-		var b := gore_points[indices[i + 1]]
-		var c := gore_points[indices[i + 2]]
-		if not _append_triangle(a, b, c) and not _append_triangle(a, c, b):
+	var start := asphalt_triangles.size()
+	# 同站位连接两侧内缘，避免跨越整条长楔的瘦三角形和跨坡插值。
+	for i in range(gore_row - 1):
+		if not _append_quad(trunk[i][-1], trunk[i + 1][-1], branch[i + 1][0], branch[i][0]):
 			return false
+	if not _append_triangle(trunk[gore_row - 1][-1], trunk[gore_row][-1], branch[gore_row - 1][0]):
+		return false
+	gore_triangles = asphalt_triangles.slice(start)
 	return true
 
 
@@ -220,20 +233,22 @@ func _height_series(h_double: float, h_branch: float, h_single: float, h_gore: f
 	var branch_y := PackedFloat32Array()
 	trunk_y.resize(rows + 1)
 	branch_y.resize(rows + 1)
-	var pre_main := maxf(len_double * p.gore_fraction, 0.1)
 	var pre_branch := maxf(len_branch * p.gore_fraction, 0.1)
-	var post_len := maxf(len_double * (1.0 - p.gore_fraction), 0.1)
-	var m_trunk0 := RoadMeshGeometry.limit_tangent(-grade_double * pre_main, h_double, h_gore)
+	var m_trunk0 := RoadMeshGeometry.limit_tangent(-grade_double * len_double, h_double, h_single)
+	var m_trunk1 := RoadMeshGeometry.limit_tangent(grade_single * len_double, h_double, h_single)
 	var m_branch0 := RoadMeshGeometry.limit_tangent(-grade_branch * pre_branch, h_branch, h_gore)
-	var m_post1 := RoadMeshGeometry.limit_tangent(grade_single * post_len, h_gore, h_single)
+	# 主路纵坡跨过鼻端。分支接入时继承该处坡度，仍限制局部过冲。
+	var g := p.gore_fraction
+	var slope := 6.0 * g * (1.0 - g) * (h_single - h_double) + (3.0 * g - 1.0) * (g - 1.0) * m_trunk0 + g * (3.0 * g - 2.0) * m_trunk1
+	var m_branch1 := RoadMeshGeometry.limit_tangent(slope * pre_branch / len_double, h_branch, h_gore)
 	for i in range(rows + 1):
 		if i <= gore_row:
 			var u := float(i) / float(maxi(gore_row, 1))
-			trunk_y[i] = MeshChunkMath.hermite_scalar(h_double, h_gore, m_trunk0, 0.0, u)
-			branch_y[i] = MeshChunkMath.hermite_scalar(h_branch, h_gore, m_branch0, 0.0, u)
+			trunk_y[i] = MeshChunkMath.hermite_scalar(h_double, h_single, m_trunk0, m_trunk1, g * u)
+			branch_y[i] = MeshChunkMath.hermite_scalar(h_branch, h_gore, m_branch0, m_branch1, u)
 		else:
 			var u_post := float(i - gore_row) / float(maxi(rows - gore_row, 1))
-			var h := MeshChunkMath.hermite_scalar(h_gore, h_single, 0.0, m_post1, u_post)
+			var h := MeshChunkMath.hermite_scalar(h_double, h_single, m_trunk0, m_trunk1, lerpf(g, 1.0, u_post))
 			trunk_y[i] = h
 			branch_y[i] = h
 	trunk_y[0] = h_double
@@ -274,7 +289,7 @@ func _all_finite() -> bool:
 
 
 # @AI:FN <=_solve ; planar cubic Hermite between two port columns along flat tangents
-static func _hermite_xz(p0: Vector3, p1: Vector3, dir0: Vector3, dir1: Vector3, ratio: float, t: float) -> Vector3:
+static func hermite_xz(p0: Vector3, p1: Vector3, dir0: Vector3, dir1: Vector3, ratio: float, t: float) -> Vector3:
 	var chord := RampPlan.flat_distance(p0, p1)
 	var reach := chord * ratio
 	if dir0.dot(dir1) < FOLD_DOT:
