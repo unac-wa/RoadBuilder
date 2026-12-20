@@ -602,10 +602,43 @@ func _curve_step_label(step: int, need: int) -> String:
 	return "点击第二个三阶控制点"
 
 
+func _sync_ramp_settings() -> void:
+	var edge: RoadEdge = graph.edges.get(_selected_edge)
+	for at_b: bool in [false, true]:
+		var group: JunctionGroup
+		if edge != null and _batch.ids.size() <= 1:
+			group = graph.ramp_at_branch(edge.b if at_b else edge.a)
+		if group == null:
+			HudSurfaceBus.ramp_settings_changed.emit(at_b, -1.0, 0.0, 0.0)
+			continue
+		HudSurfaceBus.ramp_settings_changed.emit(at_b, group.ramp_run_m, group.ramp_gore_m, group.ramp_parallel_percent)
+	_sync_ramp_results()
+
+
+func _sync_ramp_results() -> void:
+	var edge: RoadEdge = graph.edges.get(_selected_edge)
+	if edge == null or _batch.ids.size() > 1 or builder == null:
+		return
+	for at_b: bool in [false, true]:
+		var group := graph.ramp_at_branch(edge.b if at_b else edge.a)
+		if group == null:
+			continue
+		var plan := builder.get_ramp_plan(group.rep)
+		var summary := ""
+		if plan != null and plan.branch_edge == _selected_edge:
+			summary = "实际 %.1f m · %.1f m" % [plan.port_single.trim, plan.gore_fraction * plan.length_double]
+			if plan.linear_fallback:
+				summary += " · 直线降级"
+			else:
+				summary += " · %.0f%%" % (100.0 * plan.parallel_share)
+		HudSurfaceBus.ramp_result_changed.emit(at_b, summary)
+
+
 # @AI:BLOCK tags=info,inspector
 # @AI:FN <= nearly every handler ; single writer of HUD values/lanes/info
 # @AI:WHY reload_lanes=false keeps lane-button focus during width/height edits
 func _update_info(reload_lanes: bool = true) -> void:
+	_sync_ramp_settings()
 	# @AI:WHY clear_junction_design pops the HUD toggle: the 3D edit mode must follow it
 	if _selected_node == -1 or not graph.nodes.has(_selected_node):
 		_guide_edit = false

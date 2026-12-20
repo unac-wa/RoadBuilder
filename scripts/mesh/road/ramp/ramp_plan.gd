@@ -17,9 +17,11 @@ const MIN_PORT_TRIM := 0.5
 const MIN_WIDTH := 0.05
 const MIN_PATCH_LENGTH := 1.0
 const MAX_DOUBLE_TRIM := 24.0
-const MAX_SINGLE_TRIM := 16.0
+const MIN_SINGLE_RUN := 4.0
+const MIN_BRANCH_ROOM := 3.0
 const MAX_BRANCH_TRIM := 12.0
 const PORT_SEARCH_STEPS := 40
+const PORT_REFINE_STEPS := 12
 const MIN_PORT_GAP := 0.15
 const TARGET_GORE_WIDTH := 4.0
 const TARGET_GORE_LENGTH := 18.0
@@ -88,6 +90,7 @@ var branch_lane_count := 0
 var single_branch_taper := false
 var lane_count_mismatch := false
 var auxiliary_width := 0.0
+var parallel_share := JunctionGroup.DEFAULT_PARALLEL_PERCENT / 100.0
 
 # @AI:VAR paint metadata frozen at collect: slot index of column j = j or count - j
 var trunk_slot_reversed := false
@@ -107,6 +110,7 @@ var branch_outer_sw := 0.0
 var gore_tip := Vector3.ZERO
 var seam_end := Vector3.ZERO
 var gore_fraction := 0.5
+var _auto_gore_fraction := 0.5
 var gore_height := 0.0
 var gore_degraded := false
 var patch_length := 1.0
@@ -138,6 +142,8 @@ static func build(ctx: MeshContext, p_rep: int, node: NodeInfo, curves: Dictiona
 		return null
 	plan.valid = true
 	plan.surface = RampSurface.build(plan)
+	if not plan.surface.valid and not is_equal_approx(plan.gore_fraction, plan._auto_gore_fraction):
+		plan._recover_curved_gore()
 	if not plan.surface.valid:
 		var preferred_failure := plan.surface.reason
 		plan.linear_fallback = true
@@ -163,6 +169,25 @@ static func build(ctx: MeshContext, p_rep: int, node: NodeInfo, curves: Dictiona
 # @AI:FN <=build, get_trim ; port trim of one arm edge including its slide
 func trim_for(edge_id: int) -> float:
 	return trims.get(edge_id, 0.0)
+
+
+# 自定义鼻端导致折返时，先向自动位置收敛。只接受通过完整网格校验的候选。
+func _recover_curved_gore() -> void:
+	var failure := surface.reason
+	var requested := gore_fraction
+	for weight: float in [0.25, 0.5, 1.0]:
+		_place_curved_gore(lerpf(requested, _auto_gore_fraction, weight))
+		surface = RampSurface.build(self)
+		if surface.valid:
+			gore_degraded = true
+			reason = "gore_adjusted_%s" % failure
+			return
+
+
+func _place_curved_gore(fraction: float) -> void:
+	gore_fraction = fraction
+	gore_tip = RampSurface.hermite_xz(trunk_double_cols[-1], seam_end, -port_double.outward, port_single.outward, 1.0, fraction)
+	_set_gore_height()
 
 
 func _place_fallback_gore(fraction: float) -> void:
@@ -257,8 +282,7 @@ func _populate(ctx: MeshContext, node: NodeInfo, curves: Dictionary[int, CurveSa
 	branch_edge = branch_arm.edge_id
 	# @AI:WHY trim candidates scale with branch width; double port follows branch port longitudinal station
 	var width_b := edge_br.width
-	var width_m := single_edge_row.width
-	var trim_br := clampf(maxf(width_b, 3.0) * 1.2, 3.0, MAX_BRANCH_TRIM)
+	var trim_br := minf(maxf(width_b, MIN_BRANCH_ROOM) * 1.2, MAX_BRANCH_TRIM)
 	var double_end := rep
 	var single_end := rep
 	var branch_node_end := branch_end
@@ -266,25 +290,30 @@ func _populate(ctx: MeshContext, node: NodeInfo, curves: Dictionary[int, CurveSa
 	var double_out_dir := RoadGeometry.flat_normalized(double_arm.dir)
 	var proj := (branch_guess - split_pos).dot(double_out_dir)
 	var trim_dbl := clampf(maxf(proj, maxf(width_b * 1.2, 3.0)), 3.0, MAX_DOUBLE_TRIM)
-	var trim_sgl := clampf(maxf(width_b * 1.5, width_m * 0.4), 4.0, MAX_SINGLE_TRIM)
 	var slide_dbl := double_edge_row.get_slide(not double_arm.at_a)
 	var slide_sgl := single_edge_row.get_slide(not single_arm.at_a)
 	var slide_br := edge_br.get_slide(not branch_arm.at_a)
-	var trim_double_final := trim_dbl + slide_dbl
-	var trim_single_final := trim_sgl + slide_sgl
-	var trim_branch_final := trim_br + slide_br
-	if not _trim_ok(curve_double, trim_double_final, trim_dbl):
+	var max_double := _port_budget(ctx, curve_double, double_end)
+	var max_branch := _port_budget(ctx, curve_br, branch_node_end)
+	var max_single := curve_single.total * 0.45
+	var target_run := TARGET_MERGE_LENGTH if kind == JunctionGroup.Kind.MERGE else TARGET_DIVERGE_LENGTH
+	if group.ramp_run_m > 0.0:
+		target_run = maxf(group.ramp_run_m, MIN_SINGLE_RUN)
+		max_single = _port_budget(ctx, curve_single, single_end)
+	parallel_share = group.ramp_parallel_percent / 100.0
+	# 初值只决定搜索起点，短臂允许在预算内缩短，但不挤占另一端的裁剪空间。
+	var trim_double_final := minf(trim_dbl + slide_dbl, max_double)
+	var trim_single_final := minf(target_run + slide_sgl, max_single)
+	var trim_branch_final := minf(trim_br + slide_br, max_branch)
+	if trim_double_final <= MIN_PORT_TRIM:
 		reason = "short_main_double"
 		return false
-	if not _trim_ok(curve_single, trim_single_final, trim_sgl):
+	if trim_single_final <= MIN_PORT_TRIM:
 		reason = "short_main_single"
 		return false
-	if not _trim_ok(curve_br, trim_branch_final, trim_br):
+	if max_branch < MIN_BRANCH_ROOM or trim_branch_final <= MIN_PORT_TRIM:
 		reason = "short_branch"
 		return false
-	# 单断面一侧为加减速和渐变留出空间，短路按可用长度缩短，保留对端裁剪预算。
-	var target_run := TARGET_MERGE_LENGTH if kind == JunctionGroup.Kind.MERGE else TARGET_DIVERGE_LENGTH
-	trim_single_final = maxf(trim_single_final, minf(curve_single.total * 0.45, target_run + slide_sgl))
 	var double_port := _make_port(double_arm.edge_id, double_edge_row, curve_double, double_end, trim_double_final)
 	var single_port := _make_port(single_arm.edge_id, single_edge_row, curve_single, single_end, trim_single_final)
 	var branch_port := _make_port(branch_arm.edge_id, edge_br, curve_br, branch_node_end, trim_branch_final)
@@ -297,33 +326,44 @@ func _populate(ctx: MeshContext, node: NodeInfo, curves: Dictionary[int, CurveSa
 	var branch_walk := branch_port.sidewalk_minus if branch_port.lateral.dot(branch_side) > 0.0 else branch_port.sidewalk_plus
 	var desired_gap := maxf(TARGET_GORE_WIDTH, main_walk + branch_walk + MIN_PORT_GAP)
 	if gap < desired_gap:
-		var max_double := _port_budget(ctx, curve_double, double_end)
-		var max_branch := _port_budget(ctx, curve_br, branch_node_end)
+		var lower := trim_branch_final
+		var upper := max_branch
+		var refining := false
 		# 沿实际曲线搜索。近平行或短路可以缩小导流楔，不能留下相交的路面。
-		for i in range(1, PORT_SEARCH_STEPS + 1):
+		for i in range(1, PORT_SEARCH_STEPS + PORT_REFINE_STEPS + 1):
+			if not refining and i > PORT_SEARCH_STEPS:
+				break
 			# 优先检查近处的端面，长路也不会一步跳过几十米。
 			var progress := pow(float(i) / float(PORT_SEARCH_STEPS), 2.0)
-			var branch_trim := lerpf(trim_branch_final, max_branch, progress)
+			var branch_trim := (lower + upper) * 0.5 if refining else lerpf(trim_branch_final, max_branch, progress)
+			if upper - lower < 0.001:
+				break
 			var next_branch := _make_port(branch_edge, edge_br, curve_br, branch_node_end, branch_trim)
 			if next_branch == null:
-				continue
+				break
 			var station := (next_branch.center - split_pos).dot(double_out_dir) + slide_dbl
 			if station > max_double + branch_port.half_width:
-				break
+				upper = branch_trim
+				refining = true
+				continue
 			var double_trim := clampf(station, trim_double_final, max_double)
 			var next_double := _make_port(double_edge, double_edge_row, curve_double, double_end, double_trim)
 			if next_double == null:
 				continue
 			var next_gap := _port_gap(next_double, next_branch, branch_side)
-			if next_gap <= gap:
+			# 找到目标净宽或主路裁剪上限后再二分，避免拖动时端面跳过整个采样间隔。
+			if next_gap >= desired_gap:
+				upper = branch_trim
+				refining = true
+			else:
+				lower = branch_trim
+			if next_gap < desired_gap and next_gap <= gap:
 				continue
 			double_port = next_double
 			branch_port = next_branch
 			gap = next_gap
-			if gap >= desired_gap:
-				break
 		if gap < MIN_PORT_GAP:
-			reason = "port_overlap"
+			reason = "short_branch" if max_branch < trim_br + slide_br else "port_overlap"
 			return false
 		if gap < desired_gap:
 			reason = "compact_gore"
@@ -349,7 +389,7 @@ func _populate(ctx: MeshContext, node: NodeInfo, curves: Dictionary[int, CurveSa
 	if not _map_lanes(double_edge_row, edge_br, single_edge_row, double_port, single_port, branch_port, lat_main):
 		return false
 	_plan_inner_sidewalks()
-	return _build_gore(double_port, single_port, branch_port)
+	return _build_gore(group.ramp_gore_m)
 
 
 func _plan_inner_sidewalks() -> void:
@@ -395,17 +435,6 @@ func _port_gap(main_port: Port, branch_port: Port, branch_side: Vector3) -> floa
 	var main_inner := main_port.center + main_port.lateral * main_port.face_offset + main_lateral * main_port.half_width
 	var branch_inner := branch_port.center + branch_port.lateral * branch_port.face_offset - branch_lateral * branch_port.half_width
 	return (branch_inner - main_inner).dot(main_lateral)
-
-
-# @AI:FN <=_populate ; gate a trim candidate: geometric distance and slid distance both leave a drawable edge
-func _trim_ok(curve: CurveSample, final_trim: float, geometric_trim: float) -> bool:
-	if curve == null:
-		return false
-	if geometric_trim <= MIN_PORT_TRIM or final_trim <= MIN_PORT_TRIM:
-		return false
-	if geometric_trim > curve.total * 0.45 or final_trim > curve.total * 0.45:
-		return false
-	return final_trim < curve.total - 0.25
 
 
 # 单向分支按实际来向分类，双向分支按接入侧的主路车流分类。
@@ -575,22 +604,25 @@ func _section_points(port: Port, reverse: bool) -> PackedVector3Array:
 
 
 # 用两条内缘的切线估算鼻端站位，再将鼻端约束在主路边界上，避免弯道主线随匝道偏移。
-func _build_gore(double_port: Port, single_port: Port, branch_port: Port) -> bool:
+func _build_gore(requested_m: float) -> bool:
 	var start := trunk_double_cols[-1]
 	var delta := branch_double_cols[0] - start
-	var main_dir := -double_port.outward
-	var branch_dir := -branch_port.outward
+	var main_dir := -port_double.outward
+	var branch_dir := -port_branch.outward
 	var denom := main_dir.cross(branch_dir).y
 	var estimate := -1.0
 	if absf(denom) > RoadGeometry.EPS:
 		estimate = delta.cross(branch_dir).y / denom
 	gore_degraded = estimate <= 0.0 or estimate >= length_double
-	var desired := maxf(TARGET_GORE_LENGTH, delta.dot(axis_double_to_single) + MIN_PATCH_LENGTH)
+	var minimum := delta.dot(axis_double_to_single) + MIN_PATCH_LENGTH
 	if gore_degraded:
 		estimate = length_double * 0.35
-	gore_fraction = clampf(maxf(estimate, desired) / length_double, 0.08, 0.55)
-	gore_tip = RampSurface.hermite_xz(start, seam_end, main_dir, single_port.outward, 1.0, gore_fraction)
-	_set_gore_height()
+	_auto_gore_fraction = clampf(maxf(maxf(estimate, TARGET_GORE_LENGTH), minimum) / length_double, 0.08, 0.55)
+	if requested_m > 0.0:
+		_place_curved_gore(clampf(maxf(requested_m, minimum) / length_double, 0.08, 0.55))
+		gore_degraded = false
+	else:
+		_place_curved_gore(_auto_gore_fraction)
 	gore_min_width = _config_value("ramp_gore_min_width", DEFAULT_GORE_MIN_WIDTH)
 	gore_line_width = _config_value("ramp_gore_line_width", DEFAULT_GORE_LINE_WIDTH)
 	gore_line_pitch = _config_value("ramp_gore_line_pitch", DEFAULT_GORE_LINE_PITCH)

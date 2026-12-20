@@ -11,7 +11,6 @@ extends RefCounted
 const STEP_LENGTH := 0.8
 const MIN_ROWS := 4
 const MAX_ROWS := 64
-const PARALLEL_SHARE := 0.42
 const FOLD_DOT := -0.5
 const MIN_TRIANGLE_AREA_XZ := 0.000001
 
@@ -107,6 +106,7 @@ func _solve() -> void:
 		var branch_row := PackedVector3Array()
 		branch_row.resize(n_b + 1)
 		var branch_outer: Vector3
+		var taper := smoothstep(p.parallel_share, 1.0, t) if not before else 0.0
 		if before:
 			var inner := seam + (opening * (1.0 + 2.0 * t) + relative_slope * t) * (1.0 - t) * (1.0 - t)
 			if p.linear_fallback:
@@ -121,7 +121,7 @@ func _solve() -> void:
 		else:
 			# 鼻端后先保持可用车道宽度，再沿主路法向渐变。保留的附加车道不断头。
 			branch_row[0] = seam
-			var width := lerpf(p.auxiliary_width, end_width, smoothstep(PARALLEL_SHARE, 1.0, t))
+			var width := lerpf(p.auxiliary_width, end_width, taper)
 			branch_outer = seam + RoadGeometry.flat_normalized(seam - main_outer) * width
 			if i == rows:
 				branch_outer = p.branch_single_cols[-1]
@@ -129,7 +129,6 @@ func _solve() -> void:
 			branch_outer = p.branch_double_cols[n_b].lerp(p.branch_single_cols[-1], u_row)
 		branch_outer.y = branch_y[i]
 		branch_row[n_b] = branch_outer
-		var taper := smoothstep(PARALLEL_SHARE, 1.0, t) if not before else 0.0
 		_place_lane_columns(branch_row, p.branch_double_cols, p.branch_single_cols, taper if p.lane_count_mismatch else u_row)
 		branch[i] = branch_row
 	_build_gore_loop(a_pts, b_pts)

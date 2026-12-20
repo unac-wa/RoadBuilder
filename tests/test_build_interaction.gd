@@ -766,6 +766,34 @@ func _test_curve_ramp_pair() -> void:
 		_check(group != null and group.ramp and group.kind == kind, "the curve keeps the previewed role at each end")
 	_editor._reset_build_draft()
 	_editor._set_build_preset(null)
+	await _editor.builder.mesh_rebuilt
+	var a := graph.nearest_node(start, 0.01)
+	var b := graph.nearest_node(end, 0.01)
+	var branch := graph.edge_between(a, b)
+	if not graph.edges.has(branch):
+		_check(false, "a two-ended ramp has a selectable branch")
+		return
+	_editor._set_tool(RoadHUD.Tool.SELECT)
+	_editor._selected_edge = branch
+	_editor._update_info()
+	var first := _editor.hud.find_child("RampStart", true, false) as Control
+	var last := _editor.hud.find_child("RampEnd", true, false) as Control
+	_check(first.visible and last.visible, "both branch ends have controls")
+	HudSurfaceBus.ramp_setting_edited.emit(false, &"run_m", 21.0)
+	HudSurfaceBus.ramp_setting_edited.emit(true, &"gore_m", 14.0)
+	await _editor.builder.mesh_rebuilt
+	var edge := graph.edges[branch]
+	var left := edge.a
+	var right := edge.b
+	_check(graph.ramp_at_branch(left).ramp_run_m == 21.0 and graph.ramp_at_branch(left).ramp_gore_m == 0.0, "the first port keeps its own run")
+	_check(graph.ramp_at_branch(right).ramp_gore_m == 14.0 and graph.ramp_at_branch(right).ramp_run_m == 0.0, "only the last port gets the new gore")
+	_check(first.get_node("Result").text.contains("21.0") and last.get_node("Result").text.contains("14.0"), "the inspector shows both rebuilt results")
+	_editor._history_undo()
+	_check(graph.ramp_at_branch(left).ramp_run_m == 21.0 and graph.ramp_at_branch(right).ramp_gore_m == 0.0, "undo changes only the last edit")
+	_check(not first.visible and not last.visible, "clearing selection hides ramp controls")
+	_editor._history_redo()
+	_check(graph.ramp_at_branch(right).ramp_gore_m == 14.0, "redo restores the adjusted end")
+	_editor._set_tool(RoadHUD.Tool.BUILD)
 
 
 func _test_failed_connections_rollback() -> void:

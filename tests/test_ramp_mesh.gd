@@ -25,6 +25,10 @@ func _ready() -> void:
 	await _verify_ramp(_make_ramp_graph(), JunctionGroup.Kind.MERGE, true)
 	await _verify_ramp(_make_ramp_graph(RampPort.Kind.DIVERGE, 10.0, true), JunctionGroup.Kind.DIVERGE)
 	await _verify_ramp(_make_ramp_graph(RampPort.Kind.MERGE, 6.0), JunctionGroup.Kind.MERGE)
+	await _verify_ramp_settings(_make_ramp_graph())
+	# 19 m 分支的初始裁剪预算不足 9.6 m，但沿实际曲线仍能找到有效端面。
+	await _verify_ramp_settings(_make_ramp_graph(RampPort.Kind.DIVERGE, 30.0, false, 19.0))
+	await _verify_compact_curve()
 	await _verify_lane_edit()
 	await _verify_removal(false)
 	await _verify_removal(true)
@@ -34,6 +38,7 @@ func _ready() -> void:
 		bidirectional.add_edge(ordinary, bidirectional.add_node(Vector3(MAIN_LENGTH + 45.0, 0.0, 0.0), 9.0))
 		bidirectional.add_edge(ordinary, bidirectional.add_node(Vector3(MAIN_LENGTH, 0.0, -45.0), 6.0))
 		var restored := RoadGraph.new()
+		add_child(restored)
 		RoadState.from_dict(RoadState.capture(bidirectional).to_dict()).apply_to(restored)
 		await _verify_ramp(restored, JunctionGroup.Kind.MERGE, false, ordinary)
 	_report()
@@ -120,6 +125,76 @@ func _verify_ramp(graph: RoadGraph, expected_kind: int, check_rebuild := false, 
 		_check(ordinary_panel != null and not ordinary_panel.is_empty() and info[ordinary_nid].geometry_valid, "ordinary panel at the other end of the ramp road is published")
 		if ordinary_panel != null and not ordinary_panel.is_empty():
 			_check_port_edges(builder, info[ordinary_nid], ordinary_panel, "ordinary panel beside a ramp")
+	builder.queue_free()
+	await get_tree().process_frame
+
+
+func _verify_ramp_settings(graph: RoadGraph) -> void:
+	if graph == null:
+		return
+	var builder := RoadMeshBuilder.new()
+	add_child(builder)
+	_rebuild_pulse = 0
+	builder.mesh_rebuilt.connect(_on_mesh_rebuilt)
+	builder.setup(graph)
+	await _settle()
+	var initial := builder.get_ramp_plan(_rep)
+	if initial == null:
+		_fail("automatic ramp settings must yield a usable plan before editing")
+		builder.queue_free()
+		return
+	var member := initial.branch_member
+	var original := initial.surface.boundary
+	var branch := builder.get_edge_curve(initial.branch_edge)
+	_check(initial.port_branch.trim <= branch.total - MeshContext.MIN_MID_SEGMENT + 0.001, "a short ramp retains a drawable branch")
+	_rebuild_pulse = 0
+	_check(graph.set_ramp_setting(member, &"run_m", 15.0), "edit the single-side run")
+	_check(graph.set_ramp_setting(member, &"gore_m", 12.0), "edit the gore length")
+	_check(graph.set_ramp_setting(member, &"parallel_percent", 65.0), "edit the parallel share")
+	await _settle()
+	var plan := builder.get_ramp_plan(_rep)
+	_check(_rebuild_pulse > 0 and plan != null and plan != initial, "ramp settings publish a new plan")
+	if plan != null:
+		_check(not plan.linear_fallback, "regular settings preserve tangent continuity")
+		_check(is_equal_approx(plan.port_single.trim, 15.0), "the single face moves to the requested station")
+		_check(is_equal_approx(plan.gore_fraction * plan.length_double, 12.0), "the requested gore length overrides the automatic estimate")
+		_check(is_equal_approx(plan.parallel_share, 0.65), "the plan freezes the requested parallel share")
+		var surface := plan.surface
+		var mid := surface.gore_row + int((surface.rows - surface.gore_row) * 0.6)
+		var width := surface.branch[mid][0].distance_to(surface.branch[mid][-1])
+		_check(absf(width - plan.auxiliary_width) < 0.001, "the adjusted auxiliary lane still has full width at 60 percent")
+		_check(surface.boundary != original, "the edited patch changes shape")
+		var patch: SurfaceBuilder = builder.parts.node_parts.get(_rep, {}).get(MeshContext.LAYER_ASPHALT)
+		_check(patch != null and patch.quality_report().is_clean(), "the edited asphalt is structurally clean")
+		if patch != null:
+			_check_port_edges(builder, builder._query_entry(_rep), patch, "edited ramp")
+			_check_internal_seams(surface, patch)
+	_rebuild_pulse = 0
+	_check(graph.set_ramp_setting(member, &"reset", 0.0), "reset the branch connection")
+	await _settle()
+	var restored := builder.get_ramp_plan(_rep)
+	_check(_rebuild_pulse > 0 and restored != null and restored.surface.boundary == original, "reset reproduces the automatic ramp boundary")
+	builder.queue_free()
+	await get_tree().process_frame
+
+
+func _verify_compact_curve() -> void:
+	var graph := _make_ramp_graph(RampPort.Kind.MERGE, 15.0, true)
+	if graph == null:
+		return
+	var group := graph.junction_group(graph.junction_of(_rep))
+	group.set_ramp_setting(&"gore_m", 2.0)
+	var builder := RoadMeshBuilder.new()
+	add_child(builder)
+	_rebuild_pulse = 0
+	builder.mesh_rebuilt.connect(_on_mesh_rebuilt)
+	builder.setup(graph)
+	await _settle()
+	var plan := builder.get_ramp_plan(_rep)
+	_check(plan != null and not plan.linear_fallback, "a tight gore on a graded bend preserves the port tangents")
+	if plan != null:
+		_check(group.ramp_gore_m == 2.0 and plan.gore_fraction * plan.length_double > 2.0, "a constrained nose leaves its requested value intact")
+		_check(plan.surface.valid and JunctionHull.is_simple(plan.surface.gore_polygon), "adjusted nose has a simple boundary")
 	builder.queue_free()
 	await get_tree().process_frame
 
@@ -223,8 +298,9 @@ func _verify_failed_ramp_rebuild(builder: RoadMeshBuilder, graph: RoadGraph, pla
 
 
 # @AI:FN <=_ready ; main line on +X plus a 15 degree branch ending on the asphalt boundary
-func _make_ramp_graph(kind := RampPort.Kind.MERGE, angle := RAMP_DEG, curved := false) -> RoadGraph:
+func _make_ramp_graph(kind := RampPort.Kind.MERGE, angle := RAMP_DEG, curved := false, length := RAMP_LENGTH) -> RoadGraph:
 	var graph := RoadGraph.new()
+	add_child(graph)
 	var a := graph.add_node(Vector3.ZERO)
 	var b := graph.add_node(Vector3(MAIN_LENGTH, 0.0, 0.0), 8.0 if curved else 0.0)
 	var main_eid := graph.add_edge(a, b)
@@ -250,7 +326,7 @@ func _make_ramp_graph(kind := RampPort.Kind.MERGE, angle := RAMP_DEG, curved := 
 	if attached.is_empty():
 		return null
 	_rep = int(attached["rep"])
-	var outer := result.port.port_point + out_dir * RAMP_LENGTH
+	var outer := result.port.port_point + out_dir * length
 	var outer_node := graph.add_node(outer, outer.y + (4.0 if curved else 0.0))
 	var lanes := LaneGroup.new()
 	lanes.replace_lanes([Lane.new(4.0, Lane.Kind.MOTOR, false), Lane.new(4.0, Lane.Kind.MOTOR, kind == RampPort.Kind.BIDIR)])

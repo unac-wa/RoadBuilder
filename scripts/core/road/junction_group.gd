@@ -41,6 +41,35 @@ var panel_members := PackedInt32Array()
 # @AI:VAR true when this group is an edge-triggered ramp port: mesh owns the transition, no hull panel
 var ramp := false
 
+# 每个连接独立保存目标值。长度为零时根据车流方向与可用空间自动布置。
+const DEFAULT_PARALLEL_PERCENT := 42.0
+const MAX_RUN_M := 120.0
+const MAX_GORE_M := 60.0
+const MAX_PARALLEL_PERCENT := 80.0
+var ramp_run_m := 0.0
+var ramp_gore_m := 0.0
+var ramp_parallel_percent := DEFAULT_PARALLEL_PERCENT
+
+
+func set_ramp_setting(field: StringName, value: float) -> bool:
+	if not ramp or not is_finite(value):
+		return false
+	var previous := [ramp_run_m, ramp_gore_m, ramp_parallel_percent]
+	match field:
+		&"run_m":
+			ramp_run_m = clampf(value, 0.0, MAX_RUN_M)
+		&"gore_m":
+			ramp_gore_m = clampf(value, 0.0, MAX_GORE_M)
+		&"parallel_percent":
+			ramp_parallel_percent = clampf(value, 0.0, MAX_PARALLEL_PERCENT)
+		&"reset":
+			ramp_run_m = 0.0
+			ramp_gore_m = 0.0
+			ramp_parallel_percent = DEFAULT_PARALLEL_PERCENT
+		_:
+			return false
+	return previous != [ramp_run_m, ramp_gore_m, ramp_parallel_percent]
+
 
 # @AI:FN <=prune_junction, mesh panel gate ; merged and ramp groups survive with two members
 func survival_floor() -> int:
@@ -102,13 +131,19 @@ func copy() -> JunctionGroup:
 	result.legacy = legacy
 	result.merged = merged
 	result.ramp = ramp
+	result.ramp_run_m = ramp_run_m
+	result.ramp_gore_m = ramp_gore_m
+	result.ramp_parallel_percent = ramp_parallel_percent
 	return result
 
 
 # @AI:FN <=RoadState._junction_rows ; plain Array survives ConfigFile, packed arrays may not
-# @AI:SCHEMA junction.row: [id:int, rep:int, kind:int, members:Array[int], legacy:bool, merged:bool, panel:Array[int], ramp:bool]
+# @AI:SCHEMA junction.row: [id:int, rep:int, kind:int, members:Array[int], legacy:bool, merged:bool, panel:Array[int], ramp:bool, run_m?, gore_m?, parallel_percent?]
 func to_row() -> Array:
-	return [id, rep, kind, Array(members), legacy, merged, Array(panel_members), ramp]
+	var row := [id, rep, kind, Array(members), legacy, merged, Array(panel_members), ramp]
+	if ramp:
+		row.append_array([ramp_run_m, ramp_gore_m, ramp_parallel_percent])
+	return row
 
 
 # @AI:FN <=RoadState._junction_from ; null for a malformed row or a too small group
@@ -131,6 +166,11 @@ static func from_row(row: Variant) -> JunctionGroup:
 	# @AI:WHY optional ramp at index 7: old rows default false, ramp row must read it before the floor check
 	if row.size() > 7:
 		result.ramp = bool(row[7])
+	if result.ramp:
+		var fields := [&"run_m", &"gore_m", &"parallel_percent"]
+		for i in fields.size():
+			if row.size() > 8 + i and typeof(row[8 + i]) in [TYPE_INT, TYPE_FLOAT]:
+				result.set_ramp_setting(fields[i], float(row[8 + i]))
 	var raw_panel: Variant = row[6] if row.size() > 6 else Array(result.members)
 	if raw_panel is Array or raw_panel is PackedInt32Array:
 		for value in raw_panel:

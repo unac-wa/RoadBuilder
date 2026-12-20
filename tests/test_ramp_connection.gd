@@ -165,6 +165,18 @@ func _test_straight_ramp_attach_and_save() -> void:
 	state.apply_to(restored)
 	var saved := restored.junction_group(jid)
 	_check(saved != null and saved.ramp and saved.members.size() == 2, "save roundtrip keeps ramp group and members")
+	var legacy := JunctionGroup.from_row(group.to_row().slice(0, 8))
+	_check(legacy != null and legacy.ramp_run_m == 0.0 and legacy.ramp_gore_m == 0.0 and legacy.ramp_parallel_percent == 42.0, "old ramps default to automatic layout")
+	_check(not _graph.set_ramp_setting(split_node, &"run_m", 12.0), "main node cannot edit the branch")
+	_check(not _graph.set_ramp_setting(branch, &"run_m", NAN), "reject a non-finite run")
+	_graph.set_ramp_setting(branch, &"run_m", 22.5)
+	_graph.set_ramp_setting(branch, &"gore_m", 13.5)
+	_graph.set_ramp_setting(branch, &"parallel_percent", 100.0)
+	var tuned := RoadState.capture(_graph)
+	_graph.set_ramp_setting(branch, &"reset", 0.0)
+	RoadState.from_dict(tuned.to_dict()).apply_to(restored)
+	saved = restored.ramp_at_branch(branch)
+	_check(saved != null and saved.ramp_run_m == 22.5 and saved.ramp_gore_m == 13.5 and saved.ramp_parallel_percent == 80.0, "saved settings are independent, bounded and restored")
 
 
 # @AI:FN case: endpoint within mouth tolerance snaps to the boundary

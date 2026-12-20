@@ -15,6 +15,7 @@ signal sidewalk_right_changed(value: float)  # @AI:SIG emit=block_base.gd:_emit_
 signal stop_solid_changed(value: float)  # @AI:SIG emit=block_base.gd:_emit_value ; connect=main.gd:_connect_hud
 signal node_height_changed(at_b: bool, value: float)  # @AI:SIG emit=block_base.gd:_emit_pair ; connect=main.gd:_connect_hud
 signal vertical_curve_changed(at_b: bool, value: float)  # @AI:SIG emit=block_base.gd:_emit_pair ; connect=main.gd:_connect_hud
+signal ramp_setting_edited(at_b: bool, field: StringName, value: float)
 signal lane_offset_changed(value: float)  # @AI:SIG emit=block_base.gd:_emit_value ; connect=main.gd:_connect_hud
 signal curve_reset_requested  # @AI:SIG emit=surface_page.gd ; connect=main.gd:_connect_hud
 
@@ -23,6 +24,9 @@ signal lane_width_lock_changed(on: bool)  # @AI:SIG emit=surface_page.gd ; conne
 
 # @AI:VAR data layer state: mirrored into the fields without echoing back
 signal mixed_fields_changed(fields: MixedRoadFields)
+# 每个端点单独同步。负长度隐藏该端，零长度采用自动值。
+signal ramp_settings_changed(at_b: bool, run_m: float, gore_m: float, parallel_percent: float)
+signal ramp_result_changed(at_b: bool, summary: String)
 signal values_changed(width: float, sidewalk_left: float, sidewalk_right: float)  # @AI:SIG emit=hud.gd:set_values ; connect=surface_page.gd
 signal elevation_changed(height_a: float, height_b: float, ramp_a: float, ramp_b: float)  # @AI:SIG emit=hud.gd:set_elevation ; connect=surface_page.gd
 signal stop_solid_state_changed(value: float)  # @AI:SIG emit=hud.gd:set_stop_solid_length ; connect=surface_page.gd

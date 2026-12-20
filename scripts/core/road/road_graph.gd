@@ -1546,6 +1546,20 @@ func junction_group(jid: int) -> JunctionGroup:
 	return junctions.get(jid, null)
 
 
+func ramp_at_branch(nid: int) -> JunctionGroup:
+	var group := junction_group(junction_of(nid))
+	return group if group != null and group.ramp and group.rep != nid else null
+
+
+func set_ramp_setting(branch_node: int, field: StringName, value: float) -> bool:
+	var group := ramp_at_branch(branch_node)
+	if group == null or not group.set_ramp_setting(field, value):
+		return false
+	_mark_junction_group(branch_node)
+	changed.emit()
+	return true
+
+
 # @AI:FN <=merge_nodes ; allocates an id, never emits changed
 # @AI:INVARIANT every member exists and is unowned: a half built group is never created
 # @AI:VAR panel_members stays empty: a created group is logical only, the caller opts into a hull

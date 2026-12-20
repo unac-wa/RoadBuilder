@@ -67,6 +67,7 @@ func _ready() -> void:
 	add_child(_road_overlay)
 	get_window().focus_exited.connect(_cancel_pointer_gestures)
 	builder.mesh_rebuilt.connect(_sync_road_overlay)
+	builder.mesh_rebuilt.connect(_sync_ramp_results)
 	builder.set_signal_state_provider(sim_world.signal_state_for)
 	builder.mesh_rebuild_rejected.connect(func(reason: String) -> void: hud.set_info(reason))
 	_connect_hud()

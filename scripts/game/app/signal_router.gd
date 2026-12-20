@@ -43,6 +43,7 @@ static func bindings(hud: RoadHUD, owner: Node) -> Array[HudBinding]:
 	rows.append(HudBinding.new(HudSurfaceBus.stop_solid_changed, owner._on_setting_changed.bind(RoadEdge.Param.STOP_SOLID)))
 	rows.append(HudBinding.new(HudSurfaceBus.node_height_changed, owner._on_node_height_changed))
 	rows.append(HudBinding.new(HudSurfaceBus.vertical_curve_changed, owner._on_vertical_curve_changed))
+	rows.append(HudBinding.new(HudSurfaceBus.ramp_setting_edited, owner._on_ramp_setting_edited))
 	rows.append(HudBinding.new(HudSurfaceBus.lane_offset_changed, owner._on_lane_offset_changed))
 	rows.append(HudBinding.new(HudSurfaceBus.curve_reset_requested, owner._on_curve_reset_requested))
 

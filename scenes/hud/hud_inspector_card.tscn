@@ -12,6 +12,7 @@
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/junction_page.tscn" id="10_junction"]
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/signal_page.tscn" id="11_signal"]
 [ext_resource type="Script" uid="uid://4jppudqs1o4t" path="res://scripts/hud/widget/hud_tab_bar.gd" id="13_tab"]
+[ext_resource type="PackedScene" path="res://scenes/hud/rows/ramp_settings_row.tscn" id="14_ramp"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_card"]
 content_margin_left = 16.0
@@ -254,6 +255,14 @@ layout_mode = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
 text = "m"
+
+[node name="RampStart" parent="Body/Scroll/Content/SurfacePage" instance=ExtResource("14_ramp")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="RampEnd" parent="Body/Scroll/Content/SurfacePage" instance=ExtResource("14_ramp")]
+unique_name_in_owner = true
+layout_mode = 2
 
 [node name="LanePage" parent="Body/Scroll/Content" unique_id=842457213 instance=ExtResource("5_lane")]
 unique_name_in_owner = true

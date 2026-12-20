@@ -29,6 +29,10 @@ const MixedRoadFields := preload("res://scripts/game/app/model/mixed_road_fields
 @onready var _ramp_a_field: DragNumber = %RampAField
 @onready var _ramp_b_field: DragNumber = %RampBField
 
+# 匝道连接按分支两端独立设置，和道路纵断面的竖曲线分开。
+@onready var _ramp_start: VBoxContainer = %RampStart
+@onready var _ramp_end: VBoxContainer = %RampEnd
+
 # @AI:VAR lane group offset + smooth curve reset
 @onready var _lane_offset_field: DragNumber = %LaneOffsetField
 @onready var _curve_reset: Button = %CurveReset
@@ -44,6 +48,10 @@ func build() -> void:
 	HudStyle.adopt_collapsible(_road_header, _road_body, _road_arrow, true)
 	_build_width_lock()
 	_build_fields()
+	_bind_ramp_end(_ramp_start, false)
+	_bind_ramp_end(_ramp_end, true)
+	HudSurfaceBus.ramp_settings_changed.connect(_on_ramp_settings)
+	HudSurfaceBus.ramp_result_changed.connect(_on_ramp_result)
 	_curve_reset.pressed.connect(func() -> void: HudSurfaceBus.curve_reset_requested.emit())
 	HudSurfaceBus.values_changed.connect(_on_values)
 	HudSurfaceBus.elevation_changed.connect(_on_elevation)
@@ -110,6 +118,50 @@ func _build_fields() -> void:
 	for key in _fields:
 		_fields[key].preview_changed.connect(_preview.bind(key))
 		_fields[key].preview_ended.connect(HudLaneBus.preview_ended.emit)
+
+
+func _bind_ramp_end(row: VBoxContainer, at_b: bool) -> void:
+	var title: Label = row.get_node("Header/Title")
+	title.text = "终点匝道" if at_b else "起点匝道"
+	var reset: Button = row.get_node("Header/Reset")
+	reset.pressed.connect(func() -> void: HudSurfaceBus.ramp_setting_edited.emit(at_b, &"reset", 0.0))
+	var run: DragNumber = row.get_node("Fields/Run")
+	var gore: DragNumber = row.get_node("Fields/Gore")
+	var parallel: DragNumber = row.get_node("Fields/Parallel")
+	HudStyle.bind_number_field(run, 0.0, JunctionGroup.MAX_RUN_M, 1.0, 0.0, 2)
+	HudStyle.bind_number_field(gore, 0.0, JunctionGroup.MAX_GORE_M, 0.5, 0.0, 2)
+	HudStyle.bind_number_field(parallel, 0.0, JunctionGroup.MAX_PARALLEL_PERCENT, 1.0, JunctionGroup.DEFAULT_PARALLEL_PERCENT, 1)
+	run.tooltip_text = "主路为加速或减速预留的目标长度，最多 120 m。实际长度受可用路段限制。"
+	gore.tooltip_text = "从主路和匝道分开的端面到鼻端的目标长度，最多 60 m。实际长度受连接形状限制。"
+	parallel.tooltip_text = "鼻端至渐变结束之间，变速车道保持原宽的比例。占比越大，收窄或展宽越集中。"
+	run.value_changed.connect(_edit_ramp.bind(at_b, &"run_m"))
+	gore.value_changed.connect(_edit_ramp.bind(at_b, &"gore_m"))
+	parallel.value_changed.connect(_edit_ramp.bind(at_b, &"parallel_percent"))
+
+
+func _edit_ramp(value: float, at_b: bool, field: StringName) -> void:
+	if not _is_syncing:
+		HudSurfaceBus.ramp_setting_edited.emit(at_b, field, value)
+
+
+func _on_ramp_settings(at_b: bool, run_m: float, gore_m: float, parallel_percent: float) -> void:
+	var row := _ramp_end if at_b else _ramp_start
+	row.visible = run_m >= 0.0
+	if not row.visible:
+		_on_ramp_result(at_b, "")
+		return
+	_is_syncing = true
+	(row.get_node("Fields/Run") as DragNumber).set_value(run_m)
+	(row.get_node("Fields/Gore") as DragNumber).set_value(gore_m)
+	(row.get_node("Fields/Parallel") as DragNumber).set_value(parallel_percent)
+	_is_syncing = false
+
+
+func _on_ramp_result(at_b: bool, summary: String) -> void:
+	var row := _ramp_end if at_b else _ramp_start
+	var result: Label = row.get_node("Result")
+	result.text = summary
+	result.visible = not summary.is_empty()
 
 
 func _preview(value: float, field: StringName) -> void:

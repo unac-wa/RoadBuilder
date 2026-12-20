@@ -520,6 +520,25 @@ func _on_vertical_curve_changed(at_b: bool, value: float) -> void:
 	_on_setting_changed(value, param)
 
 
+func _on_ramp_setting_edited(at_b: bool, field: StringName, value: float) -> void:
+	var edge: RoadEdge = graph.edges.get(_selected_edge)
+	if edge == null or _batch.ids.size() > 1:
+		return
+	var member := edge.b if at_b else edge.a
+	if graph.ramp_at_branch(member) == null:
+		return
+	_begin_edit()
+	if graph.set_ramp_setting(member, field, value):
+		var error := builder.pending_connection_error()
+		if not error.is_empty():
+			_history.rollback(graph)
+			_update_info(false)
+			hud.set_info("已保留原匝道参数。%s" % error)
+			return
+	_end_edit("ramp.%s" % field)
+	_update_info(false)
+
+
 # @AI:BLOCK tags=save.slot,session
 # @AI:FN <=hud.save_requested ; freeze the live session into one slot
 # @AI:WHY slot 0 means create: the HUD needs no free-slot bookkeeping
