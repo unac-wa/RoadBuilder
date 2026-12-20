@@ -166,7 +166,10 @@ func _project_handles(camera: Camera3D) -> void:
 						candidates.append(a + direction * inset + normal * lateral)
 				available = false
 				for candidate in candidates:
-					var displacement := (candidate - node_position).normalized()
+					var displacement := candidate - node_position
+					if not displacement.is_finite() or displacement.is_zero_approx():
+						displacement = candidate - a
+					displacement = displacement.normalized()
 					var node_anchor := endpoint_anchor + Vector3(displacement.x, 0, displacement.y) * 1.25
 					if camera.is_position_behind(node_anchor):
 						continue
