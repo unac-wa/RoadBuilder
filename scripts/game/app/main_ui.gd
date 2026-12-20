@@ -335,6 +335,8 @@ func _on_replace_mode_toggled(on: bool) -> void:
 	if builder != null:
 		builder.set_pending_anchor({})
 		builder.set_hover_anchor({})
+	# @AI:WHY mirror: HUD buttons read replace_mode_state_changed, not the local _replace_active flag
+	hud.set_replace_mode(on)
 	_update_info()
 
 

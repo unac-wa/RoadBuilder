@@ -12,10 +12,10 @@ signal marking_color_changed(slot: int, color: int)  # @AI:SIG emit=marking_page
 signal marking_hovered(slot: int)  # @AI:SIG emit=marking_page.gd ; connect=main.gd:_connect_hud
 
 # @AI:VAR UI intent: line tool style shared by the toolbar and the floating editor
-signal line_form_changed(form: int)  # @AI:SIG emit=main_card_block.gd ; connect=main.gd:_connect_hud
-signal line_pattern_changed(pattern: int)  # @AI:SIG emit=main_card_block.gd ; connect=main.gd:_connect_hud
-signal line_color_changed(color: int)  # @AI:SIG emit=main_card_block.gd ; connect=main.gd:_connect_hud
-signal line_curve_changed(percent: float)  # @AI:SIG emit=main_card_block.gd,marking_popup.gd ; connect=main.gd:_connect_hud
+signal line_form_changed(form: int)  # @AI:SIG emit=main_card_block.gd:_on_line_form_selected,hud_tool_options.gd:_on_line_form_selected ; connect=main.gd:_connect_hud
+signal line_pattern_changed(pattern: int)  # @AI:SIG emit=main_card_block.gd:_on_line_pattern_selected,hud_tool_options.gd:_on_line_pattern_selected ; connect=main.gd:_connect_hud
+signal line_color_changed(color: int)  # @AI:SIG emit=main_card_block.gd:_on_line_color_selected,hud_tool_options.gd:_on_line_color_selected ; connect=main.gd:_connect_hud
+signal line_curve_changed(percent: float)  # @AI:SIG emit=main_card_block.gd:_on_line_curve_slider,marking_popup.gd,hud_tool_options.gd:_on_line_curve_slider ; connect=main.gd:_connect_hud
 
 # @AI:VAR UI intent: paint quick editor, one row per editable field
 signal marking_popup_form_changed(form: int)  # @AI:SIG emit=marking_popup.gd ; connect=main.gd:_connect_hud
@@ -27,7 +27,7 @@ signal marking_popup_delete_requested  # @AI:SIG emit=marking_popup.gd ; connect
 
 # @AI:VAR data layer state: road slot values, crosswalk flags are degree probes
 signal markings_changed(forms: Dictionary, patterns: Dictionary, colors: Dictionary, lane_count: int, crosswalk_a: bool, crosswalk_b: bool)  # @AI:SIG emit=hud.gd:set_markings ; connect=marking_page.gd
-signal line_curve_state_changed(percent: float)  # @AI:SIG emit=hud.gd:set_line_curve ; connect=main_card_block.gd,marking_popup.gd
+signal line_curve_state_changed(percent: float)  # @AI:SIG emit=hud.gd:set_line_curve ; connect=main_card_block.gd,marking_popup.gd,hud_tool_options.gd:_on_line_curve_state_changed
 
 # @AI:VAR popup lifecycle: the app opens it at a view position with the paint values
 signal popup_requested(pos: Vector2, title: String, form: int, pattern: int, color: int, percent: float, can_delete: bool, is_crosswalk: bool, length: float)  # @AI:SIG emit=hud.gd:open_marking_popup ; connect=marking_popup.gd

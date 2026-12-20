@@ -21,9 +21,9 @@ signal preserve_curves_toggled(on: bool)  # @AI:SIG emit=hud_build_bar.gd:_wire_
 signal build_height_changed(at_b: bool, value: float)  # @AI:SIG emit=hud_build_bar.gd:_wire_bus ; connect=signal_router.gd
 
 # @AI:VAR UI intent: line tool replace sub-mode, shared with the toolbar options
-signal replace_mode_toggled(on: bool)  # @AI:SIG emit=main_card_block.gd ; connect=main.gd:_connect_hud
-signal replace_preset_selected(preset_id: String)  # @AI:SIG emit=main_card_block.gd ; connect=main.gd:_connect_hud
-signal replace_keep_width_toggled(on: bool)  # @AI:SIG emit=main_card_block.gd ; connect=main.gd:_connect_hud
+signal replace_mode_toggled(on: bool)  # @AI:SIG emit=main_card_block.gd:_on_replace_toggled,hud_tool_options.gd:_on_replace_toggled,hud_action_bar.gd:_on_replace_pressed ; connect=main.gd:_connect_hud
+signal replace_preset_selected(preset_id: String)  # @AI:SIG emit=main_card_block.gd:_on_replace_preset_selected,hud_tool_options.gd:_on_replace_preset_selected ; connect=main.gd:_connect_hud
+signal replace_keep_width_toggled(on: bool)  # @AI:SIG emit=main_card_block.gd:_on_replace_keep_width_toggled,hud_tool_options.gd:_on_replace_keep_width_toggled ; connect=main.gd:_connect_hud
 
 # @AI:VAR readout: cursor build hint pushed from logic to the readout widget
 signal readout_changed(level: int, caption: String, marker: Vector2, guides: PackedVector2Array)  # @AI:SIG emit=main.gd:_refresh_build_ghost ; connect=widget/build_readout.gd:_ready
@@ -36,5 +36,5 @@ signal build_key_handler_changed(handler: Callable)  # @AI:SIG emit=input_build.
 signal build_mode_state_changed(mode: int)  # @AI:SIG emit=hud.gd:set_build_mode ; connect=hud.gd:_build_bar
 signal build_constraints_changed(constraint: BuildConstraint)  # @AI:SIG emit=hud.gd:set_build_constraints ; connect=hud.gd:_build_bar
 signal preserve_curves_state_changed(on: bool)  # @AI:SIG emit=hud.gd:set_preserve_curves ; connect=hud.gd:_build_bar
-signal replace_mode_state_changed(on: bool)  # @AI:SIG emit=hud.gd:set_replace_mode ; connect=main_card_block.gd
-signal road_presets_changed(presets: Array)  # @AI:SIG emit=hud.gd ; connect=main_card_block.gd
+signal replace_mode_state_changed(on: bool)  # @AI:SIG emit=hud.gd:set_replace_mode ; connect=main_card_block.gd,hud_tool_options.gd:_on_replace_mode_state_changed,hud_action_bar.gd:_on_replace_mode_state_changed
+signal road_presets_changed(presets: Array)  # @AI:SIG emit=hud.gd ; connect=main_card_block.gd,hud_tool_options.gd:_on_road_presets_changed

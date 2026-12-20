@@ -2,8 +2,8 @@ class_name RoadHUD
 extends CanvasLayer
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=hud_shell|extends=CanvasLayer|deps=bus/*.gd,hud_style.gd,block_base.gd,hud_card.gd,hud_tab_bar.gd,hide_button.gd,ui_theme.gd,hud.tscn,hud_main_card.tscn,hud_inspector_card.tscn,hud_build_bar.tscn,signal_map_editor.tscn,radial_menu.gd,eyedropper_button.gd,save_confirm_button.gd,surface_page.gd,lane_page.gd,marking_page.gd,junction_markings.gd,junction_page.gd,signal_page.gd,presets_page.gd,props_page.gd,main_card_block.gd,marking_popup.gd,status_panel.gd,perf_readout.gd|callers=main.gd,main_ui.gd,main_base.gd,main_input.gd|next=none|risk=3
-#@ai:tags=hud,shell,assembly,bus,card,tab,layout,ui.scale,hide,window,status,eyedropper,radial,wheel,facade,build.bar,lazy.slot,typed.page
+#@ai:role=hud_shell|extends=CanvasLayer|deps=bus/*.gd,hud_style.gd,block_base.gd,hud_card.gd,hud_tab_bar.gd,hide_button.gd,ui_theme.gd,hud.tscn,chrome/hud_chrome.tscn,hud_inspector_card.tscn,hud_build_bar.tscn,signal_map_editor.tscn,radial_menu.gd,save_confirm_button.gd,surface_page.gd,lane_page.gd,marking_page.gd,junction_markings.gd,junction_page.gd,signal_page.gd,presets_page.gd,props_page.gd,marking_popup.gd,perf_readout.gd|callers=main.gd,main_ui.gd,main_base.gd,main_input.gd|next=none|risk=3
+#@ai:tags=hud,shell,assembly,bus,card,tab,layout,ui.scale,hide,window,status,chrome,radial,wheel,facade,build.bar,lazy.slot,typed.page
 # @AI:INVARIANT shell owns the eight region buses: blocks never reference each other
 # @AI:INVARIANT every public set_* turns into one bus emission, no widget is touched here
 # @AI:INVARIANT cards and tabs manage their own widgets; this file assembles, scales and persists
@@ -82,9 +82,11 @@ var _stack: Control
 var _hide_button: HudHideButton
 
 # @AI:VAR cards: the scene chrome manages drag, fold and height on its own
-var _main_card: HudCard
 var _prop_card: HudCard
 var _cards: Array[HudCard] = []
+
+# @AI:VAR chrome: fixed shell panels replacing the old tool card and status pill
+var _chrome: HudChrome
 
 # @AI:VAR tabs: the row widget owns buttons and pages, the shell only binds them
 var _tab_bar: HudTabBar
@@ -94,7 +96,6 @@ var _blocks: Array[HudBlock] = []
 
 # @AI:VAR inspector pages: resolved and attached only when the card is first created
 var _inspector_blocks: Array[HudBlock] = []
-var _main_block: HudMainCardBlock
 var _surface_page: HudSurfacePage
 var _lane_page: HudLanePage
 var _marking_page: HudMarkingPage
@@ -104,7 +105,7 @@ var _signal_page: HudSignalPage
 var _presets_page: HudPresetsPage
 var _props_page: HudPropsPage
 var _marking_popup: HudMarkingPopup
-var _status_block: HudStatusPanel
+var _status_block: HudFooterBar
 var _perf_block: HudPerfReadout
 
 # @AI:VAR build bar: docked under HUDStack, instanced on the first build tool press
@@ -128,7 +129,6 @@ var _ui_scale_percent := HudStyle.UI_SCALE_PERCENT_DEFAULT
 var _hud_canvas_scale := 1.0
 var _hud_hidden := false
 var _status_visible := true
-var _eyedropper_button: EyedropperButton
 
 
 # @AI:BLOCK tags=ready,assembly
@@ -137,24 +137,18 @@ func _ready() -> void:
 	_bind_scene()
 	# @AI:WHY root ignores mouse so 3D tools still receive orbit/wheel outside the panel
 	_root.theme = UITheme.build()
-	_main_card = _track_card(%MainCard as PanelContainer, HudStyle.CARD_MAIN)
-	if _main_card == null:
-		push_error("HUD: MainCard panel missing")
+	if _chrome == null:
+		push_error("HUD: HudChrome panel missing")
 		return
 	# @AI:WHY lazy inspector: the inspector scene is heavy and hidden until the first selection
 	_collect_blocks()
 	_attach_blocks()
-	var top: HBoxContainer = _main_block.top_strip
-	_track_card(HudCard.wrap_strip(_stack, top, ""), HudStyle.CARD_TOP)
 	# @AI:VAR shell intent: layout reset and status visibility are pure view actions
 	HudSessionBus.layout_reset_requested.connect(reset_layout)
 	HudSessionBus.status_visible_changed.connect(_on_status_visible)
-	HudSessionBus.tool_state_changed.connect(_sync_eyedropper)
 	HudSessionBus.tool_state_changed.connect(_on_build_tool_changed)
 	# @AI:VAR hide toggle: always visible above the cards, collapses to a left edge strip
 	_hide_button.pressed.connect(_toggle_hud_hidden)
-	# @AI:VAR eyedropper entry: part of the collapsible tool card
-	_eyedropper_button.toggled.connect(_on_eyedropper_toggled)
 	# @AI:VAR radial wheel: last child of root so it paints above every card
 	_root.move_child(radial_menu, -1)
 
@@ -171,7 +165,8 @@ func _bind_scene() -> void:
 	_root = %HUDRoot as Control
 	_stack = %HUDStack as Control
 	radial_menu = %RadialMenu as HudRadialMenu
-	_status_block = %StatusBar as HudStatusPanel
+	_chrome = %HudChrome as HudChrome
+	_status_block = _chrome.footer if _chrome != null else null
 	_marking_popup = %MarkingPopup as HudMarkingPopup
 	_junction_button = %JunctionMapButton as Button
 	_selection_box = %SelectionBox as ColorRect
@@ -179,11 +174,9 @@ func _bind_scene() -> void:
 
 # @AI:FN <=_ready ; resolve the always-on blocks, the inspector pages wait for their card
 func _collect_blocks() -> void:
-	_main_block = _main_card.content as HudMainCardBlock
-	_perf_block = _main_block.get_node("%PerfReadout") as HudPerfReadout
-	_hide_button = _main_block.get_node("%HideButton") as HudHideButton
-	_eyedropper_button = _main_block.get_node("%EyedropperButton") as EyedropperButton
-	_blocks = [_main_block, _marking_popup, _status_block, _perf_block]
+	_perf_block = _chrome.perf_readout
+	_hide_button = _chrome.hide_button
+	_blocks = [_chrome, _marking_popup, _status_block, _perf_block]
 
 
 # @AI:FN <=_ensure_inspector ; resolve the inspector pages once the card scene exists
@@ -264,6 +257,11 @@ func show_tab(tab_id: int) -> void:
 func is_markings_open() -> bool:
 	return _prop_card != null and _prop_card.panel.is_visible_in_tree() \
 		and _tab_bar != null and _tab_bar.current_tab() == Tab.MARKINGS
+
+
+# @AI:FN <=hud_chrome.gd:_on_elevation_requested ; inspector counts as open only while its panel is visible
+func is_inspector_open() -> bool:
+	return _prop_card != null and _prop_card.panel.is_visible_in_tree()
 
 
 # @AI:BLOCK tags=card,track
@@ -388,15 +386,15 @@ func _apply_ui_scale_percent(percent: float) -> void:
 		if absf(HudStyle.UI_SCALE_OPTIONS[i] - _ui_scale_percent) < absf(HudStyle.UI_SCALE_OPTIONS[best] - _ui_scale_percent):
 			best = i
 	_ui_scale_percent = HudStyle.UI_SCALE_OPTIONS[best]
-	if _main_block != null:
-		_main_block.set_ui_scale_percent(_ui_scale_percent)
+	if _chrome != null:
+		_chrome.set_ui_scale_percent(_ui_scale_percent)
 
 
 # @AI:FN <=window size_changed ; mirror the live window size in the resolution dropdown
 func _on_window_resized() -> void:
 	_update_hud_scale()
-	if _main_block != null:
-		_main_block.sync_resolution()
+	if _chrome != null:
+		_chrome.sync_resolution()
 
 
 # @AI:FN <=_ready, _update_hud_scale, _ensure_inspector ; every card refits its own height
@@ -415,7 +413,7 @@ func _set_hud_hidden(hidden: bool) -> void:
 	if _hud_hidden == hidden:
 		return
 	_hud_hidden = hidden
-	_hide_button.reparent(_root if hidden else _main_block.top_strip, false)
+	_hide_button.reparent(_root if hidden else _chrome.hide_slot, false)
 	_hide_button.set_hidden_visual(hidden)
 	_hide_button.tooltip_text = "显示界面 (Tab)" if hidden else "隐藏界面 (Tab)"
 	if _stack != null:
@@ -485,17 +483,7 @@ func hide_selection_box() -> void:
 	_selection_box.hide()
 
 
-# @AI:BLOCK tags=eyedropper,radial
-# @AI:FN <=eyedropper_button.toggled ; on = absorb mode, off = back to select
-func _on_eyedropper_toggled(on: bool) -> void:
-	HudSessionBus.tool_changed.emit(Tool.EYEDROPPER if on else Tool.SELECT)
-
-
-# @AI:FN <=HudSessionBus.tool_state_changed ; keep the round entry in sync without an echo
-func _sync_eyedropper(tool: int) -> void:
-	_eyedropper_button.set_active(tool == Tool.EYEDROPPER)
-
-
+# @AI:BLOCK tags=radial
 # @AI:FN <=main.gd right press ; centre the wheel on the press point
 func radial_open(view_pos: Vector2) -> void:
 	if radial_menu != null:
@@ -544,6 +532,7 @@ func set_selection_mode(mode: int) -> void:
 		_ensure_inspector()
 	if _prop_card != null:
 		_prop_card.set_available(mode != SelectionMode.NONE)
+	_on_inspector_visibility_changed()
 	if _tab_bar != null:
 		if mode == SelectionMode.ROAD:
 			_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.SURFACE, Tab.LANES, Tab.ELEVATION, Tab.ADVANCED, Tab.MARKINGS, Tab.PROPS, Tab.PRESETS]), mode)
@@ -931,14 +920,22 @@ func _ensure_inspector() -> void:
 	_prop_card = _track_card(panel, HudStyle.CARD_ROAD)
 	if _prop_card == null:
 		return
+	_prop_card.panel.visibility_changed.connect(_on_inspector_visibility_changed)
 	_collect_inspector_blocks()
 	_attach_list(_inspector_blocks)
 	_bind_tabs()
 	_apply_ui_scale_percent(_ui_scale_percent)
 	_load_card_layout(_prop_card)
 	_prop_card.set_available(false)
+	_on_inspector_visibility_changed()
 	_replay_pending_surface()
 	_refit_cards()
+
+
+# @AI:FN <=set_selection_mode, _ensure_inspector, panel.visibility_changed ; mirror inspector open state into chrome
+func _on_inspector_visibility_changed() -> void:
+	if _chrome != null:
+		_chrome.set_inspector_open(is_inspector_open())
 
 
 # @AI:FN <=_ensure_inspector ; boot defaults landed before the surface page existed
@@ -952,7 +949,7 @@ func _replay_pending_surface() -> void:
 # @AI:BLOCK tags=facade,session.slots
 # @AI:FN <=main_ui.gd save/load ; refresh the slot rows
 func set_save_slots(slots: Array[SaveSlot], select_index: int = -1) -> void:
-	_main_block.set_save_slots(slots, select_index)
+	_chrome.set_save_slots(slots, select_index)
 
 
 # @AI:FN <=lane page API ; insertion spot picked by the row buttons

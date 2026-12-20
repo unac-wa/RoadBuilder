@@ -1,0 +1,372 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/chrome/hud_tool_rail.gd" id="1_rail"]
+
+[node name="HudToolRail" type="PanelContainer"]
+offset_left = 20.0
+offset_top = 88.0
+offset_right = 104.0
+offset_bottom = 820.0
+script = ExtResource("1_rail")
+
+[node name="Body" type="VBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="SelectButton" type="Button" parent="Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(68, 72)
+layout_mode = 2
+tooltip_text = "选择 · 快捷键 1
+点选节点/路段，拖动节点形成曲线"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+toggle_mode = true
+
+[node name="Content" type="VBoxContainer" parent="Body/SelectButton"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+alignment = 1
+
+[node name="Icon" type="TextureRect" parent="Body/SelectButton/Content"]
+custom_minimum_size = Vector2(24, 24)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Label" type="Label" parent="Body/SelectButton/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.772549, 0.8, 0.831373, 1)
+theme_override_font_sizes/font_size = 13
+text = "选择"
+horizontal_alignment = 1
+
+[node name="BuildButton" type="Button" parent="Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(68, 72)
+layout_mode = 2
+tooltip_text = "建造 · 快捷键 2
+短按右键回退一步，Esc 取消当前操作"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+toggle_mode = true
+
+[node name="Content" type="VBoxContainer" parent="Body/BuildButton"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+alignment = 1
+
+[node name="Icon" type="TextureRect" parent="Body/BuildButton/Content"]
+custom_minimum_size = Vector2(24, 24)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Label" type="Label" parent="Body/BuildButton/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.772549, 0.8, 0.831373, 1)
+theme_override_font_sizes/font_size = 13
+text = "建造"
+horizontal_alignment = 1
+
+[node name="DeleteButton" type="Button" parent="Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(68, 72)
+layout_mode = 2
+tooltip_text = "拆除 · 快捷键 3
+删除节点或路段"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+toggle_mode = true
+
+[node name="Content" type="VBoxContainer" parent="Body/DeleteButton"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+alignment = 1
+
+[node name="Icon" type="TextureRect" parent="Body/DeleteButton/Content"]
+custom_minimum_size = Vector2(24, 24)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Label" type="Label" parent="Body/DeleteButton/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.772549, 0.8, 0.831373, 1)
+theme_override_font_sizes/font_size = 13
+text = "拆除"
+horizontal_alignment = 1
+
+[node name="Divider1" type="MarginContainer" parent="Body"]
+layout_mode = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 4
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 4
+
+[node name="Line" type="ColorRect" parent="Body/Divider1"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.215686, 0.243137, 0.278431, 1)
+
+[node name="LineButton" type="Button" parent="Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(68, 72)
+layout_mode = 2
+tooltip_text = "标线 · 快捷键 4
+连接端点顶点绘制自定义标线"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+toggle_mode = true
+
+[node name="Content" type="VBoxContainer" parent="Body/LineButton"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+alignment = 1
+
+[node name="Icon" type="TextureRect" parent="Body/LineButton/Content"]
+custom_minimum_size = Vector2(24, 24)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Label" type="Label" parent="Body/LineButton/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.772549, 0.8, 0.831373, 1)
+theme_override_font_sizes/font_size = 13
+text = "标线"
+horizontal_alignment = 1
+
+[node name="SplitButton" type="Button" parent="Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(68, 72)
+layout_mode = 2
+tooltip_text = "加节点 · 快捷键 5
+在点击处插入节点"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+toggle_mode = true
+
+[node name="Content" type="VBoxContainer" parent="Body/SplitButton"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+alignment = 1
+
+[node name="Icon" type="TextureRect" parent="Body/SplitButton/Content"]
+custom_minimum_size = Vector2(24, 24)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Label" type="Label" parent="Body/SplitButton/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.772549, 0.8, 0.831373, 1)
+theme_override_font_sizes/font_size = 13
+text = "加节点"
+horizontal_alignment = 1
+
+[node name="MergeButton" type="Button" parent="Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(68, 72)
+layout_mode = 2
+tooltip_text = "合并节点 · 快捷键 7
+先后点击两个节点,合并为一个路口"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+toggle_mode = true
+
+[node name="Content" type="VBoxContainer" parent="Body/MergeButton"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+alignment = 1
+
+[node name="Icon" type="TextureRect" parent="Body/MergeButton/Content"]
+custom_minimum_size = Vector2(24, 24)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Label" type="Label" parent="Body/MergeButton/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.772549, 0.8, 0.831373, 1)
+theme_override_font_sizes/font_size = 13
+text = "合并"
+horizontal_alignment = 1
+
+[node name="EdgeMergeButton" type="Button" parent="Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(68, 72)
+layout_mode = 2
+tooltip_text = "删节点 · 快捷键 6
+合并两段道路并删除中间节点"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+toggle_mode = true
+
+[node name="Content" type="VBoxContainer" parent="Body/EdgeMergeButton"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+alignment = 1
+
+[node name="Icon" type="TextureRect" parent="Body/EdgeMergeButton/Content"]
+custom_minimum_size = Vector2(24, 24)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Label" type="Label" parent="Body/EdgeMergeButton/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.772549, 0.8, 0.831373, 1)
+theme_override_font_sizes/font_size = 13
+text = "删节点"
+horizontal_alignment = 1
+
+[node name="EyedropperButton" type="Button" parent="Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(68, 72)
+layout_mode = 2
+tooltip_text = "吸管 · 吸取道路参数
+吸取后自动进入建造模式"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+toggle_mode = true
+
+[node name="Content" type="VBoxContainer" parent="Body/EyedropperButton"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+alignment = 1
+
+[node name="Icon" type="TextureRect" parent="Body/EyedropperButton/Content"]
+custom_minimum_size = Vector2(24, 24)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Label" type="Label" parent="Body/EyedropperButton/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.772549, 0.8, 0.831373, 1)
+theme_override_font_sizes/font_size = 13
+text = "吸管"
+horizontal_alignment = 1
+
+[node name="Divider2" type="MarginContainer" parent="Body"]
+layout_mode = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 4
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 4
+
+[node name="Line" type="ColorRect" parent="Body/Divider2"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.215686, 0.243137, 0.278431, 1)
+
+[node name="DisplayButton" type="Button" parent="Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(68, 72)
+layout_mode = 2
+tooltip_text = "显示 · 显示或隐藏底部状态栏"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+toggle_mode = true
+
+[node name="Content" type="VBoxContainer" parent="Body/DisplayButton"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+alignment = 1
+
+[node name="Icon" type="TextureRect" parent="Body/DisplayButton/Content"]
+custom_minimum_size = Vector2(24, 24)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Label" type="Label" parent="Body/DisplayButton/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.772549, 0.8, 0.831373, 1)
+theme_override_font_sizes/font_size = 13
+text = "显示"
+horizontal_alignment = 1

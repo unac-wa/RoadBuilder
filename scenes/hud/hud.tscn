@@ -1,10 +1,9 @@
 [gd_scene format=3 uid="uid://cwihohuymt74d"]
 
 [ext_resource type="Script" uid="uid://s0nikub4gare" path="res://scripts/hud/panel/hud.gd" id="1_hud"]
-[ext_resource type="PackedScene" uid="uid://bom72gscjt3i5" path="res://scenes/hud/hud_main_card.tscn" id="2_main_card"]
+[ext_resource type="PackedScene" path="res://scenes/hud/chrome/hud_chrome.tscn" id="2_chrome"]
 [ext_resource type="PackedScene" uid="uid://cml2tbbu42pwl" path="res://scenes/hud/hud_inspector_card.tscn" id="3_inspector_card"]
 [ext_resource type="Script" uid="uid://dnfjw646an2tj" path="res://scripts/hud/widget/radial_menu.gd" id="4_radial"]
-[ext_resource type="PackedScene" path="res://scenes/hud/pages/status_panel.tscn" id="5_status"]
 [ext_resource type="PackedScene" path="res://scenes/hud/pages/marking_popup.tscn" id="8_popup"]
 [ext_resource type="PackedScene" path="res://scenes/hud/build_readout.tscn" id="11_build_readout"]
 
@@ -31,14 +30,9 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="MainCard" parent="HUDRoot/HUDStack" unique_id=265799937 instance=ExtResource("2_main_card")]
+[node name="HudChrome" parent="HUDRoot/HUDStack" instance=ExtResource("2_chrome")]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 0)
-layout_mode = 0
-offset_left = 0.0
-offset_top = 0.0
-offset_right = 460.0
-offset_bottom = 0.0
+layout_mode = 1
 
 [node name="InspectorCard" parent="HUDRoot/HUDStack" unique_id=1628448316 instance=ExtResource("3_inspector_card")]
 visible = false
@@ -47,10 +41,6 @@ offset_left = 0.0
 offset_top = 0.0
 offset_right = 460.0
 offset_bottom = 0.0
-
-[node name="StatusBar" parent="HUDRoot/HUDStack" unique_id=204377246 instance=ExtResource("5_status")]
-unique_name_in_owner = true
-layout_mode = 0
 
 [node name="BuildBar" parent="HUDRoot/HUDStack" unique_id=1564116540 instance_placeholder="res://scenes/hud/hud_build_bar.tscn"]
 visible = false

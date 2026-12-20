@@ -11,6 +11,8 @@ const EDGE := 12.0
 const SNAP := 32.0
 const SIDE_TOP := 86.0
 const DOCK_GAP := 12.0
+# @AI:WHY bottom inset clears the 36px footer and the 66px action bar above it
+const BOTTOM_INSET := 140.0
 const BOTTOM_CENTER_MIN := 320.0
 const STRIP_SCENE := preload("res://scenes/hud/hud_dock_strip.tscn")
 const RESTORE_BUTTON_SCENE := preload("res://scenes/hud/hud_card_restore_button.tscn")
@@ -232,7 +234,7 @@ func _docked_position(side: Dock, extent: Vector2, view: Vector2) -> Vector2:
 		Dock.TOP:
 			return Vector2(remaining.x * 0.5, EDGE)
 		Dock.BOTTOM:
-			return Vector2(remaining.x * 0.5, remaining.y - EDGE)
+			return Vector2(remaining.x * 0.5, remaining.y - BOTTOM_INSET)
 	return _floating.clamp(Vector2.ZERO, remaining.max(Vector2.ZERO))
 
 

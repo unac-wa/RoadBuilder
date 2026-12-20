@@ -1,0 +1,152 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/chrome/hud_footer_bar.gd" id="1_footer"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_footer"]
+content_margin_left = 24.0
+content_margin_right = 24.0
+bg_color = Color(0.082353, 0.098039, 0.121569, 1)
+border_width_top = 1
+border_color = Color(0.215686, 0.243137, 0.278431, 1)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_kbd"]
+content_margin_left = 6.0
+content_margin_top = 0.0
+content_margin_right = 6.0
+content_margin_bottom = 0.0
+bg_color = Color(0, 0, 0, 0)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.329412, 0.356863, 0.396078, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[node name="HudFooterBar" type="PanelContainer"]
+layout_mode = 3
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -36.0
+grow_horizontal = 2
+grow_vertical = 0
+theme_override_styles/panel = SubResource("StyleBoxFlat_footer")
+script = ExtResource("1_footer")
+
+[node name="Bar" type="HBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 24
+
+[node name="ZoomHint" type="HBoxContainer" parent="Bar"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_constants/separation = 6
+
+[node name="ZoomIcon" type="TextureRect" parent="Bar/ZoomHint"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 3
+
+[node name="ZoomLabel" type="Label" parent="Bar/ZoomHint"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.72549, 0.756863, 0.796078, 1)
+theme_override_font_sizes/font_size = 13
+text = "滚轮缩放"
+
+[node name="PanHint" type="HBoxContainer" parent="Bar"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_constants/separation = 6
+
+[node name="PanIcon" type="TextureRect" parent="Bar/PanHint"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 3
+
+[node name="PanLabel" type="Label" parent="Bar/PanHint"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.72549, 0.756863, 0.796078, 1)
+theme_override_font_sizes/font_size = 13
+text = "中键平移"
+
+[node name="CancelHint" type="HBoxContainer" parent="Bar"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_constants/separation = 6
+
+[node name="EscKey" type="Label" parent="Bar/CancelHint"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.866667, 0.882353, 0.905882, 1)
+theme_override_font_sizes/font_size = 12
+theme_override_styles/normal = SubResource("StyleBoxFlat_kbd")
+text = "Esc"
+
+[node name="CancelLabel" type="Label" parent="Bar/CancelHint"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.72549, 0.756863, 0.796078, 1)
+theme_override_font_sizes/font_size = 13
+text = "取消选择"
+
+[node name="HideHint" type="HBoxContainer" parent="Bar"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_constants/separation = 6
+
+[node name="TabKey" type="Label" parent="Bar/HideHint"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.866667, 0.882353, 0.905882, 1)
+theme_override_font_sizes/font_size = 12
+theme_override_styles/normal = SubResource("StyleBoxFlat_kbd")
+text = "Tab"
+
+[node name="HideLabel" type="Label" parent="Bar/HideHint"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.72549, 0.756863, 0.796078, 1)
+theme_override_font_sizes/font_size = 13
+text = "隐藏界面"
+
+[node name="InfoLabel" type="Label" parent="Bar"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.72549, 0.756863, 0.796078, 1)
+theme_override_font_sizes/font_size = 13
+text = ""
+horizontal_alignment = 1
+vertical_alignment = 1
+clip_text = true
+text_overrun_behavior = 3
+
+[node name="RatioLabel" type="Label" parent="Bar"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.72549, 0.756863, 0.796078, 1)
+theme_override_font_sizes/font_size = 13
+text = "1 : 200"
+
+[node name="ScaleBar" type="Control" parent="Bar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(94, 12)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+
+[node name="ScaleLabel" type="Label" parent="Bar"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.72549, 0.756863, 0.796078, 1)
+theme_override_font_sizes/font_size = 13
+text = "5 m"

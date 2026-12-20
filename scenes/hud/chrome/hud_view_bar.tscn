@@ -1,0 +1,109 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/chrome/hud_view_bar.gd" id="1_view"]
+
+[node name="HudViewBar" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("1_view")
+
+[node name="ViewPanel" type="PanelContainer" parent="."]
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -700.0
+offset_top = 88.0
+offset_right = -520.0
+offset_bottom = 144.0
+grow_horizontal = 0
+
+[node name="ViewBox" type="HBoxContainer" parent="ViewPanel"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ViewIcon" type="TextureRect" parent="ViewPanel/ViewBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(20, 20)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 3
+
+[node name="ViewButton" type="Button" parent="ViewPanel/ViewBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+focus_mode = 0
+mouse_default_cursor_shape = 2
+flat = true
+text = "俯视"
+alignment = 1
+
+[node name="ViewChevron" type="TextureRect" parent="ViewPanel/ViewBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(14, 14)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 3
+
+[node name="ZoomPanel" type="PanelContainer" parent="."]
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -580.0
+offset_top = 152.0
+offset_right = -520.0
+offset_bottom = 330.0
+grow_horizontal = 0
+
+[node name="ZoomBox" type="VBoxContainer" parent="ZoomPanel"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ZoomInButton" type="Button" parent="ZoomPanel/ZoomBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(40, 40)
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "放大"
+mouse_default_cursor_shape = 2
+
+[node name="ZoomDividerA" type="ColorRect" parent="ZoomPanel/ZoomBox"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.25098, 0.27451, 0.309804, 1)
+
+[node name="ZoomOutButton" type="Button" parent="ZoomPanel/ZoomBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(40, 40)
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "缩小"
+mouse_default_cursor_shape = 2
+
+[node name="ZoomDividerB" type="ColorRect" parent="ZoomPanel/ZoomBox"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.25098, 0.27451, 0.309804, 1)
+
+[node name="FitButton" type="Button" parent="ZoomPanel/ZoomBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(40, 40)
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "适应视图"
+mouse_default_cursor_shape = 2
+
+[node name="ViewMenu" type="PopupMenu" parent="."]
+unique_name_in_owner = true

@@ -1,0 +1,53 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/chrome/hud_chrome.gd" id="1_chrome"]
+[ext_resource type="PackedScene" path="res://scenes/hud/chrome/hud_top_bar.tscn" id="2_top"]
+[ext_resource type="PackedScene" path="res://scenes/hud/chrome/hud_tool_rail.tscn" id="3_rail"]
+[ext_resource type="PackedScene" path="res://scenes/hud/chrome/hud_context_bar.tscn" id="4_context"]
+[ext_resource type="PackedScene" path="res://scenes/hud/chrome/hud_view_bar.tscn" id="5_view"]
+[ext_resource type="PackedScene" path="res://scenes/hud/chrome/hud_action_bar.tscn" id="6_action"]
+[ext_resource type="PackedScene" path="res://scenes/hud/chrome/hud_tool_options.tscn" id="7_options"]
+[ext_resource type="PackedScene" path="res://scenes/hud/chrome/hud_footer_bar.tscn" id="8_footer"]
+
+[node name="HudChrome" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("1_chrome")
+
+[node name="TopBar" parent="." instance=ExtResource("2_top")]
+layout_mode = 1
+
+[node name="ToolRail" parent="." instance=ExtResource("3_rail")]
+layout_mode = 0
+offset_left = 20.0
+offset_top = 88.0
+offset_right = 104.0
+offset_bottom = 820.0
+
+[node name="ContextBar" parent="." instance=ExtResource("4_context")]
+layout_mode = 0
+offset_left = 126.0
+offset_top = 88.0
+offset_right = 420.0
+offset_bottom = 146.0
+
+[node name="ViewBar" parent="." instance=ExtResource("5_view")]
+layout_mode = 1
+
+[node name="ActionBar" parent="." instance=ExtResource("6_action")]
+layout_mode = 1
+
+[node name="ToolOptions" parent="." instance=ExtResource("7_options")]
+layout_mode = 0
+offset_left = 126.0
+offset_top = 160.0
+offset_right = 546.0
+offset_bottom = 160.0
+
+[node name="FooterBar" parent="." instance=ExtResource("8_footer")]
+layout_mode = 1

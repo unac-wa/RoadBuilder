@@ -1,0 +1,151 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/chrome/hud_tool_options.gd" id="1_options"]
+
+[node name="HudToolOptions" type="PanelContainer"]
+visible = false
+offset_left = 126.0
+offset_top = 160.0
+offset_right = 546.0
+offset_bottom = 160.0
+script = ExtResource("1_options")
+
+[node name="Body" type="VBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="LineSection" type="VBoxContainer" parent="Body"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="LineTitle" type="Label" parent="Body/LineSection"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.756863, 0.784314, 0.819608, 1)
+theme_override_font_sizes/font_size = 14
+text = "标线工具"
+
+[node name="FormRow" type="HBoxContainer" parent="Body/LineSection"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="FormLabel" type="Label" parent="Body/LineSection/FormRow"]
+custom_minimum_size = Vector2(84, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.756863, 0.784314, 0.819608, 1)
+theme_override_font_sizes/font_size = 13
+text = "线型"
+vertical_alignment = 1
+
+[node name="LineFormOption" type="OptionButton" parent="Body/LineSection/FormRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "连线线型"
+
+[node name="PatternRow" type="HBoxContainer" parent="Body/LineSection"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="PatternLabel" type="Label" parent="Body/LineSection/PatternRow"]
+custom_minimum_size = Vector2(84, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.756863, 0.784314, 0.819608, 1)
+theme_override_font_sizes/font_size = 13
+text = "线条组合"
+vertical_alignment = 1
+
+[node name="LinePatternOption" type="OptionButton" parent="Body/LineSection/PatternRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "线条组合"
+
+[node name="ColorRow" type="HBoxContainer" parent="Body/LineSection"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="ColorLabel" type="Label" parent="Body/LineSection/ColorRow"]
+custom_minimum_size = Vector2(84, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.756863, 0.784314, 0.819608, 1)
+theme_override_font_sizes/font_size = 13
+text = "标线颜色"
+vertical_alignment = 1
+
+[node name="LineColorOption" type="OptionButton" parent="Body/LineSection/ColorRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "标线颜色"
+
+[node name="CurveRow" type="HBoxContainer" parent="Body/LineSection"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="CurveLabel" type="Label" parent="Body/LineSection/CurveRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.756863, 0.784314, 0.819608, 1)
+theme_override_font_sizes/font_size = 13
+text = "曲线弧度"
+vertical_alignment = 1
+
+[node name="LineCurveValue" type="Label" parent="Body/LineSection/CurveRow"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.568627, 0.227451, 1)
+theme_override_font_sizes/font_size = 13
+text = "50 %"
+vertical_alignment = 1
+
+[node name="LineCurveSlider" type="HSlider" parent="Body/LineSection"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 20)
+layout_mode = 2
+min_value = 0.0
+max_value = 100.0
+step = 5.0
+value = 50.0
+
+[node name="LineDivider" type="ColorRect" parent="Body/LineSection"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.215686, 0.243137, 0.278431, 1)
+
+[node name="ReplaceCheck" type="CheckBox" parent="Body/LineSection"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "开启后点击道路直接替换,按住左键拖出选框批量替换
+只改类型与标线,位置和曲线保持不变"
+text = "替换道路模式"
+
+[node name="ReplaceRow" type="HBoxContainer" parent="Body/LineSection"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="ReplaceOption" type="OptionButton" parent="Body/LineSection/ReplaceRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "替换目标的道路类型"
+
+[node name="ReplaceKeepCheck" type="CheckBox" parent="Body/LineSection/ReplaceRow"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "保留原道路宽度,只替换车道与标线"
+button_pressed = true
+text = "保持原宽度"
+
+[node name="BuildSection" type="VBoxContainer" parent="Body"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="AutoJunctionCheck" type="CheckBox" parent="Body/BuildSection"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "自动在道路交叉处生成路口"
+button_pressed = true
+text = "自动生成路口"

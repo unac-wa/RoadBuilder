@@ -61,9 +61,7 @@ func _caption_position(mouse: Vector2) -> Vector2:
 	var gap := Vector2(24, 20)
 	var preferred := (mouse + gap).clamp(pad, limit)
 	var obstacles: Array[Rect2] = []
-	for child in get_parent().get_children():
-		if child is PanelContainer and child.visible:
-			obstacles.append(child.get_rect().grow(4))
+	_collect_obstacles(get_parent(), obstacles)
 	for offset in [gap, Vector2(-_text.size.x - gap.x, gap.y),
 			Vector2(gap.x, -_text.size.y - gap.y), -_text.size - gap]:
 		var pos := (mouse + Vector2(offset)).clamp(pad, limit)
@@ -86,6 +84,20 @@ func _caption_position(mouse: Vector2) -> Vector2:
 		if clear:
 			return pos
 	return preferred
+
+
+# @AI:FN <=_caption_position ; gather visible panels, including chrome panels nested in the ignore-mouse shell
+func _collect_obstacles(node: Node, out: Array[Rect2]) -> void:
+	for child in node.get_children():
+		if child == self or not child is Control:
+			continue
+		var control := child as Control
+		if not control.visible:
+			continue
+		if control is PanelContainer:
+			out.append(control.get_rect().grow(4))
+		elif control.mouse_filter == Control.MOUSE_FILTER_IGNORE:
+			_collect_obstacles(control, out)
 
 
 func _draw() -> void:

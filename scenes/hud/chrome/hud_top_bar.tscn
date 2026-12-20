@@ -1,0 +1,349 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/chrome/hud_top_bar.gd" id="1_top"]
+[ext_resource type="PackedScene" path="res://scenes/hud/save_confirm_button.tscn" id="2_confirm"]
+[ext_resource type="PackedScene" path="res://scenes/hud/pages/perf_readout.tscn" id="3_perf"]
+[ext_resource type="Script" path="res://scripts/hud/widget/hide_button.gd" id="4_hide"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_header"]
+content_margin_left = 18.0
+content_margin_top = 0.0
+content_margin_right = 18.0
+content_margin_bottom = 0.0
+bg_color = Color(0.0823529, 0.0980392, 0.121569, 1)
+border_width_bottom = 1
+border_color = Color(1, 1, 1, 0.0705882)
+
+[node name="HudTopBar" type="PanelContainer"]
+custom_minimum_size = Vector2(0, 70)
+anchors_preset = 10
+anchor_right = 1.0
+offset_bottom = 70.0
+grow_horizontal = 2
+mouse_filter = 0
+theme_override_styles/panel = SubResource("StyleBoxFlat_header")
+script = ExtResource("1_top")
+
+[node name="Row" type="HBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="LeftGroup" type="HBoxContainer" parent="Row"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="BrandLogo" type="TextureRect" parent="Row/LeftGroup"]
+custom_minimum_size = Vector2(30, 30)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 3
+
+[node name="BrandRoad" type="Label" parent="Row/LeftGroup"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.956863, 0.964706, 0.976471, 1)
+theme_override_font_sizes/font_size = 20
+text = "ROAD"
+
+[node name="BrandBuilder" type="Label" parent="Row/LeftGroup"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(1, 0.568627, 0.227451, 1)
+theme_override_font_sizes/font_size = 20
+text = "BUILDER"
+
+[node name="FilesButton" type="Button" parent="Row/LeftGroup"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "保存、读取或删除路网存档"
+focus_mode = 0
+text = "路网示例 ▾"
+
+[node name="UndoButton" type="Button" parent="Row/LeftGroup"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(34, 34)
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "撤销上一步操作 · Ctrl+Z"
+focus_mode = 0
+disabled = true
+
+[node name="RedoButton" type="Button" parent="Row/LeftGroup"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(34, 34)
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "重做已撤销的操作 · Ctrl+Y"
+focus_mode = 0
+disabled = true
+
+[node name="PlaybackPill" type="PanelContainer" parent="Row"]
+layout_mode = 2
+size_flags_vertical = 4
+
+[node name="PlaybackRow" type="HBoxContainer" parent="Row/PlaybackPill"]
+layout_mode = 2
+theme_override_constants/separation = 2
+alignment = 1
+
+[node name="PlayButton" type="Button" parent="Row/PlaybackPill/PlaybackRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(38, 32)
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "暂停交通模拟"
+focus_mode = 0
+
+[node name="Speed1" type="Button" parent="Row/PlaybackPill/PlaybackRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(50, 32)
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "切换模拟倍率"
+focus_mode = 0
+toggle_mode = true
+button_pressed = true
+text = "1×"
+
+[node name="Speed2" type="Button" parent="Row/PlaybackPill/PlaybackRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(50, 32)
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "切换模拟倍率"
+focus_mode = 0
+toggle_mode = true
+text = "2×"
+
+[node name="Speed4" type="Button" parent="Row/PlaybackPill/PlaybackRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(50, 32)
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "切换模拟倍率"
+focus_mode = 0
+toggle_mode = true
+text = "4×"
+
+[node name="RightGroup" type="HBoxContainer" parent="Row"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+alignment = 2
+
+[node name="SavedGroup" type="HBoxContainer" parent="Row/RightGroup"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_constants/separation = 6
+
+[node name="CloudIcon" type="TextureRect" parent="Row/RightGroup/SavedGroup"]
+custom_minimum_size = Vector2(18, 18)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 3
+
+[node name="SavedLabel" type="Label" parent="Row/RightGroup/SavedGroup"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.356863, 0.87451, 0.717647, 1)
+theme_override_font_sizes/font_size = 14
+text = "已保存"
+
+[node name="SaveButton" type="Button" parent="Row/RightGroup"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "保存、读取或删除路网存档"
+focus_mode = 0
+text = "存档 ▾"
+
+[node name="PerfReadout" parent="Row/RightGroup" instance=ExtResource("3_perf")]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+
+[node name="HideSlot" type="HBoxContainer" parent="Row/RightGroup"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+
+[node name="HideButton" type="Button" parent="Row/RightGroup/HideSlot"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(76, 30)
+layout_mode = 2
+tooltip_text = "隐藏界面 (Tab)"
+focus_mode = 0
+text = "隐藏"
+script = ExtResource("4_hide")
+
+[node name="SettingsButton" type="Button" parent="Row/RightGroup"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(34, 34)
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "显示设置、布局和帮助"
+focus_mode = 0
+
+[node name="Files" type="PopupPanel" parent="."]
+unique_name_in_owner = true
+min_size = Vector2i(412, 120)
+
+[node name="SaveBody" type="VBoxContainer" parent="Files"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SaveNameRow" type="HBoxContainer" parent="Files/SaveBody"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SaveName" type="LineEdit" parent="Files/SaveBody/SaveNameRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "存档名称"
+
+[node name="SaveAction" parent="Files/SaveBody/SaveNameRow" instance=ExtResource("2_confirm")]
+unique_name_in_owner = true
+layout_mode = 2
+action_text = "保存"
+action_tooltip = "保存为新档位
+选中已有档位时变为覆盖"
+
+[node name="SaveSlotRow" type="HBoxContainer" parent="Files/SaveBody"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SaveOption" type="OptionButton" parent="Files/SaveBody/SaveSlotRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+clip_text = true
+fit_to_longest_item = false
+
+[node name="SaveLoad" type="Button" parent="Files/SaveBody/SaveSlotRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+text = "读取"
+
+[node name="SaveDelete" parent="Files/SaveBody/SaveSlotRow" instance=ExtResource("2_confirm")]
+unique_name_in_owner = true
+layout_mode = 2
+action_text = "删除"
+action_tooltip = "删除选中档位"
+requires_confirmation = true
+
+[node name="Settings" type="PopupPanel" parent="."]
+unique_name_in_owner = true
+min_size = Vector2i(412, 120)
+
+[node name="DisplayBody" type="VBoxContainer" parent="Settings"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ResolutionOption" type="OptionButton" parent="Settings/DisplayBody"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "切换窗口分辨率，HUD 会自动等比缩放"
+
+[node name="ScaleRow" type="HBoxContainer" parent="Settings/DisplayBody"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ScaleTitle" type="Label" parent="Settings/DisplayBody/ScaleRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
+theme_override_font_sizes/font_size = 15
+text = "UI 缩放"
+
+[node name="UiScaleOption" type="OptionButton" parent="Settings/DisplayBody/ScaleRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "界面整体缩放,默认 100% 即 2560 × 1440 下的大小
+更高分辨率保持该大小,更低分辨率按比例缩小"
+
+[node name="StatusCheck" type="CheckBox" parent="Settings/DisplayBody"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "关闭后底部状态栏不再显示"
+text = "显示底部状态栏"
+
+[node name="ActionsRow" type="HBoxContainer" parent="Settings/DisplayBody"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="ResetButton" type="Button" parent="Settings/DisplayBody/ActionsRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 34)
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "恢复卡片默认位置与展开状态"
+text = "重置布局"
+
+[node name="ClearButton" parent="Settings/DisplayBody/ActionsRow" instance=ExtResource("2_confirm")]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 34)
+layout_mode = 2
+size_flags_horizontal = 3
+action_text = "清空路网"
+action_tooltip = "移除全部节点与路段"
+requires_confirmation = true
+
+[node name="AutoPause" type="CheckBox" parent="Settings/DisplayBody"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "编辑道路时自动暂停交通模拟"
+text = "编辑暂停"
+
+[node name="SubtitleRow" type="HBoxContainer" parent="Settings/DisplayBody"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Subtitle" type="Label" parent="Settings/DisplayBody/SubtitleRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(1, 0.568627, 0.227451, 1)
+theme_override_font_sizes/font_size = 14
+text = "操作说明"
+
+[node name="HelpToggle" type="Button" parent="Settings/DisplayBody/SubtitleRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(34, 0)
+layout_mode = 2
+tooltip_text = "展开快捷键与操作说明"
+focus_mode = 0
+toggle_mode = true
+text = "?"
+
+[node name="HelpBox" type="VBoxContainer" parent="Settings/DisplayBody"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="HelpSeparator" type="HSeparator" parent="Settings/DisplayBody/HelpBox"]
+layout_mode = 2
+
+[node name="HelpText" type="Label" parent="Settings/DisplayBody/HelpBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.8, 0.8, 0.82, 1)
+theme_override_font_sizes/font_size = 13
+text = "短按右键退一步，长按右键打开工具轮盘
+Esc 取消未完成的操作或退出当前编辑层级
+单击选择路段，再点车道进入编辑
+Shift 或 Ctrl 追加选择，拖动节点调整道路
+拖动蓝、红手柄调整曲线，拖动黄、青手柄调整路口
+建造时按住 Shift 吸附角度
+中键旋转，滚轮缩放，WASD 平移
+Tab 隐藏或恢复界面"
