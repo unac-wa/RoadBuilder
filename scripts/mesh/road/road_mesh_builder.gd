@@ -516,6 +516,12 @@ func get_node_prop_band_map() -> Dictionary[int, Array]:
 	return _node_paint.node_prop_band_map
 
 
+# Mirrors MeshNodePaint._append_transition_band_pairs, including empty sides.
+func has_prop_transition(nid: int) -> bool:
+	var node := _query_entry(nid)
+	return node != null and node.transition_length > 0.0 and node.arms.size() == DEGREE_PASS_THROUGH
+
+
 # @AI:BLOCK tags=forward.paint,hover,anchor,custom.line
 # @AI:FN <=main_base.gd, main_input.gd ; hover state is owned by the context, the paint part repaints
 func set_hover_lane(index: int) -> void:

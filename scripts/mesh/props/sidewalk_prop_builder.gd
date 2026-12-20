@@ -5,7 +5,7 @@ extends Node3D
 #@ai:role=sidewalk_prop_builder|deps=road_graph.gd,road_edge.gd,curve_sample.gd,sidewalk_prop_settings.gd,prop_side_settings.gd,prop_context.gd,prop_generator.gd,prop_bucket.gd,sidewalk_prop.gd,tree_prop_generator.gd,prop_mesh_factory.gd,road_mesh_builder.gd|callers=main.gd|risk=4
 #@ai:tags=prop,sidewalk,tree,multimesh,multimesh.buffer,packed.buffer,cell,dirty.cell,hysteresis,rebuild,pool,lod
 # @AI:INVARIANT one MultiMeshInstance3D per (cell, kind, species, lod); instances are reused, never freed by a rebuild
-# @AI:INVARIANT every tree lod ring casts shadows through a lod2 shadow-only proxy; the visible batch never casts
+# @AI:INVARIANT only near trees use a simplified shadow proxy; distant batches cast directly
 # @AI:INVARIANT a rebuild only reads the graph: trees are regenerated from the seeded generators
 # @AI:INVARIANT every instance transform is world space: this node never moves from the origin
 # @AI:INVARIANT node bands come from the mesh builder cache: this builder never samples geometry itself
@@ -23,13 +23,12 @@ const CELL_SIZE := 128.0
 # @AI:VAR rebuild throttle: one drag emits graph.changed dozens of times
 const REBUILD_MIN_INTERVAL_MSEC := 80
 # @AI:VAR hard cap on uploaded props: guards a pathological spacing value
-const MAX_PROPS := 0
+const MAX_PROPS := 20000
 # @AI:VAR culling: props follow the road plan (frustum + 1500m) and the engine range test
 const PROP_VIEW_RADIUS := 1500.0
 var view_radius := PROP_VIEW_RADIUS
 const VISIBILITY_REFRESH_MSEC := 150
-const REFILL_INTERVAL_MSEC := 500
-const CAM_STEP := 8.0
+const CAM_STEP := 4.0
 const CAM_TURN_DOT := 0.999
 # @AI:VAR per refresh upload budget: one pan must not re-upload dozens of cells inside one frame
 const UPLOAD_BUDGET_USEC := 1500
@@ -37,12 +36,12 @@ const UPLOAD_BUDGET_USEC := 1500
 const PERF_SPIKE := false
 const PERF_SPIKE_USEC := 3000
 
-# @AI:VAR lod band ends, metres: god view keeps the near ring tight, the baked far than the billboard
+# @AI:VAR lod band ends, metres: keep the detailed foliage close to the camera
 const LOD_DISTANCES: PackedFloat32Array = [20.0, 80.0, 250.0]
 # @AI:VAR hysteresis: a level is entered at band_end * (1 + H) and left at band_end * (1 - H)
 const LOD_HYSTERESIS := 0.12
 # @AI:VAR every lod ring casts, through a cheap proxy: sun distance is 850m
-# @AI:WHY 4: the billboard far level kept no shadow, so the forest went shadowless at 250m while the road still cast at 850m
+# @AI:WHY 4: preserve shadows past the last mesh transition
 const LOD_SHADOW_LEVELS := 4
 const LOD_SHADOW_SOURCE := 2
 # @AI:VAR one flat instance run: 12 transform floats, then r, g, b, a
@@ -80,7 +79,6 @@ var _cell_keys: Dictionary[Vector2i, Array] = {}
 var _road_ready := false
 var _dirty := false
 var _last_visibility_msec := 0
-var _last_refill_msec := 0
 var _cam_pos := Vector3(INF, INF, INF)
 var _cam_dir := Vector3.ZERO
 var _last_rebuild_msec := 0
@@ -89,9 +87,7 @@ var _last_good_cam := Vector3.ZERO
 var _has_cam := false
 
 # @AI:VAR 错峰上传队列: 本次刷新没来得及处理的 cell, 下一帧继续
-# @AI:SCHEMA _pending_seen: batch key:Vector3i -> true, the deferred cell batch must survive the recycle
 var _pending_cells: Array[Vector2i] = []
-var _pending_seen: Dictionary[Vector3i, bool] = {}
 # @AI:VAR probe: set inside rebuild so the spike line can tell a regeneration from a visibility pass
 var _probe_rebuilt := false
 
@@ -122,14 +118,16 @@ func setup(p_graph: RoadGraph, p_mesh_builder: RoadMeshBuilder) -> void:
 	var trees := TreePropGenerator.new()
 	_generators.append(trees)
 	_by_kind[trees.kind()] = trees
-	# @AI:WHY deferred: the worker must not start inside _ready and fight the first frame for
-	# the resource cache; the world is already playable while the gltf parses in the background
-	PropMeshFactory.preload_lods.call_deferred()
+	PropMeshFactory.preload_lods()
 	if p_mesh_builder != null:
 		_curve_source = Callable(p_mesh_builder, "get_edge_curve")
 		if not p_mesh_builder.mesh_rebuilt.is_connected(_on_road_rebuilt):
 			p_mesh_builder.mesh_rebuilt.connect(_on_road_rebuilt)
 	request_rebuild()
+
+
+func _exit_tree() -> void:
+	PropMeshFactory.finish_preload(true)
 
 
 # @AI:FN <=HUD settings panel ; global record replaced, per-edge overrides still win
@@ -176,10 +174,9 @@ func _process(_delta: float) -> void:
 
 # @AI:FN <=_process ; throttled rebuild, then the staggered visibility refresh
 func _process_frame(_delta: float) -> void:
-	_poll_lods()
 	# @AI:WHY gate: the road and its paint must own the first visible frames, the forest follows
 	# @AI:WHY correctness too: a curve read mid job sees half merged samples
-	if not _road_ready:
+	if not _road_ready or not PropMeshFactory.finish_preload():
 		return
 	var now := Time.get_ticks_msec()
 	if _dirty:
@@ -204,21 +201,6 @@ func _process_frame(_delta: float) -> void:
 func _on_road_rebuilt() -> void:
 	_road_ready = true
 	request_rebuild()
-
-
-# @AI:FN <=_process_frame ; the scn lands after startup, the cached placements re-upload with it
-# @AI:WHY no rebuild: placements and scale are load independent, only the lod signature went stale
-# @AI:WHY refill: every cached cell is queued again, the upload budget spreads them over frames
-func _poll_lods() -> void:
-	match PropMeshFactory.take_lods_arrival():
-		PropMeshFactory.ARRIVAL_READY:
-			_cell_lod.clear()
-			_pending_cells.clear()
-			_pending_seen.clear()
-			for cell: Vector2i in _cell_buckets:
-				_pending_cells.append(cell)
-		PropMeshFactory.ARRIVAL_FAILED:
-			request_rebuild()
 
 
 # @AI:BLOCK tags=rebuild,bucket,upload,lod,dirty.cell,recycle,cull
@@ -279,6 +261,7 @@ func _cache_buckets(buckets: Array[PropBucket]) -> void:
 # @AI:FN <=rebuild, clear ; drop the generated cells together with their lod signature
 # @AI:INVARIANT a new tree layout makes every cached signature stale: the three maps are dropped as one
 func _reset_cell_cache() -> void:
+	_pending_cells.clear()
 	_cell_buckets.clear()
 	_cell_lod.clear()
 	_cell_keys.clear()
@@ -293,12 +276,14 @@ func _refresh_visibility() -> bool:
 	var seen: Dictionary[Vector3i, bool] = {}
 	var cells: Array[Vector2i] = []
 	var wanted: Dictionary[Vector2i, bool] = {}
-	var queued: Dictionary[Vector2i, bool] = {}
+	var processed: Dictionary[Vector2i, bool] = {}
 	var missing := false
 	var cam := get_viewport().get_camera_3d()
 	if cam != null:
 		_last_good_cam = cam.global_position
-		_has_cam = true
+		if not _has_cam:
+			_cell_lod.clear()
+			_has_cam = true
 	_shadow_seen.clear()
 	if cull:
 		for cell: Vector2i in _mesh_builder.visible_cells():
@@ -309,32 +294,29 @@ func _refresh_visibility() -> bool:
 	else:
 		for cell: Vector2i in _cell_buckets:
 			cells.append(cell)
-	# @AI:WHY queue: a cell skipped by the budget stays wanted until it uploaded, the recycle below must skip it
-	for cell: Vector2i in _pending_cells:
-		queued[cell] = true
+	# A refresh spans multiple frames. Re-enqueuing finished cells here would
+	# keep the queue alive forever whenever a full pass exceeds the budget.
+	if _pending_cells.is_empty():
+		_pending_cells.assign(cells)
+		_pending_cells.reverse()
 	for cell: Vector2i in cells:
 		wanted[cell] = true
-		if not queued.has(cell):
-			_pending_cells.append(cell)
-			queued[cell] = true
 	var deadline := Time.get_ticks_usec() + UPLOAD_BUDGET_USEC
-	var cursor := 0
-	while cursor < _pending_cells.size():
-		var cell: Vector2i = _pending_cells[cursor]
-		# @AI:BOUNDARY a pending cell that left the view is dropped, its batches fall to the recycle loop
+	while not _pending_cells.is_empty():
+		var cell: Vector2i = _pending_cells.pop_back()
 		if not wanted.has(cell):
-			_pending_cells.remove_at(cursor)
 			continue
+		_upload_cell(cell, seen, _last_good_cam)
+		processed[cell] = true
 		if Time.get_ticks_usec() >= deadline:
 			break
-		_pending_cells.remove_at(cursor)
-		_upload_cell(cell, seen, _last_good_cam)
-	# @AI:WHY replay: a deferred cell keeps its live batches, its keys must be marked before the recycle loop
-	for cell: Vector2i in _pending_cells:
-		_replay_cell_keys(cell, _pending_seen)
+	# Both previously uploaded and deferred cells keep their live batches.
+	for cell: Vector2i in cells:
+		if not processed.has(cell):
+			_replay_cell_keys(cell, seen)
 	# @AI:WHY iterate the registry: a batch whose cell left the plan must disappear
 	for key: Vector3i in _active.keys():
-		if seen.has(key) or _pending_seen.has(key):
+		if seen.has(key):
 			continue
 		_recycle(key)
 	var stale_shadows: Array[Vector3i] = []
@@ -343,7 +325,6 @@ func _refresh_visibility() -> bool:
 			stale_shadows.append(key)
 	for key: Vector3i in stale_shadows:
 		_recycle_shadow(key)
-	_pending_seen.clear()
 	return missing
 
 
@@ -374,8 +355,9 @@ func _assign_cell_lod(buckets: Array, previous: PackedByteArray, cam_pos: Vector
 		total += bucket.instance_count()
 	var lods := PackedByteArray()
 	lods.resize(total)
-	# @AI:WHY no camera yet: lod 0 keeps the first upload cheap, a distance is meaningless without a view
-	if total == 0 or not _has_cam:
+	# Avoid uploading the most detailed trees across the whole map during startup.
+	if not _has_cam:
+		lods.fill(LOD_DISTANCES.size())
 		return lods
 	var has_previous := previous.size() == total
 	var cursor := 0
@@ -387,7 +369,7 @@ func _assign_cell_lod(buckets: Array, previous: PackedByteArray, cam_pos: Vector
 				# @AI:WHY flat rows: transform_at packs a whole Transform3D per instance, the origin is 3 float reads
 				var row := i * PropBucket.FLOATS_PER_TRANSFORM
 				var origin := Vector3(bucket.data[row + 3], bucket.data[row + 7], bucket.data[row + 11])
-				var prev_lod := previous[cursor] if has_previous else 0
+				var prev_lod := previous[cursor] if has_previous else -1
 				lods[cursor] = _lod_for_distance(sqrt(origin.distance_squared_to(cam_pos)), prev_lod)
 			cursor += 1
 	return lods
@@ -425,34 +407,20 @@ func _upload_cell_batches(cell: Vector2i, buckets: Array, lods: PackedByteArray,
 			var offset := Vector3.ZERO
 			if generator != null:
 				offset = generator.mesh_offset(bucket.species, lod)
-			# @AI:WHY every ring: the far billboard level casts too, its proxy is the cheap lod2 mesh
-			var wants_shadow := is_shadow and lod < LOD_SHADOW_LEVELS
+			# @AI:WHY every ring: the far level casts too, using its own mesh
+			var wants_shadow := is_shadow and lod < LOD_SHADOW_SOURCE
 			for i in count:
 				if lods[base + i] != lod:
 					continue
 				# @AI:WHY inline: a packed array passed to a helper is copy on write, the append would land in the copy
 				var row := i * PropBucket.FLOATS_PER_TRANSFORM
-				var r0x := bucket.data[row]
-				var r0y := bucket.data[row + 1]
-				var r0z := bucket.data[row + 2]
-				var r1x := bucket.data[row + 4]
-				var r1y := bucket.data[row + 5]
-				var r1z := bucket.data[row + 6]
-				var r2x := bucket.data[row + 8]
-				var r2y := bucket.data[row + 9]
-				var r2z := bucket.data[row + 10]
-				flat.append(r0x)
-				flat.append(r0y)
-				flat.append(r0z)
-				flat.append(bucket.data[row + 3] - (r0x * offset.x + r0y * offset.y + r0z * offset.z))
-				flat.append(r1x)
-				flat.append(r1y)
-				flat.append(r1z)
-				flat.append(bucket.data[row + 7] - (r1x * offset.x + r1y * offset.y + r1z * offset.z))
-				flat.append(r2x)
-				flat.append(r2y)
-				flat.append(r2z)
-				flat.append(bucket.data[row + 11] - (r2x * offset.x + r2y * offset.y + r2z * offset.z))
+				for k in PropBucket.FLOATS_PER_TRANSFORM:
+					flat.append(bucket.data[row + k])
+				if not offset.is_zero_approx():
+					var start := flat.size() - PropBucket.FLOATS_PER_TRANSFORM
+					for axis in 3:
+						var a := start + axis * 4
+						flat[a + 3] -= flat[a] * offset.x + flat[a + 1] * offset.y + flat[a + 2] * offset.z
 				var tint := bucket.tints[i]
 				flat.append(tint.r)
 				flat.append(tint.g)
@@ -477,9 +445,9 @@ func _upload_cell_batches(cell: Vector2i, buckets: Array, lods: PackedByteArray,
 func _lod_for_distance(distance: float, previous_lod: int) -> int:
 	for i in LOD_DISTANCES.size():
 		var enter := LOD_DISTANCES[i]
-		if previous_lod > i:
+		if previous_lod == i + 1:
 			enter *= 1.0 - LOD_HYSTERESIS
-		elif previous_lod < i:
+		elif previous_lod == i:
 			enter *= 1.0 + LOD_HYSTERESIS
 		if distance <= enter:
 			return i
@@ -525,6 +493,7 @@ func _collect_node_props(buckets: Array[PropBucket], bucket_index: Dictionary[Ve
 		context.curve = null
 		context.settings = resolved
 		context.bands = bands
+		context.has_transition = _mesh_builder.has_prop_transition(nid)
 		placed = _collect_props(context, buckets, bucket_index, placed)
 	return placed
 
@@ -620,9 +589,9 @@ func _upload_bucket(key: Vector3i, generator: PropGenerator, species: int, lod: 
 	multimesh.instance_count = flat.size() / FLOATS_PER_INSTANCE
 	multimesh.buffer = flat
 	instance.material_override = generator.material_for(species)
-	# @AI:WHY proxy: the lod0 mesh is 607k triangles, casting it every frame dropped the frame rate even when no tree was on screen
+	# Never cast a more detailed mesh than the visible tree.
 	var casts := lod < LOD_SHADOW_LEVELS
-	if lod < LOD_SHADOW_LEVELS and generator.supports_lod(species):
+	if casts and not shadow.is_empty():
 		casts = not _upload_shadow_bucket(key, generator, species, shadow)
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if casts else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	instance.visible = true
@@ -631,7 +600,7 @@ func _upload_bucket(key: Vector3i, generator: PropGenerator, species: int, lod: 
 
 
 # @AI:FN <=_upload_bucket ; shadow only batch on a cheap lod mesh, same transforms, no colour buffer
-# @AI:WHY the sun frustum covers casters behind the camera: the visible mesh must never own the shadow draw
+# @AI:WHY the sun frustum covers casters behind the camera: near meshes use a lightweight proxy
 func _upload_shadow_bucket(key: Vector3i, generator: PropGenerator, species: int, flat: PackedFloat32Array) -> bool:
 	var mesh := generator.mesh_for(species, LOD_SHADOW_SOURCE)
 	if mesh == null or flat.is_empty():

@@ -19,3 +19,6 @@ var settings: SidewalkPropSettings
 
 # @AI:VAR node sidewalk bands as flat pairs [inner0, outer0, inner1, outer1, ...]; empty for an edge
 var bands: Array[PackedVector3Array] = []
+
+# Only actual transitions end with two ordered sidewalk pairs. Corners have no side.
+var has_transition := false

@@ -3,11 +3,11 @@ extends PropGenerator
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=tree_prop_generator|deps=prop_generator.gd,prop_context.gd,sidewalk_prop.gd,sidewalk_prop_settings.gd,prop_side_settings.gd,prop_mesh_factory.gd,curve_sample.gd,road_geometry.gd|callers=sidewalk_prop_builder.gd|risk=4
-#@ai:tags=prop,tree,sidewalk,scatter,rng,deterministic,spacing,node.band,junction.prop,elevation,at_height,gltf.model,trunk.foot,root.align,random.yaw
+#@ai:tags=prop,tree,sidewalk,scatter,rng,deterministic,spacing,node.band,junction.prop,elevation,at_height,trunk.foot,root.align,random.yaw
 # @AI:INVARIANT lateral runs from the curb inward: origin + lateral * (offset_at(s) + (half_width + t) * sign)
 # @AI:INVARIANT left side uses sign=+1, right side sign=-1, matching road_mesh_edge_paint._build_sidewalk_side
 # @AI:INVARIANT y keeps the sampled road elevation plus SIDEWALK_TOP_Y: trees stand on the sidewalk top, never on the asphalt
-# @AI:INVARIANT the transform origin is the trunk foot: the builder shifts every lod mesh by MODEL_BASE, so the root sits on the sidewalk
+# @AI:INVARIANT the transform origin is the trunk foot: all levels share the same local ground anchor
 # @AI:INVARIANT yaw is a full random turn around that root: a random heading can never drift the trunk off its placement point
 # @AI:INVARIANT broadleaf lod level is chosen at upload time: generation always emits the same placements
 # @AI:INVARIANT every random value comes from a per-side seeded RNG: a rebuild reproduces the forest
@@ -16,17 +16,14 @@ extends PropGenerator
 # @AI:SYNC context/mesh_context.gd:CURB_HEIGHT
 # @AI:CONSTRAINT never read global randomness: a drag would shuffle the trees on every frame
 
-# @AI:VAR trunk footprint radius used for the curb/outer clearance test, metres
-const TREE_RADIUS := 0.00
 # @AI:VAR keep the trunk clear of the curb and of the outer sidewalk edge, metres
 const MIN_CLEARANCE := 0.15
 # @AI:VAR hard cap per edge and side: a 1cm spacing must not explode the instance count
 const MAX_TREES_PER_EDGE := 400
-# @AI:VAR sidewalk top surface, mirrors road_mesh_base.CURB_HEIGHT
-const SIDEWALK_TOP_Y := 0.16
-# @AI:VAR sampling: central difference probe distance and the shortest usable sidewalk span
-const DIR_PROBE := 0.5
-const MIN_SPAN := 0.5
+# @AI:VAR sidewalk top surface, shared with the road mesh
+const SIDEWALK_TOP_Y := MeshContext.CURB_HEIGHT
+# @AI:VAR sampling: the shortest usable sidewalk span
+const MIN_SPAN := MeshContext.MIN_SIDEWALK_SPAN
 # @AI:VAR floor on the station step: a near-zero spacing would spin the sampling loop
 const MIN_SPACING := 0.1
 # @AI:VAR seed layout: edge id * SEED_STRIDE + side bit + SEED_SALT keeps sides independent
@@ -42,8 +39,8 @@ const NODE_SEED_BAND_STRIDE := 131
 const TRANSITION_BAND_PAIRS := 2
 
 # @AI:VAR per instance variety: scale and tint derive from the tree origin, so a rebuild keeps them
-const INSTANCE_SCALE_MIN := 1.2
-const INSTANCE_SCALE_MAX := 1.32
+const INSTANCE_SCALE_MIN := 0.94
+const INSTANCE_SCALE_MAX := 1.06
 const INSTANCE_TINT_MIN := 0.88
 const INSTANCE_TINT_MAX := 1.05
 const TINT_SALT_SCALE := 17.0
@@ -72,32 +69,27 @@ func generate(context: PropContext) -> Array[SidewalkProp]:
 	return result
 
 
-# @AI:FN <=sidewalk_prop_builder._upload_bucket ; one imported lod mesh per level, box species ignore the level
+# @AI:FN <=sidewalk_prop_builder._upload_bucket ; one shared mesh per species and level
 func mesh_for(species: int, lod: int) -> ArrayMesh:
 	return PropMeshFactory.tree_mesh(species, lod)
 
 
-# @AI:FN <=sidewalk_prop_builder._upload_bucket ; vertex-colour material for box species, null keeps gltf materials
+# @AI:FN <=sidewalk_prop_builder._upload_bucket ; shared vertex-colour material
 func material_for(species: int) -> Material:
 	return PropMeshFactory.tree_material(species)
 
 
-# @AI:FN <=sidewalk_prop_builder._upload_cell ; broadleaf has four lod meshes, box species only one
-func supports_lod(species: int) -> bool:
-	return PropMeshFactory.tree_material(species) == null
-
-
-# @AI:FN <=sidewalk_prop_builder._upload_bucket ; per level trunk foot correction, box species stay at zero
-func mesh_offset(species: int, lod: int) -> Vector3:
-	return PropMeshFactory.mesh_offset(species, lod)
+# @AI:FN <=sidewalk_prop_builder._upload_cell ; all tree species have four levels
+func supports_lod(_species: int) -> bool:
+	return true
 
 
 # @AI:FN <=sidewalk_prop_builder._upload_bucket ; broadleaf model scale with a per tree size jitter
 func instance_scale(species: int, _lod: int, origin: Vector3) -> float:
+	var variation := _hash01(origin, TINT_SALT_SCALE)
 	if PropMeshFactory.resolve_species(species) != PropSideSettings.Species.BROADLEAF:
-		return 1.0
-	var variety := lerpf(INSTANCE_SCALE_MIN, INSTANCE_SCALE_MAX, _hash01(origin, TINT_SALT_SCALE))
-	return PropMeshFactory.model_scale() * variety
+		return lerpf(0.9, 1.1, variation)
+	return lerpf(INSTANCE_SCALE_MIN, INSTANCE_SCALE_MAX, variation)
 
 
 # @AI:FN <=sidewalk_prop_builder._upload_bucket ; brightness and a slight hue shift per tree
@@ -124,7 +116,7 @@ func _collect_node_bands(context: PropContext, result: Array[SidewalkProp]) -> v
 	var band_count := context.bands.size() / 2
 	# @AI:INVARIANT transition cache always holds two pairs: left first, right second
 	for band_index in band_count:
-		var species := _band_species(settings, band_index, band_count)
+		var species := _band_species(context, band_index, band_count)
 		if species == PropSideSettings.Species.NONE:
 			continue
 		var inner: PackedVector3Array = context.bands[band_index * 2]
@@ -133,16 +125,14 @@ func _collect_node_bands(context: PropContext, result: Array[SidewalkProp]) -> v
 
 
 # @AI:FN <=_collect_node_bands ; per-band species, transition bands follow their own side
-# @AI:WHY paired order: both transition sides used to share the left species, editing left recoloured right
-func _band_species(settings: SidewalkPropSettings, band_index: int, band_count: int) -> int:
-	var primary := settings.left.species
-	var fallback := settings.right.species
-	if band_count == TRANSITION_BAND_PAIRS and band_index == 1:
-		primary = settings.right.species
-		fallback = settings.left.species
-	if primary == PropSideSettings.Species.NONE:
-		return fallback
-	return primary
+func _band_species(context: PropContext, band_index: int, band_count: int) -> int:
+	var settings := context.settings
+	var first_side := band_count - TRANSITION_BAND_PAIRS
+	if context.has_transition and first_side >= 0 and band_index >= first_side:
+		return settings.left.species if band_index == first_side else settings.right.species
+	if settings.left.species == PropSideSettings.Species.NONE:
+		return settings.right.species
+	return settings.left.species
 
 
 # @AI:FN <=_collect_node_bands ; one band: arc length stations, lateral offset toward the rim
@@ -225,7 +215,7 @@ func _band_rng(node_id: int, band_index: int, station: int) -> RandomNumberGener
 func _collect(context: PropContext, result: Array[SidewalkProp], sign: float, sw: float, species: int) -> void:
 	if species == PropSideSettings.Species.NONE:
 		return
-	if sw < TREE_RADIUS * 2.0 + MIN_CLEARANCE:
+	if not is_finite(sw) or sw < MIN_CLEARANCE * 2.0:
 		return
 	var curve := context.curve
 	var settings := context.settings
@@ -256,8 +246,7 @@ func _collect(context: PropContext, result: Array[SidewalkProp], sign: float, sw
 	var seg_hint := 0
 	while s <= end and station < MAX_TREES_PER_EDGE:
 		station += 1
-		var dir := _direction_at(curve, s)
-		var lat := RoadGeometry.lateral(dir)
+		var lat := RoadMeshGeometry.face_lateral(curve, s)
 		var t := clampf(lateral_offset + rng.randf_range(-lateral_range, lateral_range), MIN_CLEARANCE, sw - MIN_CLEARANCE)
 		seg_hint = RoadGeometry.station_index_from(curve.cum, s, seg_hint)
 		var pos := RoadGeometry.point_at_station_from(curve, s, seg_hint) + lat * (curve.offset_at(s) + (curve.half_width + t) * sign)
@@ -271,16 +260,3 @@ func _collect(context: PropContext, result: Array[SidewalkProp], sign: float, sw
 			prop.transform = Transform3D(basis, pos)
 			result.append(prop)
 		s += spacing
-
-
-# @AI:FN <=_collect ; central difference on the curve, endpoint frames then FORWARD as fallbacks
-# @AI:BOUNDARY a NaN sample or a zero-length probe falls back to the stored end dirs, then FORWARD
-func _direction_at(curve: CurveSample, s: float) -> Vector3:
-	var dir := RoadGeometry.point_at_station(curve, s + DIR_PROBE) - RoadGeometry.point_at_station(curve, s - DIR_PROBE)
-	if not dir.is_finite():
-		dir = Vector3.ZERO
-	if dir.length() < RoadGeometry.MIN_LENGTH:
-		dir = curve.start_dir if s < curve.total * 0.5 else curve.end_dir
-	if not dir.is_finite() or dir.length() < RoadGeometry.MIN_LENGTH:
-		dir = Vector3.FORWARD
-	return dir.normalized()
