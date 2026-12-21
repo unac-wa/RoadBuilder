@@ -15,10 +15,153 @@ var half_width := 0.0
 # @AI:VAR owner callback: preset > template > defaults precedence lives in main_base.gd:_add_edge
 var edge_writer: Callable = Callable()
 
-# @AI:VAR build subdivision: a long leg becomes equal collinear edges
+# @AI:VAR build subdivision: a long leg becomes equal-length edges
 const AUTO_SEGMENT_LENGTH := 100.0
 const AUTO_SEGMENT_MAX := 64
 const AUTO_SEGMENT_NODE_CLEAR := 0.1
+
+
+# Plan the visible centerlines without creating split nodes or running junction cleanup.
+func preview_segments(points: PackedVector3Array, skip_nodes: PackedInt32Array, height_a: float, height_b: float, mode: int, plan_cuts := true) -> Array[PackedVector3Array]:
+	var result: Array[PackedVector3Array] = []
+	if points.size() < 2:
+		return result
+	if not plan_cuts:
+		return _preview_curve_segments(points, PackedFloat32Array(), height_a, height_b)
+	var from_pos := points[0]
+	var to_pos := points[-1]
+	var can_connect := auto_junction and topology != null
+	if mode != BuildMode.Kind.STRAIGHT:
+		var cuts := PackedFloat32Array()
+		if mode != BuildMode.Kind.TRANSITION:
+			if can_connect:
+				for hit in topology.curve_crossings(points, skip_nodes, height_a, height_b):
+					cuts.append(float(hit["ta"]))
+				var seen_nodes: Dictionary[int, bool] = {}
+				for hit in topology.node_hits_on_curve(points, skip_nodes, height_a, height_b):
+					var node := int(hit["node"])
+					if not seen_nodes.has(node):
+						cuts.append(float(hit["ta"]))
+						seen_nodes[node] = true
+			cuts.sort()
+			var stations := CurveUtil.arc_length_table(points)
+			cuts = _curve_cut_ratios(stations[-1], cuts)
+		return _preview_curve_segments(points, cuts, height_a, height_b)
+
+	var stops: Array[Dictionary] = [{"ta": 0.0, "point": from_pos, "height": height_a}]
+	if can_connect:
+		var crossings := topology.segment_crossings(from_pos, to_pos, skip_nodes, height_a, height_b)
+		for hit in crossings:
+			var point: Vector3 = hit["point"]
+			stops.append({"ta": hit["ta"], "point": point, "height": point.y, "crossing": true})
+		for hit in topology.node_hits_on_leg(from_pos, to_pos, skip_nodes, height_a, height_b):
+			if _plain_node_is_near_crossing(hit, stops):
+				continue
+			var nid := int(hit["node"])
+			var point := from_pos.lerp(to_pos, float(hit["ta"])) if hit.has("group") else graph.nodes[nid]
+			stops.append({"ta": hit["ta"], "point": point, "height": graph.get_node_height(nid), "node": nid})
+	stops.append({"ta": 1.0, "point": to_pos, "height": height_b})
+	stops.sort_custom(_entry_less)
+	for i in range(stops.size() - 1):
+		var a: Vector3 = stops[i]["point"]
+		var b: Vector3 = stops[i + 1]["point"]
+		var ha := float(stops[i]["height"])
+		var hb := float(stops[i + 1]["height"])
+		a.y = 0.0
+		b.y = 0.0
+		if a.distance_to(b) <= RoadGeometry.EPS:
+			continue
+		var skip := skip_nodes.duplicate()
+		skip.append(int(stops[i].get("node", -1)))
+		skip.append(int(stops[i + 1].get("node", -1)))
+		if _has_node_on_leg(a, b, ha, hb, skip, true):
+			continue
+		var count := _subdivision_count(a.distance_to(b))
+		a.y = ha
+		b.y = hb
+		for j in range(count):
+			result.append(PackedVector3Array([a.lerp(b, float(j) / count), a.lerp(b, float(j + 1) / count)]))
+	return result
+
+
+func _preview_curve_segments(points: PackedVector3Array, cuts: PackedFloat32Array, height_a: float, height_b: float) -> Array[PackedVector3Array]:
+	var result: Array[PackedVector3Array] = []
+	var total := 0.0
+	for i in range(1, points.size()):
+		total += points[i - 1].distance_to(points[i])
+	if total <= RoadGeometry.EPS:
+		return result
+	var piece := PackedVector3Array([Vector3(points[0].x, height_a, points[0].z)])
+	var ahead := 0.0
+	var cut_index := 0
+	var last_cut := 0.0
+	for i in range(1, points.size()):
+		var length := points[i - 1].distance_to(points[i])
+		if length <= RoadGeometry.EPS:
+			continue
+		var end_station := ahead + length
+		while cut_index < cuts.size() and cuts[cut_index] * total <= end_station:
+			var station := cuts[cut_index] * total
+			cut_index += 1
+			if station - last_cut <= RoadGeometry.EPS or total - station <= RoadGeometry.EPS:
+				continue
+			var point := points[i - 1].lerp(points[i], clampf((station - ahead) / length, 0.0, 1.0))
+			point.y = lerpf(height_a, height_b, station / total)
+			piece.append(point)
+			result.append(piece)
+			piece = PackedVector3Array([point])
+			last_cut = station
+		var end := points[i]
+		end.y = lerpf(height_a, height_b, end_station / total)
+		if piece[-1].distance_squared_to(end) > 0.0:
+			piece.append(end)
+		ahead = end_station
+	if piece.size() >= 2:
+		result.append(piece)
+	return result
+
+
+# Junctions bound the intervals before adding length-based cuts.
+static func _curve_cut_ratios(length: float, junctions: PackedFloat32Array) -> PackedFloat32Array:
+	var cuts := PackedFloat32Array()
+	if length <= RoadGeometry.EPS:
+		return cuts
+	var start := 0.0
+	for i in range(junctions.size() + 1):
+		var end := junctions[i] if i < junctions.size() else 1.0
+		if i < junctions.size() and ((end - start) * length <= RoadGeometry.EPS or (1.0 - end) * length <= RoadGeometry.EPS):
+			continue
+		var count := _subdivision_count((end - start) * length)
+		for j in range(1, count):
+			cuts.append(lerpf(start, end, float(j) / count))
+		if i < junctions.size():
+			cuts.append(end)
+		start = end
+	return cuts
+
+
+# The junction pass has already resolved the real end nodes and preserved the cubic shape.
+func subdivide_curve(edge_id: int) -> int:
+	var edge: RoadEdge = graph.edges.get(edge_id)
+	if edge == null or not edge.manual_curve:
+		return edge_id
+	var start: Vector3 = graph.nodes[edge.a]
+	var end: Vector3 = graph.nodes[edge.b]
+	var samples := BuildMode.sample_curve(start, start + edge.ctrl_a, end + edge.ctrl_b, end)
+	var stations := CurveUtil.arc_length_table(samples)
+	var length := stations[-1]
+	var params := PackedFloat32Array()
+	for ratio in _curve_cut_ratios(length, PackedFloat32Array()):
+		var station := ratio * length
+		var i := RoadGeometry.station_index(stations, station)
+		var span := stations[i + 1] - stations[i]
+		var fraction := (station - stations[i]) / span if span > 0.0 else 0.0
+		params.append((i + fraction) / (samples.size() - 1))
+	return topology.subdivide_manual_curve(edge_id, params) if not params.is_empty() else edge_id
+
+
+static func _subdivision_count(length: float) -> int:
+	return clampi(ceili(length / AUTO_SEGMENT_LENGTH), 1, AUTO_SEGMENT_MAX)
 
 
 # @AI:BLOCK tags=build,chain,weld,subdivide,group.entry,seam.pair
@@ -123,7 +266,8 @@ func _plain_node_is_near_crossing(hit: Dictionary, entries: Array[Dictionary]) -
 		if not entry.get("crossing", false):
 			continue
 		var crossing_node := int(entry.get("node", -1))
-		if graph.nodes.has(crossing_node) and RoadGeometry.flat_distance(graph.nodes[nid], graph.nodes[crossing_node]) <= RoadTopology.AUTO_WELD_RADIUS:
+		var point: Vector3 = entry.get("point", graph.nodes.get(crossing_node, Vector3.INF))
+		if RoadGeometry.flat_distance(graph.nodes[nid], point) <= RoadTopology.AUTO_WELD_RADIUS:
 			return true
 	return false
 
@@ -144,10 +288,10 @@ func add_subdivided_edge(a: int, b: int) -> void:
 		return
 	var from_pos := graph.nodes[a]
 	var to_pos := graph.nodes[b]
-	if _has_node_on_leg(a, b, from_pos, to_pos):
+	if _has_node_on_leg(from_pos, to_pos, graph.get_node_height(a), graph.get_node_height(b), PackedInt32Array([a, b])):
 		Log.debug("subdivide skipped: leg %d-%d already carries a node" % [a, b], "main_base", "_add_subdivided_edge")
 		return
-	var count := clampi(int(ceil(from_pos.distance_to(to_pos) / AUTO_SEGMENT_LENGTH)), 1, AUTO_SEGMENT_MAX)
+	var count := _subdivision_count(from_pos.distance_to(to_pos))
 	Log.debug("subdivide leg %d-%d segments=%d" % [a, b, count], "main_base", "_add_subdivided_edge")
 	var previous := a
 	for i in range(1, count):
@@ -164,16 +308,16 @@ func add_subdivided_edge(a: int, b: int) -> void:
 # @AI:FN <=add_subdivided_edge ; true when the leg already carries an interior node
 # @AI:WHY a rebuilt road must not stack a second subdivided copy on the same line
 # @AI:WHY members are skipped: a group keeps several nodes on one point, so the test would always fire
-func _has_node_on_leg(a: int, b: int, from_pos: Vector3, to_pos: Vector3) -> bool:
+func _has_node_on_leg(from_pos: Vector3, to_pos: Vector3, start_height: float, end_height: float, skip: PackedInt32Array, ignore_endpoints := false) -> bool:
 	var span := to_pos - from_pos
 	var span_squared := maxf(span.length_squared(), RoadGeometry.EPS * RoadGeometry.EPS)
-	var start_height := graph.get_node_height(a)
-	var end_height := graph.get_node_height(b)
 	for nid in graph.spatial_nodes(from_pos, to_pos, AUTO_SEGMENT_NODE_CLEAR):
-		if nid == a or nid == b or graph.is_junction_member(int(nid)):
+		if skip.has(nid) or graph.is_junction_member(int(nid)):
 			continue
 		var position: Vector3 = graph.nodes[nid]
 		var station := clampf((position - from_pos).dot(span) / span_squared, 0.0, 1.0)
+		if ignore_endpoints and (station <= 0.0 or station >= 1.0):
+			continue
 		var height := lerpf(start_height, end_height, station)
 		if absf(graph.get_node_height(nid) - height) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
 			continue

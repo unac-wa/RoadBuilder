@@ -30,7 +30,9 @@ script = ExtResource("1_script")
 [node name="Caption" type="Label" parent="."]
 z_as_relative = false
 layout_mode = 0
+custom_minimum_size = Vector2(0, 0)
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.933333, 0.933333, 0.933333, 1)
-theme_override_font_sizes/font_size = 15
+theme_override_font_sizes/font_size = 14
+autowrap_mode = 2
 theme_override_styles/normal = SubResource("StyleBoxFlat_caption")

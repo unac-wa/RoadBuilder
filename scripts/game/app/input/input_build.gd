@@ -37,7 +37,7 @@ func _build_step_caption(point: Vector3, snapped: bool) -> String:
 	if _build_mode == BuildMode.Kind.TRANSITION:
 		step = "选择第一条路" if _transition_first.is_empty() else "选择第二条路"
 	elif _is_curve_mode():
-		step = _curve_step_label(_curve_points.size() + 1, BuildMode.CLICKS[_build_mode])
+		step = _curve_step_label(_curve_points.size() + 1, BuildMode.CLICKS[_build_mode]) if _curve_points.is_empty() or _is_curve_control_step() else "选择终点"
 	elif _chain_origin().is_finite():
 		step = "选择终点"
 	var display := "%s · %s" % [BuildMode.LABELS[_build_mode], step]
@@ -767,10 +767,17 @@ func _build_curve(placement: BuildPlacement, original_ids: PackedInt32Array) -> 
 		var nid := int(target["node"])
 		if graph.nodes.has(nid) and graph.degree(nid) >= 3:
 			_topology.cleanup_near_junction(nid, near_keep)
+	var current := int(cut["tail"])
+	var chain := _chain_tool()
+	for piece: int in cut["pieces"]:
+		var tail := chain.subdivide_curve(piece)
+		if tail < 0:
+			return "无法按弧长切分曲线，请调整曲线形状"
+		if piece == current:
+			current = tail
 	var error := _validate_segment(original_ids)
 	if not error.is_empty():
 		return error
-	var current := int(cut["tail"])
 	_finish_segment(int(ends[1]), end_tangent)
 	_selected_edge = current if graph.edges.has(current) else -1
 	_selected_node = -1

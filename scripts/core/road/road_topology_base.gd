@@ -124,6 +124,11 @@ func _inherit(source: RoadEdge, target: RoadEdge, keep_original_a: bool) -> void
 	target.sidewalk_right = source.sidewalk_right
 	target.stop_solid = source.stop_solid
 	target.marking_forms = source.marking_forms.duplicate()
+	target.marking_colors = source.marking_colors.duplicate()
+	target.marking_patterns = source.marking_patterns.duplicate()
+	target.bike_setback_left = source.bike_setback_left
+	target.bike_setback_right = source.bike_setback_right
+	target.prop_override = source.prop_override.copy() if source.prop_override != null else null
 	target.crosswalk_length_a = source.crosswalk_length_a
 	target.crosswalk_length_b = source.crosswalk_length_b
 	# @AI:WHY end-local: each half keeps only the transition of the end it still owns
@@ -374,10 +379,39 @@ func split_edge(edge_id: int, point: Vector3, reuse_node: int = -1, lock_tangent
 	var params := _split_params(edge_id, point, reuse_node, guard, ignore_transition_trim)
 	if params.is_empty():
 		return {}
+	return _split_resolved_edge(edge_id, params["curve"], float(params["t"]), params["point"],
+		reuse_node, lock_tangents, ignore_transition_trim)
+
+
+# The parameters come from stations on this curve. Using them directly keeps the cubic
+# intact and avoids projecting a cut onto another part of a tight bend.
+func subdivide_manual_curve(edge_id: int, params: PackedFloat32Array) -> int:
+	var profile: CurveSample = _curve_source.call(edge_id)
+	if profile == null:
+		return -1
+	var tail := edge_id
+	var previous := 0.0
+	for param in params:
+		var edge: RoadEdge = graph.edges[tail]
+		var cubic := CurveSample.new()
+		cubic.p0 = graph.nodes[edge.a]
+		cubic.p3 = graph.nodes[edge.b]
+		cubic.ctrl_a = cubic.p0 + edge.ctrl_a
+		cubic.ctrl_b = cubic.p3 + edge.ctrl_b
+		var local_t := (param - previous) / (1.0 - previous)
+		var point := RoadGeometry.bezier_point(cubic.p0, cubic.ctrl_a, cubic.ctrl_b, cubic.p3, local_t)
+		point.y = RoadGeometry.point_at_station(profile, _arc_at_param(profile, param)).y
+		var cut := _split_resolved_edge(tail, cubic, local_t, point, -1, true, false)
+		if cut.is_empty():
+			return -1
+		tail = int(cut["upper"])
+		previous = param
+	return tail
+
+
+func _split_resolved_edge(edge_id: int, curve: CurveSample, t: float, split_point: Vector3,
+		reuse_node: int, lock_tangents: bool, ignore_transition_trim: bool) -> Dictionary:
 	var edge: RoadEdge = graph.edges[edge_id]
-	var curve: CurveSample = params["curve"]
-	var t := float(params["t"])
-	var split_point: Vector3 = params["point"]
 	# @AI:WHY curve sample: a split on a ramp must place the new node on the deck, not the ground
 	var elevation := split_point.y
 	var node_id := reuse_node
@@ -473,8 +507,6 @@ func dissolve_node(node_id: int) -> int:
 		return -1
 	var merged: RoadEdge = graph.edges[new_id]
 	_inherit(first, merged, true)
-	merged.marking_colors = first.marking_colors.duplicate()
-	merged.marking_patterns = first.marking_patterns.duplicate()
 	merged.set_end_offset(false, first.get_offset(first.a != n1), first.get_slide(first.a != n1))
 	merged.set_end_offset(true, second.get_offset(second.a != n2), second.get_slide(second.a != n2))
 	merged.crosswalk_length_a = first.get_crosswalk_length(first.b == n1)

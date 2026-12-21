@@ -27,7 +27,7 @@ signal replace_preset_selected(preset_id: String)  # @AI:SIG emit=main_card_bloc
 signal replace_keep_width_toggled(on: bool)  # @AI:SIG emit=main_card_block.gd:_on_replace_keep_width_toggled,hud_tool_options.gd:_on_replace_keep_width_toggled ; connect=main.gd:_connect_hud
 
 # @AI:VAR readout: cursor build hint pushed from logic to the readout widget
-signal readout_changed(level: int, caption: String, marker: Vector2, guides: PackedVector2Array)  # @AI:SIG emit=main.gd:_refresh_build_ghost ; connect=widget/build_readout.gd:_ready
+signal readout_changed(level: int, caption: String, marker: Vector2, guides: Dictionary)  # @AI:SIG emit=main.gd:_refresh_build_ghost ; connect=widget/build_readout.gd:_ready
 signal readout_hidden  # @AI:SIG emit=main.gd:_refresh_build_ghost,main_base.gd:_reset_build_draft ; connect=widget/build_readout.gd:_ready
 
 # @AI:VAR key handler: Tab/Escape hook installed by the build input part

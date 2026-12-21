@@ -16,6 +16,7 @@ func _ready() -> void:
 	_editor._set_tool(RoadHUD.Tool.BUILD)
 
 	_place(Vector3.ZERO)
+	_test_segment_preview()
 	_check(_editor.graph.nodes.is_empty(), "first click keeps the graph unchanged")
 	_check(not _editor._history.can_undo(), "draft leaves undo empty")
 	_editor._on_tool_changed(RoadHUD.Tool.BUILD)
@@ -72,6 +73,7 @@ func _ready() -> void:
 
 	_test_build_elevation()
 	_test_build_curve_elevation()
+	await _test_curve_subdivision()
 	_test_transition_elevation()
 	await _test_rise_from_road_interior()
 	_test_build_elevation_rejections()
@@ -84,6 +86,38 @@ func _ready() -> void:
 	await _test_collision_and_capture()
 	print("build interaction: ALL PASS" if _failures == 0 else "build interaction: %d FAILURES" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
+
+
+func _test_segment_preview() -> void:
+	var caption := _build_preview_caption(Vector3(250, 0, 0))
+	_check(caption.contains("预计切分 3 段") and caption.contains("路宽") and caption.contains("起点标高"),
+		"long preview reports planned subdivision and road dimensions")
+	var readout := _editor.hud.get_node("HUDRoot/HUDStack/BuildReadout") as Control
+	var step_text := (readout.get_node("Caption") as Label).text
+	var metrics: Dictionary[String, String] = readout.get("_metrics")
+	_check(step_text.contains("预计切分 3 段") and not step_text.contains("起点标高")
+		and not step_text.contains("长度") and not step_text.contains("路宽") and not step_text.contains("坡度"),
+		"the step caption keeps the split count while engineering measurements have their own labels")
+	_check(metrics.size() >= 4, "the preview separates measurements into at least four labels")
+	var strips := _editor._preview_segments
+	_check(strips.size() == 3 and not _editor._preview.visible, "only the three colored strips are visible")
+	if strips.size() == 3:
+		for i in 3:
+			_check(strips[i].visible and is_equal_approx(strips[i].basis.z.length(), 250.0 / 3.0), "each strip spans one planned edge")
+			if i > 0:
+				var previous := strips[i - 1].material_override as ShaderMaterial
+				var current := strips[i].material_override as ShaderMaterial
+				_check(previous.get_shader_parameter(&"base_color") != current.get_shader_parameter(&"base_color"),
+					"adjacent planned edges have distinct colors")
+	caption = _build_preview_caption(Vector3(35, 0, 0))
+	_check(not caption.contains("预计切分") and _editor._preview.visible, "short preview restores the single strip")
+	for strip in strips:
+		_check(not strip.visible, "shortening the preview retires all unused strips")
+	_editor.call(&"_refresh_build_ghost", PointHit.miss())
+	_check(not _editor._preview.visible and not readout.visible,
+		"leaving the ground clears the preview and annotations")
+	var hidden_metrics: Dictionary[String, String] = readout.get("_metrics")
+	_check(hidden_metrics.is_empty(), "hiding the preview clears the previous engineering measurements")
 
 
 func _test_collision_and_capture() -> void:
@@ -420,6 +454,8 @@ func _test_build_curve_elevation() -> void:
 		_check(graph.nodes.is_empty() and not _editor._history.can_undo(), "curve controls create no graph or history changes")
 		var destination := Vector3(80.0, height, 0.0)
 		var caption := _build_preview_caption(destination)
+		_check(caption.contains("最小平曲线半径") and caption.contains("累计转角") and not caption.contains("预计切分"),
+			"curve samples inform curvature without counting as road edges")
 		_check(caption.contains("终点标高 %.2f m" % height), "the curve endpoint preview retains the entered rise")
 		_click_build_elevation(destination)
 		var end := graph.nearest_node(Vector3(80.0, 0.0, 0.0), 0.02)
@@ -435,6 +471,62 @@ func _test_build_curve_elevation() -> void:
 			_click_build_elevation(Vector3(-100.0, 22.0, 20.0))
 		caption = _build_preview_caption(Vector3(-120.0, 22.0, 0.0))
 		_check(caption.contains("终点标高 22.00 m"), "curve confirmation and cancellation preserve the absolute height setting")
+
+
+func _test_curve_subdivision() -> void:
+	for mode in [BuildMode.Kind.ARC, BuildMode.Kind.COMPLEX]:
+		_editor._on_clear_requested()
+		_editor._on_build_mode_changed(mode)
+		var with_crossing: bool = mode == BuildMode.Kind.ARC
+		_editor.auto_junction = with_crossing
+		HudBuildBus.tangent_toggled.emit(false)
+		HudBuildBus.continuous_toggled.emit(false)
+		HudBuildBus.build_height_changed.emit(false, 0.0)
+		HudBuildBus.build_height_changed.emit(true, 0.0)
+		var graph := _editor.graph
+		if with_crossing:
+			var north := graph.add_node(Vector3(-95.0, 0.0, -73.0))
+			var south := graph.add_node(Vector3(-95.0, 0.0, 81.0))
+			graph.add_edge(north, south)
+			await _editor.builder.mesh_rebuilt
+		if not with_crossing:
+			_editor._road_template = RoadEdge.new()
+			_editor._road_template.lane_group = LaneGroup.make_default()
+			_editor._road_template.marking_colors[1] = 2
+			_editor._road_template.bike_setback_left = 3.0
+		var start := Vector3(-130.0, 0.0, 0.0)
+		var end := Vector3(141.0, 0.0, 0.0)
+		_place(start)
+		_place(Vector3(-47.0, 0.0, 64.0))
+		if mode == BuildMode.Kind.COMPLEX:
+			_place(Vector3(66.0, 0.0, -64.0))
+		var count := 4 if with_crossing else 3
+		var caption := _build_preview_caption(end)
+		_check(caption.contains("预计切分 %d 段" % count), "curve preview reports length subdivisions within each junction interval")
+		_check(graph.edges.size() == (1 if with_crossing else 0), "curve subdivision preview leaves the graph untouched")
+		_place(end)
+		var road_count := 0
+		var lengths: Array[float] = []
+		for edge: RoadEdge in graph.edges.values():
+			if not edge.manual_curve:
+				continue
+			road_count += 1
+			if not with_crossing:
+				_check(edge.marking_colors.get(1) == 2 and edge.bike_setback_left == 3.0,
+					"subdivision keeps markings and bicycle setbacks from the road template")
+			var a: Vector3 = graph.nodes[edge.a]
+			var b: Vector3 = graph.nodes[edge.b]
+			var points := BuildMode.sample_curve(a, a + edge.ctrl_a, b + edge.ctrl_b, b)
+			var length := BuildPreview.horizontal_length(points)
+			_check(length <= ChainBuilder.AUTO_SEGMENT_LENGTH + 0.1, "committed curve arm stays within the length limit")
+			if not with_crossing or a.x >= -95.1:
+				lengths.append(length)
+		_check(road_count == count, "committed cubic pieces match the preview")
+		_check(lengths.size() == 3 and lengths.max() - lengths.min() < 0.5, "each long interval is divided into equal arc lengths")
+		_check(not with_crossing or graph.junctions.size() == 1, "length subdivisions create no extra junctions")
+		var selected: RoadEdge = graph.edges.get(_editor._selected_edge)
+		_check(selected != null and graph.nodes[selected.b].is_equal_approx(end), "selection follows the final subdivided edge")
+	_editor.auto_junction = true
 
 
 func _test_transition_elevation() -> void:
@@ -534,7 +626,12 @@ func _click_build_elevation(point: Vector3) -> void:
 
 func _build_preview_caption(point: Vector3) -> String:
 	_editor.call(&"_refresh_build_ghost", PointHit.hit(point))
-	return (_editor.hud.get_node("HUDRoot/HUDStack/BuildReadout/Caption") as Label).text
+	var readout := _editor.hud.get_node("HUDRoot/HUDStack/BuildReadout")
+	var messages := PackedStringArray([(readout.get_node("Caption") as Label).text])
+	var metrics: Dictionary[String, String] = readout.get("_metrics")
+	for line: String in metrics.values():
+		messages.append(line)
+	return "\n".join(messages)
 
 
 func _test_junction_capture_preview() -> void:
@@ -618,6 +715,9 @@ func _test_crossing_near_ordinary_node() -> void:
 	graph.add_edge(nearby, east)
 	await _editor.builder.mesh_rebuilt
 	_place(Vector3(0.0, 0.0, -50.0))
+	var caption := _build_preview_caption(Vector3(0.0, 0.0, 50.0))
+	_check(caption.contains("预计切分 2 段") and graph.nodes.size() == 3 and graph.edges.size() == 2,
+		"preview counts the exact crossing once and never mutates the nearby road")
 	_place(Vector3(0.0, 0.0, 50.0))
 	var crossing: JunctionGroup
 	for group: JunctionGroup in graph.junctions.values():
@@ -759,7 +859,8 @@ func _test_curve_ramp_pair() -> void:
 	_check(graph.edges.has(trunk) and caption.contains("匝道分流") and caption.contains("匝道合流"),
 		"a cubic can preview a departure and a return on the same trunk before either split")
 	_place(end)
-	_check(graph.junctions.size() == 2 and graph.edges.size() == 4, "one curve creates exactly two ramp ports on one trunk")
+	_check(caption.contains("预计切分 2 段") and graph.junctions.size() == 2 and graph.edges.size() == 5,
+		"the subdivided curve creates exactly two ramp ports on one trunk")
 	for point: Vector3 in [start, end]:
 		var group := graph.junction_group(graph.junction_of(graph.nearest_node(point, 0.01)))
 		var kind := JunctionGroup.Kind.DIVERGE if point == start else JunctionGroup.Kind.MERGE
@@ -769,25 +870,31 @@ func _test_curve_ramp_pair() -> void:
 	await _editor.builder.mesh_rebuilt
 	var a := graph.nearest_node(start, 0.01)
 	var b := graph.nearest_node(end, 0.01)
-	var branch := graph.edge_between(a, b)
-	if not graph.edges.has(branch):
-		_check(false, "a two-ended ramp has a selectable branch")
+	var start_edges := graph.incident_edges(a)
+	var end_edges := graph.incident_edges(b)
+	if start_edges.size() != 1 or end_edges.size() != 1:
+		_check(false, "both ramp endpoints retain a selectable branch")
 		return
+	_check(start_edges[0] != end_edges[0], "the ramp ports sit on different subdivided edges")
 	_editor._set_tool(RoadHUD.Tool.SELECT)
-	_editor._selected_edge = branch
+	_editor._selected_edge = start_edges[0]
 	_editor._update_info()
 	var first := _editor.hud.find_child("RampStart", true, false) as Control
 	var last := _editor.hud.find_child("RampEnd", true, false) as Control
-	_check(first.visible and last.visible, "both branch ends have controls")
+	_check(first.visible and not last.visible, "the first subdivided edge exposes the departure controls")
 	HudSurfaceBus.ramp_setting_edited.emit(false, &"run_m", 21.0)
+	await _editor.builder.mesh_rebuilt
+	_check(first.get_node("Result").text.contains("21.0"), "the inspector shows the rebuilt departure result")
+	_editor._selected_edge = end_edges[0]
+	_editor._update_info()
+	_check(last.visible and not first.visible, "the last subdivided edge exposes the arrival controls")
 	HudSurfaceBus.ramp_setting_edited.emit(true, &"gore_m", 14.0)
 	await _editor.builder.mesh_rebuilt
-	var edge := graph.edges[branch]
-	var left := edge.a
-	var right := edge.b
+	var left := a
+	var right := b
 	_check(graph.ramp_at_branch(left).ramp_run_m == 21.0 and graph.ramp_at_branch(left).ramp_gore_m == 0.0, "the first port keeps its own run")
 	_check(graph.ramp_at_branch(right).ramp_gore_m == 14.0 and graph.ramp_at_branch(right).ramp_run_m == 0.0, "only the last port gets the new gore")
-	_check(first.get_node("Result").text.contains("21.0") and last.get_node("Result").text.contains("14.0"), "the inspector shows both rebuilt results")
+	_check(last.get_node("Result").text.contains("14.0"), "the inspector shows the rebuilt arrival result")
 	_editor._history_undo()
 	_check(graph.ramp_at_branch(left).ramp_run_m == 21.0 and graph.ramp_at_branch(right).ramp_gore_m == 0.0, "undo changes only the last edit")
 	_check(not first.visible and not last.visible, "clearing selection hides ramp controls")

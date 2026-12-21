@@ -284,7 +284,7 @@ func _join_at(edge_id: int, point: Vector3, node_id: int) -> int:
 
 # @AI:FN <=input_build.gd:_curve_click ; cut the new curve edge at its ascending targets
 # @AI:SYNC input_build.gd:_curve_click
-# @AI:SCHEMA curve_split: seams:PackedInt32Array ; tail:int
+# @AI:SCHEMA curve_split: seams:PackedInt32Array ; tail:int ; pieces:Array[int]
 # @AI:WHY targets ascend by ta and pieces stay ordered along the curve: a settled lower half never holds a later target
 # @AI:INVARIANT a group target is never reused as a split node: its rep already owns one arm
 func split_curve_at_targets(edge_id: int, targets: Array[Dictionary]) -> Dictionary:
@@ -316,7 +316,7 @@ func split_curve_at_targets(edge_id: int, targets: Array[Dictionary]) -> Diction
 	var tail := edge_id
 	if not pieces.is_empty():
 		tail = pieces[pieces.size() - 1]
-	return {"seams": seams, "tail": tail}
+	return {"seams": seams, "tail": tail, "pieces": pieces}
 
 
 # @AI:BLOCK tags=ramp.port,ramp.attach

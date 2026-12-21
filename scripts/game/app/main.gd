@@ -352,28 +352,45 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 	var caption := _build_step_caption(hit.point, snapped)
 	if not hint.is_empty():
 		caption += "  ·  " + hint
+	var camera := camera_rig.get_camera()
+	var labels: Array[Dictionary] = []
+	var centerline := PackedVector2Array()
+	var metrics: Dictionary[String, String] = {}
+	var start_marker := Vector2.INF
 	if origin.is_finite():
-		var ghost := _build_preview_points(_snap_point(origin), destination, placement.arm)
-		if ghost.is_empty():
-			_hide_curve_preview()
-			_update_preview(origin, destination)
-		else:
-			_update_curve_preview(ghost, _build_width())
-		caption += "\n" + _update_measure(origin, destination, ghost)
+		var start := _snap_point(origin)
+		var ghost := _build_preview_points(start, destination, placement.arm)
+		var path := ghost if not ghost.is_empty() else PackedVector3Array([start, destination])
+		var skip := PackedInt32Array()
+		for node in [_chain_anchor, _draft_start_node, placement.node]:
+			if node >= 0:
+				skip.append(node)
+		var plan_cuts := reason.is_empty() and not _is_curve_control_step()
+		var parts := _chain_tool().preview_segments(path, skip, _preview_height_a, _preview_height_b, _build_mode, plan_cuts)
+		labels = _show_preview_segments(parts, camera)
+		centerline = BuildPreview.project_centerline(camera, parts)
+		if parts.size() > 1:
+			caption += "   ·   预计切分 %d 段" % parts.size()
+		metrics = _update_measure(origin, destination, ghost)
+		start.y = _preview_height_a
+		if not camera.is_position_behind(start):
+			start_marker = camera.unproject_position(start)
 		if snapped:
 			caption += _snap_adjustment(_constraint_origin(), placement)
-		if _build_mode != BuildMode.Kind.TRANSITION:
+		if _build_mode != BuildMode.Kind.TRANSITION and _dimensions.active >= 0:
 			caption += "\n" + _dimensions.caption()
 	else:
 		_preview.hide()
 		_hide_curve_preview()
 		hud.set_measure("")
-	var camera := camera_rig.get_camera()
 	var end := destination
 	end.y = _preview_height_b
 	var guides := _build_guides(camera, origin, end)
 	var marker := Vector2.INF if camera.is_position_behind(end) else camera.unproject_position(end)
-	HudBuildBus.readout_changed.emit(level, caption, marker, guides)
+	HudBuildBus.readout_changed.emit(level, caption, marker, {
+		"points": guides, "segments": labels, "centerline": centerline,
+		"metrics": metrics, "start": start_marker,
+	})
 	_readout_visible = true
 
 
@@ -384,15 +401,7 @@ func _ramp_hint(port: RampPort) -> String:
 	return "匝道%s #%d · %.1f°" % [flow, port.main_edge, port.angle_deg]
 
 
-# @AI:FN <=_process ; ghost box between chain anchor and cursor/nearest node
-func _update_preview(from: Vector3, to: Vector3) -> void:
-	from.y = _preview_height_a
-	to.y = _preview_height_b
-	BuildPreview.place_strip(_preview, from, to, _build_width() * PREVIEW_WIDTH_RATIO, PREVIEW_LIFT)
-
-
-# @AI:FN <=_update_preview ; live length + bearing readout while a leg is previewed
-func _update_measure(from: Vector3, to: Vector3, ghost: PackedVector3Array) -> String:
+func _update_measure(from: Vector3, to: Vector3, ghost: PackedVector3Array) -> Dictionary[String, String]:
 	var delta := to - from
 	var chord := RoadGeometry.flat_distance(from, to)
 	var length := BuildPreview.horizontal_length(ghost) if ghost.size() > 1 else chord
@@ -402,11 +411,18 @@ func _update_measure(from: Vector3, to: Vector3, ghost: PackedVector3Array) -> S
 	var span := "长度 %.2f m" % length
 	if ghost.size() > 1:
 		span = "弧长 ≈ %.2f m   弦长 %.2f m" % [length, chord]
-	var caption := "%s   方位 %.2f°\n终点标高 %.2f m   高差 %+.2f m   平均坡度 %s" % [
-		span, bearing, _preview_height_b, rise, grade,
-	]
+	var metrics: Dictionary[String, String] = {
+		"length": span,
+		"bearing": "方位 %.2f°" % bearing,
+		"width": "路宽 %.2f m" % _build_width(),
+		"start": "起点标高 %.2f m" % _preview_height_a,
+		"end": "终点标高 %.2f m" % _preview_height_b,
+		"grade": "平均坡度 %s   高差 %+.2f m" % [grade, rise],
+	}
+	if ghost.size() > 2:
+		metrics["curve"] = BuildPreview.curve_caption(ghost)
 	hud.set_measure("%s · %.2f°" % [span, bearing])
-	return caption
+	return metrics
 
 
 func _snap_adjustment(origin: Vector3, placement: BuildPlacement) -> String:

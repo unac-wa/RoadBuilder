@@ -16,6 +16,13 @@ uniform float rim_gain : hint_range(0.0, 2.0) = 0.75;
 uniform float border_width : hint_range(0.0, 0.3) = 0.0;
 uniform float border_gain : hint_range(0.0, 1.0) = 0.95;
 
+// Local YZ corrections at the two ends of a unit preview plane. Other gizmos keep zero.
+instance uniform vec4 preview_join = vec4(0.0);
+
+void vertex() {
+	VERTEX.yz += VERTEX.x * mix(preview_join.xy, preview_join.zw, step(0.0, VERTEX.z));
+}
+
 void fragment() {
 	float fresnel = pow(1.0 - abs(dot(normalize(NORMAL), normalize(VIEW))), rim_power) * rim_gain;
 	vec3 body = mix(base_color.rgb, rim_color.rgb, clamp(fresnel, 0.0, 1.0));

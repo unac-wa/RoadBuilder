@@ -130,6 +130,7 @@ var _replace_rect_from := Vector3.INF
 
 # @AI:VAR curved preview: pooled planes laid along the sampled cubic
 var _preview_segments: Array[MeshInstance3D] = []
+var _segment_materials: Array[ShaderMaterial] = []
 
 # @AI:VAR graph surgery shared by auto junction, split tool and cross tool
 var _topology: RoadTopology
@@ -941,34 +942,53 @@ func _is_curve_mode() -> bool:
 	return _build_mode == BuildMode.Kind.ARC or _build_mode == BuildMode.Kind.COMPLEX
 
 
-# @AI:FN <=main.gd:_process ; lay pooled planes along the sampled curve
-# @AI:WHY pooled planes: no per-frame mesh allocation while the cursor moves
-func _update_curve_preview(points: PackedVector3Array, width: float) -> void:
-	if points.size() < 2:
-		_hide_curve_preview()
-		return
-	var count := points.size() - 1
-	while _preview_segments.size() < count:
-		var inst := MeshInstance3D.new()
-		inst.mesh = _preview.mesh
-		inst.material_override = _preview.material_override
-		inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(inst)
-		_preview_segments.append(inst)
-	var length_total := BuildPreview.horizontal_length(points)
-	var walked := 0.0
-	for i in _preview_segments.size():
-		var inst := _preview_segments[i]
-		if i >= count:
-			inst.visible = false
-			continue
-		var start := points[i]
-		var end := points[i + 1]
-		start.y = lerpf(_preview_height_a, _preview_height_b, walked / length_total)
-		walked += RoadGeometry.flat_distance(start, end)
-		end.y = lerpf(_preview_height_a, _preview_height_b, walked / length_total)
-		BuildPreview.place_strip(inst, start, end, width * PREVIEW_WIDTH_RATIO, PREVIEW_LIFT)
-	_preview.visible = false
+# Reuse the same strip pool for subdivided lines and sampled curves.
+func _show_preview_segments(parts: Array[PackedVector3Array], camera: Camera3D) -> Array[Dictionary]:
+	var labels: Array[Dictionary] = []
+	var width := _build_width() * PREVIEW_WIDTH_RATIO
+	var used := 0
+	var shift := 0.0
+	_preview.hide()
+	for i in parts.size():
+		var points := parts[i]
+		var material := _preview.material_override as ShaderMaterial
+		if parts.size() > 1:
+			var slot := i % BuildPreview.SEGMENT_COLORS.size()
+			var color: Color = BuildPreview.SEGMENT_COLORS[slot]
+			if slot >= _segment_materials.size():
+				var colored := material.duplicate() as ShaderMaterial
+				colored.set_shader_parameter(&"base_color", Color(color, 0.46))
+				colored.set_shader_parameter(&"rim_color", color.lightened(0.18))
+				_segment_materials.append(colored)
+			material = _segment_materials[slot]
+			var label := BuildPreview.segment_label(camera, points, i + 1, color, width)
+			if not label.is_empty():
+				labels.append(label)
+		for j in range(1, points.size()):
+			var strip := _preview
+			if parts.size() > 1 or points.size() > 2:
+				if used == _preview_segments.size():
+					var inst := MeshInstance3D.new()
+					inst.mesh = _preview.mesh
+					inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					add_child(inst)
+					_preview_segments.append(inst)
+				strip = _preview_segments[used]
+				used += 1
+				strip.material_override = material
+			BuildPreview.place_strip(strip, points[j - 1], points[j], width, PREVIEW_LIFT)
+			if strip == _preview:
+				continue
+			var next_shift := 0.0
+			if j + 1 < points.size():
+				next_shift = BuildPreview.join_shift(points[j - 1], points[j], points[j + 1], width)
+			elif i + 1 < parts.size() and points[j].is_equal_approx(parts[i + 1][0]):
+				next_shift = BuildPreview.join_shift(points[j - 1], points[j], parts[i + 1][1], width)
+			BuildPreview.join_strip(strip, -shift, next_shift)
+			shift = next_shift
+	for i in range(used, _preview_segments.size()):
+		_preview_segments[i].hide()
+	return labels
 
 
 # @AI:FN <=_transition_click, _on_tool_changed, _cancel_chain ; drop the curved ghost
@@ -1006,7 +1026,7 @@ func _add_edge(a: int, b: int) -> int:
 	return graph.add_edge(a, b, _road_defaults)
 
 
-# @AI:FN <=main_input.gd:_curve_click, _build_target, _attach_fresh_node, _update_preview ; width in use
+# @AI:FN <=main_input.gd:_curve_click, _build_target, _attach_fresh_node, _show_preview_segments ; width in use
 func _build_width() -> float:
 	if _preset_edge != null:
 		return _preset_edge.width
