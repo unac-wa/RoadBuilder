@@ -26,6 +26,7 @@ static var _bold_font: FontVariation
 @onready var _merge_button: Button = %MergeButton
 @onready var _edge_merge_button: Button = %EdgeMergeButton
 @onready var _eyedropper_button: Button = %EyedropperButton
+@onready var _building_button: Button = %BuildingButton
 @onready var _display_button: Button = %DisplayButton
 
 # @AI:VAR rail items: parallel rows, index i binds buttons[i] to icon_names[i] and tool_ids[i]
@@ -70,8 +71,8 @@ func _panel_style() -> StyleBoxFlat:
 
 # @AI:FN <=_ready ; cache icon/label children and style every item button
 func _bind_items() -> void:
-	_buttons.assign([_select_button, _build_button, _delete_button, _line_button, _split_button, _merge_button, _edge_merge_button, _eyedropper_button])
-	_icon_names = PackedStringArray(["pointer", "road", "trash", "mark", "node", "merge", "node", "pick"])
+	_buttons.assign([_select_button, _build_button, _delete_button, _line_button, _split_button, _merge_button, _edge_merge_button, _eyedropper_button, _building_button])
+	_icon_names = PackedStringArray(["pointer", "road", "trash", "mark", "node", "merge", "node", "pick", "building"])
 	_tool_ids = PackedInt32Array([
 		RoadHUD.Tool.SELECT,
 		RoadHUD.Tool.BUILD,
@@ -81,6 +82,7 @@ func _bind_items() -> void:
 		RoadHUD.Tool.NODE_MERGE,
 		RoadHUD.Tool.MERGE,
 		RoadHUD.Tool.EYEDROPPER,
+		RoadHUD.Tool.BUILDING,
 	])
 	for button in _buttons:
 		_style_item(button)
@@ -135,6 +137,7 @@ func _wire() -> void:
 	_split_button.pressed.connect(_on_tool_pressed.bind(RoadHUD.Tool.SPLIT))
 	_merge_button.pressed.connect(_on_tool_pressed.bind(RoadHUD.Tool.NODE_MERGE))
 	_edge_merge_button.pressed.connect(_on_tool_pressed.bind(RoadHUD.Tool.MERGE))
+	_building_button.pressed.connect(_on_tool_pressed.bind(RoadHUD.Tool.BUILDING))
 	_eyedropper_button.pressed.connect(_on_eyedropper_pressed)
 	_display_button.toggled.connect(_on_display_toggled)
 

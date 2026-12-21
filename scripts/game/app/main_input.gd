@@ -38,6 +38,9 @@ func _on_tool_changed(tool: int) -> void:
 	# @AI:WHY close the open transaction: a lost mouse release must not merge into the next tool
 	_end_edit("mouse")
 	_sync_history_buttons()
+	if _tool == RoadHUD.Tool.BUILDING or tool == RoadHUD.Tool.BUILDING:
+		_clear_selection()
+		_buildings.activate(tool == RoadHUD.Tool.BUILDING)
 	_tool = tool
 	_hover_dirty = true
 	_cancel_guide_click()
@@ -110,6 +113,8 @@ func _history_redo() -> void:
 # @AI:FN <=_history_undo, _history_redo ; a restored graph invalidates every cached id
 func _after_history_jump(message: String) -> void:
 	_cancel_chain()
+	if _buildings.has_draft():
+		_buildings.command("cancel")
 	_clear_selection()
 	_update_markers()
 	_update_info()
@@ -159,6 +164,9 @@ func _focus_network() -> void:
 # @AI:WHY handle drag takes priority over node drag: handles sit on top of the edge
 func _unhandled_input(event: InputEvent) -> void:
 	if hud.is_junction_editor_open():
+		return
+	if _tool == RoadHUD.Tool.BUILDING and _building_input(event):
+		get_viewport().set_input_as_handled()
 		return
 	# @AI:WHY orbit drags own the cursor: no hover repick is needed for them
 	if not (event is InputEventMouseMotion and camera_rig != null and camera_rig.is_orbiting()):
@@ -275,6 +283,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_delete_selection()
 		elif event.is_action_pressed(&"tool_build"):
 			_set_tool(RoadHUD.Tool.BUILD)
+		elif event.is_action_pressed(&"tool_building"):
+			_set_tool(RoadHUD.Tool.BUILDING)
 		elif event.is_action_pressed(&"tool_select"):
 			_set_tool(RoadHUD.Tool.SELECT)
 		elif event.is_action_pressed(&"tool_delete"):
@@ -287,6 +297,40 @@ func _unhandled_input(event: InputEvent) -> void:
 			_set_tool(RoadHUD.Tool.LINE)
 		elif event.is_action_pressed(&"tool_merge"):
 			_set_tool(RoadHUD.Tool.MERGE)
+
+
+func _building_input(event: InputEvent) -> bool:
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			if event.pressed:
+				_buildings.command("back")
+			return true
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				var camera := camera_rig.get_camera()
+				var hit := GroundProbe.ground_point_at(camera, event.position)
+				if hit.is_hit():
+					_buildings.click(PointUtil.point_to_xz(hit.point), camera, event.position)
+			return true
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_ENTER, KEY_KP_ENTER:
+				if _buildings.mode == "draw":
+					_buildings.command("preview")
+				elif _buildings.mode == "preview":
+					_buildings.command("confirm")
+			KEY_R:
+				if _buildings.mode == "template":
+					_buildings.command("rotate")
+			KEY_ESCAPE:
+				_buildings.command("cancel")
+			KEY_DELETE:
+				if _buildings.mode == "select":
+					_buildings.command("remove")
+			_:
+				return false
+		return true
+	return false
 
 
 # @AI:BLOCK tags=click,fsm
@@ -595,6 +639,8 @@ func _tool_name(tool: int) -> String:
 			return "merge"
 		RoadHUD.Tool.EYEDROPPER:
 			return "eyedropper"
+		RoadHUD.Tool.BUILDING:
+			return "building"
 	return "unknown(%d)" % tool
 
 

@@ -53,6 +53,7 @@ var _is_syncing := false
 # @AI:VAR right group widgets: saved chip, save dropdown, settings gear
 @onready var _right_group: HBoxContainer = $Row/RightGroup as HBoxContainer
 @onready var _cloud_icon: TextureRect = $Row/RightGroup/SavedGroup/CloudIcon as TextureRect
+@onready var _saved_label: Label = $Row/RightGroup/SavedGroup/SavedLabel
 @onready var _save_button: Button = %SaveButton
 @onready var _settings_button: Button = %SettingsButton
 
@@ -86,6 +87,16 @@ func _ready() -> void:
 	_wire_actions()
 	_wire_save()
 	_sync_playback(false)
+
+
+func set_unsaved(unsaved: bool) -> void:
+	var caption := "未保存" if unsaved else "已保存"
+	if _saved_label.text == caption:
+		return
+	var color := HudChromeStyle.COLOR_ACCENT if unsaved else HudChromeStyle.COLOR_GREEN
+	_saved_label.text = caption
+	_saved_label.add_theme_color_override(&"font_color", color)
+	HudChromeStyle.set_icon(_cloud_icon, "cloud", 18, color)
 
 
 # @AI:BLOCK tags=style,palette,chrome

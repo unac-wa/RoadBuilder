@@ -44,6 +44,7 @@ enum Tool {
 	MERGE,
 	# @AI:VAR appended last so stored tool ids stay valid
 	EYEDROPPER,
+	BUILDING,
 }
 
 # @AI:VAR card visibility modes; main.gd passes RoadHUD.SelectionMode
@@ -87,6 +88,7 @@ var _cards: Array[HudCard] = []
 
 # @AI:VAR chrome: fixed shell panels replacing the old tool card and status pill
 var _chrome: HudChrome
+var building_panel: Control
 
 # @AI:VAR tabs: the row widget owns buttons and pages, the shell only binds them
 var _tab_bar: HudTabBar
@@ -140,6 +142,8 @@ func _ready() -> void:
 	if _chrome == null:
 		push_error("HUD: HudChrome panel missing")
 		return
+	building_panel = preload("res://scripts/hud/panel/building_panel.gd").new()
+	_chrome.add_child(building_panel)
 	# @AI:WHY lazy inspector: the inspector scene is heavy and hidden until the first selection
 	_collect_blocks()
 	_attach_blocks()
@@ -553,8 +557,10 @@ func set_measure(text: String) -> void:
 
 
 # @AI:FN <=main.gd:_refresh_network_stats ; node/edge counts
-func set_network_stats(text: String) -> void:
+func set_network_stats(text: String, unsaved := false) -> void:
 	HudSessionBus.stats_changed.emit(text)
+	if _chrome != null:
+		_chrome.top_bar.set_unsaved(unsaved)
 
 
 # @AI:FN <=selection_presenter.gd:_update_info ; status pill text

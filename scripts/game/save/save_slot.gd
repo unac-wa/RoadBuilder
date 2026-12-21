@@ -113,8 +113,8 @@ static func read(slot_index: int) -> SessionSnapshot:
 		Log.warn("save read: slot=%d version=%d newer than %d" % [slot_index, version, SessionSnapshot.CURRENT_VERSION], "save_slot", "read")
 		return null
 	var record := SessionSnapshot.from_dict(SessionSnapshot.migrate(raw, version))
-	if not record.road.has_content():
-		Log.warn("save read: slot=%d payload has no road content" % slot_index, "save_slot", "read")
+	if not record.road.has_content() and not record.has_buildings():
+		Log.warn("save read: slot=%d payload has no content" % slot_index, "save_slot", "read")
 		return null
 	Log.info("save read ok slot=%d nodes=%d edges=%d" % [
 		slot_index, record.road.nodes.size(), record.road.edges.size()], "save_slot", "read")

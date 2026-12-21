@@ -9,22 +9,35 @@ extends RefCounted
 # @AI:INVARIANT migrate only reshapes dictionaries: no disk io, input never mutated
 
 # @AI:VAR on-disk schema version; bump when a key renames or a block changes shape
-const CURRENT_VERSION := 1
+const CURRENT_VERSION := 2
 
 # @AI:VAR step table: version -> Callable(Dictionary) -> Dictionary, one entry per upgrade
-const MIGRATIONS := {}
+static var MIGRATIONS := {1: _add_buildings}
 
 # @AI:VAR one full save record: topology + new-road defaults + camera pose + display gates
 var road := RoadState.new()
 var defaults := RoadDefaults.new()
 var camera := CameraPose.new()
 var flags := ViewFlags.new()
+var buildings: Dictionary = {}
 
+
+static func _add_buildings(data: Dictionary) -> Dictionary:
+	data["buildings"] = {}
+	return data
+
+
+func has_buildings() -> bool:
+	for key in ["blocks", "buildings"]:
+		if buildings.get(key) is Dictionary and not buildings[key].is_empty():
+			return true
+	return false
 
 
 # @AI:FN <=main_ui.gd:_on_save_requested ; freezes the live session into detached records
-static func capture(graph: RoadGraph, defaults_source: RoadDefaults, rig: CameraRig, auto_junction_on: bool) -> SessionSnapshot:
+static func capture(graph: RoadGraph, defaults_source: RoadDefaults, rig: CameraRig, auto_junction_on: bool, building_data: Dictionary = {}) -> SessionSnapshot:
 	var record := SessionSnapshot.new()
+	record.buildings = building_data.duplicate(true)
 	record.road = RoadState.capture(graph)
 	record.defaults = defaults_source.copy() if defaults_source != null else RoadDefaults.new()
 	record.camera = CameraPose.capture(rig)
@@ -53,6 +66,7 @@ func to_dict() -> Dictionary:
 		"defaults": defaults.to_dict(),
 		"camera": camera.to_dict(),
 		"flags": flags.to_dict(),
+		"buildings": buildings.duplicate(true),
 	}
 
 
@@ -77,6 +91,8 @@ static func migrate(data: Dictionary, from_version: int) -> Dictionary:
 # @AI:FN <=SaveSlot.read ; a corrupt block degrades to an empty session, never null
 static func from_dict(data: Dictionary) -> SessionSnapshot:
 	var record := SessionSnapshot.new()
+	if data.get("buildings") is Dictionary:
+		record.buildings = data.buildings.duplicate(true)
 	var raw_road: Variant = data.get("road", {})
 	if raw_road is Dictionary:
 		record.road = RoadState.from_dict(raw_road)

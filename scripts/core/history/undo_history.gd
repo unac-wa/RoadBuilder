@@ -4,7 +4,7 @@ extends RefCounted
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=undo.history|deps=road_state.gd,road_graph.gd|callers=main.gd,main_ui.gd,main_base.gd|risk=3
 #@ai:tags=undo,redo,history,transaction,merge.window,merge.whitelist,slider.drag,snapshot,undo.stack,redo.stack,junction.design
-# @AI:INVARIANT the game graph is never stored: history owns frozen RoadState copies only
+# History stores detached road snapshots or building edits in chronological order.
 # @AI:INVARIANT begin is idempotent: a nested begin must not overwrite the transaction start
 # @AI:INVARIANT undo/redo always leaves _before null: no half-open transaction survives a jump
 # @AI:INVARIANT only MERGE_TAGS may collapse inside the window, every other commit pushes its own step
@@ -31,9 +31,15 @@ const MERGE_TAGS: PackedStringArray = [
 	"popup.length",
 ]
 
-# @AI:VAR story stacks: _undo holds states before each step, _redo holds states after an undo
-var _undo: Array[RoadState] = []
-var _redo: Array[RoadState] = []
+signal buildings_restored(data: Dictionary)
+
+class BuildingEdit:
+	var before: Dictionary
+	var after: Dictionary
+
+# Building edits move between stacks without rebuilding the road graph.
+var _undo: Array[RefCounted] = []
+var _redo: Array[RefCounted] = []
 
 # @AI:VAR open transaction seed; null = no begin in flight
 var _before: RoadState = null
@@ -93,6 +99,19 @@ func cancel() -> void:
 	_before = null
 
 
+func record_buildings(before: Dictionary, after: Dictionary) -> void:
+	if before == after:
+		return
+	var edit := BuildingEdit.new()
+	edit.before = before.duplicate(true)
+	edit.after = after.duplicate(true)
+	_undo.append(edit)
+	if _undo.size() > MAX_DEPTH:
+		_undo.pop_front()
+	_redo.clear()
+	_reset_merge()
+
+
 
 # @AI:BLOCK tags=jump,undo,redo
 # @AI:FN <=main_input.gd:_history_undo, hud.undo_requested ; restores the newest undo state
@@ -107,12 +126,17 @@ func redo(graph: RoadGraph) -> bool:
 
 
 # @AI:FN <=undo, redo ; capture live graph into the other stack, then install the popped state
-func _jump(from_stack: Array[RoadState], to_stack: Array[RoadState], graph: RoadGraph) -> bool:
+func _jump(from_stack: Array[RefCounted], to_stack: Array[RefCounted], graph: RoadGraph) -> bool:
 	if graph == null or from_stack.is_empty():
 		return false
+	var state: RefCounted = from_stack.pop_back()
+	if state is BuildingEdit:
+		to_stack.append(state)
+		_reset_merge()
+		buildings_restored.emit((state.before if is_same(from_stack, _undo) else state.after).duplicate(true))
+		return true
 	to_stack.append(RoadState.capture(graph))
-	var state: RoadState = from_stack.pop_back()
-	_after_jump(state, graph)
+	_after_jump(state as RoadState, graph)
 	return true
 
 

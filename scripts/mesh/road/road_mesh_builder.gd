@@ -359,6 +359,12 @@ func _on_rebuild_finished() -> void:
 	mesh_rebuilt.emit()
 
 
+# A finished job may still be followed by a queued edit or a drag preview.
+func geometry_settled() -> bool:
+	return not _ctx.dragging and _job.phase == MeshJob.RebuildPhase.IDLE \
+		and not _job.restart_pending and _job.pending_delay < 0.0
+
+
 func set_signal_state_provider(provider: Callable) -> void:
 	_signal_state_provider = provider
 	if _traffic != null:

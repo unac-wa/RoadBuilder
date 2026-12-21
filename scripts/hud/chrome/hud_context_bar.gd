@@ -7,9 +7,9 @@ extends PanelContainer
 # @AI:INVARIANT title and icon mirror the active tool; the bar never emits tool_changed
 # @AI:INVARIANT handles_changed has no state signal: the switch emits intent only
 
-# @AI:VAR mode table: index == RoadHUD.Tool (BUILD, SELECT, DELETE, SPLIT, NODE_MERGE, LINE, MERGE, EYEDROPPER)
-const MODE_ICONS: PackedStringArray = ["road", "pointer", "trash", "node", "merge", "mark", "node", "pick"]
-const MODE_TITLES: PackedStringArray = ["道路建造", "路段编辑", "推土机", "加节点", "合并节点", "标线编辑", "删节点", "吸管取样"]
+# @AI:VAR mode table: index == RoadHUD.Tool
+const MODE_ICONS: PackedStringArray = ["road", "pointer", "trash", "node", "merge", "mark", "node", "pick", "building"]
+const MODE_TITLES: PackedStringArray = ["道路建造", "路段编辑", "推土机", "加节点", "合并节点", "标线编辑", "删节点", "吸管取样", "建筑生成"]
 const MODE_ICON_SIZE := 20
 
 # @AI:VAR widgets: mode icon, mode title and the 3D handles switch
@@ -61,6 +61,8 @@ func _on_selection_mode_changed(_mode: int) -> void:
 func _apply_tool(tool: int) -> void:
 	_tool = tool if tool >= 0 and tool < MODE_TITLES.size() else RoadHUD.Tool.SELECT
 	_mode_title.text = MODE_TITLES[_tool]
+	for item: Control in [$Body/Divider, $Body/HandlesLabel, _handles_switch]:
+		item.visible = _tool != RoadHUD.Tool.BUILDING
 	HudChromeStyle.set_icon(_mode_icon, MODE_ICONS[_tool], MODE_ICON_SIZE, HudChromeStyle.COLOR_ACCENT)
 
 

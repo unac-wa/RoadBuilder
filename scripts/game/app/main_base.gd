@@ -85,6 +85,7 @@ const AUTOSAVE_BASE := "自动保存"
 
 # @AI:VAR undo/redo history: one transaction per click, one merged step per slider drag
 var _history := UndoHistory.new()
+var _buildings := preload("res://scripts/building/building_tool.gd").new()
 
 # @AI:VAR unsaved flag: set by graph changes, cleared by a manual or automatic save
 var _has_unsaved := false

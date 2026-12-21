@@ -113,7 +113,8 @@ func _on_replace_mode_state_changed(on: bool) -> void:
 
 
 # @AI:FN <=HudSessionBus.tool_state_changed ; another tool was picked, elevation is no longer the active action
-func _on_tool_state_changed(_tool: int) -> void:
+func _on_tool_state_changed(tool: int) -> void:
+	visible = tool != RoadHUD.Tool.BUILDING
 	set_elevation_active(false)
 
 

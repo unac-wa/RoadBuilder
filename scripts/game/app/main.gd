@@ -57,6 +57,10 @@ func _ready() -> void:
 	# @AI:WHY before any save load: migration_enabled and the capture thresholds must exist first
 	JunctionConfig.load_from_disk()
 	_setup_ground()
+	add_child(_buildings)
+	_buildings.setup(hud.building_panel, builder)
+	_buildings.committed.connect(_on_buildings_committed)
+	_history.buildings_restored.connect(_on_buildings_restored)
 	# @AI:WHY topology reads the builder curve cache: one split path for auto junction and tools
 	_topology = RoadTopology.new(graph, builder.get_edge_curve, builder.query_edges_near_segment)
 	# @AI:VAR eyedropper: road only registry today, other object types just register_target
@@ -91,6 +95,18 @@ func _ready() -> void:
 	_sync_history_buttons()
 	_boot_done = true
 	Log.info("app ready nodes=%d edges=%d" % [graph.nodes.size(), graph.edges.size()], "main", "_ready")
+
+
+func _on_buildings_committed(before: Dictionary, after: Dictionary) -> void:
+	_history.record_buildings(before, after)
+	_mark_unsaved()
+	_sync_history_buttons()
+	_refresh_network_stats()
+
+
+func _on_buildings_restored(snapshot: Dictionary) -> void:
+	_buildings.restore(snapshot)
+	_mark_unsaved()
 
 
 # @AI:BLOCK tags=hud.wiring,signal
@@ -163,6 +179,8 @@ func _process_frame(_delta: float) -> void:
 		return
 	# @AI:WHY first: autosave keeps ticking even while the cursor is over the HUD
 	_flush_shape_preview()
+	if not _shape_drag_active() and not hud.is_dragging_wait_curve():
+		_buildings.refresh_roads()
 	_tick_autosave()
 	if _radial_pending and not _radial_shown and Time.get_ticks_msec() - _right_press_time >= 300:
 		_open_context_wheel()
@@ -194,6 +212,13 @@ func _process_frame(_delta: float) -> void:
 	var cam_xf := cam.global_transform if cam != null else Transform3D()
 	var cam_moving := cam_xf != _hover_cam_seen
 	_hover_cam_seen = cam_xf
+	if _tool == RoadHUD.Tool.BUILDING:
+		_hover_marker.hide()
+		if cam_moving or _hover_stale():
+			var hit := GroundProbe.ground_point_at(cam, get_viewport().get_mouse_position())
+			var free := get_viewport().gui_get_hovered_control() == null and not camera_rig.is_orbiting()
+			_buildings.hover(PointUtil.point_to_xz(hit.point) if free and hit.is_hit() else Vector2.INF)
+		return
 	if camera_rig.is_orbiting() or cam_moving:
 		# @AI:WHY dirty: the first frame the view settles must repick at the new pose
 		_hover_dirty = true
@@ -682,7 +707,7 @@ func _on_inspector_tab_selected(tab: int) -> void:
 
 
 func _editing_active() -> bool:
-	return hud.is_dragging_wait_curve() or _has_build_draft() or _dragging or _dragging_arm.is_active() or _drag_started \
+	return hud.is_dragging_wait_curve() or _has_build_draft() or _buildings.has_draft() or _dragging or _dragging_arm.is_active() or _drag_started \
 		or _dragging_handle != HandleId.NONE or _road_overlay.previewing or _road_overlay.dragging() \
 		or not _line_first.is_empty() or not _guide_click_row.is_empty()
 

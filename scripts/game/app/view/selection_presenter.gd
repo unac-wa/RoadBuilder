@@ -728,6 +728,8 @@ func _update_info(reload_lanes: bool = true) -> void:
 			hud.set_info(build_hint)
 		elif _tool == RoadHUD.Tool.SELECT:
 			hud.set_info("点击路段后再点车道。按住 Shift 或 Ctrl 追加选择或拖动框选")
+		elif _tool == RoadHUD.Tool.BUILDING:
+			hud.set_info("建筑 · 左键落点或选择，右键退一步，Esc 取消")
 		elif _tool == RoadHUD.Tool.SPLIT:
 			hud.set_info("增节点: 点击道路在点击处插入节点")
 		elif _tool == RoadHUD.Tool.LINE:
@@ -784,6 +786,8 @@ func _refresh_network_stats() -> void:
 		if graph.degree(int(nid)) >= 3:
 			junctions += 1
 	var text := "路网 %d 段 · %.2f km · 路口 %d" % [graph.edges.size(), total_length / 1000.0, junctions]
+	if not _buildings.is_empty():
+		text += " · 建筑 %d 栋" % _buildings.data.buildings.size()
 	if _selected_edge != -1 and graph.edges.has(_selected_edge):
 		var selected := 0.0
 		var selected_curve: CurveSample = builder.get_edge_curve(_selected_edge) if builder != null else null
@@ -796,7 +800,7 @@ func _refresh_network_stats() -> void:
 		text += "  ·  未保存"
 	if not _autosave_stamp.is_empty():
 		text += "  ·  自动保存 %s" % _autosave_stamp
-	hud.set_network_stats(text)
+	hud.set_network_stats(text, _has_unsaved)
 
 
 # @AI:BLOCK tags=junction.rows,junction.rep

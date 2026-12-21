@@ -23,7 +23,7 @@ const ARROW_MASK_U_TURN := 8
 # @AI:FN <=main.gd:_process_frame ; idle autosave into a reserved slot, never steals a user slot
 # @AI:WHY idle delay: serialising the graph mid-drag would stutter and save half a stroke
 func _tick_autosave() -> void:
-	if not _has_unsaved or graph == null or graph.nodes.is_empty():
+	if not _has_unsaved or graph == null or (graph.nodes.is_empty() and _buildings.is_empty()):
 		return
 	if _dragging or _dragging_handle != HandleId.NONE or _dragging_arm.is_active():
 		return
@@ -34,7 +34,7 @@ func _tick_autosave() -> void:
 
 # @AI:FN <=_write_autosave, _on_save_requested ; one capture path so both slot kinds freeze the same data
 func _capture_snapshot() -> SessionSnapshot:
-	return SessionSnapshot.capture(graph, _road_defaults, camera_rig, auto_junction)
+	return SessionSnapshot.capture(graph, _road_defaults, camera_rig, auto_junction, _buildings.data)
 
 
 # @AI:FN <=_write_autosave, _on_save_requested ; "base · date" keeps two saves of the same text apart
@@ -163,10 +163,11 @@ func _on_clear_requested() -> void:
 	if _eyedropper != null:
 		_eyedropper.clear()
 	graph.clear()
+	_buildings.command("cancel")
 	# @AI:WHY drop history with the network: undoing into a cleared document would be a surprise
 	_history.reset()
 	_sync_history_buttons()
-	_has_unsaved = false
+	_has_unsaved = not _buildings.is_empty()
 	_autosave_stamp = ""
 	_update_markers()
 	_update_info()
@@ -546,9 +547,9 @@ func _on_ramp_setting_edited(at_b: bool, field: StringName, value: float) -> voi
 # @AI:WHY slot 0 means create: the HUD needs no free-slot bookkeeping
 func _on_save_requested(slot_index: int, slot_name: String) -> void:
 	Log.begin_trace("save")
-	if graph.nodes.is_empty():
-		Log.warn("save rejected: empty road network", "main_ui", "_on_save_requested")
-		hud.set_info("路网为空,没有可存档的内容")
+	if graph.nodes.is_empty() and _buildings.is_empty():
+		Log.warn("save rejected: empty session", "main_ui", "_on_save_requested")
+		hud.set_info("场景为空，没有可存档的内容")
 		return
 	var index := slot_index if slot_index > 0 else SaveSlot.next_index()
 	var base_name := slot_name if not slot_name.is_empty() else "存档 %d" % index
@@ -574,12 +575,12 @@ func _try_load_default_slot() -> bool:
 		if SaveSlot.read(autosave_slot) != null:
 			Log.info("boot: recovered autosave slot=%d" % autosave_slot, "main_ui", "_try_load_default_slot")
 			_on_load_requested(autosave_slot)
-			return not graph.nodes.is_empty()
+			return not graph.nodes.is_empty() or not _buildings.is_empty()
 		Log.info("boot: no %s slot, start a new scene" % SaveSlot.DEFAULT_NAME, "main_ui", "_try_load_default_slot")
 		return false
 	Log.info("boot: loading %s slot=%d" % [SaveSlot.DEFAULT_NAME, slot.index], "main_ui", "_try_load_default_slot")
 	_on_load_requested(slot.index)
-	return not graph.nodes.is_empty()
+	return not graph.nodes.is_empty() or not _buildings.is_empty()
 
 
 # @AI:FN <=hud.load_requested ; rebuild topology, defaults, camera pose and display gates
@@ -593,6 +594,7 @@ func _on_load_requested(slot_index: int) -> void:
 		return
 	_reset_before_load()
 	snapshot.apply_to(graph, _road_defaults, camera_rig)
+	_buildings.restore(snapshot.buildings, true)
 	# @AI:WHY drop history on load: undoing across two different documents makes no sense
 	_history.reset()
 	_sync_history_buttons()

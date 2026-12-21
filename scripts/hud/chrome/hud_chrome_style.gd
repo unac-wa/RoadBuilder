@@ -41,6 +41,7 @@ const ICON_STROKE := 1.8
 
 # @AI:VAR svg path table: copied from the sample image icon set
 const ICONS: Dictionary = {
+	"building": "M4 21V4h11v17M15 9h5v12M2 21h20M7 8h2m3 0h1M7 12h2m3 0h1M7 16h2m3 0h1M17 13h1m-1 3h1",
 	"road": "M7 3 3 21M17 3l4 18M12 3v4m0 4v3m0 4v3",
 	"folder": "M2 6V4h8l2 3h10v13H2V6M2 10h20",
 	"down": "m6 9 6 6 6-6",

@@ -27,7 +27,7 @@ layout_mode = 0
 offset_left = 20.0
 offset_top = 88.0
 offset_right = 104.0
-offset_bottom = 820.0
+offset_bottom = 800.0
 
 [node name="ContextBar" parent="." instance=ExtResource("4_context")]
 layout_mode = 0
