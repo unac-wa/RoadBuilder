@@ -4,9 +4,20 @@ extends RefCounted
 const ProceduralTreeMesh = preload("res://scripts/mesh/props/procedural_tree_mesh.gd")
 const LOD_COUNT := 4
 
-# All species share one opaque material. Instance tint multiplies the baked vertex colours.
+# Preload the six small Blender meshes so exports include them without a Blender dependency.
+const STREET_MODELS := [
+	[preload("res://models/vegetation/tree_1_0.res"), preload("res://models/vegetation/tree_1_1.res")],
+	[preload("res://models/vegetation/tree_2_0.res"), preload("res://models/vegetation/tree_2_1.res")],
+	[preload("res://models/vegetation/tree_3_0.res"), preload("res://models/vegetation/tree_3_1.res")],
+]
+const SHOOTS := preload("res://models/vegetation/shoots.res")
+const FIRST_SOLID_LOD := 2
+const FOLIAGE_SHADER := preload("res://scripts/mesh/props/foliage.gdshader")
+const SOLID_SHADER := preload("res://scripts/mesh/props/solid_canopy.gdshader")
+static var _foliage: ShaderMaterial
+
 static var _meshes: Dictionary[int, ArrayMesh] = {}
-static var _material: StandardMaterial3D
+static var _material: ShaderMaterial
 static var _worker: Thread
 static var _prepared: Dictionary[int, ProceduralTreeMesh.Geometry] = {}
 static var _started := false
@@ -26,7 +37,7 @@ static func preload_lods() -> void:
 static func _prepare_geometry() -> Dictionary[int, ProceduralTreeMesh.Geometry]:
 	var result: Dictionary[int, ProceduralTreeMesh.Geometry] = {}
 	for species in range(1, PropSideSettings.SPECIES_COUNT):
-		for level in LOD_COUNT:
+		for level in range(FIRST_SOLID_LOD, LOD_COUNT):
 			result[species * LOD_COUNT + level] = ProceduralTreeMesh.build(species, level)
 	return result
 
@@ -46,6 +57,8 @@ static func finish_preload(block := false) -> bool:
 static func tree_mesh(species: int, lod := 0) -> ArrayMesh:
 	var resolved := resolve_species(species)
 	var level := clampi(lod, 0, LOD_COUNT - 1)
+	if level < FIRST_SOLID_LOD:
+		return STREET_MODELS[resolved - 1][level]
 	var key := resolved * LOD_COUNT + level
 	if not _meshes.has(key):
 		finish_preload(true)
@@ -57,15 +70,17 @@ static func tree_mesh(species: int, lod := 0) -> ArrayMesh:
 	return _meshes[key]
 
 
-static func tree_material(_species: int) -> StandardMaterial3D:
+static func tree_material(_species: int, lod := 0) -> Material:
+	if lod < FIRST_SOLID_LOD:
+		if _foliage == null:
+			_foliage = ShaderMaterial.new()
+			_foliage.shader = FOLIAGE_SHADER
+			_foliage.set_shader_parameter(&"shoots", SHOOTS)
+		return _foliage
 	if _material == null:
-		_material = StandardMaterial3D.new()
-		_material.vertex_color_use_as_albedo = true
-		_material.vertex_color_is_srgb = true
-		_material.roughness = 0.9
-		_material.albedo_texture = _leaf_detail()
-		_material.uv1_triplanar = true
-		_material.uv1_scale = Vector3.ONE * 0.5
+		_material = ShaderMaterial.new()
+		_material.shader = SOLID_SHADER
+		_material.set_shader_parameter(&"detail", _leaf_detail())
 	return _material
 
 

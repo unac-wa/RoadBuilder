@@ -75,8 +75,8 @@ func mesh_for(species: int, lod: int) -> ArrayMesh:
 
 
 # @AI:FN <=sidewalk_prop_builder._upload_bucket ; shared vertex-colour material
-func material_for(species: int) -> Material:
-	return PropMeshFactory.tree_material(species)
+func material_for(species: int, lod := 0) -> Material:
+	return PropMeshFactory.tree_material(species, lod)
 
 
 # @AI:FN <=sidewalk_prop_builder._upload_cell ; all tree species have four levels

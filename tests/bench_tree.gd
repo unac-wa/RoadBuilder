@@ -6,6 +6,7 @@ const SAMPLES := 120
 const SPECIES := PropSideSettings.Species.BROADLEAF
 const CAMERA := Vector3(0, 9, 0)
 var generator := TreePropGenerator.new()
+var procedural := "--procedural" in OS.get_cmdline_user_args()
 
 
 func _initialize() -> void:
@@ -30,7 +31,7 @@ func _run() -> void:
 	light.rotation_degrees = Vector3(-52, 38, 0)
 	light.shadow_enabled = false
 	root.add_child(light)
-	print("TREE_BENCH renderer=", RenderingServer.get_current_rendering_method(),
+	print("TREE_BENCH procedural=", procedural, " renderer=", RenderingServer.get_current_rendering_method(),
 		" gpu=", RenderingServer.get_video_adapter_name(), " viewport=", root.size,
 		" vsync=", DisplayServer.window_get_vsync_mode(), " shadows=off warmup=", WARMUP,
 		" samples=", SAMPLES, " camera=", CAMERA, " pitch=-13 fov=60 spacing=6m depth=12..480m")
@@ -45,7 +46,7 @@ func _run() -> void:
 					continue
 				var pos := Vector3(x, 0, -depth)
 				var d := CAMERA.distance_to(pos)
-				var level := 0 if d < 20 else (1 if d < 80 else (2 if d < 250 else 3))
+				var level := SidewalkPropBuilder._lod_for_distance(d, -1, SPECIES, generator.instance_scale(SPECIES, 0, pos))
 				groups[level].append(pos)
 				counts[level] += 1
 	var triangles := 0
@@ -78,6 +79,8 @@ func _run() -> void:
 
 func _batch(level: int, positions: PackedVector3Array) -> int:
 	var mesh := generator.mesh_for(SPECIES, level)
+	if procedural and level < 2:
+		mesh = PropMeshFactory.ProceduralTreeMesh.build(SPECIES, level).mesh()
 	if mesh == null or positions.is_empty():
 		return 0
 	var batch := MultiMesh.new()
@@ -96,7 +99,7 @@ func _batch(level: int, positions: PackedVector3Array) -> int:
 		batch.set_instance_color(i, generator.instance_tint(SPECIES, pos))
 	var node := MultiMeshInstance3D.new()
 	node.multimesh = batch
-	node.material_override = generator.material_for(SPECIES)
+	node.material_override = generator.material_for(SPECIES, 2 if procedural else level)
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(node)
 	var triangles := 0

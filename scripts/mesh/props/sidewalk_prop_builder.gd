@@ -37,7 +37,7 @@ const PERF_SPIKE := false
 const PERF_SPIKE_USEC := 3000
 
 # @AI:VAR lod band ends, metres: keep the detailed foliage close to the camera
-const LOD_DISTANCES: PackedFloat32Array = [20.0, 80.0, 250.0]
+const LOD_DISTANCES: PackedFloat32Array = [30.0, 112.0, 185.0]
 # @AI:VAR hysteresis: a level is entered at band_end * (1 + H) and left at band_end * (1 - H)
 const LOD_HYSTERESIS := 0.12
 # @AI:VAR every lod ring casts, through a cheap proxy: sun distance is 850m
@@ -370,7 +370,8 @@ func _assign_cell_lod(buckets: Array, previous: PackedByteArray, cam_pos: Vector
 				var row := i * PropBucket.FLOATS_PER_TRANSFORM
 				var origin := Vector3(bucket.data[row + 3], bucket.data[row + 7], bucket.data[row + 11])
 				var prev_lod := previous[cursor] if has_previous else -1
-				lods[cursor] = _lod_for_distance(sqrt(origin.distance_squared_to(cam_pos)), prev_lod)
+				# Upright trees only rotate around Y, so basis.yy holds the baked scale.
+				lods[cursor] = _lod_for_distance(origin.distance_to(cam_pos), prev_lod, bucket.species, bucket.data[row + 5])
 			cursor += 1
 	return lods
 
@@ -442,9 +443,14 @@ func _upload_cell_batches(cell: Vector2i, buckets: Array, lods: PackedByteArray,
 
 # @AI:FN <=_upload_cell_batches ; fixed distance steps with hysteresis, NaN falls to the far level
 # @AI:INVARIANT a level is entered at band_end * (1 + H) and left at band_end * (1 - H): a boundary camera cannot oscillate
-func _lod_for_distance(distance: float, previous_lod: int) -> int:
+static func _lod_for_distance(distance: float, previous_lod: int, species := PropSideSettings.Species.BROADLEAF, scale_factor := 1.0) -> int:
+	# Smaller plants occupy fewer pixels. Size variation also staggers adjacent switches.
+	if species == PropSideSettings.Species.SHRUB:
+		scale_factor *= 0.4
+	elif species == PropSideSettings.Species.CONIFER:
+		scale_factor *= 0.8
 	for i in LOD_DISTANCES.size():
-		var enter := LOD_DISTANCES[i]
+		var enter := LOD_DISTANCES[i] * scale_factor
 		if previous_lod == i + 1:
 			enter *= 1.0 - LOD_HYSTERESIS
 		elif previous_lod == i:
@@ -588,7 +594,7 @@ func _upload_bucket(key: Vector3i, generator: PropGenerator, species: int, lod: 
 	multimesh.mesh = mesh
 	multimesh.instance_count = flat.size() / FLOATS_PER_INSTANCE
 	multimesh.buffer = flat
-	instance.material_override = generator.material_for(species)
+	instance.material_override = generator.material_for(species, lod)
 	# Never cast a more detailed mesh than the visible tree.
 	var casts := lod < LOD_SHADOW_LEVELS
 	if casts and not shadow.is_empty():

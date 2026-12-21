@@ -26,7 +26,7 @@ func mesh_for(_species: int, _lod: int) -> ArrayMesh:
 
 
 # @AI:FN <=sidewalk_prop_builder._upload_bucket ; one material shared by every instance, null = keep mesh materials
-func material_for(_species: int) -> Material:
+func material_for(_species: int, _lod := 0) -> Material:
 	return null
 
 
