@@ -655,6 +655,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.set_values(edge.width, edge.sidewalk_left, edge.sidewalk_right)
 		hud.set_stop_solid_length(edge.stop_solid)
 		hud.set_elevation(graph.get_node_height(edge.a), graph.get_node_height(edge.b), edge.vertical_curve_a, edge.vertical_curve_b)
+		hud.set_edge_metrics(graph.edge_length(_selected_edge))
 		hud.set_prop_context(edge.get_prop_override(), true)
 		hud.set_lane_offset(edge.lane_group.offset)
 		hud.set_markings(edge.marking_forms.duplicate(), edge.marking_patterns.duplicate(), edge.marking_colors.duplicate(), edge.lane_group.lane_count(), graph.junction_degree(edge.a) >= 3, graph.junction_degree(edge.b) >= 3)
@@ -678,6 +679,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		# @AI:WHY both fields: a junction has one elevation, both ends read the same node
 		var node_height := graph.get_node_height(_selected_node)
 		hud.set_elevation(node_height, node_height, 0.0, 0.0)
+		hud.set_edge_metrics(0.0)
 		hud.set_curve_reset_enabled(false)
 		if reload_lanes:
 			_selected_lane = -1
@@ -706,6 +708,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 			builder.set_hover_paint(null)
 		_push_default_params()
 		hud.set_elevation(0.0, 0.0, 0.0, 0.0)
+		hud.set_edge_metrics(0.0)
 		hud.set_curve_reset_enabled(false)
 		if reload_lanes:
 			_selected_lane = -1

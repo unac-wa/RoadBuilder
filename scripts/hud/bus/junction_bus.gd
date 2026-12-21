@@ -19,6 +19,7 @@ signal junction_channel_changed(edge: int, enabled: bool, lane_width: float, tap
 signal junction_wait_changed(edge: int, slot: int, kind: int, length: float)  # @AI:SIG emit=junction_page.gd ; connect=main.gd:_connect_hud
 signal wait_curve_requested(edge: int, slot: int)  # @AI:SIG emit=junction_page.gd ; connect=main.gd:_connect_hud
 signal auto_junction_toggled(on: bool)  # @AI:SIG emit=main_card_block.gd:_on_auto_junction_toggled,hud_tool_options.gd:_on_auto_junction_toggled ; connect=main.gd:_connect_hud
+signal junction_apply_requested  # @AI:SIG emit=hud.gd:_on_inspector_footer_pressed ; connect=none
 
 # @AI:VAR UI intent: crosswalk rows and junction marking rows, key = "x:edge:slot"
 signal crosswalk_length_changed(key: String, value: float)  # @AI:SIG emit=junction_markings.gd ; connect=main.gd:_connect_hud
@@ -34,7 +35,7 @@ signal junction_markings_clear_requested  # @AI:SIG emit=junction_markings.gd ; 
 signal junction_design_changed(design: JunctionDesign)  # @AI:SIG emit=hud.gd:set_junction_design ; connect=junction_page.gd
 signal junction_design_cleared  # @AI:SIG emit=hud.gd:clear_junction_design ; connect=junction_page.gd
 signal wait_lanes_changed(lanes: Array[Dictionary])  # @AI:SIG emit=main.gd ; connect=junction_page.gd
-signal junction_arms_changed(arms: Array)  # @AI:SIG emit=hud.gd:set_junction_arms ; connect=junction_page.gd
+signal junction_arms_changed(arms: Array)  # @AI:SIG emit=hud.gd:set_junction_arms ; connect=junction_page.gd,inspector_card.gd:build
 signal junction_arms_cleared  # @AI:SIG emit=hud.gd:clear_junction_arms ; connect=junction_page.gd
 signal crosswalks_state_changed(on: bool)  # @AI:SIG emit=hud.gd:set_crosswalks ; connect=junction_page.gd
 signal lights_state_changed(on: bool)  # @AI:SIG emit=hud.gd:set_lights ; connect=junction_page.gd

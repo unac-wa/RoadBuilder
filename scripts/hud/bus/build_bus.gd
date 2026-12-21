@@ -14,7 +14,8 @@ signal build_mode_changed(mode: int)  # @AI:SIG emit=hud_build_bar.gd:_wire_bus 
 signal build_constraint_toggled(kind: int, on: bool)  # @AI:SIG emit=hud_build_bar.gd:_wire_bus ; connect=signal_router.gd
 signal build_constraint_value_changed(kind: int, value: float)  # @AI:SIG emit=hud_build_bar.gd:_wire_bus ; connect=signal_router.gd
 signal road_preset_selected(preset_id: String)  # @AI:SIG emit=hud_build_bar.gd:_wire_bus ; connect=signal_router.gd
-signal road_preset_save_requested  # @AI:SIG emit=hud_build_bar.gd:_wire_bus ; connect=signal_router.gd
+signal road_preset_save_requested  # @AI:SIG emit=hud_build_bar.gd:_wire_bus,hud.gd:_on_inspector_footer_pressed ; connect=signal_router.gd
+signal road_preset_apply_requested(preset_id: String)  # @AI:SIG emit=presets_panel.gd:apply_selected ; connect=signal_router.gd
 signal road_preset_rename_requested(preset_id: String, new_name: String)
 signal road_preset_delete_requested(preset_id: String)
 signal preserve_curves_toggled(on: bool)  # @AI:SIG emit=hud_build_bar.gd:_wire_bus ; connect=signal_router.gd
@@ -37,4 +38,4 @@ signal build_mode_state_changed(mode: int)  # @AI:SIG emit=hud.gd:set_build_mode
 signal build_constraints_changed(constraint: BuildConstraint)  # @AI:SIG emit=hud.gd:set_build_constraints ; connect=hud.gd:_build_bar
 signal preserve_curves_state_changed(on: bool)  # @AI:SIG emit=hud.gd:set_preserve_curves ; connect=hud.gd:_build_bar
 signal replace_mode_state_changed(on: bool)  # @AI:SIG emit=hud.gd:set_replace_mode ; connect=main_card_block.gd,hud_tool_options.gd:_on_replace_mode_state_changed,hud_action_bar.gd:_on_replace_mode_state_changed
-signal road_presets_changed(presets: Array)  # @AI:SIG emit=hud.gd ; connect=main_card_block.gd,hud_tool_options.gd:_on_road_presets_changed
+signal road_presets_changed(presets: Array)  # @AI:SIG emit=hud.gd ; connect=main_card_block.gd,hud_tool_options.gd:_on_road_presets_changed,presets_panel.gd:build

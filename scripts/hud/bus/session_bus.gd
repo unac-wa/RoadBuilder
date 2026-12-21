@@ -29,7 +29,7 @@ signal tool_state_changed(tool: int)  # @AI:SIG emit=hud.gd:set_tool ; connect=h
 signal history_state_changed(can_undo: bool, can_redo: bool)  # @AI:SIG emit=hud.gd:set_history_state ; connect=main_card_block.gd,hud_top_bar.gd:_on_history_state_changed
 signal measure_changed(text: String)  # @AI:SIG emit=hud.gd:set_measure ; connect=main_card_block.gd
 signal stats_changed(text: String)  # @AI:SIG emit=hud.gd:set_network_stats ; connect=main_card_block.gd
-signal info_changed(text: String)  # @AI:SIG emit=hud.gd:set_info ; connect=status_panel.gd,hud_footer_bar.gd:_on_info
+signal info_changed(text: String)  # @AI:SIG emit=hud.gd:set_info,hud.gd:_on_inspector_footer_pressed,props_panel.gd:_on_facility_apply_requested ; connect=status_panel.gd,hud_footer_bar.gd:_on_info
 signal perf_changed(fps: int, vehicles: int)  # @AI:SIG emit=hud.gd:set_perf_stats ; connect=perf_readout.gd
 signal status_visible_changed(on: bool)  # @AI:SIG emit=main_card_block.gd:_on_status_check_toggled,hud.gd:set_status_visible,hud_top_bar.gd:_on_status_check_toggled,hud_tool_rail.gd:_on_display_toggled ; connect=status_panel.gd,hud.gd:_on_status_visible,hud_top_bar.gd:_on_status_visible_changed,hud_tool_rail.gd:_on_status_visible_changed,hud_footer_bar.gd:_on_visible
-signal selection_mode_changed(mode: int)  # @AI:SIG emit=hud.gd:set_selection_mode ; connect=marking_page.gd,junction_markings.gd,hud_action_bar.gd:_on_selection_mode_changed
+signal selection_mode_changed(mode: int)  # @AI:SIG emit=hud.gd:set_selection_mode ; connect=marking_page.gd,markings_panel.gd:build,junction_markings.gd,inspector_card.gd:build,hud_action_bar.gd:_on_selection_mode_changed

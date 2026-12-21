@@ -322,6 +322,26 @@ func _on_road_preset_save_requested() -> void:
 	hud.set_info("已保存预设 %s,并设为当前道路类型" % preset.name)
 
 
+# @AI:FN <=HudBuildBus.road_preset_apply_requested ; write the picked preset into the selected road
+func _on_road_preset_apply_requested(preset_id: String) -> void:
+	var preset := _find_preset(preset_id)
+	if preset == null:
+		return
+	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
+		hud.set_info("请先选中一条路段再应用预设")
+		return
+	_begin_edit()
+	for id in _batch.targets(_selected_edge):
+		var edge := graph.edges[id]
+		var before := edge.lane_group.total_width()
+		graph.apply_road_presets(PackedInt32Array([id]), preset, false)
+		_apply_lane_width_delta(id, edge, edge.lane_group.total_width() - before)
+	_selected_lane = 0
+	_end_edit("road.preset.apply")
+	_update_info()
+	hud.set_info("已应用预设 %s · %s" % [preset.name, preset.summary()])
+
+
 # @AI:FN <=hud.replace_mode_toggled ; arms click and box replacement, drops line picks
 func _on_replace_mode_toggled(on: bool) -> void:
 	_replace_active = on

@@ -70,10 +70,12 @@ func bind(target: PanelContainer, card_id: String) -> void:
 			_home = Dock.BOTTOM
 			label = "建造"
 	dock = _home
-	var skin := HudStyle.card_style()
-	if _is_strip():
-		skin.set_content_margin_all(8)
-	panel.add_theme_stylebox_override(&"panel", skin)
+	# @AI:WHY custom skin: the new inspector scene ships its own rounded panel stylebox
+	if not panel.has_meta(&"custom_skin"):
+		var skin := HudStyle.card_style()
+		if _is_strip():
+			skin.set_content_margin_all(8)
+		panel.add_theme_stylebox_override(&"panel", skin)
 	panel.custom_minimum_size = Vector2.ZERO
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
@@ -84,7 +86,9 @@ func bind(target: PanelContainer, card_id: String) -> void:
 	header.gui_input.connect(_on_drag.bind(false))
 	collapse.toggle_mode = false
 	collapse.focus_mode = Control.FOCUS_NONE
-	collapse.text = "−"
+	# @AI:WHY icon guard: the new inspector close button draws its own × icon
+	if collapse.icon == null:
+		collapse.text = "−"
 	collapse.tooltip_text = "收起" + label
 	collapse.pressed.connect(_toggle_collapsed)
 
@@ -158,7 +162,9 @@ func refit() -> void:
 	var limit := view - Vector2(EDGE * 2, EDGE * 2)
 	var bottom_span := Vector2(EDGE, view.x - EDGE)
 	var minimum := Vector2(156, 126)
-	var natural := extent + Vector2(42, 68)
+	# @AI:WHY custom chrome: the inspector card has a fixed 85 header + 65 tabs + 80 footer above and below the scroll
+	var chrome_y := 240.0 if panel.has_meta(&"custom_skin") else 68.0
+	var natural := extent + Vector2(42, chrome_y)
 	if _is_strip():
 		minimum = Vector2(428, 54)
 		natural = extent + Vector2(108, 18)

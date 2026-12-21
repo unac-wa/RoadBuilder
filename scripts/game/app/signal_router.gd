@@ -115,6 +115,7 @@ static func bindings(hud: RoadHUD, owner: Node) -> Array[HudBinding]:
 	rows.append(HudBinding.new(HudBuildBus.build_constraint_value_changed, owner._on_build_constraint_value_changed))
 	rows.append(HudBinding.new(HudBuildBus.road_preset_selected, owner._on_road_preset_selected))
 	rows.append(HudBinding.new(HudBuildBus.road_preset_save_requested, owner._on_road_preset_save_requested))
+	rows.append(HudBinding.new(HudBuildBus.road_preset_apply_requested, owner._on_road_preset_apply_requested))
 	rows.append(HudBinding.new(HudBuildBus.preserve_curves_toggled, owner._on_preserve_curves_toggled))
 	rows.append(HudBinding.new(HudBuildBus.build_height_changed, owner._on_build_height_changed))
 	rows.append(HudBinding.new(HudBuildBus.replace_mode_toggled, owner._on_replace_mode_toggled))

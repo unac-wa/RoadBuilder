@@ -1,0 +1,458 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hud/inspector/inspector_card.gd" id="1_card"]
+[ext_resource type="Script" path="res://scripts/hud/inspector/inspector_tabs.gd" id="2_tabs"]
+[ext_resource type="PackedScene" path="res://scenes/hud/inspector/lane_panel.tscn" id="3_surface"]
+[ext_resource type="PackedScene" path="res://scenes/hud/inspector/markings_panel.tscn" id="4_markings"]
+[ext_resource type="PackedScene" path="res://scenes/hud/pages/junction_markings_page.tscn" id="5_junction_markings"]
+[ext_resource type="PackedScene" path="res://scenes/hud/inspector/props_panel.tscn" id="6_props"]
+[ext_resource type="PackedScene" path="res://scenes/hud/inspector/presets_panel.tscn" id="7_presets"]
+[ext_resource type="PackedScene" path="res://scenes/hud/inspector/elevation_panel.tscn" id="8_elevation"]
+[ext_resource type="PackedScene" path="res://scenes/hud/pages/junction_page.tscn" id="9_junction"]
+[ext_resource type="PackedScene" path="res://scenes/hud/pages/signal_page.tscn" id="10_signal"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_tabs"]
+content_margin_left = 16.0
+content_margin_right = 16.0
+bg_color = Color(0, 0, 0, 0)
+border_width_bottom = 1
+border_color = Color(0.216, 0.243, 0.278, 1)
+
+[node name="InspectorCard" type="PanelContainer"]
+custom_minimum_size = Vector2(490, 0)
+script = ExtResource("1_card")
+
+[node name="Body" type="VBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 0
+
+[node name="Header" type="HBoxContainer" parent="Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 85)
+layout_mode = 2
+theme_override_constants/separation = 13
+
+[node name="PadLeft" type="Control" parent="Body/Header"]
+custom_minimum_size = Vector2(22, 0)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="IconTile" type="PanelContainer" parent="Body/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(44, 44)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+
+[node name="Icon" type="TextureRect" parent="Body/Header/IconTile"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(26, 26)
+layout_mode = 2
+size_flags_horizontal = 4
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 3
+
+[node name="TitleBox" type="VBoxContainer" parent="Body/Header"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="TitleLabel" type="Label" parent="Body/Header/TitleBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 21
+text = "双向四车道"
+
+[node name="SubtitleLabel" type="Label" parent="Body/Header/TitleBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.667, 0.698, 0.745, 1)
+theme_override_font_sizes/font_size = 13
+text = "城市道路 / 已选中 1 条路段"
+
+[node name="Spacer" type="Control" parent="Body/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="CollapseButton" type="Button" parent="Body/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(34, 34)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 0
+
+[node name="PadRight" type="Control" parent="Body/Header"]
+custom_minimum_size = Vector2(22, 0)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="TabsWrap" type="PanelContainer" parent="Body"]
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_tabs")
+
+[node name="TabRow" type="HBoxContainer" parent="Body/TabsWrap"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 0
+script = ExtResource("2_tabs")
+
+[node name="SurfaceTab" type="Button" parent="Body/TabsWrap/TabRow"]
+custom_minimum_size = Vector2(0, 64)
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+toggle_mode = true
+
+[node name="Content" type="VBoxContainer" parent="Body/TabsWrap/TabRow/SurfaceTab"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 5
+alignment = 1
+
+[node name="Icon" type="TextureRect" parent="Body/TabsWrap/TabRow/SurfaceTab/Content"]
+custom_minimum_size = Vector2(21, 21)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+stretch_mode = 3
+
+[node name="Label" type="Label" parent="Body/TabsWrap/TabRow/SurfaceTab/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "路面"
+horizontal_alignment = 1
+
+[node name="Underline" type="ColorRect" parent="Body/TabsWrap/TabRow/SurfaceTab"]
+visible = false
+layout_mode = 1
+anchor_left = 0.18
+anchor_top = 1.0
+anchor_right = 0.82
+anchor_bottom = 1.0
+offset_top = -3.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+color = Color(1, 0.568, 0.227, 1)
+
+[node name="MarkingsTab" type="Button" parent="Body/TabsWrap/TabRow"]
+custom_minimum_size = Vector2(0, 64)
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+toggle_mode = true
+
+[node name="Content" type="VBoxContainer" parent="Body/TabsWrap/TabRow/MarkingsTab"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 5
+alignment = 1
+
+[node name="Icon" type="TextureRect" parent="Body/TabsWrap/TabRow/MarkingsTab/Content"]
+custom_minimum_size = Vector2(21, 21)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+stretch_mode = 3
+
+[node name="Label" type="Label" parent="Body/TabsWrap/TabRow/MarkingsTab/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "标线"
+horizontal_alignment = 1
+
+[node name="Underline" type="ColorRect" parent="Body/TabsWrap/TabRow/MarkingsTab"]
+visible = false
+layout_mode = 1
+anchor_left = 0.18
+anchor_top = 1.0
+anchor_right = 0.82
+anchor_bottom = 1.0
+offset_top = -3.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+color = Color(1, 0.568, 0.227, 1)
+
+[node name="PropsTab" type="Button" parent="Body/TabsWrap/TabRow"]
+custom_minimum_size = Vector2(0, 64)
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+toggle_mode = true
+
+[node name="Content" type="VBoxContainer" parent="Body/TabsWrap/TabRow/PropsTab"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 5
+alignment = 1
+
+[node name="Icon" type="TextureRect" parent="Body/TabsWrap/TabRow/PropsTab/Content"]
+custom_minimum_size = Vector2(21, 21)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+stretch_mode = 3
+
+[node name="Label" type="Label" parent="Body/TabsWrap/TabRow/PropsTab/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "设施"
+horizontal_alignment = 1
+
+[node name="Underline" type="ColorRect" parent="Body/TabsWrap/TabRow/PropsTab"]
+visible = false
+layout_mode = 1
+anchor_left = 0.18
+anchor_top = 1.0
+anchor_right = 0.82
+anchor_bottom = 1.0
+offset_top = -3.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+color = Color(1, 0.568, 0.227, 1)
+
+[node name="PresetsTab" type="Button" parent="Body/TabsWrap/TabRow"]
+custom_minimum_size = Vector2(0, 64)
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+toggle_mode = true
+
+[node name="Content" type="VBoxContainer" parent="Body/TabsWrap/TabRow/PresetsTab"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 5
+alignment = 1
+
+[node name="Icon" type="TextureRect" parent="Body/TabsWrap/TabRow/PresetsTab/Content"]
+custom_minimum_size = Vector2(21, 21)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+stretch_mode = 3
+
+[node name="Label" type="Label" parent="Body/TabsWrap/TabRow/PresetsTab/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "预设"
+horizontal_alignment = 1
+
+[node name="Underline" type="ColorRect" parent="Body/TabsWrap/TabRow/PresetsTab"]
+visible = false
+layout_mode = 1
+anchor_left = 0.18
+anchor_top = 1.0
+anchor_right = 0.82
+anchor_bottom = 1.0
+offset_top = -3.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+color = Color(1, 0.568, 0.227, 1)
+
+[node name="JunctionTab" type="Button" parent="Body/TabsWrap/TabRow"]
+custom_minimum_size = Vector2(0, 64)
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+toggle_mode = true
+
+[node name="Content" type="VBoxContainer" parent="Body/TabsWrap/TabRow/JunctionTab"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 5
+alignment = 1
+
+[node name="Icon" type="TextureRect" parent="Body/TabsWrap/TabRow/JunctionTab/Content"]
+custom_minimum_size = Vector2(21, 21)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+stretch_mode = 3
+
+[node name="Label" type="Label" parent="Body/TabsWrap/TabRow/JunctionTab/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "路口"
+horizontal_alignment = 1
+
+[node name="Underline" type="ColorRect" parent="Body/TabsWrap/TabRow/JunctionTab"]
+visible = false
+layout_mode = 1
+anchor_left = 0.18
+anchor_top = 1.0
+anchor_right = 0.82
+anchor_bottom = 1.0
+offset_top = -3.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+color = Color(1, 0.568, 0.227, 1)
+
+[node name="SignalTab" type="Button" parent="Body/TabsWrap/TabRow"]
+custom_minimum_size = Vector2(0, 64)
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+toggle_mode = true
+
+[node name="Content" type="VBoxContainer" parent="Body/TabsWrap/TabRow/SignalTab"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 5
+alignment = 1
+
+[node name="Icon" type="TextureRect" parent="Body/TabsWrap/TabRow/SignalTab/Content"]
+custom_minimum_size = Vector2(21, 21)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+stretch_mode = 3
+
+[node name="Label" type="Label" parent="Body/TabsWrap/TabRow/SignalTab/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "红绿灯"
+horizontal_alignment = 1
+
+[node name="Underline" type="ColorRect" parent="Body/TabsWrap/TabRow/SignalTab"]
+visible = false
+layout_mode = 1
+anchor_left = 0.18
+anchor_top = 1.0
+anchor_right = 0.82
+anchor_bottom = 1.0
+offset_top = -3.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+color = Color(1, 0.568, 0.227, 1)
+
+[node name="Scroll" type="ScrollContainer" parent="Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 660)
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="Content" type="VBoxContainer" parent="Body/Scroll"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(448, 620)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 0
+
+[node name="SurfacePage" parent="Body/Scroll/Content" instance=ExtResource("3_surface")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="MarkingsPage" type="VBoxContainer" parent="Body/Scroll/Content"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 0
+
+[node name="RoadMarkings" parent="Body/Scroll/Content/MarkingsPage" instance=ExtResource("4_markings")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="JunctionMarkings" parent="Body/Scroll/Content/MarkingsPage" instance=ExtResource("5_junction_markings")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="PropsPage" parent="Body/Scroll/Content" instance=ExtResource("6_props")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="PresetsPage" parent="Body/Scroll/Content" instance=ExtResource("7_presets")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="ElevationPage" parent="Body/Scroll/Content" instance=ExtResource("8_elevation")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="JunctionPage" parent="Body/Scroll/Content" instance=ExtResource("9_junction")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="SignalPage" parent="Body/Scroll/Content" instance=ExtResource("10_signal")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="Footer" type="PanelContainer" parent="Body"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="FooterButton" type="Button" parent="Body/Footer"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+focus_mode = 0
+
+[node name="Content" type="HBoxContainer" parent="Body/Footer/FooterButton"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="FooterIcon" type="TextureRect" parent="Body/Footer/FooterButton/Content"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(19, 19)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 3
+
+[node name="FooterLabel" type="Label" parent="Body/Footer/FooterButton/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.09, 0.102, 0.118, 1)
+theme_override_font_sizes/font_size = 16
+text = "保存为道路预设"

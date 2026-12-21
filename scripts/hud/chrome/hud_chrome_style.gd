@@ -106,6 +106,9 @@ const ICONS: Dictionary = {
 # @AI:VAR texture cache: name|size|colour -> generated ImageTexture
 static var _icon_cache: Dictionary = {}
 
+# @AI:VAR bold face: generated once from the fallback font for titles and CTA buttons
+static var _bold_face: FontVariation
+
 
 # @AI:FN <=all chrome scripts ; tinted vector icon generated from the path table
 static func icon(name: String, size: int, color: Color) -> Texture2D:
@@ -223,6 +226,92 @@ static func style_primary(button: Button, radius: int = RADIUS_TILE, pad_h: floa
 	button.add_theme_color_override(&"font_disabled_color", COLOR_DIM)
 	button.focus_mode = Control.FOCUS_NONE
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+
+# @AI:FN <=inspector pages ; dark dropdown tile + matching popup menu skin
+static func style_option(option: OptionButton, radius: int = RADIUS_SMALL, pad_h: float = 10.0, pad_v: float = 5.0) -> void:
+	option.add_theme_stylebox_override(&"normal", tile_box(radius, pad_h, pad_v))
+	option.add_theme_stylebox_override(&"hover", flat_box(COLOR_TILE_HOVER, Color(1.0, 1.0, 1.0, 0.08), radius, 1, pad_h, pad_v))
+	option.add_theme_stylebox_override(&"pressed", flat_box(COLOR_TILE_PRESSED, COLOR_ACCENT, radius, 1, pad_h, pad_v))
+	option.add_theme_stylebox_override(&"focus", StyleBoxEmpty.new())
+	option.add_theme_color_override(&"font_color", COLOR_TEXT)
+	option.add_theme_color_override(&"font_hover_color", COLOR_TEXT)
+	option.add_theme_color_override(&"font_pressed_color", COLOR_TEXT)
+	option.add_theme_color_override(&"font_hover_pressed_color", COLOR_TEXT)
+	option.add_theme_color_override(&"font_focus_color", COLOR_TEXT)
+	option.add_theme_color_override(&"font_disabled_color", COLOR_DIM)
+	option.add_theme_font_size_override(&"font_size", FONT_SMALL + 1)
+	option.focus_mode = Control.FOCUS_NONE
+	option.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	style_popup_menu(option.get_popup())
+
+
+# @AI:FN <=style_option, inspector pages ; dark popup menu with orange hover row
+static func style_popup_menu(menu: PopupMenu) -> void:
+	menu.add_theme_stylebox_override(&"panel", flat_box(COLOR_PANEL, COLOR_BORDER, 8, 1, 6.0, 6.0))
+	menu.add_theme_stylebox_override(&"hover", flat_box(COLOR_ACCENT, COLOR_ACCENT, RADIUS_SMALL, 0, 8.0, 4.0))
+	menu.add_theme_color_override(&"font_color", COLOR_TEXT)
+	menu.add_theme_color_override(&"font_hover_color", COLOR_ON_ACCENT)
+	menu.add_theme_color_override(&"font_disabled_color", COLOR_DIM)
+	menu.add_theme_font_size_override(&"font_size", FONT_SMALL + 1)
+
+
+# @AI:FN <=inspector pages ; dark number / text field tile
+static func style_line_edit(edit: LineEdit, radius: int = RADIUS_TILE, pad_h: float = 12.0, pad_v: float = 7.0) -> void:
+	edit.add_theme_stylebox_override(&"normal", tile_box(radius, pad_h, pad_v))
+	edit.add_theme_stylebox_override(&"focus", flat_box(COLOR_TILE, COLOR_ACCENT, radius, 1, pad_h, pad_v))
+	edit.add_theme_stylebox_override(&"read_only", flat_box(COLOR_TILE, Color(1.0, 1.0, 1.0, 0.03), radius, 1, pad_h, pad_v))
+	edit.add_theme_color_override(&"font_color", COLOR_TEXT)
+	edit.add_theme_color_override(&"font_uneditable_color", COLOR_MUTED)
+	edit.add_theme_color_override(&"font_placeholder_color", COLOR_DIM)
+	edit.add_theme_color_override(&"caret_color", COLOR_ACCENT)
+	edit.add_theme_font_size_override(&"font_size", FONT_BODY + 1)
+
+
+# @AI:FN <=inspector pages ; toggle tile: orange tinted border + text when pressed
+static func style_toggle_tile(button: Button, radius: int = RADIUS_TILE, pad_h: float = 10.0, pad_v: float = 8.0) -> void:
+	style_tile(button, radius, pad_h, pad_v)
+	button.toggle_mode = true
+	button.add_theme_font_size_override(&"font_size", FONT_SMALL + 1)
+	button.add_theme_color_override(&"font_color", COLOR_TEXT_SOFT)
+	button.add_theme_color_override(&"font_hover_color", COLOR_TEXT)
+	button.add_theme_color_override(&"font_pressed_color", COLOR_ACCENT_HOVER)
+	button.add_theme_color_override(&"font_hover_pressed_color", COLOR_ACCENT_HOVER)
+	button.add_theme_color_override(&"font_focus_color", COLOR_TEXT_SOFT)
+	button.add_theme_color_override(&"font_disabled_color", COLOR_DIM)
+	button.add_theme_color_override(&"icon_normal_color", COLOR_TEXT_SOFT)
+	button.add_theme_color_override(&"icon_hover_color", COLOR_TEXT)
+	button.add_theme_color_override(&"icon_pressed_color", COLOR_ACCENT_HOVER)
+	button.add_theme_color_override(&"icon_hover_pressed_color", COLOR_ACCENT_HOVER)
+	button.add_theme_color_override(&"icon_focus_color", COLOR_TEXT_SOFT)
+	button.add_theme_color_override(&"icon_disabled_color", COLOR_DIM)
+
+
+# @AI:FN <=inspector pages ; flat secondary tile button with soft text
+static func style_soft_tile(button: Button, radius: int = RADIUS_TILE, pad_h: float = 10.0, pad_v: float = 8.0) -> void:
+	style_tile(button, radius, pad_h, pad_v)
+	button.add_theme_font_size_override(&"font_size", FONT_SMALL + 1)
+	button.add_theme_color_override(&"font_color", COLOR_TEXT_SOFT)
+	button.add_theme_color_override(&"font_hover_color", COLOR_TEXT)
+	button.add_theme_color_override(&"font_pressed_color", COLOR_ACCENT_HOVER)
+	button.add_theme_color_override(&"font_hover_pressed_color", COLOR_ACCENT_HOVER)
+	button.add_theme_color_override(&"font_focus_color", COLOR_TEXT_SOFT)
+	button.add_theme_color_override(&"font_disabled_color", COLOR_DIM)
+	button.add_theme_color_override(&"icon_normal_color", COLOR_TEXT_SOFT)
+	button.add_theme_color_override(&"icon_hover_color", COLOR_TEXT)
+	button.add_theme_color_override(&"icon_pressed_color", COLOR_ACCENT_HOVER)
+	button.add_theme_color_override(&"icon_hover_pressed_color", COLOR_ACCENT_HOVER)
+	button.add_theme_color_override(&"icon_focus_color", COLOR_TEXT_SOFT)
+	button.add_theme_color_override(&"icon_disabled_color", COLOR_DIM)
+
+
+# @AI:FN <=inspector pages ; bold face generated once from the fallback font
+static func bold_font(weight: float = 0.55) -> Font:
+	if _bold_face == null:
+		_bold_face = FontVariation.new()
+		_bold_face.base_font = ThemeDB.fallback_font
+		_bold_face.variation_embolden = weight
+	return _bold_face
 
 
 # @AI:FN <=chrome panels ; one pixel line used as divider in hbox / vbox

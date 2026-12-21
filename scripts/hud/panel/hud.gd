@@ -2,8 +2,8 @@ class_name RoadHUD
 extends CanvasLayer
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=hud_shell|extends=CanvasLayer|deps=bus/*.gd,hud_style.gd,block_base.gd,hud_card.gd,hud_tab_bar.gd,hide_button.gd,ui_theme.gd,hud.tscn,chrome/hud_chrome.tscn,hud_inspector_card.tscn,hud_build_bar.tscn,signal_map_editor.tscn,radial_menu.gd,save_confirm_button.gd,surface_page.gd,lane_page.gd,marking_page.gd,junction_markings.gd,junction_page.gd,signal_page.gd,presets_page.gd,props_page.gd,marking_popup.gd,perf_readout.gd|callers=main.gd,main_ui.gd,main_base.gd,main_input.gd|next=none|risk=3
-#@ai:tags=hud,shell,assembly,bus,card,tab,layout,ui.scale,hide,window,status,chrome,radial,wheel,facade,build.bar,lazy.slot,typed.page
+#@ai:role=hud_shell|extends=CanvasLayer|deps=bus/*.gd,hud_style.gd,block_base.gd,hud_card.gd,hud_tab_bar.gd,hide_button.gd,ui_theme.gd,hud.tscn,chrome/hud_chrome.tscn,inspector/hud_inspector_card.tscn,inspector/inspector_card.gd,inspector/lane_panel.gd,inspector/markings_panel.gd,inspector/props_panel.gd,inspector/presets_panel.gd,inspector/elevation_panel.gd,hud_build_bar.tscn,signal_map_editor.tscn,radial_menu.gd,save_confirm_button.gd,junction_markings.gd,junction_page.gd,signal_page.gd,marking_popup.gd,perf_readout.gd|callers=main.gd,main_ui.gd,main_base.gd,main_input.gd|next=none|risk=3
+#@ai:tags=hud,shell,assembly,bus,card,tab,layout,ui.scale,hide,window,status,chrome,radial,wheel,facade,build.bar,lazy.slot,typed.page,inspector
 # @AI:INVARIANT shell owns the eight region buses: blocks never reference each other
 # @AI:INVARIANT every public set_* turns into one bus emission, no widget is touched here
 # @AI:INVARIANT cards and tabs manage their own widgets; this file assembles, scales and persists
@@ -18,7 +18,7 @@ const WINDOW_MATCH_TOLERANCE := 8
 const BUILD_BAR_SCENE := "res://scenes/hud/hud_build_bar.tscn"
 
 # @AI:VAR inspector scene: loaded on the first selection, hud.tscn only keeps a placeholder slot
-const INSPECTOR_CARD_SCENE := "res://scenes/hud/hud_inspector_card.tscn"
+const INSPECTOR_CARD_SCENE := "res://scenes/hud/inspector/hud_inspector_card.tscn"
 
 # @AI:VAR signal map editor scene: instantiated on the first junction map request
 const SIGNAL_MAP_EDITOR_SCENE := preload("res://scenes/hud/signal_map_editor.tscn")
@@ -91,21 +91,22 @@ var _chrome: HudChrome
 var building_panel: Control
 
 # @AI:VAR tabs: the row widget owns buttons and pages, the shell only binds them
-var _tab_bar: HudTabBar
+var _tab_bar: HudInspectorTabs
 
 # @AI:VAR blocks: attached in dependency order, floating ones also get layout calls
 var _blocks: Array[HudBlock] = []
 
 # @AI:VAR inspector pages: resolved and attached only when the card is first created
 var _inspector_blocks: Array[HudBlock] = []
-var _surface_page: HudSurfacePage
-var _lane_page: HudLanePage
-var _marking_page: HudMarkingPage
+var _inspector_card: HudInspectorCard
+var _surface_page: HudSurfacePanel
+var _markings_page: HudMarkingsPanel
 var _junction_markings: HudJunctionMarkings
 var _junction_page: HudJunctionPage
 var _signal_page: HudSignalPage
-var _presets_page: HudPresetsPage
-var _props_page: HudPropsPage
+var _presets_page: HudPresetsPanel
+var _props_page: HudFacilityPanel
+var _elevation_page: HudElevationPanel
 var _marking_popup: HudMarkingPopup
 var _status_block: HudFooterBar
 var _perf_block: HudPerfReadout
@@ -125,6 +126,9 @@ var _bar_preserve := true
 # @AI:VAR boot pushes: the inspector is lazy, the default surface values arrive before its pages
 var _pending_values: Array[float] = []
 var _pending_stop_solid := -1.0
+
+# @AI:VAR selection: last mirrored mode, footer routing reads it for shared tabs
+var _selection_mode := SelectionMode.NONE
 
 # @AI:VAR responsive shell: canvas content scale, user zoom, hidden state
 var _ui_scale_percent := HudStyle.UI_SCALE_PERCENT_DEFAULT
@@ -186,17 +190,18 @@ func _collect_blocks() -> void:
 # @AI:FN <=_ensure_inspector ; resolve the inspector pages once the card scene exists
 func _collect_inspector_blocks() -> void:
 	var inspector_box := _prop_card.content
-	_surface_page = inspector_box.get_node("SurfacePage") as HudSurfacePage
-	_lane_page = inspector_box.get_node("LanePage") as HudLanePage
-	_marking_page = inspector_box.get_node("MarkingsPage/RoadMarkings") as HudMarkingPage
+	_inspector_card = _prop_card.panel as HudInspectorCard
+	_surface_page = inspector_box.get_node("SurfacePage") as HudSurfacePanel
+	_markings_page = inspector_box.get_node("MarkingsPage/RoadMarkings") as HudMarkingsPanel
 	_junction_markings = inspector_box.get_node("MarkingsPage/JunctionMarkings") as HudJunctionMarkings
-	_presets_page = inspector_box.get_node("PresetsPage") as HudPresetsPage
-	_props_page = inspector_box.get_node("PropsPage") as HudPropsPage
+	_presets_page = inspector_box.get_node("PresetsPage") as HudPresetsPanel
+	_props_page = inspector_box.get_node("PropsPage") as HudFacilityPanel
+	_elevation_page = inspector_box.get_node("ElevationPage") as HudElevationPanel
 	_junction_page = inspector_box.get_node("JunctionPage") as HudJunctionPage
 	_signal_page = inspector_box.get_node("SignalPage") as HudSignalPage
 	_inspector_blocks = [
-		_surface_page, _lane_page, _marking_page, _junction_markings,
-		_junction_page, _signal_page, _presets_page, _props_page,
+		_surface_page, _markings_page, _junction_markings,
+		_junction_page, _signal_page, _presets_page, _props_page, _elevation_page,
 	]
 
 
@@ -218,7 +223,7 @@ func _attach_list(blocks: Array[HudBlock]) -> void:
 # @AI:FN <=_ensure_inspector ; hand the page set to the scene tab row widget
 func _bind_tabs() -> void:
 	var box := _prop_card.content
-	_tab_bar = box.get_node("TabRow") as HudTabBar
+	_tab_bar = _prop_card.panel.get_node("Body/TabsWrap/TabRow") as HudInspectorTabs
 	if _tab_bar == null:
 		return
 	var pages: Dictionary[int, Control] = {
@@ -228,15 +233,13 @@ func _bind_tabs() -> void:
 		Tab.PRESETS: box.get_node("PresetsPage") as Control,
 		Tab.JUNCTION: box.get_node("JunctionPage") as Control,
 		Tab.SIGNAL: box.get_node("SignalPage") as Control,
+		Tab.ELEVATION: box.get_node("ElevationPage") as Control,
 	}
-	pages[Tab.LANES] = _lane_page
-	for group in ["Elevation", "Advanced"]:
-		var page := box.get_node(group + "Page") as Control
-		pages[Tab.ELEVATION if group == "Elevation" else Tab.ADVANCED] = page
-		HudStyle.adopt_collapsible(page.get_node(group + "Header"), page.get_node(group + "Body"), page.get_node(group + "Header/" + group + "Arrow"))
 	_tab_bar.bind_pages(pages, _prop_card.scroll)
-	_tab_bar.folds_changed.connect(_save_layout)
+	_tab_bar.view_changed.connect(func(_view: int) -> void: _save_layout())
 	_tab_bar.tab_selected.connect(func(tab: int) -> void: HudSessionBus.inspector_tab_selected.emit(tab))
+	if _inspector_card != null:
+		_inspector_card.footer_pressed.connect(_on_inspector_footer_pressed)
 
 
 # @AI:FN <=blocks ; open one inspector tab without echoing a button press
@@ -249,8 +252,8 @@ func open_section(tab: int) -> void:
 func open_lane_kind() -> void:
 	open_section(Tab.LANES)
 	await get_tree().process_frame
-	if _lane_page != null and _lane_page.is_visible_in_tree():
-		_lane_page.open_kind_menu()
+	if _surface_page != null and _surface_page.is_visible_in_tree():
+		_surface_page.open_kind_menu()
 
 
 func show_tab(tab_id: int) -> void:
@@ -530,8 +533,14 @@ func set_elevation(height_a: float, height_b: float, ramp_a: float, ramp_b: floa
 	HudSurfaceBus.elevation_changed.emit(height_a, height_b, ramp_a, ramp_b)
 
 
+# @AI:FN <=selection_presenter.gd ; pushes the selected edge length for the elevation preview
+func set_edge_metrics(length: float) -> void:
+	HudSurfaceBus.edge_metrics_changed.emit(length)
+
+
 # @AI:FN <=selection_presenter.gd ; road vs junction decides the visible tabs
 func set_selection_mode(mode: int) -> void:
+	_selection_mode = mode
 	if mode != SelectionMode.NONE:
 		_ensure_inspector()
 	if _prop_card != null:
@@ -539,7 +548,7 @@ func set_selection_mode(mode: int) -> void:
 	_on_inspector_visibility_changed()
 	if _tab_bar != null:
 		if mode == SelectionMode.ROAD:
-			_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.SURFACE, Tab.LANES, Tab.ELEVATION, Tab.ADVANCED, Tab.MARKINGS, Tab.PROPS, Tab.PRESETS]), mode)
+			_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.SURFACE, Tab.MARKINGS, Tab.PROPS, Tab.PRESETS]), mode)
 		elif mode == SelectionMode.JUNCTION:
 			_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.JUNCTION, Tab.SIGNAL, Tab.MARKINGS, Tab.PROPS]), mode)
 	# @AI:VAR blocks toggle their own sections: road markings vs junction markings
@@ -650,14 +659,14 @@ func close_marking_popup() -> void:
 
 # @AI:FN <=main_base.gd hover ; highlight one road marking row
 func highlight_marking_row(slot: int) -> void:
-	if _marking_page != null:
-		_marking_page.highlight_row(slot)
+	if _markings_page != null:
+		_markings_page.highlight_row(slot)
 
 
 # @AI:FN <=main_base.gd popup ; short label of one road slot
 func marking_label(slot: int) -> String:
-	if _marking_page != null:
-		return _marking_page.marking_label(slot)
+	if _markings_page != null:
+		return _markings_page.marking_label(slot)
 	return ""
 
 
@@ -928,6 +937,8 @@ func _ensure_inspector() -> void:
 		return
 	_prop_card.panel.visibility_changed.connect(_on_inspector_visibility_changed)
 	_collect_inspector_blocks()
+	if _inspector_card != null:
+		_inspector_card.attach(self)
 	_attach_list(_inspector_blocks)
 	_bind_tabs()
 	_apply_ui_scale_percent(_ui_scale_percent)
@@ -944,6 +955,27 @@ func _on_inspector_visibility_changed() -> void:
 		_chrome.set_inspector_open(is_inspector_open())
 
 
+# @AI:FN <=hud_inspector_card.gd:footer_pressed ; route the fixed CTA of the active page
+func _on_inspector_footer_pressed(view: int) -> void:
+	match view:
+		Tab.SURFACE:
+			HudBuildBus.road_preset_save_requested.emit()
+		Tab.MARKINGS:
+			if _selection_mode == SelectionMode.JUNCTION:
+				HudJunctionBus.junction_apply_requested.emit()
+			else:
+				HudMarkingBus.markings_apply_requested.emit()
+		Tab.PROPS:
+			HudPropBus.facility_apply_requested.emit()
+		Tab.PRESETS:
+			if _presets_page == null or not _presets_page.apply_selected():
+				HudSessionBus.info_changed.emit("请先选择一个道路预设")
+		Tab.ELEVATION:
+			show_tab(Tab.SURFACE)
+		Tab.JUNCTION, Tab.SIGNAL:
+			HudJunctionBus.junction_apply_requested.emit()
+
+
 # @AI:FN <=_ensure_inspector ; boot defaults landed before the surface page existed
 func _replay_pending_surface() -> void:
 	if not _pending_values.is_empty():
@@ -958,8 +990,8 @@ func set_save_slots(slots: Array[SaveSlot], select_index: int = -1) -> void:
 	_chrome.set_save_slots(slots, select_index)
 
 
-# @AI:FN <=lane page API ; insertion spot picked by the row buttons
+# @AI:FN <=surface panel API ; insertion spot picked by the row buttons
 func lane_insert_index() -> int:
-	if _lane_page != null:
-		return _lane_page.lane_insert_index()
+	if _surface_page != null:
+		return _surface_page.lane_insert_index()
 	return InsertPos.BELOW
