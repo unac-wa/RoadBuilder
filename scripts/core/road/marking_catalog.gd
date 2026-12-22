@@ -47,6 +47,15 @@ static func form_count() -> int:
 
 
 # @AI:BLOCK tags=marking.auto.spec,flow,boundary
+# 负编号是独立标线槽位，只有内部车道分界能用作车道索引。
+static func auto_slot(lanes: Array[Lane], slot: int) -> Vector3i:
+	if slot >= 1 and slot < lanes.size():
+		return auto_boundary(lanes, slot)
+	if slot == RoadEdge.SLOT_CROSSWALK_A or slot == RoadEdge.SLOT_CROSSWALK_B:
+		return Vector3i(RoadEdge.MarkingForm.AUTO, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+	return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+
+
 # @AI:FN <=context/mesh_context.gd:auto_boundary, paint/mesh_marking_rules.gd:flow_forward ; travel direction of nearest non-median lane, -1 = none
 static func flow_forward(lanes: Array[Lane], index: int, step: int) -> int:
 	var i := index

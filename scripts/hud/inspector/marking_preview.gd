@@ -186,7 +186,7 @@ func set_highlight(slot: int) -> void:
 
 
 # @AI:FN <=markings_panel.gd:_sync_ui ; resolve AUTO like the mesh: x=form y=colour z=pattern
-# @AI:WHY single source: MarkingCatalog.auto_boundary is the mesh rule, preview and params never drift
+# @AI:WHY use the same slot defaults as the marking inspector
 func resolved_spec(slot: int) -> Vector3i:
 	var form := clampi(int(_forms.get(slot, RoadEdge.MarkingForm.AUTO)), 0, RoadEdge.MARKING_FORM_COUNT - 1)
 	var pattern := clampi(int(_patterns.get(slot, RoadEdge.MarkingPattern.AUTO)), 0, RoadEdge.MARKING_PATTERN_COUNT - 1)
@@ -200,15 +200,10 @@ func resolved_spec(slot: int) -> Vector3i:
 	return Vector3i(resolved_form, resolved_color, resolved_pattern)
 
 
-# @AI:FN <=resolved_spec ; mirrors old marking_page.gd:auto_marking_spec
+# @AI:FN <=resolved_spec ; shared marking defaults
 # @AI:INVARIANT interior slots are the right-lane index 1..n-1, negatives are group/curb/stop/crosswalk
 func _auto_spec(slot: int) -> Vector3i:
-	var lanes := _display_lanes()
-	if slot >= 1 and slot < lanes.size():
-		return MarkingCatalog.auto_boundary(lanes, slot)
-	if slot == RoadEdge.SLOT_CROSSWALK_A or slot == RoadEdge.SLOT_CROSSWALK_B:
-		return Vector3i(RoadEdge.MarkingForm.AUTO, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
-	return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+	return MarkingCatalog.auto_slot(_display_lanes(), slot)
 
 
 # @AI:FN <=_auto_spec, _lane_edges, _draw_lanes ; real lanes when aligned, otherwise equal fallback lanes

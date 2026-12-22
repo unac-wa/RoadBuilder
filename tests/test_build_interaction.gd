@@ -84,8 +84,45 @@ func _ready() -> void:
 	await _test_curve_ramp_pair()
 	await _test_failed_connections_rollback()
 	await _test_collision_and_capture()
+	await _test_transition_marking_selection()
 	print("build interaction: ALL PASS" if _failures == 0 else "build interaction: %d FAILURES" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
+
+
+func _test_transition_marking_selection() -> void:
+	_editor._on_clear_requested()
+	_editor._set_tool(RoadHUD.Tool.SELECT)
+	var graph := _editor.graph
+	var a := graph.add_node(Vector3(-60, 0, 0))
+	var seam := graph.add_node(Vector3.ZERO)
+	var b := graph.add_node(Vector3(60, 0, 0))
+	var lanes := LaneGroup.new()
+	lanes.replace_lanes([Lane.new(3.5, Lane.Kind.MOTOR, true), Lane.new(3.5, Lane.Kind.MOTOR, false)])
+	var settings := RoadDefaults.new()
+	settings.width = 12.0
+	graph.add_edge(a, seam, settings, lanes)
+	settings.width = 16.0
+	graph.add_edge(seam, b, settings, lanes)
+	await _editor.builder.mesh_rebuilt
+	var fixtures := _editor.builder.get_transition_seams(seam)
+	_check(fixtures.any(func(row: Dictionary) -> bool: return row["slot_a"] == RoadEdge.SLOT_CURB_RIGHT),
+		"transition fixture exposes the right curb slot")
+	var rows: Array[JunctionMarkingEntry] = []
+	var capture := func(entries: Array) -> void: rows.assign(entries)
+	HudJunctionBus.junction_markings_changed.connect(capture)
+	_editor._select_click(Vector3.ZERO)
+	HudJunctionBus.junction_markings_changed.disconnect(capture)
+	var curb := false
+	var divider := false
+	for row in rows:
+		var key := _editor._parse_transition_key(row.key)
+		if key.size() != 5:
+			continue
+		if key[2] == RoadEdge.SLOT_CURB_RIGHT:
+			curb = row.auto_spec == Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+		elif key[2] == 1:
+			divider = row.auto_spec == Vector3i(RoadEdge.MarkingForm.DASH_4_6, RoadEdge.MarkingColor.YELLOW, RoadEdge.MarkingPattern.SINGLE)
+	_check(curb and divider, "selecting the transition resolves both the right curb and the opposing-lane divider")
 
 
 func _test_segment_preview() -> void:

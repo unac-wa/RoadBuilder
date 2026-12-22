@@ -313,14 +313,10 @@ func _auto_spec(slot: int) -> Vector3i:
 
 
 # @AI:FN <=_auto_spec ; lane list in, resolved spec out
-# @AI:WHY single source: MarkingCatalog.auto_boundary is the mesh rule, HUD labels never drift from paint
+# @AI:WHY use the same slot defaults as the transition inspector and marking preview
 # @AI:INVARIANT interior slots are the right-lane index 1..n-1, negatives are group/curb/stop/crosswalk
 func auto_marking_spec(lanes: Array[Lane], slot: int) -> Vector3i:
-	if slot >= 1 and slot < lanes.size():
-		return MarkingCatalog.auto_boundary(lanes, slot)
-	if slot == RoadEdge.SLOT_CROSSWALK_A or slot == RoadEdge.SLOT_CROSSWALK_B:
-		return Vector3i(RoadEdge.MarkingForm.AUTO, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
-	return Vector3i(RoadEdge.MarkingForm.SOLID, RoadEdge.MarkingColor.WHITE, RoadEdge.MarkingPattern.SINGLE)
+	return MarkingCatalog.auto_slot(lanes, slot)
 
 
 # @AI:BLOCK tags=marking.label

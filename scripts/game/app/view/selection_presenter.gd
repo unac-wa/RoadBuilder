@@ -863,7 +863,7 @@ func _build_junction_markings(nid: int) -> Array[JunctionMarkingEntry]:
 			# @AI:WHY AUTO text: the seam inherits the a-side road slot, so resolve against that edge
 			var auto_spec := Vector3i(-1, -1, -1)
 			if graph.edges.has(ea):
-				auto_spec = MarkingCatalog.auto_boundary(graph.edges[ea].lane_group.lanes, sa)
+				auto_spec = MarkingCatalog.auto_slot(graph.edges[ea].lane_group.lanes, sa)
 			entries.append(JunctionMarkingEntry.new(
 				_junction_transition_key(nid, ea, sa, eb, sb),
 				seam_form,
