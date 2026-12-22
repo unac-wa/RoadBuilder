@@ -42,6 +42,8 @@ static func full(graph, curve_of: Callable) -> LaneGraph:
 static func _sample_curves(graph, curve_of: Callable) -> Dictionary:
 	var curves := {}
 	for edge_id in graph.edges:
+		if LaneGraphSource._is_sidewalk(graph.edges[edge_id]):
+			continue
 		var curve: CurveSample = curve_of.call(int(edge_id))
 		if curve == null or curve.total <= 0.0:
 			continue

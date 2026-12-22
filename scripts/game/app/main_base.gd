@@ -898,6 +898,11 @@ func _resolve_arm_node(arm: Dictionary) -> int:
 
 # @AI:FN <=hud.road_preset_selected ; cache one template edge copied by every new road
 func _set_build_preset(preset: RoadPreset) -> void:
+	var next_kind := preset.kind if preset != null else RoadEdge.Kind.ROAD
+	if next_kind != _build_kind():
+		_reset_build_draft()
+		if _tool == RoadHUD.Tool.BUILD:
+			_clear_selection()
 	_build_preset = preset
 	_preset_edge = null
 	hud.set_active_build_preset(preset.id if preset != null else "")
@@ -1027,6 +1032,11 @@ func _add_edge(a: int, b: int) -> int:
 
 
 # @AI:FN <=main_input.gd:_curve_click, _build_target, _attach_fresh_node, _show_preview_segments ; width in use
+func _build_kind() -> RoadEdge.Kind:
+	var template := _preset_edge if _preset_edge != null else _road_template
+	return template.kind if template != null else RoadEdge.Kind.ROAD
+
+
 func _build_width() -> float:
 	if _preset_edge != null:
 		return _preset_edge.width
@@ -1046,6 +1056,7 @@ func _edge_height_allows(edge_id: int, point: Vector3, target_height: float) -> 
 
 # Placement state shared by input, preview and the tool switch handlers.
 class BuildPlacement:
+	var curb := false
 	var requested := Vector3.ZERO
 	var position := Vector3.ZERO
 	var node := -1
@@ -1164,7 +1175,7 @@ func _draft_start_height() -> float:
 	var junction := graph.junction_group(_draft_start_junction)
 	if junction != null:
 		return graph.get_node_height(junction.rep)
-	if _chain_pending_edge >= 0 and not is_nan(_draft_start_deck):
+	if not is_nan(_draft_start_deck):
 		return _draft_start_deck
 	if not _transition_first.is_empty():
 		var node := int(_transition_first.get("node", -1))

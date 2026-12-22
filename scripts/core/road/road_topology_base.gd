@@ -151,7 +151,12 @@ func _split_params(edge_id: int, point: Vector3, reuse_node: int, guard: float =
 	if curve == null or curve.points.size() < 2:
 		return {}
 	if reuse_node != -1:
-		if not graph.nodes.has(reuse_node) or edge.has_node(reuse_node):
+		if not graph.nodes.has(reuse_node) or edge.has_node(reuse_node) or not graph.node_accepts_kind(reuse_node, edge.kind):
+			return {}
+		var group := graph.junction_of(reuse_node)
+		if group >= 0 and (group == graph.junction_of(edge.a) or group == graph.junction_of(edge.b)):
+			return {}
+		if graph.edge_between(edge.a, reuse_node) != -1 or graph.edge_between(reuse_node, edge.b) != -1:
 			return {}
 		point = graph.nodes[reuse_node]
 	# @AI:WHY the reach shrinks with the drawn band: trim-heavy junctions leave a narrow strip, and a
@@ -419,8 +424,8 @@ func _split_resolved_edge(edge_id: int, curve: CurveSample, t: float, split_poin
 		node_id = graph.add_node(split_point, elevation)
 	else:
 		graph.set_node_height(node_id, elevation)
-	var lower_id := graph.add_edge(edge.a, node_id, null, edge.lane_group)
-	var upper_id := graph.add_edge(node_id, edge.b, null, edge.lane_group)
+	var lower_id := graph.add_edge(edge.a, node_id, null, edge.lane_group, edge.kind)
+	var upper_id := graph.add_edge(node_id, edge.b, null, edge.lane_group, edge.kind)
 	if lower_id == -1 or upper_id == -1:
 		return {}
 	var lower: RoadEdge = graph.edges[lower_id]
@@ -496,13 +501,15 @@ func dissolve_node(node_id: int) -> int:
 	var second_id := int(ids[1])
 	var first: RoadEdge = graph.edges[first_id]
 	var second: RoadEdge = graph.edges[second_id]
+	if first.kind != second.kind:
+		return -1
 	var n1 := first.other_node(node_id)
 	var n2 := second.other_node(node_id)
 	if not graph.nodes.has(n1) or not graph.nodes.has(n2) or n1 == n2:
 		return -1
 	if graph.edge_between(n1, n2) != -1:
 		return -1
-	var new_id := graph.add_edge(n1, n2, null, first.lane_group)
+	var new_id := graph.add_edge(n1, n2, null, first.lane_group, first.kind)
 	if new_id == -1:
 		return -1
 	var merged: RoadEdge = graph.edges[new_id]

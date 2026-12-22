@@ -12,12 +12,14 @@ const STORAGE_PATH := "user://road_presets.cfg"
 const STORAGE_SECTION := "presets"
 const STORAGE_KEY := "list"
 const CATEGORY_ALL := "全部"
+const SIDEWALK_ID := "builtin:sidewalk"
 const CATEGORY_CUSTOM := "自定义"
 
 # @AI:VAR stable id, display name, category bucket shown as a filter chip
 var id := ""
 var name := ""
 var category := ""
+var kind: RoadEdge.Kind = RoadEdge.Kind.ROAD
 var width := RoadEdge.DEFAULT_WIDTH
 var sidewalk_left := RoadEdge.DEFAULT_SIDEWALK
 var sidewalk_right := RoadEdge.DEFAULT_SIDEWALK
@@ -39,6 +41,7 @@ static func from_edge(edge: RoadEdge, preset_name: String, preset_category: Stri
 	preset.id = "user:%d" % Time.get_ticks_usec()
 	preset.name = preset_name
 	preset.category = preset_category
+	preset.kind = edge.kind
 	preset.width = edge.width
 	preset.sidewalk_left = edge.sidewalk_left
 	preset.sidewalk_right = edge.sidewalk_right
@@ -68,8 +71,12 @@ static func from_defaults(defaults: RoadDefaults, lane_source: LaneGroup, preset
 # @AI:FN <=road_graph.apply_road_preset, _add_edge preset branch
 # @AI:INVARIANT keep_width only skips the width: every other field is replaced
 func write_to(edge: RoadEdge, keep_width := false) -> void:
+	edge.kind = kind
 	if not keep_width:
 		edge.width = clampf(width, 1.0, 80.0)
+	if edge.is_sidewalk():
+		edge.enforce_kind()
+		return
 	edge.sidewalk_left = clampf(sidewalk_left, 0.0, 20.0)
 	edge.sidewalk_right = clampf(sidewalk_right, 0.0, 20.0)
 	edge.stop_solid = clampf(stop_solid, 0.0, 200.0)
@@ -82,6 +89,8 @@ func write_to(edge: RoadEdge, keep_width := false) -> void:
 
 # @AI:FN <=_add_edge preset branch ; defaults stack copied from the preset
 func apply_to_defaults(defaults: RoadDefaults, lane_target: LaneGroup) -> void:
+	if kind == RoadEdge.Kind.SIDEWALK:
+		return
 	defaults.width = width
 	defaults.sidewalk_left = sidewalk_left
 	defaults.sidewalk_right = sidewalk_right
@@ -94,11 +103,15 @@ func apply_to_defaults(defaults: RoadDefaults, lane_target: LaneGroup) -> void:
 
 # @AI:FN <=hud build bar card ; one line of numbers under the preset name
 func summary() -> String:
+	if kind == RoadEdge.Kind.SIDEWALK:
+		return "%.1f m · 步行" % width
 	return "%.1f m · %d 车道" % [width, lane_count()]
 
 
 # @AI:FN <=summary ; lane count read from the stored rows without building lanes
 func lane_count() -> int:
+	if kind == RoadEdge.Kind.SIDEWALK:
+		return 0
 	var rows: Variant = lane_group.get("lanes", [])
 	return rows.size() if rows is Array else 0
 
@@ -110,6 +123,7 @@ func to_dict() -> Dictionary:
 		"id": id,
 		"name": name,
 		"category": category,
+		"kind": kind,
 		"width": width,
 		"sidewalk_left": sidewalk_left,
 		"sidewalk_right": sidewalk_right,
@@ -127,7 +141,9 @@ static func from_dict(data: Dictionary) -> RoadPreset:
 	preset.id = String(data.get("id", ""))
 	preset.name = String(data.get("name", ""))
 	preset.category = String(data.get("category", CATEGORY_CUSTOM))
-	preset.width = clampf(float(data.get("width", RoadEdge.DEFAULT_WIDTH)), 1.0, 80.0)
+	preset.kind = RoadEdge.kind_from_value(data.get("kind"))
+	var default_width := RoadEdge.DEFAULT_SIDEWALK_WIDTH if preset.kind == RoadEdge.Kind.SIDEWALK else RoadEdge.DEFAULT_WIDTH
+	preset.width = clampf(float(data.get("width", default_width)), 1.0, 80.0)
 	preset.sidewalk_left = clampf(float(data.get("sidewalk_left", RoadEdge.DEFAULT_SIDEWALK)), 0.0, 20.0)
 	preset.sidewalk_right = clampf(float(data.get("sidewalk_right", RoadEdge.DEFAULT_SIDEWALK)), 0.0, 20.0)
 	preset.stop_solid = clampf(float(data.get("stop_solid", RoadEdge.DEFAULT_STOP_SOLID)), 0.0, 200.0)
@@ -157,10 +173,13 @@ static func load_all() -> Array[RoadPreset]:
 		if rows is Array:
 			for row in rows:
 				if row is Dictionary:
-					presets.append(from_dict(row))
+					if row.get("id") != SIDEWALK_ID:
+						presets.append(from_dict(row))
 	if presets.is_empty():
 		presets = seeds()
 		save_all(presets)
+	else:
+		presets.append(sidewalk())
 	return presets
 
 
@@ -199,7 +218,15 @@ static func seeds() -> Array[RoadPreset]:
 	result.append(_seed("builtin.bike", "非机动车道", "支路", 4.0, 1.0, 1.0, [
 		[2.5, Lane.Kind.BIKE, true],
 	]))
+	result.append(sidewalk())
 	return result
+
+
+static func sidewalk() -> RoadPreset:
+	var preset := _seed(SIDEWALK_ID, "人行道", "步行道路", RoadEdge.DEFAULT_SIDEWALK_WIDTH, 0.0, 0.0, [])
+	preset.kind = RoadEdge.Kind.SIDEWALK
+	preset.stop_solid = 0.0
+	return preset
 
 
 # @AI:FN <=seeds ; one built-in row, rows are [width, kind, forward]

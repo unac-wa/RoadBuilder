@@ -23,6 +23,7 @@ var _scroll: ScrollContainer
 var _buttons: Array[Button] = []
 var _view := RoadHUD.Tab.SURFACE
 var _mode := -1
+var _visible_tabs := PackedInt32Array()
 
 
 # @AI:FN <=scene ready ; collect tab buttons in scene order and skin them transparent
@@ -83,9 +84,10 @@ func show_view(id: int, notify := true) -> void:
 
 # @AI:FN <=hud.gd:set_selection_mode ; road and junction selections expose different tab sets
 func apply_visible_tabs(wanted: PackedInt32Array, mode: int) -> void:
-	if _mode == mode:
+	if _mode == mode and _visible_tabs == wanted:
 		return
 	_mode = mode
+	_visible_tabs = wanted.duplicate()
 	for index in _buttons.size():
 		_buttons[index].visible = wanted.has(index)
 	# @AI:WHY reorder: junction selection shows 路口/红绿灯 first, road selection keeps 路面 first

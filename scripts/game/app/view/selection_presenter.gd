@@ -639,6 +639,12 @@ func _sync_ramp_results() -> void:
 # @AI:WHY reload_lanes=false keeps lane-button focus during width/height edits
 func _update_info(reload_lanes: bool = true) -> void:
 	_sync_ramp_settings()
+	var walk_mode := _tool == RoadHUD.Tool.BUILD and _build_kind() == RoadEdge.Kind.SIDEWALK
+	if graph.edges.has(_selected_edge):
+		walk_mode = graph.edges[_selected_edge].is_sidewalk()
+	elif graph.nodes.has(_selected_node):
+		walk_mode = not graph.node_accepts_kind(_selected_node, RoadEdge.Kind.ROAD)
+	hud.set_sidewalk_mode(walk_mode)
 	# @AI:WHY clear_junction_design pops the HUD toggle: the 3D edit mode must follow it
 	if _selected_node == -1 or not graph.nodes.has(_selected_node):
 		_guide_edit = false
@@ -669,9 +675,12 @@ func _update_info(reload_lanes: bool = true) -> void:
 			hud.set_lanes(edge.lane_group.copy(), _selected_lane)
 			_sync_lane_highlight()
 			hud.set_bike_setbacks(edge.bike_setback_left, edge.bike_setback_right)
-		hud.set_info("已选中路段 #%d\n起终点距离约 %.1f m,共 %d 条车道" % [
-			_selected_edge, graph.edge_length(_selected_edge), edge.lane_group.lane_count(),
-		])
+		if edge.is_sidewalk():
+			hud.set_info("人行道 #%d · 宽 %.1f m\n起终点距离约 %.1f m" % [_selected_edge, edge.width, graph.edge_length(_selected_edge)])
+		else:
+			hud.set_info("已选中路段 #%d\n起终点距离约 %.1f m,共 %d 条车道" % [
+				_selected_edge, graph.edge_length(_selected_edge), edge.lane_group.lane_count(),
+			])
 	elif _selected_node != -1 and graph.nodes.has(_selected_node):
 		hud.set_selection_mode(RoadHUD.SelectionMode.JUNCTION)
 		hud.set_prop_context(graph.get_node_prop_override(_selected_node), true)
@@ -716,6 +725,8 @@ func _update_info(reload_lanes: bool = true) -> void:
 			_sync_lane_highlight()
 		if _tool == RoadHUD.Tool.BUILD:
 			var build_hint := "%s · %s" % [BuildMode.LABELS[_build_mode], BuildMode.TIPS[_build_mode]]
+			if walk_mode:
+				build_hint = "人行道 · 宽 %.1f m\n可连接其他人行道或垂直接入道路侧边" % _build_width()
 			if _is_curve_mode():
 				var need: int = BuildMode.CLICKS[_build_mode]
 				var step := mini(_curve_points.size() + 1, need)

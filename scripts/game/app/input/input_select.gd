@@ -245,6 +245,9 @@ func _apply_replace(edge_ids: PackedInt32Array) -> void:
 		return
 	var applied := RoadReplace.apply_many(graph, edge_ids, _replace_preset, _replace_keep_width)
 	_update_info()
+	if applied < edge_ids.size():
+		hud.set_info("已替换 %d 条，跳过 %d 条。相连路段不能单独切换车行与步行类型" % [applied, edge_ids.size() - applied])
+		return
 	hud.set_info("已替换 %d 条道路为 %s,走向与曲线保持不变" % [applied, _replace_preset.name])
 
 

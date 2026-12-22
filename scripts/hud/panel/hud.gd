@@ -98,6 +98,7 @@ var _blocks: Array[HudBlock] = []
 
 # @AI:VAR inspector pages: resolved and attached only when the card is first created
 var _inspector_blocks: Array[HudBlock] = []
+var _sidewalk_mode := false
 var _inspector_card: HudInspectorCard
 var _surface_page: HudSurfacePanel
 var _markings_page: HudMarkingsPanel
@@ -548,9 +549,9 @@ func set_selection_mode(mode: int) -> void:
 	_on_inspector_visibility_changed()
 	if _tab_bar != null:
 		if mode == SelectionMode.ROAD:
-			_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.SURFACE, Tab.MARKINGS, Tab.PROPS, Tab.PRESETS]), mode)
+			_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.SURFACE]) if _sidewalk_mode else PackedInt32Array([Tab.SURFACE, Tab.MARKINGS, Tab.PROPS, Tab.PRESETS]), mode)
 		elif mode == SelectionMode.JUNCTION:
-			_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.JUNCTION, Tab.SIGNAL, Tab.MARKINGS, Tab.PROPS]), mode)
+			_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.JUNCTION]) if _sidewalk_mode else PackedInt32Array([Tab.JUNCTION, Tab.SIGNAL, Tab.MARKINGS, Tab.PROPS]), mode)
 	# @AI:VAR blocks toggle their own sections: road markings vs junction markings
 	HudSessionBus.selection_mode_changed.emit(mode)
 
@@ -940,6 +941,7 @@ func _ensure_inspector() -> void:
 	if _inspector_card != null:
 		_inspector_card.attach(self)
 	_attach_list(_inspector_blocks)
+	_surface_page.set_sidewalk_mode(_sidewalk_mode)
 	_bind_tabs()
 	_apply_ui_scale_percent(_ui_scale_percent)
 	_load_card_layout(_prop_card)
@@ -995,3 +997,13 @@ func lane_insert_index() -> int:
 	if _surface_page != null:
 		return _surface_page.lane_insert_index()
 	return InsertPos.BELOW
+
+
+func set_sidewalk_mode(on: bool) -> void:
+	_sidewalk_mode = on
+	if _surface_page != null:
+		_surface_page.set_sidewalk_mode(on)
+	if _tab_bar != null and _selection_mode == SelectionMode.ROAD:
+		_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.SURFACE]) if on else PackedInt32Array([Tab.SURFACE, Tab.MARKINGS, Tab.PROPS, Tab.PRESETS]), _selection_mode)
+	elif _tab_bar != null and _selection_mode == SelectionMode.JUNCTION:
+		_tab_bar.apply_visible_tabs(PackedInt32Array([Tab.JUNCTION]) if on else PackedInt32Array([Tab.JUNCTION, Tab.SIGNAL, Tab.MARKINGS, Tab.PROPS]), _selection_mode)

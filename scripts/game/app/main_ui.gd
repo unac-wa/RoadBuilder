@@ -330,12 +330,18 @@ func _on_road_preset_apply_requested(preset_id: String) -> void:
 	if _selected_edge == -1 or not graph.edges.has(_selected_edge):
 		hud.set_info("请先选中一条路段再应用预设")
 		return
+	for id in _batch.targets(_selected_edge):
+		if not graph.can_apply_road_preset(id, preset):
+			hud.set_info("连接其他路段的道路不能单独切换车行与步行类型")
+			return
 	_begin_edit()
 	for id in _batch.targets(_selected_edge):
 		var edge := graph.edges[id]
+		var previous_kind := edge.kind
 		var before := edge.lane_group.total_width()
 		graph.apply_road_presets(PackedInt32Array([id]), preset, false)
-		_apply_lane_width_delta(id, edge, edge.lane_group.total_width() - before)
+		if previous_kind == edge.kind and not edge.is_sidewalk():
+			_apply_lane_width_delta(id, edge, edge.lane_group.total_width() - before)
 	_selected_lane = 0
 	_end_edit("road.preset.apply")
 	_update_info()
@@ -719,6 +725,9 @@ func _publish_road_presets() -> void:
 
 
 func _rename_road_preset(id: String, title: String) -> void:
+	if id == RoadPreset.SIDEWALK_ID:
+		hud.set_info("内置人行道可另存为自定义预设")
+		return
 	var preset := _find_preset(id)
 	if preset == null or title.strip_edges().is_empty():
 		return
@@ -728,6 +737,9 @@ func _rename_road_preset(id: String, title: String) -> void:
 
 
 func _delete_road_preset(id: String) -> void:
+	if id == RoadPreset.SIDEWALK_ID:
+		hud.set_info("内置人行道预设保留在建造栏")
+		return
 	var preset := _find_preset(id)
 	if preset == null:
 		return

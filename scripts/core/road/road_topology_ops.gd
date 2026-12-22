@@ -6,6 +6,14 @@ extends RoadTopologyBase
 #@ai:tags=stub.prune,absorb,weld,crossing.scan,curve.cross,node.hit,apply,crossing.collect
 
 
+# 建造工具设置当前路段类型，未指定时保留通用查询行为。
+var build_kind := -1
+
+
+func _build_accepts_node(nid: int) -> bool:
+	return build_kind < 0 or graph.node_accepts_kind(nid, build_kind as RoadEdge.Kind)
+
+
 # @AI:BLOCK tags=stub.prune,arm.absorb,trim.reach,absorb.guard,weld.guard
 # @AI:FN <=apply_crossings, join_edges, main_input.gd:_build_target ; hand a sliver road end to the junction
 # @AI:INVARIANT prune only leaf strips: the far node must own no other edge
@@ -162,6 +170,10 @@ func cleanup_near_junction(node_id: int, keep: PackedInt32Array = []) -> int:
 		return 0
 	var centre: Vector3 = graph.nodes[node_id]
 	var height := graph.get_node_height(node_id)
+	var center_edges := graph.incident_edges(node_id)
+	if center_edges.is_empty():
+		return 0
+	var center_edge: RoadEdge = graph.edges[center_edges[0]]
 	# @AI:WHY body aware: a wide road hides its own asphalt, a fixed weld radius misses nodes inside the hull
 	var radius := maxf(JunctionConfig.weld_radius, body_reach(node_id))
 	var ids := graph.spatial_nodes(centre, centre, radius)
@@ -170,7 +182,7 @@ func cleanup_near_junction(node_id: int, keep: PackedInt32Array = []) -> int:
 	for nid in ids:
 		if not graph.nodes.has(nid) or nid == node_id or keep.has(nid):
 			continue
-		if graph.is_junction_member(nid):
+		if graph.is_junction_member(nid) or not graph.node_accepts_kind(nid, center_edge.kind):
 			continue
 		if RoadGeometry.flat_distance(centre, graph.nodes[nid]) > radius:
 			continue
@@ -267,6 +279,8 @@ func _prepare_probe(eid: int, skip_nodes: PackedInt32Array) -> CurveProbe:
 	if not graph.edges.has(eid):
 		return null
 	var edge: RoadEdge = graph.edges[eid]
+	if build_kind >= 0 and edge.kind != build_kind:
+		return null
 	for nid in skip_nodes:
 		if edge.has_node(nid):
 			return null
@@ -313,7 +327,7 @@ func node_hits_on_curve(points: PackedVector3Array, skip_nodes: PackedInt32Array
 		var span := ab.length()
 		var span_squared := maxf(ab.length_squared(), MIN_SEGMENT_LENGTH)
 		for nid in graph.spatial_nodes(a, b, AUTO_WELD_RADIUS):
-			if skip_nodes.has(nid) or graph.is_junction_member(int(nid)):
+			if skip_nodes.has(nid) or graph.is_junction_member(int(nid)) or not _build_accepts_node(int(nid)):
 				continue
 			if graph.degree(nid) < 3 and not _is_transition_node(int(nid)):
 				continue
@@ -338,7 +352,7 @@ func node_hits_on_curve(points: PackedVector3Array, skip_nodes: PackedInt32Array
 func _append_group_curve_hits(a: Vector3, ab: Vector3, span: float, span_squared: float, ahead: float, total: float, skip_nodes: PackedInt32Array, records: Array[Dictionary], height_a := 0.0, height_b := 0.0) -> void:
 	for jid in graph.spatial_groups(a, a + ab, AUTO_WELD_RADIUS):
 		var group: JunctionGroup = graph.junction_group(int(jid))
-		if group == null or group.ramp or skip_nodes.has(group.rep):
+		if group == null or group.ramp or skip_nodes.has(group.rep) or not _build_accepts_node(group.rep):
 			continue
 		var ta := (group.center - a).dot(ab) / span_squared
 		if ta <= 0.0 or ta >= 1.0:
@@ -365,7 +379,7 @@ func node_hits_on_leg(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array, heig
 	var span := b - a
 	var length_squared := maxf(span.length_squared(), MIN_SEGMENT_LENGTH)
 	for nid in graph.spatial_nodes(a, b, AUTO_WELD_RADIUS):
-		if skip_nodes.has(nid) or graph.is_junction_member(int(nid)):
+		if skip_nodes.has(nid) or graph.is_junction_member(int(nid)) or not _build_accepts_node(int(nid)):
 			continue
 		var point: Vector3 = graph.nodes[nid]
 		var ta := (point - a).dot(span) / length_squared
@@ -382,7 +396,7 @@ func node_hits_on_leg(a: Vector3, b: Vector3, skip_nodes: PackedInt32Array, heig
 	# @AI:WHY group centres: a leg across an existing junction inherits the group, never a single arm node
 	for jid in graph.spatial_groups(a, b, AUTO_WELD_RADIUS):
 		var group: JunctionGroup = graph.junction_group(int(jid))
-		if group == null or group.ramp or skip_nodes.has(group.rep):
+		if group == null or group.ramp or skip_nodes.has(group.rep) or not _build_accepts_node(group.rep):
 			continue
 		var ta := (group.center - a).dot(span) / length_squared
 		if ta <= 0.0 or ta >= 1.0:
@@ -434,6 +448,8 @@ func _collect_crossings(eid: int, a: Vector3, b: Vector3, skip_nodes: PackedInt3
 	if not graph.edges.has(eid):
 		return
 	var edge: RoadEdge = graph.edges[eid]
+	if build_kind >= 0 and edge.kind != build_kind:
+		return
 	for nid in skip_nodes:
 		if edge.has_node(nid):
 			return

@@ -592,7 +592,7 @@ func _forget_node(id: int) -> void:
 
 # @AI:FN <=main.gd build click, demo network ; rejects self/duplicate/missing
 # @AI:HAZARD lane group is deep-copied: callers may pass one shared source group
-func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: LaneGroup = null) -> int:
+func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: LaneGroup = null, kind: RoadEdge.Kind = RoadEdge.Kind.ROAD) -> int:
 	if a == b:
 		Log.warn("edge add rejected: self loop node=%d" % a, "road_graph", "add_edge")
 		return -1
@@ -606,15 +606,19 @@ func add_edge(a: int, b: int, defaults: RoadDefaults = null, lane_source: LaneGr
 	if edge_between(a, b) != -1:
 		Log.debug("edge add skipped: %d-%d already linked" % [a, b], "road_graph", "add_edge")
 		return -1
+	if not node_accepts_kind(a, kind) or not node_accepts_kind(b, kind):
+		return -1
 	var id := _next_edge
 	_next_edge += 1
 	var road := defaults if defaults != null else RoadDefaults.new()
 	var edge := RoadEdge.new(a, b)
-	edge.width = road.width
+	edge.kind = kind
+	edge.width = road.width if defaults != null or not edge.is_sidewalk() else RoadEdge.DEFAULT_SIDEWALK_WIDTH
 	edge.sidewalk_left = road.sidewalk_left
 	edge.sidewalk_right = road.sidewalk_right
 	edge.stop_solid = road.stop_solid
 	edge.lane_group = lane_source.copy() if lane_source != null else LaneGroup.make_default()
+	edge.enforce_kind()
 	edges[id] = edge
 	_adjacency.invalidate()
 	_spatial.touch_edge(self, edge)
@@ -643,6 +647,8 @@ func add_edge_from_template(a: int, b: int, template: RoadEdge) -> int:
 		return -1
 	if edge_between(a, b) != -1:
 		Log.debug("edge add skipped: %d-%d already linked" % [a, b], "road_graph", "add_edge_from_template")
+		return -1
+	if not node_accepts_kind(a, template.kind) or not node_accepts_kind(b, template.kind):
 		return -1
 	var id := _next_edge
 	_next_edge += 1
@@ -970,7 +976,7 @@ func set_marking_pattern(edge_id: int, slot: int, pattern: int) -> void:
 # @AI:FN <=main.gd lane offset handler ; shifts lane group paint and tints
 func set_lane_offset(edge_id: int, value: float) -> void:
 	var edge := _edge_or_null(edge_id)
-	if edge == null:
+	if edge == null or edge.is_sidewalk():
 		return
 	edge.lane_group.offset = value
 	_commit_edge(edge_id)
@@ -1158,7 +1164,7 @@ func set_lane_arrow_size(edge_id: int, lane_index: int, size: int) -> void:
 # @AI:FN <=main_base.gd:_on_bike_setback_changed ; side strips recede independently
 func set_bike_setback(edge_id: int, left: bool, value: float) -> void:
 	var edge := _edge_or_null(edge_id)
-	if edge == null:
+	if edge == null or edge.is_sidewalk():
 		return
 	var clamped := clampf(snappedf(value, 0.5), 0.0, Lane.SETBACK_MAX)
 	if left:
@@ -1216,7 +1222,7 @@ func add_median(edge_id: int, insert_at: int = -1) -> int:
 
 func _insert_lane(edge_id: int, insert_at: int, width: float, kind: int) -> int:
 	var edge := _edge_or_null(edge_id)
-	if edge == null:
+	if edge == null or edge.is_sidewalk():
 		return -1
 	var group := edge.lane_group
 	var count := group.lane_count()
@@ -1283,7 +1289,7 @@ func set_lane_speeds(edge_id: int, speeds: PackedInt32Array) -> void:
 # @AI:FN <=main_ui.gd:_on_lane_preset_apply_requested ; bulk replace, one rebuild
 func apply_lane_preset(edge_id: int, preset: LanePreset) -> void:
 	var edge := _edge_or_null(edge_id)
-	if edge == null or preset == null or preset.lanes.is_empty():
+	if edge == null or edge.is_sidewalk() or preset == null or preset.lanes.is_empty():
 		return
 	preset.apply_to(edge)
 	_commit_edge(edge_id)
@@ -1292,13 +1298,22 @@ func apply_lane_preset(edge_id: int, preset: LanePreset) -> void:
 # @AI:FN <=road_replace.gd:apply_many ; swap type + markings on many roads, one rebuild
 # @AI:INVARIANT curve fields stay untouched: replacement must never bend an existing road
 # @AI:WHY closure scope: a width or sidewalk change reshapes every junction arm it meets
+func can_apply_road_preset(eid: int, preset: RoadPreset) -> bool:
+	var edge := _edge_or_null(eid)
+	if edge == null or preset == null:
+		return false
+	if edge.kind == preset.kind:
+		return true
+	return degree(edge.a) == 1 and degree(edge.b) == 1 and not is_junction_member(edge.a) and not is_junction_member(edge.b)
+
+
 func apply_road_presets(edge_ids: PackedInt32Array, preset: RoadPreset, keep_width := false) -> int:
 	if preset == null:
 		return 0
 	var applied := 0
 	var seeds := PackedInt32Array()
 	for eid in edge_ids:
-		if not edges.has(eid):
+		if not can_apply_road_preset(eid, preset):
 			continue
 		preset.write_to(edges[eid], keep_width)
 		seeds.append(eid)
@@ -1380,6 +1395,8 @@ func weld_node(from_id: int, to_id: int, allow_junction := false) -> bool:
 		if not edges.has(eid):
 			continue
 		var edge: RoadEdge = edges[eid]
+		if not node_accepts_kind(to_id, edge.kind):
+			return false
 		var other: int = edge.other_node(from_id)
 		# @AI:WHY 重复连线一律拒绝，禁止静默删除既有路段
 		if other == to_id or edge_between(other, to_id) != -1 or seen.has(other):
@@ -1563,6 +1580,29 @@ func set_ramp_setting(branch_node: int, field: StringName, value: float) -> bool
 # @AI:FN <=merge_nodes ; allocates an id, never emits changed
 # @AI:INVARIANT every member exists and is unowned: a half built group is never created
 # @AI:VAR panel_members stays empty: a created group is logical only, the caller opts into a hull
+func node_accepts_kind(nid: int, kind: RoadEdge.Kind) -> bool:
+	for eid in junction_incident_edges(nid):
+		var edge: RoadEdge = edges[eid]
+		if edge.kind != kind:
+			return false
+	return true
+
+
+func _nodes_share_kind(members: PackedInt32Array) -> bool:
+	var has_road := false
+	var has_sidewalk := false
+	for nid in members:
+		for eid in junction_incident_edges(nid):
+			var edge: RoadEdge = edges[eid]
+			if edge.is_sidewalk():
+				has_sidewalk = true
+			else:
+				has_road = true
+			if has_road and has_sidewalk:
+				return false
+	return true
+
+
 func create_junction(members: PackedInt32Array, kind: int = 0, rep: int = -1) -> int:
 	if members.is_empty():
 		Log.warn("junction create rejected: members=0", "junction", "create_junction")
@@ -1577,6 +1617,8 @@ func create_junction(members: PackedInt32Array, kind: int = 0, rep: int = -1) ->
 		unique.append(nid)
 	if unique.size() < JunctionGroup.MIN_MEMBERS:
 		Log.debug("junction create small: members=%d min=%d" % [unique.size(), JunctionGroup.MIN_MEMBERS], "junction", "create_junction")
+	if not _nodes_share_kind(unique):
+		return -1
 	var group := JunctionGroup.new()
 	group.id = _next_junction
 	_next_junction += 1
@@ -1598,6 +1640,8 @@ func add_junction_member(jid: int, nid: int, as_panel := true) -> bool:
 	var group := junction_group(jid)
 	if group == null or not nodes.has(nid) or node_junction.has(nid):
 		Log.warn("group=%d add rejected: node=%d missing or owned" % [jid, nid], "junction", "add_junction_member")
+		return false
+	if not _nodes_share_kind(PackedInt32Array([group.rep, nid])):
 		return false
 	group.add_member(nid)
 	if as_panel:
@@ -1623,6 +1667,8 @@ func add_junction_member(jid: int, nid: int, as_panel := true) -> bool:
 func merge_nodes(first: int, second: int) -> int:
 	if first == second or not nodes.has(first) or not nodes.has(second):
 		Log.warn("node merge rejected: invalid pair %d-%d" % [first, second], "junction", "merge_nodes")
+		return -1
+	if not _nodes_share_kind(PackedInt32Array([first, second])):
 		return -1
 	var jid_first := junction_of(first)
 	var jid_second := junction_of(second)

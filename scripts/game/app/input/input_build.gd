@@ -1,6 +1,8 @@
 class_name RoadBuilderInputBuild
 extends RoadBuilderInputSelect
 
+const SidewalkJoin = preload("res://scripts/game/app/build/sidewalk_join.gd")
+
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=input_build|extends=input/input_select.gd|deps=main_base.gd,build_bus.gd,road_topology.gd,build_mode.gd,road_geometry.gd,road_graph.gd,curve_util.gd,junction_config.gd,ramp_probe.gd,ramp_port.gd|next=main_input.gd|risk=5
 #@ai:tags=build,curve.build,curve.arc,transition,junction.capture,height.gate,chain,ramp,ramp.probe
@@ -117,9 +119,12 @@ func _back_build_step() -> bool:
 
 
 func _resolve_build_point(point: Vector3) -> BuildPlacement:
+	_topology.build_kind = _build_kind()
 	var placement := BuildPlacement.new()
 	if _build_mode == BuildMode.Kind.TRANSITION:
 		placement.arm = ArmPick.pick_road_arm(graph, builder, point, node_pick, edge_pick)
+		if not placement.arm.is_empty() and graph.edges[int(placement.arm.edge)].kind != _build_kind():
+			placement.arm.clear()
 		if placement.arm.get("free", false):
 			var split := _topology.junction_split_point(int(placement.arm["edge"]), placement.arm["point"])
 			if split.is_hit():
@@ -142,7 +147,19 @@ func _resolve_build_point(point: Vector3) -> BuildPlacement:
 	if placement.node < 0 and (numeric_position or not _snap_point(point).is_equal_approx(_snap_point(placement.requested))):
 		placement.node = _snap_build_node(placement.requested, height)
 	var origin := _preview_origin()
-	if placement.node >= 0:
+	if auto_junction and placement.node < 0 and _build_kind() == RoadEdge.Kind.SIDEWALK:
+		var near := builder.pick_edge_at(placement.requested, edge_pick, height)
+		if not builder.is_sidewalk_edge(near):
+			var approach := _curve_points[-1] if _is_curve_mode() and not _curve_points.is_empty() else origin
+			var curb := SidewalkJoin.curb(builder, placement.requested, _build_width(), approach)
+			if curb.is_finite():
+				placement.position = curb
+				placement.curb = true
+				return placement
+	if origin.is_finite() and _ramp_drafts[1].required:
+		var control := _end_ramp_control()
+		_resolve_ramp(placement, control, false)
+	elif placement.node >= 0:
 		placement.position = graph.nodes[placement.node]
 		placement.position.y = graph.get_node_height(placement.node)
 		var junction := graph.junction_of(placement.node)
@@ -161,19 +178,27 @@ func _resolve_build_point(point: Vector3) -> BuildPlacement:
 
 func _snap_build_node(point: Vector3, height: float) -> int:
 	var node := _snap_target(point, height)
+	if node >= 0 and not graph.node_accepts_kind(node, _build_kind()):
+		return -1
 	var group := graph.junction_group(graph.junction_of(node))
 	if group != null and absf(graph.get_node_height(group.rep) - height) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
 		return -1
 	return node
 
 
+func _build_junction_at(point: Vector3, height: float) -> int:
+	var jid := _topology.junction_at_point(point, height)
+	var group := graph.junction_group(jid)
+	return jid if group != null and graph.node_accepts_kind(group.rep, _build_kind()) else -1
+
+
 func _resolve_road_endpoint(placement: BuildPlacement) -> void:
 	var point := _snap_point(placement.requested)
 	var height := placement.requested.y
 	var edge := builder.pick_edge_at(point, edge_pick, height)
-	if edge >= 0 and not _edge_height_allows(edge, point, height):
+	if edge >= 0 and (graph.edges[edge].kind != _build_kind() or not _edge_height_allows(edge, point, height)):
 		return
-	var junction := _topology.junction_at_point(point, height)
+	var junction := _build_junction_at(point, height)
 	if junction >= 0:
 		_resolve_junction_endpoint(placement, junction, point, _preview_origin(), edge >= 0)
 		return
@@ -288,6 +313,19 @@ func _junction_capture_error(placement: BuildPlacement) -> String:
 func _build_error(placement: BuildPlacement) -> String:
 	var origin := _preview_origin()
 	var point := placement.position
+	if _build_mode == BuildMode.Kind.TRANSITION and placement.arm.is_empty():
+		return "请选择同类型的路段或端点"
+		var start := placement.start.position if placement.start != null else origin
+		var path := _build_preview_points(_snap_point(start), _snap_point(point), placement.arm)
+		if path.is_empty():
+			path = PackedVector3Array([_snap_point(start), _snap_point(point)])
+		var template := _preset_edge if _preset_edge != null else _road_template
+		var left := template.sidewalk_left if template != null else _road_defaults.sidewalk_left
+		var right := template.sidewalk_right if template != null else _road_defaults.sidewalk_right
+		var half := _build_width() * 0.5
+		var ha := start.y if placement.start != null else _draft_start_height()
+		if SidewalkJoin.conflicts(graph, builder, path, _build_kind(), half + left, half + right, ha, point.y):
+			return "人行道与车行道路面重叠，请垂直接到路侧人行道外缘"
 	if graph.relaxed_build:
 		if _build_mode == BuildMode.Kind.TRANSITION and placement.arm.is_empty():
 			return "请选择已有路段或端点"
@@ -448,15 +486,20 @@ func _begin_anchor(placement: BuildPlacement) -> void:
 	var axis := Vector3.ZERO
 	var deck := NAN
 	var junction := -1
-	if node_id >= 0 and builder != null:
+	if placement.curb:
+		deck = placement.position.y
+	elif node_id >= 0 and builder != null:
 		axis = ArmPick.build_axis_at_node(graph, builder, node_id, _selected_edge)
 	elif auto_junction and builder != null:
 		var picked := ArmPick.build_road_start(graph, builder, point, edge_pick, _build_height_a, _selected_edge)
+		if picked.edge >= 0 and graph.edges[picked.edge].kind != _build_kind():
+			_stage_start(point, -1, axis)
+			return
 		_chain_pending_edge = picked.edge
 		_chain_pending_point = point
 		axis = picked.tangent
 		if _chain_pending_edge >= 0:
-			junction = _topology.junction_at_point(point, _build_height_a)
+			junction = _build_junction_at(point, _build_height_a)
 			if junction < 0:
 				var split := _topology.junction_split_point(_chain_pending_edge, point)
 				if split.is_hit():
@@ -473,6 +516,7 @@ func _staged_start_placement(point: Vector3) -> BuildPlacement:
 	placement.position.y = placement.requested.y
 	placement.node = _draft_start_node
 	placement.edge = _chain_pending_edge
+	placement.curb = _chain_pending_edge < 0 and is_finite(_draft_start_deck) and _build_kind() == RoadEdge.Kind.SIDEWALK
 	return placement
 
 
@@ -484,6 +528,8 @@ func _staged_start_placement(point: Vector3) -> BuildPlacement:
 # @AI:WHY ramp mouth runs before the centreline split: an endpoint on the asphalt boundary stays there
 # @AI:VAR leg_hint: the confirming click of a chain, the only direction known before the leg exists
 func _build_target(placement: BuildPlacement, leg_hint := Vector3.ZERO, next_port: RampPort = null) -> int:
+	if placement.curb:
+		return graph.add_node(_snap_point(placement.position), placement.position.y)
 	if placement.junction >= 0:
 		return _topology.junction_add_captured_leg(placement.junction, placement.capture)
 	if placement.ramp != null:
@@ -515,10 +561,12 @@ func _build_target(placement: BuildPlacement, leg_hint := Vector3.ZERO, next_por
 	if auto_junction and builder != null:
 		var edge_id := placement.edge if graph.edges.has(placement.edge) else builder.pick_edge_at(point, edge_pick, target_height)
 		if edge_id != -1:
+			if graph.edges[edge_id].kind != _build_kind():
+				return graph.add_node(point, target_height)
 			# @AI:WHY height gate: a deck far from this leg never fuses, the node stays a separate level
 			if not _edge_height_allows(edge_id, point, target_height):
 				return graph.add_node(_snap_point(point), target_height)
-			var jid := _topology.junction_at_point(point, target_height)
+			var jid := _build_junction_at(point, target_height)
 			if jid >= 0:
 				var member := _topology.junction_add_leg_node(point, jid, _junction_leg_dir(point, leg_hint), _build_width() * 0.5)
 				if member == -1:
@@ -587,9 +635,9 @@ func _attach_fresh_node(node_id: int, placement: BuildPlacement, leg_hint: Vecto
 	if not preserve_curves:
 		var neighbour := _nearest_other_node(node_id, placed, maxf(RoadTopology.AUTO_WELD_RADIUS, JunctionConfig.weld_radius), target_height)
 		# @AI:WHY only a completed weld returns the neighbour: a refused weld keeps the fresh node alive
-		if neighbour != -1 and absf(graph.get_node_height(neighbour) - target_height) <= RoadGraph.JUNCTION_HEIGHT_THRESHOLD and graph.weld_node(node_id, neighbour):
+		if neighbour != -1 and graph.node_accepts_kind(neighbour, _build_kind()) and absf(graph.get_node_height(neighbour) - target_height) <= RoadGraph.JUNCTION_HEIGHT_THRESHOLD and graph.weld_node(node_id, neighbour):
 			return neighbour
-	var jid := _topology.junction_at_point(placed, target_height)
+	var jid := _build_junction_at(placed, target_height)
 	if jid >= 0:
 		if not placement.capture.is_empty():
 			return node_id
@@ -603,7 +651,7 @@ func _attach_fresh_node(node_id: int, placement: BuildPlacement, leg_hint: Vecto
 		return node_id
 	# @AI:WHY build height: placed carries y=0, the gate must read the deck this leg aims at
 	var edge_id := builder.pick_edge_at(placed, edge_pick, target_height)
-	if edge_id == -1 or not graph.edges.has(edge_id):
+	if edge_id == -1 or not graph.edges.has(edge_id) or graph.edges[edge_id].kind != _build_kind():
 		return node_id
 	# @AI:WHY height gate: a deck far from this leg never splits, the node stays a separate level
 	if not _edge_height_allows(edge_id, placed, target_height):

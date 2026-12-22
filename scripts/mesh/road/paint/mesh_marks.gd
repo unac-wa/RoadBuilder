@@ -1117,7 +1117,7 @@ func _build_crosswalks(info: Dictionary[int, NodeInfo], white: SurfaceBuilder, y
 			if arm.absorbed:
 				continue
 			var edge: RoadEdge = ctx.snap_edge(arm.edge_id)
-			if edge == null:
+			if edge == null or edge.is_sidewalk():
 				continue
 			# @AI:WHY arm.at_a, not edge.b == nid: a junction group arm leaves its own member node
 			var slot := RoadEdge.SLOT_CROSSWALK_A if arm.at_a else RoadEdge.SLOT_CROSSWALK_B
@@ -1274,8 +1274,8 @@ func _traffic_specs_for(info: Dictionary[int, NodeInfo], nid: int) -> Array[Sign
 		var edge := ctx.snap_edge(arm.edge_id)
 		if edge == null:
 			edge = ctx.graph.edges.get(arm.edge_id)
-			if edge == null:
-				continue
+		if edge == null or edge.is_sidewalk():
+			continue
 		var spec := SignalSpec.new()
 		spec.node_id = rep
 		spec.edge_id = arm.edge_id

@@ -321,7 +321,10 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 	var reason := _build_error(placement)
 	var hint := ""
 	var level := BuildHint.Level.NORMAL
-	if placement.junction >= 0:
+	if placement.curb:
+		hint = "吸附路侧人行道"
+		level = BuildHint.Level.SNAP
+	elif placement.junction >= 0:
 		hint = "吸附交口 #%d" % placement.junction
 		level = BuildHint.Level.SNAP
 	elif placement.node >= 0:
@@ -348,7 +351,7 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 	var material := _preview.material_override as ShaderMaterial
 	material.set_shader_parameter(&"base_color", Color(tint, 0.28))
 	material.set_shader_parameter(&"rim_color", Color(tint, 0.9))
-	var snapped := placement.junction >= 0 or placement.node >= 0 or placement.edge >= 0
+	var snapped := placement.curb or placement.junction >= 0 or placement.node >= 0 or placement.edge >= 0
 	var caption := _build_step_caption(hit.point, snapped)
 	if not hint.is_empty():
 		caption += "  ·  " + hint

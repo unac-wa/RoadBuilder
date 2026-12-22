@@ -93,8 +93,14 @@ static func _node_count_of(graph) -> int:
 
 
 # @AI:FN <=lane_graph_build.can_patch, lane_graph_fill._fill_edge ; drivable slot list of one edge, medians skipped
+static func _is_sidewalk(edge) -> bool:
+	return edge.has_method("is_sidewalk") and edge.is_sidewalk()
+
+
 static func _drivable_slots(edge) -> PackedInt32Array:
 	var slots := PackedInt32Array()
+	if _is_sidewalk(edge):
+		return slots
 	var group: LaneGroup = edge.lane_group
 	if group == null:
 		return slots

@@ -532,10 +532,11 @@ func _check_pending_surfaces() -> String:
 	var paint := MeshPaintJob.new()
 	paint.setup(ctx, job.info, PaintSink.new())
 	for nid in job.info:
-		if not job.info[nid].is_junction():
+		var node: NodeInfo = job.info[nid]
+		if not node.is_junction():
 			continue
 		node_paint.build_node(paint, nid)
-		var error := MeshDispatch.structural_surface_error("节点 #%d 的连接" % nid, paint.take_parts(), ctx.snap.relaxed_build)
+		var error := MeshDispatch.structural_surface_error("节点 #%d 的连接" % nid, paint.take_parts(), ctx.snap.relaxed_build, node_paint.is_sidewalk_node(node))
 		if not error.is_empty():
 			return error
 		paint.layers.clear()
@@ -548,7 +549,7 @@ func _check_pending_surfaces() -> String:
 		edge_paint.build_edge_surface(eid, curve, asphalt, sidewalk)
 		var error := MeshDispatch.structural_surface_error("路段 #%d" % eid, {
 			MeshContext.LAYER_ASPHALT: asphalt, MeshContext.LAYER_SIDEWALK: sidewalk,
-		}, ctx.snap.relaxed_build)
+		}, ctx.snap.relaxed_build, ctx.snap_edge(eid).is_sidewalk())
 		if not error.is_empty():
 			return error
 	return ""

@@ -23,7 +23,7 @@ const EXIT_SCALE := 1.1
 # @AI:WHY mid keeps bus/bike/median: dropping the medians at 300m read as too close, only the far tier sheds detail
 const LAYER_FULL := MeshChunkMath.LAYER_ORDER
 const LAYER_MID := LAYER_FULL
-const LAYER_FAR: PackedStringArray = ["asphalt"]
+const LAYER_FAR: PackedStringArray = ["asphalt", "sidewalk"]
 
 # @AI:VAR tier memory per base cell: sticky until the hysteresis band is crossed
 var _tier: Dictionary[Vector2i, int] = {}

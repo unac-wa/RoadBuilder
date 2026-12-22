@@ -59,6 +59,11 @@ var _bike_setback_r := 0.0
 
 # @AI:VAR scene body: the .tscn owns only the margin root and this VBox
 var _body: VBoxContainer
+var _road_controls: VBoxContainer
+var _advanced_controls: VBoxContainer
+var _header_title: Label
+var _width_title: Label
+var _walk_mode := false
 
 # @AI:VAR header widgets: title, editable road width and width lock
 var _width_field: DragNumber
@@ -118,6 +123,10 @@ func build() -> void:
 	if _body == null:
 		return
 	_build_header()
+	var root_body := _body
+	_road_controls = VBoxContainer.new()
+	root_body.add_child(_road_controls)
+	_body = _road_controls
 	_build_diagram()
 	_build_hint()
 	_build_actions()
@@ -125,8 +134,13 @@ func build() -> void:
 	_build_lane_props()
 	_body.add_child(HudChromeStyle.divider(false, HudChromeStyle.COLOR_BORDER))
 	_build_sidewalk_row()
+	_body = root_body
 	_build_fold_row()
+	_advanced_controls = VBoxContainer.new()
+	root_body.add_child(_advanced_controls)
+	_body = _advanced_controls
 	_build_advanced()
+	_body = root_body
 	_bind_diagram()
 	_connect_buses()
 	_refresh_slope()
@@ -276,10 +290,12 @@ func _build_header() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override(&"separation", 8)
 	_body.add_child(row)
-	var title := _make_label("车道横断面", 16, HudChromeStyle.COLOR_TEXT, true)
+	_header_title = _make_label("车道横断面", 16, HudChromeStyle.COLOR_TEXT, true)
+	var title := _header_title
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(title)
-	row.add_child(_make_label("车道总宽", FONT_SMALL, HudChromeStyle.COLOR_MUTED))
+	_width_title = _make_label("车道总宽", FONT_SMALL, HudChromeStyle.COLOR_MUTED)
+	row.add_child(_width_title)
 	_width_field = DragNumber.new()
 	HudStyle.bind_number_field(_width_field, HudStyle.WIDTH_MIN, HudStyle.WIDTH_MAX, HudStyle.WIDTH_STEP, RoadEdge.DEFAULT_WIDTH, 2, false, false)
 	_width_field.custom_minimum_size = Vector2(78.0, 28.0)
@@ -1147,4 +1163,15 @@ func lane_insert_index() -> int:
 
 # @AI:FN =>hud.gd:is_lane_width_locked ; true = road width follows lane total deltas
 func is_lane_width_locked() -> bool:
-	return _lane_width_locked
+	return _lane_width_locked and not _walk_mode
+
+
+func set_sidewalk_mode(on: bool) -> void:
+	_walk_mode = on
+	if _road_controls == null:
+		return
+	_road_controls.visible = not on
+	_advanced_controls.visible = not on
+	_header_title.text = "人行道" if on else "车道横断面"
+	_width_title.text = "步行宽度" if on else "车道总宽"
+	_width_lock.visible = not on

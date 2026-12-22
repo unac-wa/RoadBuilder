@@ -84,7 +84,9 @@ func build_edge_surface(eid: int, curve: CurveSample, asphalt: SurfaceBuilder, s
 	var half_width := curve.half_width
 	var span := _build_sweep_span(curve, curve.trim_a, curve.total - curve.trim_b)
 	if span.points.size() >= 2:
-		_build_asphalt_ribbon(span, half_width, ROAD_Y, asphalt)
+		_build_surface_ribbon(span, half_width, ROAD_Y, sidewalk if edge.is_sidewalk() else asphalt)
+	if edge.is_sidewalk():
+		return
 	# @AI:WHY both sidewalks empty => skip wall work entirely (lane-only visual)
 	if edge.sidewalk_left <= MIN_SIDEWALK and edge.sidewalk_right <= MIN_SIDEWALK:
 		return
@@ -185,7 +187,7 @@ func _chord_lateral(from: Vector3, to: Vector3) -> Vector3:
 
 # @AI:FN <=build_edge_surface ; one two-corner ring per sample, shared by neighbouring quads
 # @AI:WHY ring cache: segment i's end ring is segment i+1's start ring, so each corner is built once
-func _build_asphalt_ribbon(span: SweepSpan, half_width: float, road_y: float, asphalt: SurfaceBuilder) -> void:
+func _build_surface_ribbon(span: SweepSpan, half_width: float, road_y: float, surface: SurfaceBuilder) -> void:
 	var count := span.points.size()
 	var left_ring := PackedVector3Array()
 	var right_ring := PackedVector3Array()
@@ -198,7 +200,7 @@ func _build_asphalt_ribbon(span: SweepSpan, half_width: float, road_y: float, as
 		left_ring[i] = RoadGeometry.at_height(point + lateral * (offset - half_width), road_y)
 		right_ring[i] = RoadGeometry.at_height(point + lateral * (offset + half_width), road_y)
 	for i in range(count - 1):
-		asphalt.add_quad(left_ring[i], left_ring[i + 1], right_ring[i + 1], right_ring[i], UP)
+		surface.add_quad(left_ring[i], left_ring[i + 1], right_ring[i + 1], right_ring[i], UP)
 
 
 # @AI:FN <=build_edge_surface twice (left/right) ; one sidewalk ribbon + walls + caps
@@ -305,7 +307,7 @@ func build_selection_ribbon(curve: CurveSample, selection: SurfaceBuilder) -> vo
 # @AI:WHY one EdgePaintContext keeps the long paint signatures short and typed
 func _build_edge_markings(eid: int, curve: CurveSample, info: Dictionary[int, NodeInfo], white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, bus: SurfaceBuilder, bike: SurfaceBuilder) -> void:
 	var edge := ctx.snap_edge(eid)
-	if edge == null:
+	if edge == null or edge.is_sidewalk():
 		return
 	var a_deg := _paint_degree(curve.a)
 	var b_deg := _paint_degree(curve.b)
@@ -894,6 +896,8 @@ func _prune_arrow_parts(full: bool, deleted: Dictionary) -> void:
 
 # @AI:FN <=rebuild_arrow_stickers ; one decal group per sticker-backed lane
 func _build_edge_arrow_stickers(eid: int, curve: CurveSample, edge: RoadEdge, builders: Dictionary, paint_needed: Dictionary) -> void:
+	if edge.is_sidewalk():
+		return
 	var a_deg := _paint_degree(curve.a)
 	var b_deg := _paint_degree(curve.b)
 	var span := ctx.marking_span(curve, edge)
@@ -1050,7 +1054,7 @@ func build_edge(job: MeshPaintJob, eid: int, curve: CurveSample, paint_only: boo
 	build_edge_surface(eid, curve, job.layer(LAYER_ASPHALT, SurfaceBuilder.ASPHALT_UV_SCALE), job.layer(LAYER_SIDEWALK, SurfaceBuilder.SIDEWALK_UV_SCALE))
 	# @AI:WHY sidewalk uv scale: joined medians must match the edge strip builders
 	var edge: RoadEdge = ctx.snap_edge(eid)
-	if edge != null:
+	if edge != null and not edge.is_sidewalk():
 		_build_edge_median(edge, curve, job.layer(LAYER_MEDIAN_GREEN, SurfaceBuilder.SIDEWALK_UV_SCALE), job.layer(LAYER_MEDIAN_RAIL, SurfaceBuilder.SIDEWALK_UV_SCALE))
 	_build_edge_markings(eid, curve, job.info, job.layer(LAYER_WHITE, SurfaceBuilder.MARKING_UV_SCALE), job.layer(LAYER_YELLOW, SurfaceBuilder.MARKING_UV_SCALE), job.layer(LAYER_ORANGE, SurfaceBuilder.MARKING_UV_SCALE), job.layer(LAYER_BUS, SurfaceBuilder.ASPHALT_UV_SCALE), job.layer(LAYER_BIKE, SurfaceBuilder.ASPHALT_UV_SCALE))
 

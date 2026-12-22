@@ -11,6 +11,12 @@ extends RefCounted
 # @AI:INVARIANT marking_forms is sparse: a missing slot resolves to AUTO
 # @AI:INVARIANT lane_group.offset shifts lanes only; curb lines stay on the road edge
 
+enum Kind { ROAD, SIDEWALK }
+
+const DEFAULT_SIDEWALK_WIDTH := 3.0
+
+var kind: Kind = Kind.ROAD
+
 enum Param {
 	WIDTH,
 	SIDEWALK_LEFT,
@@ -132,6 +138,8 @@ func _init(p_a: int = 0, p_b: int = 0) -> void:
 
 # @AI:FN <=RoadGraph.set_edge_param ; whitelisted params only
 func set_param(param: int, value: float) -> void:
+	if is_sidewalk() and param in [Param.SIDEWALK_LEFT, Param.SIDEWALK_RIGHT, Param.STOP_SOLID]:
+		return
 	match param:
 		Param.WIDTH:
 			width = value
@@ -148,6 +156,30 @@ func set_param(param: int, value: float) -> void:
 
 
 # @AI:FN <=HUD default sliders, main defaults mirror ; safe for unknown params
+func is_sidewalk() -> bool:
+	return kind == Kind.SIDEWALK
+
+
+static func kind_from_value(value: Variant) -> Kind:
+	if (value is int or value is float) and value == Kind.SIDEWALK:
+		return Kind.SIDEWALK
+	return Kind.ROAD
+
+
+func enforce_kind() -> void:
+	if not is_sidewalk():
+		return
+	sidewalk_left = 0.0
+	sidewalk_right = 0.0
+	stop_solid = 0.0
+	bike_setback_left = 0.0
+	bike_setback_right = 0.0
+	lane_group = LaneGroup.new()
+	marking_forms.clear()
+	marking_colors.clear()
+	marking_patterns.clear()
+
+
 func get_param(param: int) -> float:
 	match param:
 		Param.WIDTH:
@@ -214,6 +246,8 @@ func get_marking_form(slot: int) -> int:
 
 # @AI:FN <=RoadGraph.set_marking_form ; AUTO erased to keep the override map sparse
 func set_marking_form(slot: int, form: int) -> void:
+	if is_sidewalk():
+		return
 	if form == MarkingForm.AUTO:
 		marking_forms.erase(slot)
 		return
@@ -227,6 +261,8 @@ func get_marking_color(slot: int) -> int:
 
 # @AI:FN <=RoadGraph.set_marking_color ; AUTO erased to keep the override map sparse
 func set_marking_color(slot: int, color: int) -> void:
+	if is_sidewalk():
+		return
 	if color == MarkingColor.AUTO:
 		marking_colors.erase(slot)
 		return
@@ -240,6 +276,8 @@ func get_marking_pattern(slot: int) -> int:
 
 # @AI:FN <=RoadGraph.set_marking_pattern ; AUTO erased to keep the override map sparse
 func set_marking_pattern(slot: int, pattern: int) -> void:
+	if is_sidewalk():
+		return
 	if pattern == MarkingPattern.AUTO:
 		marking_patterns.erase(slot)
 		return
@@ -325,6 +363,7 @@ func get_crosswalk_length(at_b: bool) -> float:
 # @AI:FN <=RoadState.capture ; deep copy so a snapshot never shares lanes with the graph
 func copy() -> RoadEdge:
 	var result := RoadEdge.new(a, b)
+	result.kind = kind
 	result.width = width
 	result.sidewalk_left = sidewalk_left
 	result.sidewalk_right = sidewalk_right
@@ -349,6 +388,7 @@ func copy() -> RoadEdge:
 	result.marking_colors = marking_colors.duplicate()
 	result.marking_patterns = marking_patterns.duplicate()
 	result.prop_override = prop_override.copy() if prop_override != null else null
+	result.enforce_kind()
 	return result
 
 
@@ -357,6 +397,7 @@ func to_dict() -> Dictionary:
 	var data := {
 		"a": a,
 		"b": b,
+		"kind": kind,
 		"width": width,
 		"sidewalk_left": sidewalk_left,
 		"sidewalk_right": sidewalk_right,
@@ -390,7 +431,9 @@ func to_dict() -> Dictionary:
 # @AI:FN <=RoadState.from_dict ; every stored value re-clamped, AUTO entries dropped
 static func from_dict(data: Dictionary) -> RoadEdge:
 	var edge := RoadEdge.new(int(data.get("a", 0)), int(data.get("b", 0)))
-	edge.width = clampf(float(data.get("width", DEFAULT_WIDTH)), 1.0, 80.0)
+	edge.kind = kind_from_value(data.get("kind"))
+	var default_width := DEFAULT_SIDEWALK_WIDTH if edge.is_sidewalk() else DEFAULT_WIDTH
+	edge.width = clampf(float(data.get("width", default_width)), 1.0, 80.0)
 	edge.sidewalk_left = clampf(float(data.get("sidewalk_left", DEFAULT_SIDEWALK)), 0.0, 20.0)
 	edge.sidewalk_right = clampf(float(data.get("sidewalk_right", DEFAULT_SIDEWALK)), 0.0, 20.0)
 	edge.stop_solid = clampf(float(data.get("stop_solid", DEFAULT_STOP_SOLID)), 0.0, 200.0)
@@ -420,6 +463,7 @@ static func from_dict(data: Dictionary) -> RoadEdge:
 	if raw_props is Dictionary:
 		var props_data: Dictionary = raw_props
 		edge.prop_override = SidewalkPropSettings.from_dict(props_data)
+	edge.enforce_kind()
 	return edge
 
 

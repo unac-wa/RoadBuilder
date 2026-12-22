@@ -805,6 +805,12 @@ var node_prop_band_map: Dictionary[int, Array] = {}
 func _build_intersection_surface(nid: int, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, green: SurfaceBuilder, rail: SurfaceBuilder, paint: MeshPaintJob) -> void:
 	var node: NodeInfo = paint.info[nid]
 	var sink := paint.sink
+	if is_sidewalk_node(node):
+		if node.transition_length > 0.0:
+			_build_transition(nid, node, asphalt, sidewalk, white, yellow, orange, green, rail, sink, true)
+		elif node.is_junction():
+			MeshRibbon.fill_loop(node.hull, ROAD_Y + node.elev, sidewalk, _hull_lift(node))
+		return
 	# @AI:WHY ramp: patch replaces hull, corner bands, transition, junction design and anchor caches
 	if node.ramp:
 		if node.ramp_plan != null:
@@ -837,6 +843,13 @@ func _build_intersection_surface(nid: int, asphalt: SurfaceBuilder, sidewalk: Su
 
 # @AI:FN <=_build_intersection_surface ; rep of a group that owns at least one self rendered member
 # @AI:WHY snapshot only: a worker must not read the live group table
+func is_sidewalk_node(node: NodeInfo) -> bool:
+	if node.arms.is_empty():
+		return false
+	var edge := ctx.snap_edge(node.arms[0].edge_id)
+	return edge != null and edge.is_sidewalk()
+
+
 func _is_merged_rep(nid: int) -> bool:
 	if ctx.snap == null:
 		return false
@@ -1009,7 +1022,7 @@ func _build_split_sector(sidewalk: SurfaceBuilder, part: PackedVector3Array, fla
 # @AI:WHY Hermite + real face tangents: a linear smoothstep band kinks at both faces
 # @AI:WHY band sides mirror: start left = arm right, end left = arm left
 # @AI:HAZARD every face/attribute mismatch now draws a band: widths alone no longer skip
-func _build_transition(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, green: SurfaceBuilder, rail: SurfaceBuilder, sink: PaintSink) -> void:
+func _build_transition(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewalk: SurfaceBuilder, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, green: SurfaceBuilder, rail: SurfaceBuilder, sink: PaintSink, sidewalk_only := false) -> void:
 	var start_arm := node.arms[0]
 	var end_arm := node.arms[1]
 	var start_sides := _transition_sides(start_arm)
@@ -1025,10 +1038,13 @@ func _build_transition(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewa
 	var left_points := _transition_curve_points(start_left.inner, end_left.inner, start_dir, end_dir, segments)
 	var right_points := _transition_curve_points(start_right.inner, end_right.inner, start_dir, end_dir, segments)
 	var y := ROAD_Y
+	var surface := sidewalk if sidewalk_only else asphalt
 	for i in segments:
-		asphalt.add_quad(
+		surface.add_quad(
 			RoadGeometry.at_height(left_points[i], y), RoadGeometry.at_height(left_points[i + 1], y),
 			RoadGeometry.at_height(right_points[i + 1], y), RoadGeometry.at_height(right_points[i], y), UP)
+	if sidewalk_only:
+		return
 	if maxf(_face_width(start_left), _face_width(end_left)) >= MIN_SIDEWALK:
 		var left_outer := _transition_curve_points(start_left.outer, end_left.outer, start_dir, end_dir, segments)
 		_transition_band(node.pos, sidewalk, left_points, left_outer)

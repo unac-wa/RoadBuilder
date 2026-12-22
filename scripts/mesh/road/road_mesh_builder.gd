@@ -386,6 +386,18 @@ func set_selected_edge(eid: int) -> void:
 
 # @AI:FN <=road_topology.gd:split_edge ; cached sample of the last rebuild
 # @AI:WHY fallback only runs for half edges created mid-surgery: cache is stale until flush
+func is_sidewalk_edge(eid: int) -> bool:
+	var edge: RoadEdge = _ctx.graph.edges.get(eid) if _ctx.graph != null else null
+	return edge != null and edge.is_sidewalk()
+
+
+func is_sidewalk_dead_end(eid: int, at_b: bool) -> bool:
+	if not is_sidewalk_edge(eid):
+		return false
+	var edge: RoadEdge = _ctx.graph.edges[eid]
+	return _ctx.graph.degree(edge.b if at_b else edge.a) == 1
+
+
 func get_edge_curve(eid: int) -> CurveSample:
 	var edge: RoadEdge = _ctx.graph.edges.get(eid) if _ctx.graph != null else null
 	if edge == null:

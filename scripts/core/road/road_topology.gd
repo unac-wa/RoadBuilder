@@ -238,6 +238,8 @@ func join_edges(edge_a: int, edge_b: int, near: Vector3) -> int:
 		return -1
 	var a_edge: RoadEdge = graph.edges[edge_a]
 	var b_edge: RoadEdge = graph.edges[edge_b]
+	if a_edge.kind != b_edge.kind:
+		return -1
 	if a_edge.has_node(b_edge.a) or a_edge.has_node(b_edge.b):
 		return -1
 	var hit := edge_crossing(edge_a, edge_b, near)
@@ -332,6 +334,9 @@ func attach_ramp_port(port: RampPort, branch_node: int) -> Dictionary:
 		return {}
 	if graph.is_junction_member(branch_node):
 		Log.warn("ramp attach rejected edge=%d branch=%d reason=member" % [port.main_edge, branch_node], "junction", "attach_ramp_port")
+		return {}
+	var main_edge: RoadEdge = graph.edges[port.main_edge]
+	if main_edge.is_sidewalk() or not graph.node_accepts_kind(branch_node, RoadEdge.Kind.ROAD):
 		return {}
 	var split := split_for_junction(port.main_edge, port.split_point)
 	if split.is_empty():

@@ -46,6 +46,10 @@ func is_empty() -> bool:
 	return _verts.is_empty()
 
 
+func triangles() -> PackedVector3Array:
+	return _verts.duplicate()
+
+
 func quality_report() -> MeshQuality.Report:
 	return MeshQuality.analyze(_verts, _normals)
 
