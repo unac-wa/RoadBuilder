@@ -102,6 +102,12 @@ func _ready() -> void:
 	Log.info("app ready nodes=%d edges=%d" % [graph.nodes.size(), graph.edges.size()], "main", "_ready")
 
 
+# @AI:FN <=window close ; persist the live session so the next boot reopens it
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and _boot_done:
+		_save_on_close()
+
+
 func _on_buildings_committed(before: Dictionary, after: Dictionary) -> void:
 	_history.record_buildings(before, after)
 	_mark_unsaved()

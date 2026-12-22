@@ -42,7 +42,14 @@ func _saved_name(base_name: String) -> String:
 	return "%s%s%s" % [base_name, SaveSlot.NAME_SEPARATOR, SaveSlot.date_stamp()]
 
 
-# @AI:FN <=_tick_autosave, _try_load_default_slot ; writes the reserved autosave slot under a stamped name
+# @AI:FN <=main.gd:_notification ; window close writes the live session, empty scenes are skipped
+func _save_on_close() -> void:
+	if graph == null or (graph.nodes.is_empty() and _buildings.is_empty()):
+		return
+	_write_autosave()
+
+
+# @AI:FN <=_tick_autosave, _try_load_default_slot, _save_on_close ; writes the reserved autosave slot under a stamped name
 func _write_autosave() -> void:
 	var saved_name := _saved_name(AUTOSAVE_BASE)
 	var snapshot := _capture_snapshot()
@@ -641,15 +648,15 @@ func _on_save_requested(slot_index: int, slot_name: String) -> void:
 	_refresh_network_stats()
 
 
-# @AI:FN <=main.gd:_ready ; boot into the default slot, false means the caller builds a new scene
-# @AI:WHY autosave fallback: a crash without a manual save must not cost the whole session
+# @AI:FN <=main.gd:_ready ; boot into the last closed session, false means the caller builds a new scene
+# @AI:WHY last session first: closing writes the autosave slot, so it is the exact state at last close
 func _try_load_default_slot() -> bool:
+	if SaveSlot.read(autosave_slot) != null:
+		Log.info("boot: restoring last session slot=%d" % autosave_slot, "main_ui", "_try_load_default_slot")
+		_on_load_requested(autosave_slot)
+		return not graph.nodes.is_empty() or not _buildings.is_empty()
 	var slot := SaveSlot.find_by_base_name(SaveSlot.DEFAULT_NAME)
 	if slot == null:
-		if SaveSlot.read(autosave_slot) != null:
-			Log.info("boot: recovered autosave slot=%d" % autosave_slot, "main_ui", "_try_load_default_slot")
-			_on_load_requested(autosave_slot)
-			return not graph.nodes.is_empty() or not _buildings.is_empty()
 		Log.info("boot: no %s slot, start a new scene" % SaveSlot.DEFAULT_NAME, "main_ui", "_try_load_default_slot")
 		return false
 	Log.info("boot: loading %s slot=%d" % [SaveSlot.DEFAULT_NAME, slot.index], "main_ui", "_try_load_default_slot")
