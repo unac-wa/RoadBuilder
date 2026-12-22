@@ -9,12 +9,18 @@ var targets: Dictionary[int, PackedInt32Array] = {}
 var paths: Dictionary[Vector2i, Path] = {}
 var feeders: Dictionary[int, PackedInt32Array] = {}
 var plan_id := 0
+var speed_lane := false
+# 合流换道区相对单断面端面的最远距离；渐缩段内已与主线共道。
+var merge_overlap_m := 0.0
 
 
 class Path:
 	var points := PackedVector3Array()
 	var cum := PackedFloat32Array()
 	var total := 0.0
+	# 以该车选择的路径里程比例记录换道区。直行和直接接入没有独立换道区。
+	var change_start := -1.0
+	var change_end := -1.0
 
 	func pose_at(progress: float) -> Transform3D:
 		var station := clampf(progress, 0.0, 1.0) * total
@@ -43,8 +49,11 @@ func build(table: LaneGraph, graph, key: int, member: int, plan) -> void:
 		main.reverse()
 	_double = main[0]
 	_single = main[1]
+	var junction: JunctionGroup = graph.junction_group(graph.junction_of(key))
+	var explicit_mode := junction.ramp_mode != JunctionGroup.RampMode.LEGACY
 	if plan != null and plan.single_edge == _single and plan.double_edge == _double and plan.branch_edge == branch:
 		plan_id = plan.get_instance_id()
+		speed_lane = plan.speed_lane
 	var side: Vector3 = graph.nodes[member] - graph.nodes[key]
 	for merging in [true, false]:
 		for bike in [false, true]:
@@ -57,6 +66,8 @@ func build(table: LaneGraph, graph, key: int, member: int, plan) -> void:
 				_pair(trunk[i], shared[mini(i, shared.size() - 1)], merging)
 			# 有专用增减车道时优先用它，否则按外侧顺序共用主线车道。
 			var first := trunk.size() if shared.size() > trunk.size() else maxi(0, shared.size() - spur.size())
+			if explicit_mode and not bike:
+				first = shared.size() - 1
 			var reverse := _reversed(table, key, _single, side)
 			var group: LaneGroup = graph.edges[_single].lane_group
 			var bidirectional := not spur.is_empty() and not _ordered(table, graph, key, branch, side, not merging, bike).is_empty()
@@ -78,7 +89,7 @@ func build(table: LaneGraph, graph, key: int, member: int, plan) -> void:
 			if not successors.has(next):
 				successors.append(next)
 			if plan_id != 0:
-				_sample_path(table, plan.surface, source, target)
+				_sample_path(table, plan, source, target)
 		table.link_next[state] = successors
 
 
@@ -135,24 +146,34 @@ func to_edge(source: int, edge: int) -> int:
 
 # 从双断面往单断面采样，车道横向位置由两端实际裁剪面决定。
 # 导流区内仅跟随所属带，通过鼻端后才允许在同高的共用路面上并线。
-func _sample_path(table: LaneGraph, surface, source: int, target: int) -> void:
+func _sample_path(table: LaneGraph, plan, source: int, target: int) -> void:
+	var surface = plan.surface
 	if surface == null or not surface.valid:
 		return
 	var backward := table.edge_id_of[source] == _single
 	var from := table._in_p[target] if backward else table._out_p[source]
 	var to := table._out_p[source] if backward else table._in_p[target]
-	var strip: Array = surface.branch if table.edge_id_of[target if backward else source] == branch else surface.trunk
+	var on_spur := table.edge_id_of[target if backward else source] == branch
+	var strip: Array = surface.branch if on_spur else surface.trunk
 	var across := _fraction(strip[0], from)
 	var into_main: bool = (to - surface.trunk[-1][-1]).dot(surface.trunk[-1][0] - surface.trunk[-1][-1]) >= 0.0
 	var receiving: Array = surface.trunk if into_main else surface.branch
 	var dest := _fraction(receiving[-1], to)
 	var path := Path.new()
 	var rows: int = surface.rows
+	var change_from: int = surface.gore_row
+	var change_to := rows
+	var auxiliary := speed_lane and on_spur and into_main
+	if auxiliary:
+		# 先沿加速车道行驶，再在全宽区内并线。分流反向采样，渐缩区仅直行。
+		var full_rows := maxi(1, floori((rows - change_from) * plan.parallel_share))
+		change_to = change_from + full_rows
+		change_from += floori(full_rows * 0.2)
 	for i in rows + 1:
 		var p: Vector3 = strip[i][0].lerp(strip[i][-1], across)
-		if i > surface.gore_row:
+		if i > change_from:
 			var q: Vector3 = receiving[i][0].lerp(receiving[i][-1], dest)
-			p = p.lerp(q, smoothstep(float(surface.gore_row), float(rows), float(i)))
+			p = p.lerp(q, smoothstep(float(change_from), float(change_to), float(i)))
 		path.points.append(p)
 	path.points[0] = from
 	path.points[rows] = to
@@ -165,6 +186,11 @@ func _sample_path(table: LaneGraph, surface, source: int, target: int) -> void:
 			return
 		path.total += length
 		path.cum.append(path.total)
+	if auxiliary:
+		path.change_start = path.cum[rows - change_to if backward else change_from] / path.total
+		path.change_end = path.cum[rows - change_from if backward else change_to] / path.total
+		if not backward:
+			merge_overlap_m = maxf(merge_overlap_m, path.total - path.cum[change_from])
 	paths[Vector2i(source, target)] = path
 
 

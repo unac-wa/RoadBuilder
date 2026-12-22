@@ -12,6 +12,7 @@ var _drag_target := Vector3.INF
 var _drag_curve: CurveSample
 var _last_shape_frame := -1
 var _pending_shape_screen := Vector2.INF
+var _bridge_drag_error := ""
 
 
 func _begin_curve_handle_drag(index: int) -> bool:
@@ -190,6 +191,12 @@ func _flush_shape_preview(force := false) -> void:
 			else:
 				graph.move_node(_drag_member, _drag_target)
 		_road_overlay.preview_node(graph, member, _drag_target, _dragging_member < 0)
+	if not graph.node_heights.is_empty():
+		var plans := builder.bridges.preview_edit()
+		var note := _bridge_preview.show_plans(plans, graph, true)
+		_bridge_drag_error = note if _bridge_preview.level == BuildHint.Level.ERROR else ""
+		if not note.is_empty():
+			hud.set_info(note)
 
 
 func _begin_shape_history() -> void:
@@ -204,6 +211,11 @@ func _finish_shape_drag(commit: bool) -> void:
 	_pending_shape_screen = Vector2.INF
 	_last_shape_frame = -1
 	var changed := _drag_started or _shape_history_open
+	if commit and not _bridge_drag_error.is_empty():
+		commit = false
+		hud.set_info(_bridge_drag_error + "，已恢复原道路")
+	_bridge_drag_error = ""
+	_bridge_preview.clear()
 	if _shape_history_open:
 		if commit:
 			_end_edit("mouse")

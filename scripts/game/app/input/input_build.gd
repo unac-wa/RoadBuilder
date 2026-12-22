@@ -14,6 +14,21 @@ func _setup_build_assist() -> void:
 	HudBuildBus.continuous_toggled.connect(_set_continuous_build)
 	HudBuildBus.tangent_toggled.connect(_set_tangent_enabled)
 	HudBuildBus.relaxed_build_toggled.connect(_set_relaxed_build)
+	HudBuildBus.ramp_draft_edited.connect(_edit_ramp_draft)
+
+
+func _edit_ramp_draft(at_b: bool, field: StringName, value: float) -> void:
+	if _build_kind() == RoadEdge.Kind.SIDEWALK:
+		return
+	var draft := _ramp_drafts[int(at_b)]
+	match field:
+		&"required":
+			draft.required = value > 0.0
+		&"speed_lane":
+			draft.speed_lane = value > 0.0
+		&"run_m":
+			draft.run_m = clampf(value, 0.0, JunctionGroup.MAX_RUN_M)
+	_hover_dirty = true
 
 
 func _set_relaxed_build(on: bool) -> void:
@@ -167,12 +182,13 @@ func _resolve_build_point(point: Vector3) -> BuildPlacement:
 			_resolve_junction_endpoint(placement, junction, _snap_point(placement.position), origin, true)
 	elif auto_junction and builder != null and origin.is_finite():
 		_resolve_road_endpoint(placement)
-	if origin.is_finite() and graph.junction_group(_draft_start_junction) != null:
+	if origin.is_finite() and graph.junction_group(_draft_start_junction) != null and not _ramp_drafts[0].required:
 		var start := _staged_start_placement(origin)
 		_resolve_junction_endpoint(start, _draft_start_junction, _snap_point(start.requested), _snap_point(placement.position), true)
 		placement.start = start
 	elif origin.is_finite():
 		_resolve_ramp_start(placement)
+	_fit_draft_ramps(placement)
 	return placement
 
 
@@ -202,11 +218,11 @@ func _resolve_road_endpoint(placement: BuildPlacement) -> void:
 	if junction >= 0:
 		_resolve_junction_endpoint(placement, junction, point, _preview_origin(), edge >= 0)
 		return
-	if edge < 0:
-		return
-	var control := _curve_points[-1] if _is_curve_mode() else _constraint_origin()
+	var control := _end_ramp_control()
 	_resolve_ramp(placement, control, false)
 	if placement.ramp != null or not placement.ramp_error.is_empty():
+		return
+	if edge < 0:
 		return
 	var split := _topology.junction_split_point(edge, point)
 	if split.is_hit():
@@ -214,12 +230,23 @@ func _resolve_road_endpoint(placement: BuildPlacement) -> void:
 		placement.position = split.point
 
 
+func _end_ramp_control() -> Vector3:
+	if _is_curve_mode():
+		return _curve_points[-1]
+	if _draft_ramp_start_point.is_finite() and (_chain_pending_edge >= 0 or _ramp_drafts[0].required):
+		return _draft_ramp_start_point
+	return _constraint_origin()
+
+
 # 首次点击只暂存路段和原始落点。拿到支路切线后，预览和提交共用同一份端口。
 func _resolve_ramp_start(placement: BuildPlacement) -> void:
-	if not auto_junction or builder == null or _draft_start_junction >= 0 or not graph.edges.has(_chain_pending_edge):
+	if not _ramp_drafts[0].required and (not auto_junction or _draft_start_junction >= 0 or not graph.edges.has(_chain_pending_edge)):
 		return
 	var origin := _preview_origin()
 	var start := _staged_start_placement(origin)
+	if _draft_ramp_start_point.is_finite():
+		start.requested.x = _draft_ramp_start_point.x
+		start.requested.z = _draft_ramp_start_point.z
 	var control := _curve_points[1] if _curve_points.size() > 1 else placement.position
 	if _is_tangent_step():
 		control += _snap_point(start.requested) - origin
@@ -237,7 +264,7 @@ func _ramp_kind(at_a: bool) -> int:
 		return RampPort.Kind.BIDIR
 	var role := -1
 	for lane in template.lane_group.lanes:
-		if Lane.is_median(lane.kind) or lane.kind == Lane.Kind.BIKE:
+		if lane.kind != Lane.Kind.MOTOR and lane.kind != Lane.Kind.BUS:
 			continue
 		var flow := RampPort.Kind.MERGE if lane.forward == at_a else RampPort.Kind.DIVERGE
 		if role >= 0 and role != flow:
@@ -247,35 +274,55 @@ func _ramp_kind(at_a: bool) -> int:
 
 
 func _resolve_ramp(placement: BuildPlacement, control: Vector3, at_a: bool) -> void:
+	var draft := _ramp_drafts[0 if at_a else 1]
+	placement.ramp_locked = draft.required
+	if not auto_junction or builder == null:
+		if draft.required:
+			placement.ramp_error = "匝道接入需要启用自动路口"
+		return
 	var kind := _ramp_kind(at_a)
 	if kind < 0:
+		if draft.required:
+			placement.ramp_error = "匝道需要机动车道"
 		return
 	var point := _snap_point(placement.requested)
 	var tangent := _snap_point(control) - point if kind == RampPort.Kind.DIVERGE else point - _snap_point(control)
 	if tangent.is_zero_approx():
+		if draft.required:
+			placement.ramp_error = "匝道缺少可用的接入方向"
 		return
 	var result := RampProbe.probe_endpoint(graph, builder.query_edges_near_segment, builder.get_edge_curve,
 		point, tangent, placement.requested.y, kind, _build_width(), PackedInt32Array(), false,
 		Vector3.INF if at_a and _is_tangent_step() else control)
 	if not result.ok:
-		if graph.relaxed_build:
-			return
-		if result.reason == "ambiguous":
-			placement.ramp_error = "匝道同时贴近多条道路，请调整位置"
-		elif result.reason == "side_conflict" and kind != RampPort.Kind.BIDIR:
-			placement.ramp_error = "匝道与近侧车道方向不符，请反向绘制或更换接入侧"
+		if draft.required or (not graph.relaxed_build and (result.reason == "ambiguous"
+				or (result.reason == "side_conflict" and kind != RampPort.Kind.BIDIR))):
+			placement.ramp_error = RampProbe.reason_text(result.reason)
 		return
 	var port := result.port
-	if at_a and port.main_edge != placement.edge:
-		return
 	if not _topology.junction_split_point(port.main_edge, port.split_point).is_hit():
-		if not graph.relaxed_build:
+		if draft.required or not graph.relaxed_build:
 			placement.ramp_error = "匝道接入点距路段端面过近"
 		return
 	port.branch_edge_end = 0 if at_a else 1
+	port.speed_lane = draft.speed_lane
+	port.run_m = draft.run_m
+	placement.node = -1
 	placement.edge = port.main_edge
 	placement.position = port.port_point
 	placement.ramp = port
+
+
+func _fit_draft_ramps(placement: BuildPlacement) -> void:
+	var start_port: RampPort = placement.start.ramp if placement.start != null else null
+	for endpoint: BuildPlacement in [placement.start, placement]:
+		if endpoint == null or endpoint.ramp == null or not endpoint.ramp.speed_lane:
+			continue
+		var port := endpoint.ramp
+		var peer := placement.ramp if endpoint == placement.start else start_port
+		var other_station := peer.split_station if peer != null and port.main_edge == peer.main_edge else -1.0
+		if not port.fit_speed_lane(graph, builder.get_edge_curve(port.main_edge), other_station):
+			endpoint.ramp_error = port.reason
 
 
 func _resolve_junction_endpoint(placement: BuildPlacement, junction: int, point: Vector3, other_end: Vector3, required: bool) -> void:
@@ -294,8 +341,6 @@ func _resolve_junction_endpoint(placement: BuildPlacement, junction: int, point:
 
 
 func _junction_capture_error(placement: BuildPlacement) -> String:
-	if not placement.ramp_error.is_empty():
-		return placement.ramp_error
 	if placement.junction < 0 or placement.capture.get("ok", false):
 		return ""
 	match placement.capture.get("reason", ""):
@@ -315,6 +360,11 @@ func _build_error(placement: BuildPlacement) -> String:
 	var point := placement.position
 	if _build_mode == BuildMode.Kind.TRANSITION and placement.arm.is_empty():
 		return "请选择同类型的路段或端点"
+	if origin.is_finite() and not _is_curve_control_step():
+		if placement.start != null and not placement.start.ramp_error.is_empty():
+			return "起点 · " + placement.start.ramp_error
+		if not placement.ramp_error.is_empty():
+			return "终点 · " + placement.ramp_error
 		var start := placement.start.position if placement.start != null else origin
 		var path := _build_preview_points(_snap_point(start), _snap_point(point), placement.arm)
 		if path.is_empty():
@@ -435,8 +485,11 @@ func _confirm_build(point: Vector3) -> void:
 
 func _validate_segment(original_ids: PackedInt32Array) -> String:
 	_settle_junction_groups()
-	if not graph.relaxed_build and graph.id_counters() != original_ids:
-		var error := builder.pending_connection_error()
+	var require_ramp := false
+	for draft in _ramp_drafts:
+		require_ramp = require_ramp or draft.required or draft.speed_lane
+	if graph.id_counters() != original_ids:
+		var error := builder.pending_connection_error(require_ramp)
 		if not error.is_empty():
 			return error
 	graph.seed_pending_transition_guides()
@@ -454,7 +507,7 @@ func _build_straight(placement: BuildPlacement, original_ids: PackedInt32Array) 
 		graph.weld_nearby(maxf(RoadTopology.AUTO_WELD_RADIUS, JunctionConfig.weld_radius), keep, keep)
 	# @AI:WHY deferred split: the confirming click performs the surgery the preview announced
 	# @AI:WHY the confirming click already shows the leg: it feeds the junction arm reach test
-	if _draft_start.is_finite():
+	if _draft_start.is_finite() or (placement.start != null and placement.start.ramp != null):
 		var start_placement := placement.start if placement.start != null else _staged_start_placement(_draft_start)
 		var start := _build_target(start_placement, point, placement.ramp)
 		if start == -1:
@@ -481,6 +534,7 @@ func _build_straight(placement: BuildPlacement, original_ids: PackedInt32Array) 
 # @AI:WHY no graph surgery here: splitting on the first click deformed the road before confirm
 # @AI:WHY a junction member is routed through _build_target: the group gains a leg, the member keeps one arm
 func _begin_anchor(placement: BuildPlacement) -> void:
+	_draft_ramp_start_point = placement.requested
 	var point := _snap_point(placement.position)
 	var node_id := placement.node
 	var axis := Vector3.ZERO
@@ -540,7 +594,11 @@ func _build_target(placement: BuildPlacement, leg_hint := Vector3.ZERO, next_por
 			return -1
 		# 同一路段上的分流与合流共用原始里程。第一次切分后将第二个端口交给相应半段。
 		if next_port != null and next_port.main_edge == ramp.main_edge:
-			next_port.main_edge = attached["lower"] if next_port.split_station < ramp.split_station else attached["upper"]
+			if next_port.split_station < ramp.split_station:
+				next_port.main_edge = attached["lower"]
+			else:
+				next_port.main_edge = attached["upper"]
+				next_port.split_station -= ramp.split_station
 		return branch
 	var point := _snap_point(placement.requested)
 	var target_height := placement.requested.y
@@ -763,7 +821,7 @@ func _build_curve(placement: BuildPlacement, original_ids: PackedInt32Array) -> 
 	var start_placement := placement.start if placement.start != null else _staged_start_placement(start)
 	var end_tangent := _curve_tangent(-offsets[1], start, end)
 	var from_node := _chain_anchor
-	if from_node == -1:
+	if from_node == -1 or start_placement.ramp != null:
 		from_node = _build_target(start_placement, end, placement.ramp)
 	if from_node == -1:
 		return "曲线起点无法连接，请调整位置或角度"

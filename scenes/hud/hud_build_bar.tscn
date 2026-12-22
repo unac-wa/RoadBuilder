@@ -150,6 +150,67 @@ tooltip_text = "关闭道路物理碰撞和建造校验，发布可生成的网�
 focus_mode = 0
 text = "宽松建造"
 
+[node name="RampOptions" type="Button" parent="Box/HeightRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+toggle_mode = true
+text = "匝道接入"
+
+[node name="RampRows" type="HFlowContainer" parent="Box"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/h_separation = 16
+
+[node name="Start" type="HBoxContainer" parent="Box/RampRows"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Box/RampRows/Start"]
+layout_mode = 2
+text = "起点"
+
+[node name="Required" type="CheckBox" parent="Box/RampRows/Start"]
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "要求起点始终以匝道接入。条件不满足时保留草稿。"
+text = "锁定接入"
+
+[node name="Method" type="OptionButton" parent="Box/RampRows/Start"]
+layout_mode = 2
+focus_mode = 0
+
+[node name="Length" type="LineEdit" parent="Box/RampRows/Start"]
+visible = false
+custom_minimum_size = Vector2(74, 0)
+layout_mode = 2
+tooltip_text = "变速车道目标长度（m），0 = 自动"
+script = ExtResource("2_drag")
+
+[node name="End" type="HBoxContainer" parent="Box/RampRows"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Box/RampRows/End"]
+layout_mode = 2
+text = "终点"
+
+[node name="Required" type="CheckBox" parent="Box/RampRows/End"]
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "要求终点始终以匝道接入。条件不满足时保留草稿。"
+text = "锁定接入"
+
+[node name="Method" type="OptionButton" parent="Box/RampRows/End"]
+layout_mode = 2
+focus_mode = 0
+
+[node name="Length" type="LineEdit" parent="Box/RampRows/End"]
+visible = false
+custom_minimum_size = Vector2(74, 0)
+layout_mode = 2
+tooltip_text = "变速车道目标长度（m），0 = 自动"
+script = ExtResource("2_drag")
+
 [node name="ConstraintRow" type="HBoxContainer" parent="Box" unique_id=826358387]
 layout_mode = 2
 theme_override_constants/separation = 6

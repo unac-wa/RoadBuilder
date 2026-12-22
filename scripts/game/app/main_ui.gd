@@ -527,6 +527,8 @@ func _on_setting_changed(value: float, param: int) -> void:
 	if param == RoadEdge.Param.WIDTH:
 		hud.set_road_width(graph.edges[_selected_edge].width if graph.edges.has(_selected_edge) else value)
 	# @AI:WHY per-param tag: two different sliders must never collapse into one undo step
+	if _reject_unsupported_edit():
+		return
 	_end_edit("setting.%d" % param)
 	_update_info(false)
 
@@ -539,6 +541,8 @@ func _on_node_height_changed(at_b: bool, value: float) -> void:
 	for id in _batch.targets(_selected_edge):
 		var edge := graph.edges[id]
 		graph.set_node_height(edge.b if at_b else edge.a, value)
+	if _reject_unsupported_edit():
+		return
 	_end_edit("node.height")
 	_update_info(false)
 
@@ -547,6 +551,50 @@ func _on_node_height_changed(at_b: bool, value: float) -> void:
 func _on_vertical_curve_changed(at_b: bool, value: float) -> void:
 	var param := RoadEdge.Param.VERTICAL_CURVE_B if at_b else RoadEdge.Param.VERTICAL_CURVE_A
 	_on_setting_changed(value, param)
+
+
+func _reject_unsupported_edit() -> bool:
+	if not graph.edges.has(_selected_edge) or graph.node_heights.is_empty():
+		return false
+	for plan in builder.bridges.preview_edit():
+		if not plan.unsupported_spans.is_empty():
+			_history.rollback(graph)
+			_update_info(false)
+			hud.set_info(builder.bridges.support_error(plan) + "，已恢复原参数")
+			return true
+	return false
+
+
+func _on_clearance_edited(target: float) -> void:
+	if not is_finite(target) or is_equal_approx(graph.clearance_target, target):
+		return
+	_begin_edit()
+	graph.clearance_target = clampf(target, 0.1, RoadGraph.HEIGHT_MAX)
+	_end_edit("bridge.clearance")
+	_mark_unsaved()
+	_hover_dirty = true
+	_sync_bridge_settings()
+
+
+func _on_pier_edited(index: int, station: float) -> void:
+	var plan: RoadBridgePlan = builder.bridges.plans.get(_selected_edge)
+	if plan == null or not graph.edges.has(_selected_edge) or not is_finite(station):
+		return
+	var pins := PackedFloat32Array()
+	if index >= 0:
+		if index >= plan.stations.size():
+			return
+		pins = plan.stations.duplicate()
+		pins[index] = station
+		pins.sort()
+		var trial := builder.bridges.trial_piers(_selected_edge, pins)
+		if not trial.invalid_manual_stations.is_empty() or not trial.unsupported_spans.is_empty():
+			_sync_bridge_settings()
+			hud.set_info("墩位不可用，请避开车行道、交口和步行通道，并检查跨距")
+			return
+	_begin_edit()
+	graph.set_bridge_piers(_selected_edge, pins)
+	_end_edit("bridge.piers")
 
 
 func _on_ramp_setting_edited(at_b: bool, field: StringName, value: float) -> void:
@@ -558,7 +606,7 @@ func _on_ramp_setting_edited(at_b: bool, field: StringName, value: float) -> voi
 		return
 	_begin_edit()
 	if graph.set_ramp_setting(member, field, value):
-		var error := builder.pending_connection_error()
+		var error := builder.pending_connection_error(true)
 		if not error.is_empty():
 			_history.rollback(graph)
 			_update_info(false)

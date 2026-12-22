@@ -49,13 +49,25 @@ const MAX_PARALLEL_PERCENT := 80.0
 var ramp_run_m := 0.0
 var ramp_gore_m := 0.0
 var ramp_parallel_percent := DEFAULT_PARALLEL_PERCENT
+# 老存档按原断面和并行比例恢复，玩家首次选择接法后才采用新的布局。
+enum RampMode { LEGACY, DIRECT, SPEED }
+var ramp_mode := RampMode.LEGACY
+var ramp_speed_lane: bool:
+	get:
+		return ramp_mode == RampMode.SPEED
+	set(value):
+		ramp_mode = RampMode.SPEED if value else RampMode.DIRECT
 
 
 func set_ramp_setting(field: StringName, value: float) -> bool:
 	if not ramp or not is_finite(value):
 		return false
-	var previous := [ramp_run_m, ramp_gore_m, ramp_parallel_percent]
+	var previous := [ramp_run_m, ramp_gore_m, ramp_parallel_percent, ramp_mode]
 	match field:
+		&"speed_lane":
+			ramp_speed_lane = value >= 0.5
+		&"mode":
+			ramp_mode = clampi(int(value), RampMode.LEGACY, RampMode.SPEED) as RampMode
 		&"run_m":
 			ramp_run_m = clampf(value, 0.0, MAX_RUN_M)
 		&"gore_m":
@@ -68,7 +80,7 @@ func set_ramp_setting(field: StringName, value: float) -> bool:
 			ramp_parallel_percent = DEFAULT_PARALLEL_PERCENT
 		_:
 			return false
-	return previous != [ramp_run_m, ramp_gore_m, ramp_parallel_percent]
+	return previous != [ramp_run_m, ramp_gore_m, ramp_parallel_percent, ramp_mode]
 
 
 # @AI:FN <=prune_junction, mesh panel gate ; merged and ramp groups survive with two members
@@ -134,15 +146,16 @@ func copy() -> JunctionGroup:
 	result.ramp_run_m = ramp_run_m
 	result.ramp_gore_m = ramp_gore_m
 	result.ramp_parallel_percent = ramp_parallel_percent
+	result.ramp_mode = ramp_mode
 	return result
 
 
 # @AI:FN <=RoadState._junction_rows ; plain Array survives ConfigFile, packed arrays may not
-# @AI:SCHEMA junction.row: [id:int, rep:int, kind:int, members:Array[int], legacy:bool, merged:bool, panel:Array[int], ramp:bool, run_m?, gore_m?, parallel_percent?]
+# @AI:SCHEMA junction.row: [id:int, rep:int, kind:int, members:Array[int], legacy:bool, merged:bool, panel:Array[int], ramp:bool, run_m?, gore_m?, parallel_percent?, mode?]
 func to_row() -> Array:
 	var row := [id, rep, kind, Array(members), legacy, merged, Array(panel_members), ramp]
 	if ramp:
-		row.append_array([ramp_run_m, ramp_gore_m, ramp_parallel_percent])
+		row.append_array([ramp_run_m, ramp_gore_m, ramp_parallel_percent, ramp_mode])
 	return row
 
 
@@ -167,7 +180,7 @@ static func from_row(row: Variant) -> JunctionGroup:
 	if row.size() > 7:
 		result.ramp = bool(row[7])
 	if result.ramp:
-		var fields := [&"run_m", &"gore_m", &"parallel_percent"]
+		var fields := [&"run_m", &"gore_m", &"parallel_percent", &"mode"]
 		for i in fields.size():
 			if row.size() > 8 + i and typeof(row[8 + i]) in [TYPE_INT, TYPE_FLOAT]:
 				result.set_ramp_setting(fields[i], float(row[8 + i]))

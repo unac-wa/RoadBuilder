@@ -179,7 +179,7 @@ static func _same_state(a: RoadState, b: RoadState) -> bool:
 		return a == b
 	if a.nodes.size() != b.nodes.size() or a.edges.size() != b.edges.size():
 		return false
-	if a.node_heights != b.node_heights:
+	if a.node_heights != b.node_heights or a.clearance_target != b.clearance_target:
 		return false
 	if a.custom_markings.size() != b.custom_markings.size():
 		return false

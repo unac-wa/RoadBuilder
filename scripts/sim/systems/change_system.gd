@@ -93,8 +93,15 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 			continue
 		var s := store.s[id]
 		var run := lanes.run_of(lane)
-		# @AI:WHY inside the junction gap: the car is on the turn arc, a lateral move would snap it
+		# 匝道补片的附加车道仅在全宽区换道，由连接轨迹控制横移，保持路线目标。
 		if s > run:
+			if lanes.ramps.has(lanes.exit_node[lane]):
+				var target := store.ramp_next[id] if store.ramp_next[id] >= 0 else lanes.next_lane[lane]
+				var path := lanes.ramp_path(lane, target)
+				if path != null and path.change_start >= 0.0:
+					var u := (s - run) / maxf(lanes.gap_of(lane), RoadGeometry.EPS)
+					if u >= path.change_start and u < path.change_end:
+						store.manoeuvre[id] = dt
 			continue
 		# @AI:WHY the solid zone is a hard block: the paint says no lateral move, free or strategic
 		var solid := lanes.solid_from(lane)

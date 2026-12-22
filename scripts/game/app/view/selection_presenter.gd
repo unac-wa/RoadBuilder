@@ -609,9 +609,9 @@ func _sync_ramp_settings() -> void:
 		if edge != null and _batch.ids.size() <= 1:
 			group = graph.ramp_at_branch(edge.b if at_b else edge.a)
 		if group == null:
-			HudSurfaceBus.ramp_settings_changed.emit(at_b, -1.0, 0.0, 0.0)
+			HudSurfaceBus.ramp_settings_changed.emit(at_b, -1.0, 0.0, 0.0, 0, 0)
 			continue
-		HudSurfaceBus.ramp_settings_changed.emit(at_b, group.ramp_run_m, group.ramp_gore_m, group.ramp_parallel_percent)
+		HudSurfaceBus.ramp_settings_changed.emit(at_b, group.ramp_run_m, group.ramp_gore_m, group.ramp_parallel_percent, group.kind, group.ramp_mode)
 	_sync_ramp_results()
 
 
@@ -631,14 +631,27 @@ func _sync_ramp_results() -> void:
 				summary += " · 直线降级"
 			else:
 				summary += " · %.0f%%" % (100.0 * plan.parallel_share)
+			if group.ramp_speed_lane:
+				summary = "目标 %.1f m · 可用 %.1f m" % [plan.target_m, plan.actual_m]
 		HudSurfaceBus.ramp_result_changed.emit(at_b, summary)
 
 
 # @AI:BLOCK tags=info,inspector
 # @AI:FN <= nearly every handler ; single writer of HUD values/lanes/info
 # @AI:WHY reload_lanes=false keeps lane-button focus during width/height edits
+func _sync_bridge_settings() -> void:
+	var eid := _selected_edge if _batch.ids.size() <= 1 else -1
+	var plan: RoadBridgePlan = builder.bridges.plans.get(eid) if builder != null else null
+	var status := ""
+	if plan != null:
+		if not plan.unsupported_spans.is_empty():
+			status = builder.bridges.support_error(plan)
+		elif not plan.invalid_manual_stations.is_empty():
+			status = "原墩位失效，已自动重排"
+	HudSurfaceBus.bridge_changed.emit(eid, graph.clearance_target, plan.stations if plan != null else PackedFloat32Array(), plan.min_clearance if plan != null else INF, status)
+
+
 func _update_info(reload_lanes: bool = true) -> void:
-	_sync_ramp_settings()
 	var walk_mode := _tool == RoadHUD.Tool.BUILD and _build_kind() == RoadEdge.Kind.SIDEWALK
 	if graph.edges.has(_selected_edge):
 		walk_mode = graph.edges[_selected_edge].is_sidewalk()
@@ -772,6 +785,9 @@ func _update_info(reload_lanes: bool = true) -> void:
 			hud.set_info("已选节点 #%d,再点击另一个节点\n两个节点将合并为一个统一的路口" % _node_merge_first)
 	if _batch.ids.size() > 1 and _batch.ids.has(_selected_edge):
 		hud.set_info("已选 %d 条道路 · 批量调整路面、纵断面、车道宽度与类型" % _batch.ids.size())
+	# 首次选择道路时 set_selection_mode 才会实例化检查器。
+	_sync_bridge_settings()
+	_sync_ramp_settings()
 	HudSurfaceBus.mixed_fields_changed.emit(_batch.mixed_fields(graph, _selected_edge))
 	_refresh_network_stats()
 

@@ -160,6 +160,7 @@ var validate_parts := false
 # @AI:SIGNAL mesh_rebuilt ; emitted once per finished job, after every upload and the guide rows
 # @AI:CONNECT road_area_builder.gd:_on_mesh_rebuilt, sidewalk_prop_builder.gd:_on_mesh_rebuilt, tests/test_mesh_hash.gd
 signal mesh_rebuilt
+var bridges := preload("res://scripts/mesh/road/bridge/bridge_layer.gd").new()
 signal mesh_rebuild_rejected(reason: String)
 
 
@@ -291,6 +292,8 @@ func setup(g: RoadGraph) -> void:
 	_marks.highlight_layer = _highlight
 	_marks.traffic = _traffic
 	_ctx.graph.changed.connect(_pipeline.on_graph_changed)
+	add_child(bridges)
+	bridges.setup(_ctx)
 	rebuild()
 
 
@@ -356,6 +359,7 @@ func _setup_wait_arrow_layers() -> void:
 # @AI:FN <=job/mesh_pipeline.gd:rebuild_finished ; the facade owns the only public rebuild signal
 # @AI:INVARIANT emitted after the selection flush, the highlight and the merged guide rows
 func _on_rebuild_finished() -> void:
+	bridges.publish(_job)
 	mesh_rebuilt.emit()
 
 
@@ -496,8 +500,8 @@ func rebuild() -> void:
 	_pipeline.rebuild()
 
 
-func pending_connection_error() -> String:
-	return MeshPipeline.pending_connection_error(_ctx.graph)
+func pending_connection_error(require_ramp := false) -> String:
+	return MeshPipeline.pending_connection_error(_ctx.graph, bridges.validate_pending, require_ramp)
 
 
 # @AI:FN engine loop ; drives the staged rebuild, one budget slice per frame

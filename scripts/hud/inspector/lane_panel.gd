@@ -106,6 +106,7 @@ var _advanced_body: VBoxContainer
 var _lane_offset_field: DragNumber
 var _stop_solid_field: DragNumber
 var _ramp_rows: Array[VBoxContainer] = []
+var _ramp_methods: Array[OptionButton] = []
 var _ramp_run: Array[DragNumber] = []
 var _ramp_gore: Array[DragNumber] = []
 var _ramp_parallel: Array[DragNumber] = []
@@ -592,6 +593,15 @@ func _build_ramp_row(at_b: bool) -> VBoxContainer:
 	reset.add_theme_color_override(&"font_hover_color", HudChromeStyle.COLOR_TEXT)
 	reset.pressed.connect(func() -> void: HudSurfaceBus.ramp_setting_edited.emit(at_b, &"reset", 0.0))
 	header.add_child(reset)
+	var method := OptionButton.new()
+	method.name = "Method"
+	method.add_item("原接法")
+	method.set_item_disabled(JunctionGroup.RampMode.LEGACY, true)
+	method.add_item("直接接入")
+	method.add_item("变速车道")
+	method.item_selected.connect(func(index: int) -> void:
+		_edit_ramp(float(index == JunctionGroup.RampMode.SPEED), at_b, &"speed_lane"))
+	row.add_child(method)
 	var grid := GridContainer.new()
 	grid.columns = 3
 	grid.add_theme_constant_override(&"h_separation", 8)
@@ -619,6 +629,7 @@ func _build_ramp_row(at_b: bool) -> VBoxContainer:
 	result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	row.add_child(result)
 	_ramp_rows.append(row)
+	_ramp_methods.append(method)
 	_ramp_run.append(run)
 	_ramp_gore.append(gore)
 	_ramp_parallel.append(parallel)
@@ -744,7 +755,7 @@ func _on_mixed_fields(fields: MixedRoadFields) -> void:
 
 
 # @AI:FN <=_connect_buses ; per-end ramp parameters, negative run hides that end
-func _on_ramp_settings(at_b: bool, run_m: float, gore_m: float, parallel_percent: float) -> void:
+func _on_ramp_settings(at_b: bool, run_m: float, gore_m: float, parallel_percent: float, kind: int, mode: int) -> void:
 	var index := 1 if at_b else 0
 	var row := _ramp_rows[index]
 	row.visible = run_m >= 0.0
@@ -752,6 +763,12 @@ func _on_ramp_settings(at_b: bool, run_m: float, gore_m: float, parallel_percent
 		_on_ramp_result(at_b, "")
 		return
 	_is_syncing = true
+	var method := _ramp_methods[index]
+	var merge := kind == JunctionGroup.Kind.MERGE
+	method.set_item_text(JunctionGroup.RampMode.DIRECT, "直入" if merge else "直出")
+	method.set_item_text(JunctionGroup.RampMode.SPEED, "加速车道" if merge else "减速车道")
+	method.select(mode)
+	_ramp_run[index].editable = mode != JunctionGroup.RampMode.DIRECT
 	_ramp_run[index].set_value(run_m)
 	_ramp_gore[index].set_value(gore_m)
 	_ramp_parallel[index].set_value(parallel_percent)

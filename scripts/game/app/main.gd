@@ -68,6 +68,11 @@ func _ready() -> void:
 	_eyedropper.registry = PickRegistry.road_defaults()
 	_eyedropper.setup(graph, builder)
 	_setup_markers()
+	add_child(_bridge_preview)
+	HudSurfaceBus.clearance_edited.connect(_on_clearance_edited)
+	HudSurfaceBus.pier_edited.connect(_on_pier_edited)
+	builder.mesh_rebuilt.connect(_sync_bridge_settings)
+	builder.mesh_rebuilt.connect(func() -> void: _hover_dirty = true)
 	add_child(_road_overlay)
 	get_window().focus_exited.connect(_cancel_pointer_gestures)
 	builder.mesh_rebuilt.connect(_sync_road_overlay)
@@ -339,13 +344,17 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 			hint = "路段 #%d · 落点时检查连接" % edge
 			level = BuildHint.Level.WARNING
 	if placement.ramp != null:
-		hint = _ramp_hint(placement.ramp)
+		hint = _ramp_hint(placement, true)
+		level = BuildHint.Level.SNAP
 	if placement.start != null and placement.start.ramp != null:
-		var start_hint := _ramp_hint(placement.start.ramp)
+		var start_hint := _ramp_hint(placement.start, false)
 		hint = start_hint if hint.is_empty() else start_hint + " · " + hint
 		level = BuildHint.Level.SNAP
 	if not reason.is_empty():
+		var ramp_details := hint if placement.ramp != null or (placement.start != null and placement.start.ramp != null) else ""
 		hint = "禁止建造 · " + reason
+		if not ramp_details.is_empty():
+			hint += " · " + ramp_details
 		level = BuildHint.Level.ERROR
 	var tint := BuildHint.tint(level)
 	var material := _preview.material_override as ShaderMaterial
@@ -370,6 +379,25 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 				skip.append(node)
 		var plan_cuts := reason.is_empty() and not _is_curve_control_step()
 		var parts := _chain_tool().preview_segments(path, skip, _preview_height_a, _preview_height_b, _build_mode, plan_cuts)
+		if plan_cuts:
+			var template := _preset_edge if _preset_edge != null else _road_template
+			if template == null:
+				template = RoadEdge.new()
+				template.lane_group = LaneGroup.make_default()
+				template.width = _road_defaults.width
+				template.sidewalk_left = _road_defaults.sidewalk_left
+				template.sidewalk_right = _road_defaults.sidewalk_right
+			var first_port := placement.start.ramp if placement.start != null else null
+			var decks := builder.bridges.preview(parts, template, first_port, placement.ramp)
+			var note := _bridge_preview.show_plans(decks, graph)
+			if not note.is_empty():
+				caption += "\n" + note
+				level = maxi(level, _bridge_preview.level)
+				tint = BuildHint.tint(level)
+				material.set_shader_parameter(&"base_color", Color(tint, 0.28))
+				material.set_shader_parameter(&"rim_color", Color(tint, 0.9))
+		else:
+			_bridge_preview.clear()
 		labels = _show_preview_segments(parts, camera)
 		centerline = BuildPreview.project_centerline(camera, parts)
 		if parts.size() > 1:
@@ -397,11 +425,21 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 	_readout_visible = true
 
 
-func _ramp_hint(port: RampPort) -> String:
-	var flow := "合流" if port.primary_kind == RampPort.Kind.MERGE else "分流"
+func _ramp_hint(placement: BuildPlacement, at_b: bool) -> String:
+	var port := placement.ramp
+	var merge := port.primary_kind == RampPort.Kind.MERGE
+	var method := "直入" if merge else "直出"
+	if port.speed_lane:
+		method = "加速车道" if merge else "减速车道"
+	method = ("匝道合流 · " if merge else "匝道分流 · ") + method
 	if port.ramp_kind == RampPort.Kind.BIDIR:
-		flow = "双向 · 近侧" + flow
-	return "匝道%s #%d · %.1f°" % [flow, port.main_edge, port.angle_deg]
+		method = "双向 · 近侧" + method
+	var end_name := "终点" if at_b else "起点"
+	var locked := "（已锁定）" if placement.ramp_locked else ""
+	var hint := "%s%s %s #%d · %.1f°" % [end_name, locked, method, port.main_edge, port.angle_deg]
+	if port.speed_lane:
+		hint += " · 目标 %.1f m / 可用 %.1f m" % [port.target_m, port.actual_m]
+	return hint
 
 
 func _update_measure(from: Vector3, to: Vector3, ghost: PackedVector3Array) -> Dictionary[String, String]:

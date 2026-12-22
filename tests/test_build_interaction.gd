@@ -727,6 +727,15 @@ func _test_junction_capture_preview() -> void:
 	caption = _build_preview_caption(elevated_end)
 	_check(caption.contains("长度 60.00 m") and caption.contains("终点标高 30.00 m"),
 		"the junction does not capture a preview on another deck")
+	# 前一步形成的东臂正好占满整条拟建桥的投影。先检查跨距拒绝，
+	# 再撤掉东臂，保留原三岔交口验证上下路网独立。
+	_check(caption.contains("无法支撑"), "the occupied east arm leaves no legal support")
+	_click_build_elevation(elevated_end)
+	_check(_editor._has_build_draft() and graph.edges.size() == before.edges.size(), "an unsupported crossing preserves the pending road")
+	_editor._reset_build_draft()
+	_editor._history_undo()
+	await _editor.builder.mesh_rebuilt
+	_click_build_elevation(Vector3(60.0, 30.0, 0.0))
 	_click_build_elevation(elevated_end)
 	var elevated := false
 	for id: int in graph.spatial_nodes(Vector3.ZERO, Vector3.ZERO, 0.02):

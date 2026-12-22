@@ -91,6 +91,11 @@ var single_branch_taper := false
 var lane_count_mismatch := false
 var auxiliary_width := 0.0
 var parallel_share := JunctionGroup.DEFAULT_PARALLEL_PERCENT / 100.0
+var speed_lane := false
+var direct := false
+var target_m := 0.0
+var actual_m := 0.0
+var _speed_room := 0.0
 
 # @AI:VAR paint metadata frozen at collect: slot index of column j = j or count - j
 var trunk_slot_reversed := false
@@ -132,10 +137,10 @@ var gore_line_pitch := DEFAULT_GORE_LINE_PITCH
 
 # @AI:FN <=paint/mesh_node_paint.gd:collect_node_info pass 1 ; null = fallback, no patch and no trims
 # @AI:INVARIANT runs on the main thread with live graph and sampled arm curves only
-static func build(ctx: MeshContext, p_rep: int, node: NodeInfo, curves: Dictionary[int, CurveSample]) -> RampPlan:
+static func build(ctx: MeshContext, p_rep: int, node: NodeInfo, curves: Dictionary[int, CurveSample], raw_trim: Dictionary[int, Vector2] = {}) -> RampPlan:
 	var plan := RampPlan.new()
 	plan.rep = p_rep
-	if not plan._populate(ctx, node, curves):
+	if not plan._populate(ctx, node, curves, raw_trim):
 		node.geometry_valid = false
 		node.degradation_reason = plan.reason
 		_warn_once(p_rep, plan.reason)
@@ -171,6 +176,17 @@ func trim_for(edge_id: int) -> float:
 	return trims.get(edge_id, 0.0)
 
 
+func fit_speed_lane(graph: RoadGraph, run_m: float) -> RampPort:
+	var result := RampPort.new()
+	result.speed_lane = true
+	result.run_m = run_m
+	if graph == null or not graph.edges.has(single_edge):
+		result.reason = "未找到变速车道所在的主路"
+	else:
+		result.fit_length(kind == JunctionGroup.Kind.MERGE, _speed_room)
+	return result
+
+
 # 自定义鼻端导致折返时，先向自动位置收敛。只接受通过完整网格校验的候选。
 func _recover_curved_gore() -> void:
 	var failure := surface.reason
@@ -191,6 +207,8 @@ func _place_curved_gore(fraction: float) -> void:
 
 
 func _place_fallback_gore(fraction: float) -> void:
+	if speed_lane:
+		fraction = minf(fraction, _auto_gore_fraction)
 	var base := (trunk_double_cols[-1] + branch_double_cols[0]) * 0.5
 	gore_fraction = fraction
 	gore_tip = base.lerp(seam_end, fraction)
@@ -199,7 +217,7 @@ func _place_fallback_gore(fraction: float) -> void:
 
 
 # @AI:FN <=build ; parse arms, build ports, lane mapping, gore and validate
-func _populate(ctx: MeshContext, node: NodeInfo, curves: Dictionary[int, CurveSample]) -> bool:
+func _populate(ctx: MeshContext, node: NodeInfo, curves: Dictionary[int, CurveSample], raw_trim: Dictionary[int, Vector2]) -> bool:
 	if ctx.graph == null or node.arms.size() != 3:
 		reason = "arm_count"
 		return false
@@ -296,11 +314,36 @@ func _populate(ctx: MeshContext, node: NodeInfo, curves: Dictionary[int, CurveSa
 	var max_double := _port_budget(ctx, curve_double, double_end)
 	var max_branch := _port_budget(ctx, curve_br, branch_node_end)
 	var max_single := curve_single.total * 0.45
+	var far := curve_single.b if single_arm.at_a else curve_single.a
+	var far_trim := curve_single.trim_b if single_arm.at_a else curve_single.trim_a
+	if raw_trim.has(single_edge):
+		var pair := raw_trim[single_edge]
+		far_trim = minf(pair.y if single_arm.at_a else pair.x, curve_single.total * JunctionConfig.max_trim_ratio)
+	_speed_room = RampPort.speed_budget(ctx.graph, far, curve_single.total, far_trim)
+	speed_lane = group.ramp_speed_lane
+	direct = group.ramp_mode == JunctionGroup.RampMode.DIRECT
 	var target_run := TARGET_MERGE_LENGTH if kind == JunctionGroup.Kind.MERGE else TARGET_DIVERGE_LENGTH
-	if group.ramp_run_m > 0.0:
+	if speed_lane:
+		var fit := fit_speed_lane(ctx.graph, group.ramp_run_m)
+		if not fit.reason.is_empty():
+			reason = fit.reason
+			return false
+		target_m = fit.target_m
+		actual_m = fit.actual_m
+		target_run = actual_m
+		max_single = actual_m
+		slide_sgl = 0.0
+	elif direct:
+		# 直接接入只保留鼻端后的衔接渐变，不增加等宽换道段。
+		target_run = maxf(14.0, width_b * 2.5) if group.ramp_run_m <= 0.0 else maxf(group.ramp_run_m, MIN_SINGLE_RUN)
+	elif group.ramp_run_m > 0.0:
 		target_run = maxf(group.ramp_run_m, MIN_SINGLE_RUN)
 		max_single = _port_budget(ctx, curve_single, single_end)
 	parallel_share = group.ramp_parallel_percent / 100.0
+	if speed_lane:
+		parallel_share = clampf(parallel_share, RampPort.MIN_PARALLEL_M / actual_m, 1.0 - RampPort.MIN_TAPER_M / actual_m)
+	elif direct:
+		parallel_share = 0.0
 	# 初值只决定搜索起点，短臂允许在预算内缩短，但不挤占另一端的裁剪空间。
 	var trim_double_final := minf(trim_dbl + slide_dbl, max_double)
 	var trim_single_final := minf(target_run + slide_sgl, max_single)
@@ -618,8 +661,13 @@ func _build_gore(requested_m: float) -> bool:
 	if gore_degraded:
 		estimate = length_double * 0.35
 	_auto_gore_fraction = clampf(maxf(maxf(estimate, TARGET_GORE_LENGTH), minimum) / length_double, 0.08, 0.55)
+	var maximum := 0.55
+	if speed_lane:
+		# 鼻端不得侵入为变速车道预留的单断面长度。
+		maximum = port_double.trim / (port_double.trim + actual_m)
+		_auto_gore_fraction = maximum
 	if requested_m > 0.0:
-		_place_curved_gore(clampf(maxf(requested_m, minimum) / length_double, 0.08, 0.55))
+		_place_curved_gore(clampf(maxf(requested_m, minimum) / length_double, minf(0.08, maximum), maximum))
 		gore_degraded = false
 	else:
 		_place_curved_gore(_auto_gore_fraction)

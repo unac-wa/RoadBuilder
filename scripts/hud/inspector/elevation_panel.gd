@@ -54,6 +54,13 @@ var _height_a_field: DragNumber
 var _height_b_field: DragNumber
 var _ramp_a_field: DragNumber
 var _ramp_b_field: DragNumber
+var _clearance: DragNumber
+var _station: DragNumber
+var _pier_row := HBoxContainer.new()
+var _pier := OptionButton.new()
+var _bridge_note := Label.new()
+var _bridge_id := -1
+var _stations := PackedFloat32Array()
 
 
 # @AI:BLOCK tags=elevation,layout,build
@@ -62,6 +69,7 @@ func build() -> void:
 	_build_plan_section()
 	_build_profile_section()
 	_build_fields_section()
+	_build_bridge_section()
 	_build_hint()
 	HudSurfaceBus.elevation_changed.connect(_on_elevation)
 	HudSurfaceBus.edge_metrics_changed.connect(_on_edge_metrics)
@@ -178,6 +186,54 @@ func _build_fields_section() -> void:
 	_ramp_a_field.value_changed.connect(_emit_pair.bind(false, HudSurfaceBus.vertical_curve_changed))
 	_ramp_b_field = _make_number_field(ramp_row, "终点过渡段", HudStyle.RAMP_MIN, HudStyle.RAMP_MAX, HudStyle.RAMP_STEP, "终点竖曲线长度,0 = 自动")
 	_ramp_b_field.value_changed.connect(_emit_pair.bind(true, HudSurfaceBus.vertical_curve_changed))
+
+
+func _build_bridge_section() -> void:
+	var settings := HBoxContainer.new()
+	settings.add_theme_constant_override(&"separation", 10)
+	_body.add_child(settings)
+	_clearance = _make_number_field(settings, "全路网净空目标", 0.1, RoadGraph.HEIGHT_MAX, 0.1, "低于目标仍可建造")
+	_clearance.value_changed.connect(HudSurfaceBus.clearance_edited.emit)
+	_bridge_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bridge_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_bridge_note.add_theme_font_size_override(&"font_size", NOTE_FONT_SIZE)
+	settings.add_child(_bridge_note)
+	_body.add_child(_pier_row)
+	_pier_row.add_theme_constant_override(&"separation", 8)
+	_pier_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_pier_row.hide()
+	_pier_row.add_child(_pier)
+	_pier.item_selected.connect(func(i: int) -> void: _station.set_value(_stations[i]))
+	_station = _make_number_field(_pier_row, "距 A 端", 0.0, 100000.0, 0.5, "沿路段中心线调整墩位，按 A 至 B 排序")
+	_station.value_changed.connect(func(value: float) -> void: HudSurfaceBus.pier_edited.emit(_pier.selected, value))
+	var reset := Button.new()
+	reset.text = "自动布墩"
+	reset.pressed.connect(func() -> void: HudSurfaceBus.pier_edited.emit(-1, 0.0))
+	_pier_row.add_child(reset)
+	HudSurfaceBus.bridge_changed.connect(_on_bridge)
+
+
+func _on_bridge(eid: int, target: float, stations: PackedFloat32Array, minimum: float, status: String) -> void:
+	_clearance.set_value(target)
+	var note := status
+	if is_finite(minimum):
+		note += "\n最小净空 %.2f m" % minimum
+		if minimum < target:
+			note += " · 差 %.2f m" % (target - minimum)
+	_bridge_note.text = note.strip_edges()
+	_bridge_note.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_ACCENT if minimum < target or not status.is_empty() else HudChromeStyle.COLOR_TEXT)
+	_pier_row.visible = not stations.is_empty()
+	var index := maxi(0, _pier.selected) if _bridge_id == eid else 0
+	_bridge_id = eid
+	_stations = stations
+	if stations.is_empty():
+		return
+	if _pier.item_count != stations.size():
+		_pier.clear()
+		for i in stations.size():
+			_pier.add_item("桥墩 %d" % (i + 1))
+	_pier.select(mini(index, stations.size() - 1))
+	_station.set_value(stations[_pier.selected])
 
 
 # @AI:FN <=_build_fields_section ; caption above a tile holding the field and its metre unit

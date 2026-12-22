@@ -452,6 +452,11 @@ func _split_resolved_edge(edge_id: int, curve: CurveSample, t: float, split_poin
 	if graph.last_curve_edge == edge_id:
 		graph.last_curve_edge = upper_id
 	var station := _arc_at_param(curve, t)
+	for pier in edge.bridge_piers:
+		if pier <= station:
+			lower.bridge_piers.append(pier)
+		else:
+			upper.bridge_piers.append(pier - station)
 	var fold_a := ignore_transition_trim and _is_transition_node(edge.a) and station <= curve.trim_a - edge.get_slide(false) + MIN_STUB_SPLIT_OFFSET
 	var fold_b := ignore_transition_trim and _is_transition_node(edge.b) and curve.total - station <= curve.trim_b - edge.get_slide(true) + MIN_STUB_SPLIT_OFFSET
 	var neighbor_a := _outer_neighbor(edge.a, node_id) if fold_a else edge.a
@@ -520,6 +525,17 @@ func dissolve_node(node_id: int) -> int:
 	merged.crosswalk_length_b = second.get_crosswalk_length(second.b == n2)
 	merged.vertical_curve_a = first.get_vertical_curve(first.a != n1)
 	merged.vertical_curve_b = second.get_vertical_curve(second.a != n2)
+	if not first.bridge_piers.is_empty() or not second.bridge_piers.is_empty():
+		var length := 0.0
+		for id in [first_id, second_id]:
+			var part := graph.edges[id]
+			var curve: CurveSample = _curve_source.call(id)
+			var span := curve.total if curve != null else graph.nodes[part.a].distance_to(graph.nodes[part.b])
+			var reverse := part.a != (n1 if id == first_id else node_id)
+			for pier in part.bridge_piers:
+				merged.bridge_piers.append(length + (span - pier if reverse else pier))
+			length += span
+		merged.bridge_piers.sort()
 	if first.manual_curve or second.manual_curve:
 		merged.manual_curve = true
 		merged.ctrl_a = _end_ctrl(first_id, n1)

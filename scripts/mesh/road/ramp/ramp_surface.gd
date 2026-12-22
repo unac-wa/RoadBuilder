@@ -125,8 +125,10 @@ func _solve() -> void:
 			branch_outer = seam + RoadGeometry.flat_normalized(seam - main_outer) * width
 			if i == rows:
 				branch_outer = p.branch_single_cols[-1]
-		if p.linear_fallback:
+		if p.linear_fallback and not p.speed_lane:
 			branch_outer = p.branch_double_cols[n_b].lerp(p.branch_single_cols[-1], u_row)
+		elif p.linear_fallback and before:
+			branch_outer = p.branch_double_cols[n_b].lerp(gore_outer, t)
 		branch_outer.y = branch_y[i]
 		branch_row[n_b] = branch_outer
 		_place_lane_columns(branch_row, p.branch_double_cols, p.branch_single_cols, taper if p.lane_count_mismatch else u_row)

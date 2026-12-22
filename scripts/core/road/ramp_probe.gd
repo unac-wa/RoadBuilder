@@ -49,6 +49,27 @@ class Candidate:
 	var has_room := false
 
 
+static func reason_text(reason: String) -> String:
+	match reason:
+		"near_center":
+			return "匝道落点需要靠近主路车行道外缘"
+		"angle_too_large":
+			return "匝道接入角度过大，请沿主路方向调整"
+		"side_conflict":
+			return "匝道与近侧车道方向不符，请反向绘制或更换接入侧"
+		"inward":
+			return "匝道从主路外侧接入，请调整控制点"
+		"height":
+			return "匝道落点与主路标高不一致"
+		"near_junction":
+			return "匝道接入点距现有交口过近"
+		"split_guard":
+			return "匝道接入点距路段端面过近"
+		"ambiguous":
+			return "匝道同时贴近多条道路，请调整位置"
+	return "未找到可接入的主路车行道外缘"
+
+
 # @AI:BLOCK tags=ramp,probe,mouth,edge.trigger,angle,height.gate,ambiguous,split.guard
 # @AI:FN <=input_build.gd:_resolve_ramp ; endpoint mouth probe against old asphalt bands
 # @AI:SCHEMA probe_result: ok:bool ; port:RampPort ; reason:String
@@ -91,7 +112,7 @@ static func _evaluate_candidate(graph: RoadGraph, curve_source: Callable, edge_i
 	if graph == null or not graph.edges.has(edge_id):
 		return &"no_edge"
 	var edge: RoadEdge = graph.edges[edge_id]
-	if skip_nodes.has(edge.a) or skip_nodes.has(edge.b):
+	if edge.is_sidewalk() or skip_nodes.has(edge.a) or skip_nodes.has(edge.b):
 		return &""
 	var curve: CurveSample = curve_source.call(edge_id)
 	if curve == null or curve.points.size() < 2:
@@ -104,9 +125,6 @@ static func _evaluate_candidate(graph: RoadGraph, curve_source: Callable, edge_i
 	var tangent_old := RoadGeometry.flat_normalized(nearest["tangent"])
 	if tangent_old.length() < RoadGeometry.EPS:
 		return &"no_edge"
-	# @AI:WHY height gate first: a far deck must never connect as a ramp
-	if absf(center.y - branch_height) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
-		return &"height"
 	var half_width := _half_width(edge, curve)
 	if half_width <= RoadGeometry.EPS:
 		return &"no_edge"
@@ -123,6 +141,8 @@ static func _evaluate_candidate(graph: RoadGraph, curve_source: Callable, edge_i
 		return &"no_edge"
 	if edge_distance < -half_width * JunctionConfig.ramp_band_inside_tol:
 		return &"near_center"
+	if absf(center.y - branch_height) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
+		return &"height"
 	var side := 1 if lateral > 0.0 else -1
 	var boundary := center + lat * (offset_old + float(side) * half_width)
 	if control.is_finite():
@@ -213,6 +233,8 @@ static func _near_junction(graph: RoadGraph, point: Vector3) -> bool:
 	for raw_jid in graph.spatial_groups(point, point, JunctionConfig.capture_margin):
 		var group: JunctionGroup = graph.junction_group(int(raw_jid))
 		if group == null or group.ramp:
+			continue
+		if absf(graph.get_node_height(group.rep) - point.y) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
 			continue
 		var reach := JunctionConfig.capture_margin
 		for member in group.members:

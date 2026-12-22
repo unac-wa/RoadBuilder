@@ -111,6 +111,8 @@ var crosswalk_length_b := DEFAULT_CROSSWALK_LENGTH
 # @AI:INVARIANT elevation itself lives on the nodes; this only shapes the transition
 var vertical_curve_a := 0.0
 var vertical_curve_b := 0.0
+# 自 A 端起算的手动墩位。自动选址随下方道路变化，无须写入存档。
+var bridge_piers := PackedFloat32Array()
 
 # @AI:VAR bike strip stop-line retreat per side, metres, 0 = flush with the crosswalk
 var bike_setback_left := 0.0
@@ -382,6 +384,7 @@ func copy() -> RoadEdge:
 	result.crosswalk_length_b = crosswalk_length_b
 	result.vertical_curve_a = vertical_curve_a
 	result.vertical_curve_b = vertical_curve_b
+	result.bridge_piers = bridge_piers.duplicate()
 	result.bike_setback_left = bike_setback_left
 	result.bike_setback_right = bike_setback_right
 	result.marking_forms = marking_forms.duplicate()
@@ -416,6 +419,7 @@ func to_dict() -> Dictionary:
 		"crosswalk_length_b": crosswalk_length_b,
 		"vertical_curve_a": vertical_curve_a,
 		"vertical_curve_b": vertical_curve_b,
+		"bridge_piers": bridge_piers.duplicate(),
 		"bike_setback_left": bike_setback_left,
 		"bike_setback_right": bike_setback_right,
 		"forms": _flat_pairs(marking_forms),
@@ -452,6 +456,11 @@ static func from_dict(data: Dictionary) -> RoadEdge:
 	edge.crosswalk_length_b = clampf(float(data.get("crosswalk_length_b", DEFAULT_CROSSWALK_LENGTH)), CROSSWALK_LENGTH_MIN, CROSSWALK_LENGTH_MAX)
 	edge.vertical_curve_a = maxf(0.0, float(data.get("vertical_curve_a", 0.0)))
 	edge.vertical_curve_b = maxf(0.0, float(data.get("vertical_curve_b", 0.0)))
+	var piers: Variant = data.get("bridge_piers")
+	if piers is PackedFloat32Array:
+		for station: float in piers:
+			if is_finite(station) and station >= 0.0:
+				edge.bridge_piers.append(station)
 	edge.bike_setback_left = clampf(float(data.get("bike_setback_left", 0.0)), 0.0, Lane.SETBACK_MAX)
 	edge.bike_setback_right = clampf(float(data.get("bike_setback_right", 0.0)), 0.0, Lane.SETBACK_MAX)
 	_read_flat_pairs(data.get("forms", PackedInt32Array()), edge.marking_forms, MARKING_FORM_COUNT)

@@ -29,6 +29,8 @@ const HEIGHT_MAX := 200.0
 
 # @AI:VAR junction height gate: two decks farther apart than this never fuse into one junction
 const JUNCTION_HEIGHT_THRESHOLD := 2.0
+const DEFAULT_CLEARANCE := 5.0
+var clearance_target := DEFAULT_CLEARANCE
 
 # @AI:VAR manual median link modes: shared by the HUD dropdown and set_transition_median_link
 # @AI:SYNC transition_override_store.gd:MedianLink
@@ -176,6 +178,7 @@ var _sim_dirty_all := true
 # @AI:BLOCK tags=graph.reset,custom.line.crud,anchor.identity
 # @AI:FN <=main_ui.gd:_on_clear_requested ; resets ids so redo starts at 1
 func clear() -> void:
+	clearance_target = DEFAULT_CLEARANCE
 	Log.info("graph clear nodes=%d edges=%d custom=%d" % [nodes.size(), edges.size(), custom_markings.size()], "road_graph", "clear")
 	nodes.clear()
 	edges.clear()
@@ -653,6 +656,7 @@ func add_edge_from_template(a: int, b: int, template: RoadEdge) -> int:
 	var id := _next_edge
 	_next_edge += 1
 	var edge := template.copy()
+	edge.bridge_piers = PackedFloat32Array()
 	edge.a = a
 	edge.b = b
 	edges[id] = edge
@@ -872,6 +876,11 @@ func seed_pending_transition_guides() -> void:
 # @AI:FN <=seed_pending_transition_guides ; 仅 deg-2 且无手动对接时播种
 func _seed_transition_guides(nid: int) -> bool:
 	if not nodes.has(nid) or degree(nid) != 2:
+		return false
+	# 匝道主路的代表节点本身只有两条边，分支在另一个成员上。
+	# 写入普通过渡段的直行绑定会使外侧车道失去按路线驶出的机会。
+	var group := junction_group(junction_of(nid))
+	if group != null and group.ramp:
 		return false
 	var ids := incident_edges(nid)
 	if ids.size() != 2:
@@ -2234,6 +2243,13 @@ func _mark_tangent_scope(eid: int) -> void:
 
 func pending_geometry() -> Dictionary:
 	return {"edges": _dirty_edges, "nodes": _dirty_nodes, "face_nodes": _dirty_face_nodes}
+
+
+func set_bridge_piers(eid: int, stations: PackedFloat32Array) -> void:
+	if not edges.has(eid) or edges[eid].bridge_piers == stations:
+		return
+	edges[eid].bridge_piers = stations.duplicate()
+	_commit_edge(eid)
 
 
 # @AI:FN =>mesh builder:_begin_rebuild ; take-and-clear, one frame of writes merges

@@ -125,6 +125,13 @@ func _bind_ramp_end(row: VBoxContainer, at_b: bool) -> void:
 	title.text = "终点匝道" if at_b else "起点匝道"
 	var reset: Button = row.get_node("Header/Reset")
 	reset.pressed.connect(func() -> void: HudSurfaceBus.ramp_setting_edited.emit(at_b, &"reset", 0.0))
+	var method: OptionButton = row.get_node("Method")
+	method.add_item("原接法")
+	method.set_item_disabled(JunctionGroup.RampMode.LEGACY, true)
+	method.add_item("直接接入")
+	method.add_item("变速车道")
+	method.item_selected.connect(func(index: int) -> void:
+		_edit_ramp(float(index == JunctionGroup.RampMode.SPEED), at_b, &"speed_lane"))
 	var run: DragNumber = row.get_node("Fields/Run")
 	var gore: DragNumber = row.get_node("Fields/Gore")
 	var parallel: DragNumber = row.get_node("Fields/Parallel")
@@ -144,14 +151,21 @@ func _edit_ramp(value: float, at_b: bool, field: StringName) -> void:
 		HudSurfaceBus.ramp_setting_edited.emit(at_b, field, value)
 
 
-func _on_ramp_settings(at_b: bool, run_m: float, gore_m: float, parallel_percent: float) -> void:
+func _on_ramp_settings(at_b: bool, run_m: float, gore_m: float, parallel_percent: float, kind: int, mode: int) -> void:
 	var row := _ramp_end if at_b else _ramp_start
 	row.visible = run_m >= 0.0
 	if not row.visible:
 		_on_ramp_result(at_b, "")
 		return
 	_is_syncing = true
-	(row.get_node("Fields/Run") as DragNumber).set_value(run_m)
+	var method: OptionButton = row.get_node("Method")
+	var merge := kind == JunctionGroup.Kind.MERGE
+	method.set_item_text(JunctionGroup.RampMode.DIRECT, "直入" if merge else "直出")
+	method.set_item_text(JunctionGroup.RampMode.SPEED, "加速车道" if merge else "减速车道")
+	method.select(mode)
+	var run: DragNumber = row.get_node("Fields/Run")
+	run.editable = mode != JunctionGroup.RampMode.DIRECT
+	run.set_value(run_m)
 	(row.get_node("Fields/Gore") as DragNumber).set_value(gore_m)
 	(row.get_node("Fields/Parallel") as DragNumber).set_value(parallel_percent)
 	_is_syncing = false

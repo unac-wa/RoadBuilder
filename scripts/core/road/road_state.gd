@@ -15,6 +15,7 @@ var nodes: Dictionary[int, Vector3] = {}
 var edges: Dictionary[int, RoadEdge] = {}
 # @AI:VAR nid -> elevation; sparse, a missing key means ground level
 var node_heights: Dictionary[int, float] = {}
+var clearance_target := RoadGraph.DEFAULT_CLEARANCE
 var custom_markings: Array[Dictionary] = []
 var transition_markings: Dictionary[int, Dictionary] = {}
 var transition_colors: Dictionary[int, Dictionary] = {}
@@ -55,6 +56,7 @@ static func capture(graph: RoadGraph) -> RoadState:
 	for eid in graph.edges:
 		state.edges[int(eid)] = graph.edges[eid].copy()
 	state.node_heights = graph.node_heights.duplicate()
+	state.clearance_target = graph.clearance_target
 	state.custom_markings = GraphSerializer.custom_from(graph.custom_markings)
 	state.transition_markings = GraphSerializer.seam_copy(graph.transition_markings)
 	state.transition_colors = GraphSerializer.seam_copy(graph.transition_colors)
@@ -84,6 +86,7 @@ func apply_to(graph: RoadGraph, migrate_legacy := true) -> void:
 	for eid in edges:
 		graph.edges[int(eid)] = edges[eid].copy()
 	graph.node_heights = node_heights.duplicate()
+	graph.clearance_target = clearance_target
 	graph.custom_markings.clear()
 	for link in custom_markings:
 		graph.custom_markings.append(link.duplicate(true))
@@ -140,6 +143,7 @@ func to_dict() -> Dictionary:
 		"nodes": node_rows,
 		"edges": edge_rows,
 		"heights": _height_rows(node_heights),
+		"clearance_target": clearance_target,
 		"custom": GraphSerializer.custom_rows(custom_markings),
 		"transitions": GraphSerializer.seam_rows(transition_markings),
 		"transition_colors": GraphSerializer.seam_rows(transition_colors),
@@ -180,6 +184,9 @@ static func from_dict(data: Dictionary) -> RoadState:
 			state.edges[int(row[0])] = edge
 	# @AI:WHY absent field: an old save file is entirely at ground level
 	state.node_heights = _height_from(data.get("heights", []), state.nodes)
+	var target: Variant = data.get("clearance_target")
+	if (target is float or target is int) and is_finite(float(target)):
+		state.clearance_target = clampf(float(target), 0.1, RoadGraph.HEIGHT_MAX)
 	state.custom_markings = GraphSerializer.custom_from(data.get("custom", []))
 	state.transition_markings = GraphSerializer.seam_from(data.get("transitions", []))
 	state.transition_colors = GraphSerializer.seam_from(data.get("transition_colors", []))

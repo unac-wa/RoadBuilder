@@ -85,6 +85,7 @@ const AUTOSAVE_BASE := "自动保存"
 
 # @AI:VAR undo/redo history: one transaction per click, one merged step per slider drag
 var _history := UndoHistory.new()
+var _bridge_preview := preload("res://scripts/game/app/build/bridge_preview.gd").new()
 var _buildings := preload("res://scripts/building/building_tool.gd").new()
 
 # @AI:VAR unsaved flag: set by graph changes, cleared by a manual or automatic save
@@ -998,6 +999,8 @@ func _show_preview_segments(parts: Array[PackedVector3Array], camera: Camera3D) 
 
 # @AI:FN <=_transition_click, _on_tool_changed, _cancel_chain ; drop the curved ghost
 func _hide_curve_preview() -> void:
+	if not _shape_history_open:
+		_bridge_preview.clear()
 	for inst in _preview_segments:
 		inst.visible = false
 
@@ -1066,9 +1069,18 @@ class BuildPlacement:
 	var start: BuildPlacement
 	var ramp: RampPort
 	var ramp_error := ""
+	var ramp_locked := false
 	var arm: Dictionary = {}
 
 
+class RampDraft:
+	var required := false
+	var speed_lane := false
+	var run_m := 0.0
+
+
+var _ramp_drafts: Array[RampDraft] = [RampDraft.new(), RampDraft.new()]
+var _draft_ramp_start_point := Vector3.INF
 var _readout_visible := false
 var _dimensions := preload("res://scripts/game/app/build/build_dimensions.gd").new()
 var _continuous_build := false
@@ -1088,6 +1100,9 @@ func _has_build_draft() -> bool:
 
 func _reset_build_draft() -> void:
 	_dimensions.clear()
+	_ramp_drafts.assign([RampDraft.new(), RampDraft.new()])
+	_draft_ramp_start_point = Vector3.INF
+	HudBuildBus.ramp_draft_reset.emit()
 	_draft_start = Vector3.INF
 	_draft_start_node = -1
 	_draft_start_junction = -1
@@ -1117,12 +1132,14 @@ func _switch_build_mode(mode: int) -> void:
 	var deck := _draft_start_deck
 	var pending_edge := _chain_pending_edge
 	var pending_point := _chain_pending_point
+	var ramp_start_point := _draft_ramp_start_point
 	var keep_start := _continuous_build and origin.is_finite() and next != BuildMode.Kind.TRANSITION
 	_reset_build_draft()
 	_build_mode = next
 	if keep_start:
 		_chain_pending_edge = pending_edge
 		_chain_pending_point = pending_point
+		_draft_ramp_start_point = ramp_start_point
 		_stage_start(origin, node, tangent, deck, junction)
 	hud.set_build_mode(next)
 

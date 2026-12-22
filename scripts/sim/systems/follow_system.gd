@@ -256,9 +256,11 @@ static func tick(store: VehicleStore, lane_graph: LaneGraph, dt: float, noise_st
 static func merge_leader(store: VehicleStore, lanes: LaneGraph, id: int) -> int:
 	var lane := store.lane[id]
 	var remaining := lanes.length[lane] - store.s[id]
-	if remaining > SPILL_RANGE or not lanes.ramps.has(lanes.exit_node[lane]):
+	if not lanes.ramps.has(lanes.exit_node[lane]):
 		return -1
 	var ramp := lanes.ramps[lanes.exit_node[lane]]
+	if remaining > ramp.merge_overlap_m + SPILL_RANGE:
+		return -1
 	var target := store.ramp_next[id] if store.ramp_next[id] >= 0 else lanes.next_lane[lane]
 	if not ramp.feeders.has(target):
 		return -1

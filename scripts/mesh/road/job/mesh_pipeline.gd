@@ -498,9 +498,7 @@ func _reject_rebuild(error: String) -> void:
 		_schedule_rebuild(false)
 
 
-static func pending_connection_error(graph: RoadGraph) -> String:
-	if graph == null or graph.relaxed_build:
-		return ""
+static func pending_geometry(graph: RoadGraph) -> MeshPipeline:
 	# Build confirmation derives the same scoped faces without reading or editing a running job.
 	var check := MeshPipeline.new()
 	check.ctx = MeshContext.new()
@@ -512,12 +510,29 @@ static func pending_connection_error(graph: RoadGraph) -> String:
 	check.node_paint.job = check.job
 	check._merge_dirty_scope(graph.pending_geometry())
 	if check.job.edges.is_empty() and check.job.nodes.is_empty() and check.job.face_nodes.is_empty():
-		return ""
+		return null
 	check._seed_member_info()
 	check.job.info = check.node_paint.collect_node_info()
+	return check
+
+
+static func pending_connection_error(graph: RoadGraph, check_bridges := Callable(), require_ramp := false) -> String:
+	if graph == null or (graph.relaxed_build and not check_bridges.is_valid() and not require_ramp):
+		return ""
+	var check := pending_geometry(graph)
+	if check == null:
+		return ""
 	var error := check._connection_error()
 	if not error.is_empty():
 		return error
+	if require_ramp:
+		for node in check.job.info.values():
+			if node.ramp and (not node.geometry_valid or node.ramp_plan == null or not node.ramp_plan.valid):
+				return "匝道接入无法闭合，请移动接入口或调整变速车道长度"
+	if check_bridges.is_valid():
+		error = check_bridges.call(check.job, check.node_paint)
+		if not error.is_empty() or graph.relaxed_build:
+			return error
 	check._freeze_snapshot()
 	return check._check_pending_surfaces()
 

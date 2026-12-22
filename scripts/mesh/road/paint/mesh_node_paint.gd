@@ -322,18 +322,7 @@ func sample_edge(eid: int, info: Dictionary[int, NodeInfo], use_cache := true) -
 		geo.total = acc
 		if use_cache:
 			ctx.info_cache.edge_geo[eid] = geo
-	# @AI:WHY separate elevation signature: a ramp edit rewrites y only, the planar polyline stays valid
-	var span := maxf(geo.total, RoadGeometry.MIN_LENGTH)
-	var h_a := ctx.snap_height(a_id)
-	var h_b := ctx.snap_height(b_id)
-	var m_a := RoadMeshGeometry.limit_tangent(_end_grade(eid, edge, a_id, false, span) * span, h_a, h_b)
-	var m_b := RoadMeshGeometry.limit_tangent(_end_grade(eid, edge, b_id, true, span) * span, h_a, h_b)
-	if geo.points.is_empty() or geo.h_a != h_a or geo.h_b != h_b or geo.m_a != m_a or geo.m_b != m_b:
-		geo.points = RoadMeshGeometry.apply_elevation(geo.planar, geo.cum, span, h_a, h_b, m_a, m_b)
-		geo.h_a = h_a
-		geo.h_b = h_b
-		geo.m_a = m_a
-		geo.m_b = m_b
+	apply_profile(eid, edge, geo)
 	var curve := CurveSample.new()
 	curve.a = a_id
 	curve.b = b_id
@@ -367,6 +356,21 @@ func sample_edge(eid: int, info: Dictionary[int, NodeInfo], use_cache := true) -
 	curve.offset_a = edge.offset_a
 	curve.offset_b = edge.offset_b
 	return curve
+
+
+# 试绘与正式网格共用纵断面，平面采样缓存不随标高改变。
+func apply_profile(eid: int, edge: RoadEdge, geo: MeshNodeInfoCache.CurveGeo) -> void:
+	var span := maxf(geo.total, RoadGeometry.MIN_LENGTH)
+	var h_a := ctx.snap_height(edge.a)
+	var h_b := ctx.snap_height(edge.b)
+	var m_a := RoadMeshGeometry.limit_tangent(_end_grade(eid, edge, edge.a, false, span) * span, h_a, h_b)
+	var m_b := RoadMeshGeometry.limit_tangent(_end_grade(eid, edge, edge.b, true, span) * span, h_a, h_b)
+	if geo.points.is_empty() or geo.h_a != h_a or geo.h_b != h_b or geo.m_a != m_a or geo.m_b != m_b:
+		geo.points = RoadMeshGeometry.apply_elevation(geo.planar, geo.cum, span, h_a, h_b, m_a, m_b)
+		geo.h_a = h_a
+		geo.h_b = h_b
+		geo.m_a = m_a
+		geo.m_b = m_b
 
 
 static func _manual_sweep_valid(a: Vector3, c1: Vector3, c2: Vector3, b: Vector3, sampled: SampledCubic, required_radius: float) -> bool:
@@ -453,18 +457,6 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 			node.transition_length = RoadMeshGeometry.transition_length(ctx, nid, node, curves)
 		var corners: PackedVector3Array = []
 		if node.ramp:
-			# @AI:WHY ramp: plan owns port trims and the patch grid; hull corners and clip are bypassed
-			# @AI:INVARIANT a rejected plan leaves its reason on node and owns no trims
-			node.ramp_plan = RampPlan.build(ctx, nid, node, curves)
-			if node.ramp_plan != null:
-				for arm in node.arms:
-					var plan_trim := node.ramp_plan.trim_for(arm.edge_id)
-					var pair0: Vector2 = raw_trim.get(arm.edge_id, Vector2.ZERO)
-					if arm.at_a:
-						pair0.x = plan_trim
-					else:
-						pair0.y = plan_trim
-					raw_trim[arm.edge_id] = pair0
 			continue
 		if node.is_junction():
 			corners = JunctionPanel.corners(node)
@@ -502,6 +494,21 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 		if info[nid].ramp:
 			continue
 		JunctionSetback.apply(ctx.graph, info[nid], raw_trim, curves)
+	# 先求相邻普通交口实际需要的退距，剩余长度才可分配给变速车道。
+	for nid in scope:
+		var node: NodeInfo = info[nid]
+		if not node.ramp:
+			continue
+		node.ramp_plan = RampPlan.build(ctx, nid, node, curves, raw_trim)
+		if node.ramp_plan != null:
+			for arm in node.arms:
+				var plan_trim := node.ramp_plan.trim_for(arm.edge_id)
+				var pair: Vector2 = raw_trim.get(arm.edge_id, Vector2.ZERO)
+				if arm.at_a:
+					pair.x = plan_trim
+				else:
+					pair.y = plan_trim
+				raw_trim[arm.edge_id] = pair
 	# @AI:VAR pass 1.5: too-short edge -> junction ends absorb ; clamping alone notched every neighbor
 	for nid in scope:
 		var short_node: NodeInfo = info[nid]
@@ -781,6 +788,14 @@ func _info_scope_curves(scope: PackedInt32Array) -> Dictionary[int, CurveSample]
 		for arm in ctx.info_cache.info[nid].arms:
 			if curves.has(arm.edge_id):
 				continue
+			# 单独验证编辑时没有已发布缓存。相邻匝道可共用一条臂，
+			# 即使另一端在重建范围之外，采样仍需两端标高。
+			var edge: RoadEdge = ctx.graph.edges.get(arm.edge_id)
+			if edge == null:
+				continue
+			for end: int in [edge.a, edge.b]:
+				if not ctx.info_cache.info.has(end):
+					ctx.info_cache.info[end] = NodeInfo.new(ctx.graph.nodes[end], ctx.graph.get_node_height(end))
 			curves[arm.edge_id] = sample_edge(arm.edge_id, ctx.info_cache.info)
 	return curves
 

@@ -338,6 +338,8 @@ func attach_ramp_port(port: RampPort, branch_node: int) -> Dictionary:
 	var main_edge: RoadEdge = graph.edges[port.main_edge]
 	if main_edge.is_sidewalk() or not graph.node_accepts_kind(branch_node, RoadEdge.Kind.ROAD):
 		return {}
+	if port.speed_lane and not port.fit_speed_lane(graph, _curve_source.call(port.main_edge)):
+		return {}
 	var split := split_for_junction(port.main_edge, port.split_point)
 	if split.is_empty():
 		Log.warn("edge=%d station=%.2f angle=%.1f side=%d ramp_kind=%d reason=split_guard" % [port.main_edge, port.split_station, port.angle_deg, port.side, port.ramp_kind], "junction", "attach_ramp_port")
@@ -356,6 +358,9 @@ func attach_ramp_port(port: RampPort, branch_node: int) -> Dictionary:
 	if group == null:
 		return {}
 	group.ramp = true
+	if port.mode_selected:
+		group.ramp_speed_lane = port.speed_lane
+	group.set_ramp_setting(&"run_m", port.run_m)
 	group.panel_members = PackedInt32Array()
 	graph.refresh_junction(jid)
 	Log.info("group=%d rep=%d members=%d edge=%d station=%.2f angle=%.1f side=%d ramp_kind=%d reason=attached split=%d branch=%d" % [

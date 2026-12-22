@@ -39,7 +39,7 @@ static func _separate_lane(store: VehicleStore, lanes: LaneGraph, lane_id: int) 
 	var front := -1
 	for k in range(car_ids.size() - 1, -1, -1):
 		var id := car_ids[k]
-		if not lanes.ramps.is_empty() and lanes.length[lane_id] - store.s[id] < FollowSystem.VEHICLE_LENGTH * 2.0:
+		if lanes.ramps.has(lanes.exit_node[lane_id]) and lanes.length[lane_id] - store.s[id] < maxf(FollowSystem.VEHICLE_LENGTH * 2.0, lanes.ramps[lanes.exit_node[lane_id]].merge_overlap_m):
 			var ahead := FollowSystem.merge_leader(store, lanes, id)
 			if ahead >= 0:
 				var remaining := lanes.length[store.lane[ahead]] - store.s[ahead]
