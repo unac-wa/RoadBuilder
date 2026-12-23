@@ -4,18 +4,12 @@ extends Control
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_view_bar|deps=hud_chrome_style.gd|callers=hud_chrome.gd|risk=1
 #@ai:tags=hud,chrome,view,zoom,dropdown,popup,orbit,fit,inset
-# @AI:INVARIANT interface only: emits view intent, camera logic lives in main.gd
+# @AI:INVARIANT interface only: camera requests go through HudSessionBus
 # @AI:INVARIANT root ignores mouse; only the two panels take clicks
 # @AI:INVARIANT right inset: 520 with inspector open, 20 when inspector hidden
-# @AI:WHY popup menu: view modes are exclusive, the pill shows the current one
 
-signal view_mode_requested(mode: int)  # @AI:SIG emit=_on_view_item_selected ; connect=none
-signal zoom_in_requested  # @AI:SIG emit=_on_zoom_in_pressed ; connect=none
-signal zoom_out_requested  # @AI:SIG emit=_on_zoom_out_pressed ; connect=none
-signal view_fit_requested  # @AI:SIG emit=_on_fit_pressed ; connect=none
-
-# @AI:VAR view modes: item id == index, label shown on the pill
-const VIEW_LABELS: PackedStringArray = ["俯视", "透视", "跟随"]
+enum ViewAction { TOP_DOWN, PERSPECTIVE, FOCUS_SELECTED }
+const VIEW_LABELS: PackedStringArray = ["俯视", "透视", "聚焦选择"]
 
 # @AI:VAR metrics: zoom buttons 40x40, icons 20px, chevron 14px, menu gap 6px
 const BUTTON_SIZE := 40.0
@@ -44,9 +38,6 @@ const ZOOM_WIDTH := 60.0
 @onready var _zoom_out: Button = %ZoomOutButton
 @onready var _fit: Button = %FitButton
 
-# @AI:VAR current view mode, default top-down
-var _mode := 0
-
 
 # @AI:FN <=scene ready ; style the two panels, fill the menu and wire buttons
 func _ready() -> void:
@@ -55,9 +46,9 @@ func _ready() -> void:
 	_build_view_menu()
 	_view_button.pressed.connect(_open_menu)
 	_view_menu.id_pressed.connect(_on_view_item_selected)
-	_zoom_in.pressed.connect(_on_zoom_in_pressed)
-	_zoom_out.pressed.connect(_on_zoom_out_pressed)
-	_fit.pressed.connect(_on_fit_pressed)
+	_zoom_in.pressed.connect(func() -> void: HudSessionBus.camera_zoom_requested.emit(true))
+	_zoom_out.pressed.connect(func() -> void: HudSessionBus.camera_zoom_requested.emit(false))
+	_fit.pressed.connect(func() -> void: HudSessionBus.focus_network_requested.emit())
 	set_inspector_open(false)
 
 
@@ -71,16 +62,13 @@ func set_inspector_open(on: bool) -> void:
 
 
 # @AI:BLOCK tags=style,pill,zoom
-# @AI:FN <=_ready ; pill skin: 16px side padding, cube + label + chevron row
+# @AI:FN <=_ready ; one clickable area for the cube, label and chevron
 func _style_view_panel() -> void:
 	var panel := HudChromeStyle.panel_box(HudChromeStyle.RADIUS_PANEL)
-	panel.content_margin_left = 16.0
-	panel.content_margin_right = 16.0
 	_view_panel.add_theme_stylebox_override(&"panel", panel)
 	HudChromeStyle.set_icon(_view_icon, "cube", ICON_SIZE, HudChromeStyle.COLOR_TEXT_SOFT)
 	HudChromeStyle.set_icon(_view_chevron, "down", CHEVRON_SIZE, HudChromeStyle.COLOR_TEXT_SOFT)
 	HudChromeStyle.style_ghost(_view_button, HudChromeStyle.RADIUS_SMALL, 6.0, 4.0)
-	_view_button.text = VIEW_LABELS[_mode]
 	_view_button.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_view_button.add_theme_font_size_override(&"font_size", HudChromeStyle.FONT_BODY)
 	_view_button.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_TEXT)
@@ -118,7 +106,7 @@ func _tint_icon(button: Button, icon_name: String, color: Color) -> void:
 	HudChromeStyle.set_button_icon(button, icon_name, ICON_SIZE, color)
 
 
-# @AI:FN <=_ready ; view menu items mirror VIEW_LABELS, item id == mode
+# @AI:FN <=_ready ; menu item IDs match ViewAction
 func _build_view_menu() -> void:
 	_view_menu.add_theme_stylebox_override(&"panel", HudChromeStyle.flat_box(HudChromeStyle.COLOR_PANEL, HudChromeStyle.COLOR_BORDER, HudChromeStyle.RADIUS_SMALL, 1, 6.0, 6.0))
 	_view_menu.add_theme_stylebox_override(&"hover", HudChromeStyle.flat_box(Color(1.0, 1.0, 1.0, 0.07), Color(0.0, 0.0, 0.0, 0.0), HudChromeStyle.RADIUS_SMALL - 2, 0, 6.0, 3.0))
@@ -131,29 +119,17 @@ func _build_view_menu() -> void:
 
 # @AI:FN <=ViewButton.pressed ; drop the menu under the pill
 func _open_menu() -> void:
-	var at := Vector2i(_view_button.get_screen_position()) + Vector2i(0, int(_view_button.size.y) + MENU_GAP)
-	_view_menu.popup(Rect2i(at, Vector2i(_view_menu.get_contents_minimum_size())))
+	var rect := _view_button.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, _view_button.size)
+	var menu_size := Vector2i(_view_menu.get_contents_minimum_size())
+	menu_size.x = maxi(menu_size.x, roundi(rect.size.x))
+	var origin := rect.position + Vector2(0, rect.size.y + MENU_GAP)
+	_view_menu.popup(Rect2i(Vector2i(origin), menu_size))
 
 
-# @AI:FN <=ViewMenu.id_pressed ; update the pill label, then forward the mode
+# Manual orbit can change the angle at any moment, so this menu lists commands.
 func _on_view_item_selected(id: int) -> void:
-	if id < 0 or id >= VIEW_LABELS.size():
-		return
-	_mode = id
-	_view_button.text = VIEW_LABELS[_mode]
-	view_mode_requested.emit(_mode)
-
-
-# @AI:FN <=ZoomInButton.pressed ; forward zoom intent to the camera owner
-func _on_zoom_in_pressed() -> void:
-	zoom_in_requested.emit()
-
-
-# @AI:FN <=ZoomOutButton.pressed ; forward zoom intent to the camera owner
-func _on_zoom_out_pressed() -> void:
-	zoom_out_requested.emit()
-
-
-# @AI:FN <=FitButton.pressed ; forward fit-view intent to the camera owner
-func _on_fit_pressed() -> void:
-	view_fit_requested.emit()
+	match id:
+		ViewAction.TOP_DOWN, ViewAction.PERSPECTIVE:
+			HudSessionBus.camera_view_requested.emit(id == ViewAction.TOP_DOWN)
+		ViewAction.FOCUS_SELECTED:
+			HudSessionBus.focus_selected_requested.emit()

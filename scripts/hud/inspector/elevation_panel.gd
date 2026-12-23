@@ -56,9 +56,9 @@ var _ramp_a_field: DragNumber
 var _ramp_b_field: DragNumber
 var _clearance: DragNumber
 var _station: DragNumber
-var _pier_row := HBoxContainer.new()
-var _pier := OptionButton.new()
-var _bridge_note := Label.new()
+var _pier_row: HBoxContainer
+var _pier: OptionButton
+var _bridge_note: Label
 var _bridge_id := -1
 var _stations := PackedFloat32Array()
 
@@ -194,14 +194,17 @@ func _build_bridge_section() -> void:
 	_body.add_child(settings)
 	_clearance = _make_number_field(settings, "全路网净空目标", 0.1, RoadGraph.HEIGHT_MAX, 0.1, "低于目标仍可建造")
 	_clearance.value_changed.connect(HudSurfaceBus.clearance_edited.emit)
+	_bridge_note = Label.new()
 	_bridge_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_bridge_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_bridge_note.add_theme_font_size_override(&"font_size", NOTE_FONT_SIZE)
 	settings.add_child(_bridge_note)
+	_pier_row = HBoxContainer.new()
 	_body.add_child(_pier_row)
 	_pier_row.add_theme_constant_override(&"separation", 8)
 	_pier_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	_pier_row.hide()
+	_pier = OptionButton.new()
 	_pier_row.add_child(_pier)
 	_pier.item_selected.connect(func(i: int) -> void: _station.set_value(_stations[i]))
 	_station = _make_number_field(_pier_row, "距 A 端", 0.0, 100000.0, 0.5, "沿路段中心线调整墩位，按 A 至 B 排序")

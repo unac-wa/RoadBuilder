@@ -75,6 +75,10 @@ func display(caption: String, color: Color, target: Vector2, guides: PackedVecto
 	var font := _text.get_theme_font(&"font")
 	var width := font.get_multiline_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x + 32
 	_text.custom_minimum_size.x = minf(clampf(width, 8 * font_size, 27 * font_size), maxf(1, size.x - 24))
+	# Autowrap computes height from the actual width, which starts at zero on the first preview.
+	if not is_equal_approx(_text.size.x, _text.custom_minimum_size.x):
+		_text.size.x = _text.custom_minimum_size.x
+		_text.update_minimum_size()
 	_text.reset_size()
 	_obstacles.clear()
 	_collect_obstacles(get_parent(), _obstacles)

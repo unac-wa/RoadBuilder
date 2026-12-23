@@ -35,6 +35,9 @@ var _value := 0.0
 var _dragging := false
 var _drag_moved := false
 var _press_pos := Vector2.ZERO
+var _last_drag_x := 0.0
+var _drag_origin_value := 0.0
+var _fine_drag := false
 var _preview_value := 0.0
 var _mixed := false
 
@@ -119,27 +122,35 @@ func _on_gui_input(event: InputEvent) -> void:
 	_dragging = true
 	_drag_moved = false
 	_press_pos = button.global_position
+	_last_drag_x = _press_pos.x
+	_drag_origin_value = _value
+	_fine_drag = button.shift_pressed
 	_preview_value = _value
 	set_process_input(true)
 	accept_event()
 
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 		_cancel_edit()
 		release_focus()
 		get_viewport().set_input_as_handled()
 		return
+	if _text_mode and editable and event is InputEventKey and event.pressed:
+		if event.keycode in [KEY_UP, KEY_DOWN] and not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
+			_nudge_text(1 if event.keycode == KEY_UP else -1, event.shift_pressed)
+			get_viewport().set_input_as_handled()
+			return
 	if not _dragging:
 		return
 	if event is InputEventMouseMotion:
 		if (event.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
 			_cancel_edit()
 			return
-		_preview_offset(event.global_position - _press_pos)
+		_preview_drag(event.global_position, event.shift_pressed)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
-		_preview_offset(event.global_position - _press_pos)
+		_preview_drag(event.global_position, event.shift_pressed)
 		get_viewport().set_input_as_handled()
 		_dragging = false
 		if _drag_moved:
@@ -157,11 +168,38 @@ func _input(event: InputEvent) -> void:
 			_update_cursor()
 
 
-func _preview_offset(offset: Vector2) -> void:
-	if not _drag_moved and offset.length() <= DRAG_SLOP:
+func _adjust_step(fine: bool) -> float:
+	if fine and not snap_to_step and decimals > 0:
+		return pow(10.0, -decimals)
+	return step
+
+
+func _nudge_text(direction: int, fine: bool) -> void:
+	var raw := text.strip_edges()
+	if not raw.is_valid_float() or not is_finite(raw.to_float()):
 		return
+	var target := _normalized(raw.to_float() + direction * _adjust_step(fine), false)
+	text = _format_value(target)
+	select_all()
+
+
+func _preview_drag(point: Vector2, fine: bool) -> void:
+	if not _drag_moved and point.distance_to(_press_pos) <= DRAG_SLOP:
+		return
+	# Switching precision must not rescale the distance already travelled.
+	if fine != _fine_drag:
+		_press_pos.x = _last_drag_x
+		_drag_origin_value = _preview_value
+		_fine_drag = fine
+	_last_drag_x = point.x
 	_drag_moved = true
-	var target := _normalized(_value + roundf(offset.x / DRAG_PIXELS_PER_STEP) * step, false)
+	var ticks := roundf((point.x - _press_pos.x) / DRAG_PIXELS_PER_STEP)
+	var raw := _drag_origin_value + ticks * _adjust_step(fine)
+	var target := _normalized(raw, false)
+	# Discard travel past a limit so the next reverse step takes effect immediately.
+	if clamp_enabled and (raw < min_value or raw > max_value):
+		_press_pos.x = point.x
+		_drag_origin_value = target
 	if is_equal_approx(target, _preview_value):
 		return
 	_preview_value = target

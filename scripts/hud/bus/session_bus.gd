@@ -20,6 +20,10 @@ signal clear_requested  # @AI:SIG emit=main_card_block.gd:_wire_actions,hud_top_
 signal save_requested(slot: int, slot_name: String)  # @AI:SIG emit=main_card_block.gd:_on_save_pressed,hud_top_bar.gd:_on_save_pressed ; connect=main.gd:_connect_hud
 signal load_requested(slot: int)  # @AI:SIG emit=main_card_block.gd:_on_load_pressed,hud_top_bar.gd:_on_load_pressed ; connect=main.gd:_connect_hud
 signal slot_delete_requested(slot: int)  # @AI:SIG emit=main_card_block.gd:_on_slot_delete_pressed,hud_top_bar.gd:_on_slot_delete_pressed ; connect=main.gd:_connect_hud
+signal camera_zoom_requested(closer: bool)
+signal camera_view_requested(top_down: bool)
+signal focus_selected_requested
+signal focus_network_requested
 
 # @AI:VAR shell intent: layout reset is a pure view action, handled inside the HUD
 signal layout_reset_requested  # @AI:SIG emit=main_card_block.gd:_wire_actions,hud_top_bar.gd:_wire_actions ; connect=hud.gd:reset_layout

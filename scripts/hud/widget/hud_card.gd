@@ -41,6 +41,12 @@ var _refit_queued := false
 static func wrap_strip(stack: Control, strip: Control, title: String) -> PanelContainer:
 	var wrapper := STRIP_SCENE.instantiate() as PanelContainer
 	wrapper.name = strip.name + "Dock"
+	var header: HBoxContainer = wrapper.get_node("Body/Header")
+	var caption := Label.new()
+	caption.text = title
+	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(caption)
+	header.move_child(caption, 0)
 	stack.add_child(wrapper)
 	strip.reparent(wrapper.get_node("Body/Scroll"), false)
 	strip.name = "Content"
@@ -102,6 +108,8 @@ func bind(target: PanelContainer, card_id: String) -> void:
 
 	var overlay := RESIZE_OVERLAY_SCENE.instantiate() as Control
 	panel.add_child(overlay)
+	var grip: Control = overlay.get_node("ResizeGrip")
+	grip.gui_input.connect(_on_drag.bind(true))
 	set_available(true)
 
 
@@ -110,14 +118,23 @@ func _is_strip() -> bool:
 
 
 func set_available(on: bool) -> void:
-	var visibility_changed := panel.visible != (on and not collapsed)
+	var show_panel := on and not collapsed
+	var visibility_changed := panel.visible != show_panel
+	if not show_panel and panel.visible:
+		_release_panel_focus()
 	_available = on
-	panel.visible = on and not collapsed
+	panel.visible = show_panel
 	_restore.visible = on and collapsed
 	if on:
 		refit()
 	if visibility_changed:
 		_queue_dock_neighbors()
+
+
+func _release_panel_focus() -> void:
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus != null and panel.is_ancestor_of(focus):
+		focus.release_focus()
 
 
 func expand() -> void:

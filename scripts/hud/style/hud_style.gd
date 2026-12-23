@@ -189,19 +189,22 @@ const LANE_DIRECTION_REVERSE := 1
 
 # @AI:BLOCK tags=section,fold,adopt
 # @AI:FN <=collapsible header gui_input ; left press folds or unfolds the body
-static func _toggle_collapsible(event: InputEvent, body: VBoxContainer, arrow: CollapseArrow) -> void:
+static func _toggle_collapsible(event: InputEvent, header: HBoxContainer, body: VBoxContainer, arrow: CollapseArrow) -> void:
 	if not (event is InputEventMouseButton):
 		return
 	var button := event as InputEventMouseButton
 	if button.button_index == MOUSE_BUTTON_LEFT and button.pressed:
 		body.visible = not body.visible
 		arrow.set_expanded(body.visible)
+		header.accept_event()
 
 
 # @AI:FN <=surface page ; adopt a section header + body pair built by the .tscn
 static func adopt_collapsible(header: HBoxContainer, body: VBoxContainer, arrow: CollapseArrow, expanded := true) -> VBoxContainer:
 	body.set_meta("fold_arrow", arrow)
-	header.gui_input.connect(_toggle_collapsible.bind(body, arrow))
+	header.mouse_filter = Control.MOUSE_FILTER_STOP
+	header.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	header.gui_input.connect(_toggle_collapsible.bind(header, body, arrow))
 	body.visible = expanded
 	arrow.set_expanded(expanded)
 	return body
@@ -231,13 +234,21 @@ static func bind_number_field(field: DragNumber, min_v: float, max_v: float, ste
 	field.show_plus = show_plus
 	field.clamp_enabled = clamp_range
 	field.custom_minimum_size = Vector2(NUMBER_FIELD_WIDTH, CONTROL_HEIGHT - 8.0)
-	field.tooltip_text = "直接输入数值\n按住左键左右拖动可调整"
+	field.tooltip_text = "左右拖动，或点击后输入数值、按 ↑ ↓ 调整\nEnter 确认，Esc 取消"
+	if decimals > 0 and not field.snap_to_step:
+		field.tooltip_text += "\n按住 Shift 精调"
 	field.set_value(value)
 	return field
 
 
 # @AI:FN <=line curve sliders ; double click on a slider track restores its default value
 static func bind_slider_reset(slider: HSlider, default_value: float) -> void:
+	var ancestor := slider.get_parent()
+	while ancestor != null:
+		if ancestor is ScrollContainer:
+			slider.scrollable = false
+			break
+		ancestor = ancestor.get_parent()
 	slider.gui_input.connect(_on_slider_gui_input.bind(slider, default_value))
 
 

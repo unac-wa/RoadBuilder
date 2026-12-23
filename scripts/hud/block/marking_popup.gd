@@ -74,7 +74,7 @@ func _on_popup_requested(pos: Vector2, _title: String, form: int, pattern: int, 
 	position = _stack_local(pos)
 	_clamp()
 	# @AI:WHY auto switch: the edited slot belongs to the marking rows, no manual tab hunt
-	hud.show_tab(RoadHUD.Tab.MARKINGS)
+	hud.open_section(RoadHUD.Tab.MARKINGS)
 
 
 # @AI:FN <=HudMarkingBus.popup_closed ; hide the quick editor

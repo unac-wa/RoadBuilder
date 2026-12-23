@@ -77,7 +77,7 @@ stretch_mode = 3
 layout_mode = 2
 theme_override_colors/font_color = Color(0.72549, 0.756863, 0.796078, 1)
 theme_override_font_sizes/font_size = 13
-text = "中键平移"
+text = "中键旋转   Shift+中键平移"
 
 [node name="CancelHint" type="HBoxContainer" parent="Bar"]
 layout_mode = 2
@@ -96,7 +96,7 @@ text = "Esc"
 layout_mode = 2
 theme_override_colors/font_color = Color(0.72549, 0.756863, 0.796078, 1)
 theme_override_font_sizes/font_size = 13
-text = "取消选择"
+text = "取消"
 
 [node name="HideHint" type="HBoxContainer" parent="Bar"]
 layout_mode = 2

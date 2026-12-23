@@ -299,7 +299,9 @@ func _wire_top() -> void:
 	_save_button.pressed.connect(_open_popup.bind(_files, _save_button))
 	_settings_button.pressed.connect(_open_popup.bind(_settings, _settings_button))
 	_files.popup_hide.connect(_abort_confirms)
+	_files.popup_hide.connect(_release_popup_focus)
 	_settings.popup_hide.connect(_clear_button.abort)
+	_settings.popup_hide.connect(_release_popup_focus)
 	_undo_button.pressed.connect(func() -> void: HudSessionBus.undo_requested.emit())
 	_redo_button.pressed.connect(func() -> void: HudSessionBus.redo_requested.emit())
 	_play_button.pressed.connect(_on_play_pressed)
@@ -312,10 +314,20 @@ func _wire_top() -> void:
 
 # @AI:FN <=FilesButton, SaveButton, SettingsButton ; drop the panel under the anchor button
 func _open_popup(popup: PopupPanel, anchor: Button) -> void:
+	if popup.visible:
+		popup.hide()
+		return
 	popup.reset_size()
 	var origin := anchor.get_global_rect().end - Vector2(anchor.size.x, -8)
 	var available := get_viewport_rect().size - Vector2(popup.size)
 	popup.popup(Rect2i(Vector2i(origin.clamp(Vector2.ZERO, available.max(Vector2.ZERO))), popup.size))
+
+
+# @AI:FN <=Files/Settings popup_hide ; hidden fields must not keep text focus or key filters alive
+func _release_popup_focus() -> void:
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is LineEdit or focus is TextEdit:
+		focus.release_focus()
 
 
 # @AI:FN <=HudSessionBus.history_state_changed ; the history stacks own the button state

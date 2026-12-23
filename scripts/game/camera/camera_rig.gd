@@ -21,6 +21,8 @@ const ZOOM_MAX := 1200.0
 const PAN_LIMIT := 450.0
 const ZOOM_STEP := 1.14
 const PAN_SPEED := 0.85
+# At the shallowest pitch the ground already moves about ten times faster at screen centre.
+const MAX_PAN_PER_SCREEN := 10.0
 const ORBIT_YAW_SPEED := 0.006
 const ORBIT_PITCH_SPEED := 0.004
 # @AI:WHY fov, near and far live on the Camera3D child in main.tscn: they are scene tuning, not logic
@@ -37,6 +39,7 @@ var pitch := deg_to_rad(PITCH_DEFAULT)
 
 @onready var _camera: Camera3D = $Camera3D
 var _orbiting := false
+var _pan_from := Vector2.INF
 var _orbit_click_mask := 0
 
 # @AI:VAR focus tween state: active while the orbit centre travels to the requested point
@@ -64,6 +67,8 @@ func is_orbiting() -> bool:
 
 # @AI:FN keyboard pan; movement scaled by distance so screen speed stays constant
 func _process(delta: float) -> void:
+	if _pan_from.is_finite():
+		return
 	var axis := Input.get_vector(&"pan_left", &"pan_right", &"pan_forward", &"pan_back")
 	if axis == Vector2.ZERO or _pan_keys_blocked():
 		_advance_focus(delta)
@@ -97,12 +102,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed(&"camera_orbit") and (button.button_mask & (MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT)) == 0:
 		_orbiting = true
+		# Keep the selected gesture until release, even if Shift is released first.
+		_pan_from = button.position if button.shift_pressed else Vector2.INF
 		_cancel_focus()
 		set_process_input(true)
 		get_viewport().set_input_as_handled()
 
 
-# An active orbit owns motion and release even after the cursor crosses a HUD panel.
+# Both middle-button gestures retain motion and release across HUD panels.
 func _input(event: InputEvent) -> void:
 	if _orbiting and event.is_action_released(&"camera_orbit"):
 		_end_orbit()
@@ -112,10 +119,13 @@ func _input(event: InputEvent) -> void:
 		if (motion.button_mask & MOUSE_BUTTON_MASK_MIDDLE) == 0:
 			_end_orbit()
 			return
-		yaw -= motion.relative.x * ORBIT_YAW_SPEED
-		var next_pitch := pitch - motion.relative.y * ORBIT_PITCH_SPEED
-		pitch = clampf(next_pitch, deg_to_rad(PITCH_MIN), deg_to_rad(PITCH_MAX))
-		_apply()
+		if _pan_from.is_finite():
+			_pan_to(motion.position)
+		else:
+			yaw -= motion.relative.x * ORBIT_YAW_SPEED
+			var next_pitch := pitch - motion.relative.y * ORBIT_PITCH_SPEED
+			pitch = clampf(next_pitch, deg_to_rad(PITCH_MIN), deg_to_rad(PITCH_MAX))
+			_apply()
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton:
 		_filter_orbit_click(event)
@@ -138,12 +148,37 @@ func _filter_orbit_click(button: InputEventMouseButton) -> void:
 
 func _end_orbit() -> void:
 	_orbiting = false
+	_pan_from = Vector2.INF
 	set_process_input(_orbit_click_mask != 0)
 
 
 func _cancel_pointer_input() -> void:
 	_orbit_click_mask = 0
 	_end_orbit()
+
+
+func _pan_to(screen_pos: Vector2) -> void:
+	# Project both samples in the current pose so a map edge never traps the drag.
+	var previous := GroundProbe.ground_point_at(_camera, _pan_from)
+	var current := GroundProbe.ground_point_at(_camera, screen_pos)
+	var travel := screen_pos.distance_to(_pan_from)
+	_pan_from = screen_pos
+	if not previous.is_hit() or not current.is_hit():
+		return
+	# Bound the projection near the horizon, where adjacent pixels can be kilometres apart.
+	var limit := distance * MAX_PAN_PER_SCREEN * travel / get_viewport().get_visible_rect().size.y
+	var offset := (previous.point - current.point).limit_length(limit)
+	target = _clamp_target(target + offset)
+	_apply()
+
+
+# The HUD buttons operate on the current framing, not the ground beneath the panel.
+func zoom_centered(closer: bool) -> void:
+	set_pose(target, distance / ZOOM_STEP if closer else distance * ZOOM_STEP, yaw, pitch)
+
+
+func set_view_angle(top_down: bool) -> void:
+	set_pose(target, distance, yaw, deg_to_rad(PITCH_MIN if top_down else PITCH_DEFAULT))
 
 
 func _zoom_at(screen_pos: Vector2, factor: float) -> void:
@@ -182,7 +217,7 @@ func focus_on(point: Vector3, new_distance: float = -1.0) -> void:
 func _advance_focus(delta: float) -> void:
 	if not _focus_active:
 		return
-	var t := clampf(delta * FOCUS_LERP_SPEED, 0.0, 1.0)
+	var t := 1.0 - exp(-delta * FOCUS_LERP_SPEED)
 	target = target.lerp(_focus_point, t)
 	distance = lerpf(distance, _focus_distance, t)
 	# @AI:WHY epsilon snap: an asymptote would keep _apply running forever

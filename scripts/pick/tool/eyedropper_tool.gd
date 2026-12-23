@@ -46,6 +46,16 @@ func pick_at(point: Vector3) -> bool:
 	return _capture(probe_at(point))
 
 
+# The inspector already knows the exact road, even at a stacked crossing.
+func pick_road(edge_id: int) -> bool:
+	if _ctx == null or not _ctx.graph.edges.has(edge_id):
+		return false
+	var edge: RoadEdge = _ctx.graph.edges[edge_id]
+	snapshot = RoadPickSnapshot.from_edge(edge_id, edge, _ctx.graph.nodes[edge.a], _ctx.graph.nodes[edge.b])
+	picked.emit(snapshot)
+	return true
+
+
 # @AI:FN <=main_base.gd:_push_default_params
 func has_snapshot() -> bool:
 	return snapshot != null and snapshot.is_valid()

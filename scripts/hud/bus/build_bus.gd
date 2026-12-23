@@ -12,6 +12,7 @@ signal heights_updated(height_a: float, height_b: float)  # @AI:SIG emit=input_b
 # @AI:INVARIANT plain signals carry UI intent; *_state_* signals carry data layer state back
 
 # @AI:VAR UI intent: build bar modes, constraints and preset cards
+signal copy_params_requested
 signal build_mode_changed(mode: int)  # @AI:SIG emit=hud_build_bar.gd:_wire_bus ; connect=signal_router.gd
 signal build_constraint_toggled(kind: int, on: bool)  # @AI:SIG emit=hud_build_bar.gd:_wire_bus ; connect=signal_router.gd
 signal build_constraint_value_changed(kind: int, value: float)  # @AI:SIG emit=hud_build_bar.gd:_wire_bus ; connect=signal_router.gd

@@ -25,9 +25,11 @@ func _ready() -> void:
 	await get_tree().process_frame
 	_test_section(page)
 	_test_number(page._lane_width)
+	_test_fine_adjust(page._lane_width)
 	_check(is_equal_approx(source.lanes[1].width, 3.5), "editing a field must not mutate the supplied lanes")
 	_test_mixed_lane(page, source)
 	_test_preset(source)
+	await _test_slider_scroll()
 	print("HUD lane: ALL PASS" if _failures == 0 else "HUD lane: %d FAILURES" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
 
@@ -78,6 +80,80 @@ func _test_number(field: DragNumber) -> void:
 	_check(_widths.size() == 4, "a mixed selection accepts an explicit value equal to the first road")
 
 
+func _test_fine_adjust(field: DragNumber) -> void:
+	var point := field.get_global_rect().get_center()
+	field.set_value(3.50)
+	_widths.clear()
+	_left(point, true)
+	_move(point + Vector2(5, 0))
+	_move(point + Vector2(15, 0), true)
+	_check(field.text == "3.77" and _widths.is_empty(), "Shift changes future drag steps only")
+	_move(point + Vector2(20, 0))
+	_left(point + Vector2(20, 0), false)
+	_check(_widths.size() == 1 and field.text == "4.02", "returning to normal steps keeps the fine adjustment")
+	_left(point, true)
+	_left(point, false)
+	_key(KEY_DOWN)
+	_key(KEY_UP, true)
+	_check(field.text == "3.78" and _widths.size() == 1, "arrow edits stay local")
+	_key(KEY_ESCAPE)
+	_check(field.text == "4.02" and _widths.size() == 1 and not field.has_focus(), "Escape drops keyboard changes")
+	_left(point, true)
+	_left(point, false)
+	field.text = "3.18"
+	_key(KEY_UP, true)
+	_key(KEY_ENTER)
+	_check(field.text == "3.19" and _widths.size() == 2 and not field.has_focus(), "Enter commits the adjusted draft once")
+	field.snap_to_step = true
+	field.set_value(3.5)
+	_left(point, true)
+	_left(point, false)
+	_key(KEY_UP, true)
+	_check(field.text == "3.75", "fixed-grid fields always respect their step")
+	_key(KEY_ESCAPE)
+	field.snap_to_step = false
+	_left(point, true)
+	_move(point + Vector2(150, 0))
+	_move(point + Vector2(145, 0))
+	_check(field.text == "4.75", "reversing after overshooting a bound responds immediately")
+	_key(KEY_ESCAPE)
+	_left(point, false)
+	_left(point, true)
+	_left(point, false)
+	field.text = "-"
+	_key(KEY_UP)
+	_check(field.text == "-", "arrow adjustment preserves incomplete input")
+	_key(KEY_ENTER)
+	_check(field.text == "3.50" and _widths.size() == 2, "invalid input restores the committed value")
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed:
+		_check(false, "editing key leaked to the scene: %s" % event.as_text())
+
+
+func _test_slider_scroll() -> void:
+	var scroll := ScrollContainer.new()
+	scroll.size = Vector2(180, 100)
+	add_child(scroll)
+	var content := VBoxContainer.new()
+	content.custom_minimum_size = Vector2(150, 400)
+	scroll.add_child(content)
+	var slider := HSlider.new()
+	slider.value = 45.0
+	content.add_child(slider)
+	HudStyle.bind_slider_reset(slider, 50.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel.pressed = true
+	wheel.position = slider.get_global_rect().get_center()
+	wheel.global_position = wheel.position
+	get_viewport().push_input(wheel, true)
+	_check(slider.value == 45.0 and scroll.scroll_vertical > 0, "wheel over a slider scrolls the inspector without changing the value")
+
+
 func _test_preset(source: LaneGroup) -> void:
 	var presets := preload("res://scenes/hud/pages/presets_page.tscn").instantiate() as HudPresetsPage
 	add_child(presets)
@@ -118,8 +194,17 @@ func _left(point: Vector2, pressed: bool) -> void:
 	get_viewport().push_input(event, true)
 
 
-func _move(point: Vector2) -> void:
+func _key(code: Key, shift := false) -> void:
+	var event := InputEventKey.new()
+	event.pressed = true
+	event.keycode = code
+	event.shift_pressed = shift
+	get_viewport().push_input(event, true)
+
+
+func _move(point: Vector2, shift := false) -> void:
 	var event := InputEventMouseMotion.new()
+	event.shift_pressed = shift
 	event.button_mask = MOUSE_BUTTON_MASK_LEFT
 	event.position = point
 	event.global_position = point

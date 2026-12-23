@@ -135,9 +135,18 @@ func _connect_buses() -> void:
 func _on_tool_state_changed(tool: int) -> void:
 	var is_line := tool == RoadHUD.Tool.LINE
 	var is_build := tool == RoadHUD.Tool.BUILD
+	_close_popups()
 	visible = is_line or is_build
 	_line_section.visible = is_line
 	_build_section.visible = is_build
+
+
+# @AI:FN <=_on_tool_state_changed ; a dropdown popup is a Window and would outlive the hidden panel
+func _close_popups() -> void:
+	for option: OptionButton in [_line_form_option, _line_pattern_option, _line_color_option, _replace_option]:
+		var popup := option.get_popup()
+		if popup != null and popup.visible:
+			popup.hide()
 
 
 # @AI:BLOCK tags=line.options

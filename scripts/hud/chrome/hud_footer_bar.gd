@@ -35,6 +35,7 @@ class ScaleBar:
 @onready var _scale_bar: Control = %ScaleBar
 @onready var _zoom_icon: TextureRect = %ZoomIcon
 @onready var _pan_icon: TextureRect = %PanIcon
+@onready var _tab_hint: Label = $Bar/HideHint/HideLabel
 
 # @AI:VAR flash tween and last mirrored text keep identical pushes from re-triggering
 var _tween: Tween
@@ -55,6 +56,16 @@ func _ready() -> void:
 func build() -> void:
 	HudSessionBus.info_changed.connect(_on_info)
 	HudSessionBus.status_visible_changed.connect(_on_visible)
+	HudBuildBus.readout_changed.connect(_on_build_readout)
+	HudBuildBus.readout_hidden.connect(_reset_tab_hint)
+
+
+func _on_build_readout(_level: int, _caption: String, _marker: Vector2, guides: Dictionary) -> void:
+	_tab_hint.text = "切换尺寸" if guides.get("editing_dimensions", false) else "隐藏界面"
+
+
+func _reset_tab_hint() -> void:
+	_tab_hint.text = "隐藏界面"
 
 
 # @AI:FN <=HudSessionBus.info_changed ; status text, tooltip and accent flash on real changes

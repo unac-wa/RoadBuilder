@@ -35,6 +35,10 @@ static func bindings(hud: RoadHUD, owner: Node) -> Array[HudBinding]:
 	rows.append(HudBinding.new(HudSessionBus.save_requested, owner._on_save_requested))
 	rows.append(HudBinding.new(HudSessionBus.load_requested, owner._on_load_requested))
 	rows.append(HudBinding.new(HudSessionBus.slot_delete_requested, owner._on_slot_delete_requested))
+	rows.append(HudBinding.new(HudSessionBus.camera_zoom_requested, owner.camera_rig.zoom_centered))
+	rows.append(HudBinding.new(HudSessionBus.camera_view_requested, owner.camera_rig.set_view_angle))
+	rows.append(HudBinding.new(HudSessionBus.focus_selected_requested, owner._focus_selected))
+	rows.append(HudBinding.new(HudSessionBus.focus_network_requested, owner._focus_network))
 	
 	# @AI:VAR HudSurfaceBus: road width, sidewalks, elevation and curve
 	rows.append(HudBinding.new(HudSurfaceBus.width_changed, owner._on_setting_changed.bind(RoadEdge.Param.WIDTH)))
@@ -118,6 +122,7 @@ static func bindings(hud: RoadHUD, owner: Node) -> Array[HudBinding]:
 	rows.append(HudBinding.new(HudBuildBus.road_preset_apply_requested, owner._on_road_preset_apply_requested))
 	rows.append(HudBinding.new(HudBuildBus.preserve_curves_toggled, owner._on_preserve_curves_toggled))
 	rows.append(HudBinding.new(HudBuildBus.build_height_changed, owner._on_build_height_changed))
+	rows.append(HudBinding.new(HudBuildBus.copy_params_requested, owner._copy_road_params))
 	rows.append(HudBinding.new(HudBuildBus.replace_mode_toggled, owner._on_replace_mode_toggled))
 	rows.append(HudBinding.new(HudBuildBus.replace_preset_selected, owner._on_replace_preset_selected))
 	rows.append(HudBinding.new(HudBuildBus.replace_keep_width_toggled, owner._on_replace_keep_width_toggled))

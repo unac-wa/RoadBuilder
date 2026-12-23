@@ -148,6 +148,8 @@ func open(edge := -1, slot := -1) -> void:
 func close(force := false) -> void:
 	if visible:
 		_finish_input()
+	if force and is_close_confirmation_open():
+		dismiss_close_confirmation()
 	if _page != null and _page.is_dirty():
 		if not force:
 			_close_confirm.popup_centered()

@@ -23,34 +23,48 @@ offset_right = -520.0
 offset_bottom = 144.0
 grow_horizontal = 0
 
-[node name="ViewBox" type="HBoxContainer" parent="ViewPanel"]
+[node name="ViewBox" type="Control" parent="ViewPanel"]
 layout_mode = 2
-theme_override_constants/separation = 8
+mouse_filter = 2
 
 [node name="ViewIcon" type="TextureRect" parent="ViewPanel/ViewBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(20, 20)
-layout_mode = 2
-size_flags_vertical = 4
+layout_mode = 1
+anchor_top = 0.5
+anchor_bottom = 0.5
+offset_left = 16.0
+offset_top = -10.0
+offset_right = 36.0
+offset_bottom = 10.0
 mouse_filter = 2
 stretch_mode = 3
 
 [node name="ViewButton" type="Button" parent="ViewPanel/ViewBox"]
 unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 4
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
 focus_mode = 0
+tooltip_text = "切换视角或聚焦选择 (F)"
 mouse_default_cursor_shape = 2
 flat = true
-text = "俯视"
+text = "视角"
 alignment = 1
 
 [node name="ViewChevron" type="TextureRect" parent="ViewPanel/ViewBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(14, 14)
-layout_mode = 2
-size_flags_vertical = 4
+layout_mode = 1
+anchor_left = 1.0
+anchor_top = 0.5
+anchor_right = 1.0
+anchor_bottom = 0.5
+offset_left = -30.0
+offset_top = -7.0
+offset_right = -16.0
+offset_bottom = 7.0
 mouse_filter = 2
 stretch_mode = 3
 
@@ -74,7 +88,7 @@ unique_name_in_owner = true
 custom_minimum_size = Vector2(40, 40)
 layout_mode = 2
 focus_mode = 0
-tooltip_text = "放大"
+tooltip_text = "以画面中心放大"
 mouse_default_cursor_shape = 2
 
 [node name="ZoomDividerA" type="ColorRect" parent="ZoomPanel/ZoomBox"]
@@ -88,7 +102,7 @@ unique_name_in_owner = true
 custom_minimum_size = Vector2(40, 40)
 layout_mode = 2
 focus_mode = 0
-tooltip_text = "缩小"
+tooltip_text = "以画面中心缩小"
 mouse_default_cursor_shape = 2
 
 [node name="ZoomDividerB" type="ColorRect" parent="ZoomPanel/ZoomBox"]
@@ -102,7 +116,7 @@ unique_name_in_owner = true
 custom_minimum_size = Vector2(40, 40)
 layout_mode = 2
 focus_mode = 0
-tooltip_text = "适应视图"
+tooltip_text = "全览路网 (Home)"
 mouse_default_cursor_shape = 2
 
 [node name="ViewMenu" type="PopupMenu" parent="."]

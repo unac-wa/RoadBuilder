@@ -9,7 +9,6 @@ extends PanelContainer
 # @AI:INVARIANT elevation stays highlighted once selected, cleared by other actions, tool/selection/tab changes or inspector close
 # @AI:WHY bus emit: main.gd owns tool state and camera, the bar only declares intent
 
-signal copy_params_requested  # @AI:SIG emit=_on_copy_pressed ; connect=none
 signal elevation_requested  # @AI:SIG emit=_on_elevation_pressed ; connect=hud_chrome.gd:_on_elevation_requested
 
 # @AI:VAR button metrics: 44px tiles, 14px side padding, 14px text, 18px icons
@@ -45,6 +44,10 @@ func _ready() -> void:
 	_replace_button.pressed.connect(_on_replace_pressed)
 	_elevation_button.pressed.connect(_on_elevation_pressed)
 	_delete_button.pressed.connect(_on_delete_pressed)
+	_copy_button.tooltip_text = "复制所选路段的参数并建造，未选路段时使用吸管"
+	_replace_button.tooltip_text = "单击替换一条路，或拖框批量替换"
+	_delete_button.tooltip_text = "切换到拆除工具"
+	_on_selection_mode_changed(RoadHUD.SelectionMode.NONE)
 	HudBuildBus.replace_mode_state_changed.connect(_on_replace_mode_state_changed)
 	HudSessionBus.tool_state_changed.connect(_on_tool_state_changed)
 	HudSessionBus.selection_mode_changed.connect(_on_selection_mode_changed)
@@ -76,7 +79,7 @@ func _apply_skin(button: Button, icon_name: String, color: Color, is_active: boo
 # @AI:FN <=CopyButton.pressed ; hand the copy request to the integration layer, drop elevation highlight
 func _on_copy_pressed() -> void:
 	set_elevation_active(false)
-	copy_params_requested.emit()
+	HudBuildBus.copy_params_requested.emit()
 
 
 # @AI:FN <=ReplaceButton.pressed ; arm line tool in replace sub-mode
@@ -119,7 +122,9 @@ func _on_tool_state_changed(tool: int) -> void:
 
 
 # @AI:FN <=HudSessionBus.selection_mode_changed ; a new selection resets the action highlight
-func _on_selection_mode_changed(_mode: int) -> void:
+func _on_selection_mode_changed(mode: int) -> void:
+	_elevation_button.disabled = mode != RoadHUD.SelectionMode.ROAD
+	_elevation_button.tooltip_text = "编辑所选路段的曲线与高程" if not _elevation_button.disabled else "请先选择路段"
 	set_elevation_active(false)
 
 
