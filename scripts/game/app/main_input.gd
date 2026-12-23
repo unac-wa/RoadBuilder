@@ -24,11 +24,8 @@ func _on_tool_changed(tool: int) -> void:
 	if tool == _tool:
 		hud.set_tool(tool)
 		return
-	if _shape_drag_active():
-		_finish_shape_drag(false)
+	_cancel_pointer_gestures()
 	_cancel_chain()
-	_batch.cancel_box()
-	hud.hide_selection_box()
 	_batch.ids.clear()
 	_road_overlay.clear()
 	_lane_active = false
@@ -42,13 +39,18 @@ func _on_tool_changed(tool: int) -> void:
 		_clear_selection()
 		_buildings.activate(tool == RoadHUD.Tool.BUILDING)
 	_tool = tool
+	if _topology != null:
+		_topology.build_kind = _build_kind() if tool == RoadHUD.Tool.BUILD else -1
+	if tool == RoadHUD.Tool.BUILD:
+		if (graph.edges.has(_selected_edge) and graph.edges[_selected_edge].kind != _build_kind()) \
+				or (graph.nodes.has(_selected_node) and not graph.node_accepts_kind(_selected_node, _build_kind())):
+			_clear_selection()
 	_hover_dirty = true
 	_cancel_guide_click()
 	_chain_anchor = -1
 	_chain_pending_edge = -1
 	_transition_first = {}
 	_curve_points.clear()
-	_replace_rect_from = Vector3.INF
 	_dragging = false
 	_dragging_handle = HandleId.NONE
 	_dragging_arm.clear()
@@ -165,6 +167,8 @@ func _focus_network() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if hud.is_junction_editor_open():
 		return
+	if event is InputEventKey and hud.is_editing_text():
+		return
 	if _tool == RoadHUD.Tool.BUILDING and _building_input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -200,37 +204,20 @@ func _unhandled_input(event: InputEvent) -> void:
 				if _tool == RoadHUD.Tool.SELECT:
 					_select_click(hit.point)
 					return
-				# @AI:WHY remember the press corner: replace mode turns a drag into a box pick
+				# Defer replacement until release so a drag cannot apply the first road twice.
 				if _tool == RoadHUD.Tool.LINE and _replace_active:
-					_replace_rect_from = _snap_point(hit.point)
-				# @AI:WHY begin here and commit on release: press..drag..release is one history step
+					_replace_rect_from = hit.point
+					_batch.begin_box(mb.position)
+					return
+				# Single-click tools must finish even when the mouse is later released over the HUD.
 				_begin_edit()
 				_handle_left_click(hit.point)
-				# @AI:WHY after the surgery: a node just turned into a junction must not keep a straight pipe
-				if _tool != RoadHUD.Tool.BUILD:
-					graph.seed_pending_transition_guides()
-			else:
-				if _shape_drag_active():
-					_preview_shape(mb.position)
-					_finish_shape_drag(true)
-					return
-				if _tool == RoadHUD.Tool.SELECT:
-					return
-				# @AI:WHY box pick runs before the commit: the whole drag lands in one undo step
-				if _replace_rect_from.is_finite():
-					var box_from := _replace_rect_from
-					_replace_rect_from = Vector3.INF
-					var release_hit := _ground_point_at(mb.position)
-					if release_hit.is_hit() and builder != null:
-						var box_to := _snap_point(release_hit.point)
-						if box_from.distance_to(box_to) > RoadReplace.MIN_RECT_SIZE:
-							var rect := RoadReplace.ground_rect(box_from, box_to)
-							_apply_replace(RoadReplace.edges_in_rect(graph, Callable(builder, "get_edge_curve"), rect))
-				# @AI:WHY release-side surgery: replace and box pick build roads after the press seed
 				graph.seed_pending_transition_guides()
 				_end_edit("mouse")
-				_sync_history_buttons()
 				_refresh_network_stats()
+			elif _shape_drag_active():
+				_preview_shape(mb.position)
+				_finish_shape_drag(true)
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			if mb.pressed:
 				_right_press_time = Time.get_ticks_msec()
@@ -262,13 +249,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _build_key(key):
 			get_viewport().set_input_as_handled()
 			return
-		# @AI:WHY before tool keys: focus must work in every tool without a mode switch
-		if event.is_action_pressed(&"focus_selected"):
-			_focus_selected()
-			return
-		if event.is_action_pressed(&"focus_network"):
-			_focus_network()
-			return
 		# @AI:WHY first: undo/redo must win over tool shortcuts sharing the same keys
 		# @AI:WHY exact_match: a ctrl-only undo action would otherwise also match the ctrl+shift redo chord
 		if event.is_action_pressed(&"edit_redo", false, true):
@@ -277,7 +257,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed(&"edit_undo", false, true):
 			_history_undo()
 			return
-		if event.is_action_pressed(&"cancel"):
+		if key.ctrl_pressed or key.alt_pressed or key.meta_pressed:
+			return
+		if event.is_action_pressed(&"focus_selected"):
+			_focus_selected()
+		elif event.is_action_pressed(&"focus_network"):
+			_focus_network()
+		elif event.is_action_pressed(&"cancel"):
 			_cancel_step(false)
 		elif event.is_action_pressed(&"delete_selected"):
 			_delete_selection()
@@ -313,6 +299,8 @@ func _building_input(event: InputEvent) -> bool:
 					_buildings.click(PointUtil.point_to_xz(hit.point), camera, event.position)
 			return true
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+			return false
 		match event.keycode:
 			KEY_ENTER, KEY_KP_ENTER:
 				if _buildings.mode == "draw":
@@ -364,6 +352,7 @@ func _cancel_pointer_gestures() -> void:
 	if _shape_drag_active():
 		_finish_shape_drag(false)
 	_finish_parameter_drag(false)
+	_replace_rect_from = Vector3.INF
 	_batch.cancel_box()
 	hud.hide_selection_box()
 	if _radial_pending:
@@ -374,37 +363,40 @@ func _cancel_pointer_gestures() -> void:
 
 # A gesture that began on the road must also finish over a docked panel.
 func _input(event: InputEvent) -> void:
+	var dragging := _shape_drag_active() or _batch.box_start.is_finite() or _road_overlay.dragging()
+	var cancel_drag: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT
+	if dragging and (cancel_drag or event.is_action_pressed(&"cancel")):
+		_cancel_pointer_gestures()
+		get_viewport().set_input_as_handled()
+		return
 	if _shape_drag_active():
 		if event is InputEventKey and event.pressed and (event.is_action_pressed(&"edit_undo") or event.is_action_pressed(&"edit_redo") or event.is_action_pressed(&"delete_selected")):
 			_finish_shape_drag(false)
 			return
-		if event.is_action_pressed(&"cancel"):
-			_finish_shape_drag(false)
-			get_viewport().set_input_as_handled()
-			return
 		if event is InputEventMouseMotion or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed):
 			_unhandled_input(event)
 			get_viewport().set_input_as_handled()
-			return
+		return
 	if _radial_pending and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
 		_release_right_click(event.position)
 		get_viewport().set_input_as_handled()
 		return
-	if not _batch.box_start.is_finite() and not _road_overlay.dragging():
+	if not dragging:
 		return
-	if event.is_action_pressed(&"cancel"):
-		_batch.cancel_box()
-		hud.hide_selection_box()
-		_finish_parameter_drag(false)
-	elif event is InputEventMouseMotion:
+	if event is InputEventMouseMotion:
 		if _batch.box_start.is_finite():
-			hud.move_selection_box(_batch.update_box(event.position))
+			if _replace_rect_from.is_finite() and _batch.box_start.distance_to(event.position) < drag_threshold_px:
+				hud.hide_selection_box()
+			else:
+				hud.show_selection_box(_batch.update_box(event.position))
 		else:
 			_road_overlay.move(event.position)
 			_road_overlay.preview(builder.get_edge_curve(_selected_edge), graph.edges[_selected_edge],
 				_road_overlay.field(), -1, _road_overlay.value, _lock_width)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
-		if _batch.box_start.is_finite():
+		if _replace_rect_from.is_finite():
+			_finish_replace(event.position)
+		elif _batch.box_start.is_finite():
 			_selected_edge = _batch.finish_box(graph, builder, camera_rig.get_camera(), event.position)
 			hud.hide_selection_box()
 			_show_batch()
@@ -412,6 +404,25 @@ func _input(event: InputEvent) -> void:
 			_road_overlay.move(event.position)
 			_finish_parameter_drag(true)
 	get_viewport().set_input_as_handled()
+
+
+func _finish_replace(screen: Vector2) -> void:
+	var start := _replace_rect_from
+	_replace_rect_from = Vector3.INF
+	hud.hide_selection_box()
+	_begin_edit()
+	if _batch.box_start.distance_to(screen) < drag_threshold_px:
+		_batch.cancel_box()
+		_replace_click(start)
+	else:
+		# Use the same projected centreline test as Shift-selection, including rotated views.
+		var roads := _batch.edges_in_box(graph, builder, camera_rig.get_camera(), screen)
+		_batch.cancel_box()
+		_apply_replace(roads)
+	_settle_junction_groups()
+	graph.seed_pending_transition_guides()
+	_end_edit("mouse")
+	_refresh_network_stats()
 
 
 func _finish_parameter_drag(commit: bool) -> void:
@@ -602,6 +613,13 @@ func _toggle_guide_edit() -> void:
 
 
 # @AI:BLOCK tags=pick,eyedropper,template
+func _copy_road_params() -> void:
+	if not _eyedropper.pick_road(_selected_edge):
+		_set_tool(RoadHUD.Tool.EYEDROPPER)
+		return
+	_build_from_snapshot()
+
+
 # @AI:FN <=_handle_left_click ; absorb one object, then build with its deep copy
 # @AI:WHY auto switch to build: the absorbed template is only useful while placing roads
 func _eyedropper_click(point: Vector3) -> void:
@@ -610,13 +628,21 @@ func _eyedropper_click(point: Vector3) -> void:
 	if not _eyedropper.pick_at(point):
 		hud.set_info("吸管: 此处没有可吸取的物体\n点击一条道路吸收它的全部参数")
 		return
+	_build_from_snapshot()
+
+
+func _build_from_snapshot() -> void:
 	_set_build_preset(null)
 	_road_template = _eyedropper.road_template()
 	Log.info("eyedropper picked: %s" % _eyedropper.snapshot_label(), "main", "_eyedropper_click")
-	_selected_node = -1
-	_selected_edge = -1
-	_selected_lane = -1
-	_set_tool(RoadHUD.Tool.BUILD)
+	_clear_selection()
+	if _tool == RoadHUD.Tool.BUILD:
+		_cancel_chain()
+		_topology.build_kind = _build_kind()
+		_update_markers()
+		_update_info()
+	else:
+		_set_tool(RoadHUD.Tool.BUILD)
 	hud.set_info("%s\n已载入建造参数,左键放置同参数道路" % _eyedropper.snapshot_label())
 
 
@@ -739,10 +765,6 @@ func _node_merge_click(point: Vector3) -> void:
 # @AI:INVARIANT vertices come from transition faces and junction arm faces alike
 func _line_click(point: Vector3) -> void:
 	if builder == null:
-		return
-	# @AI:WHY replace owns every click while it is armed: no vertex pick, no popup
-	if _replace_active:
-		_replace_click(point)
 		return
 	var anchor := builder.pick_paint_anchor(point, anchor_pick)
 	if anchor.is_empty():

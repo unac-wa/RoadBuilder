@@ -22,6 +22,9 @@ func _ready() -> void:
 	var hud: RoadHUD = editor.hud
 	var panel = hud._surface_page
 	_check(panel._header_title.text == "人行道" and panel._width_title.text == "步行宽度", "sidewalk labels")
+	_check(is_equal_approx(panel._width_field.get_value(), 3.0) and panel._width_field.min_value < 3.0, "sidewalk width displayed and editable")
+	panel._on_width_lock_changed(true)
+	_check(panel._width_field.editable, "lane width lock does not prevent editing sidewalks")
 	_check(not panel._road_controls.visible and not panel._advanced_controls.visible and not panel._width_lock.visible, "road controls hidden")
 	hud.set_lanes(LaneGroup.new(), -1)
 	_check(not panel._road_controls.visible, "lane refresh keeps controls hidden")
@@ -29,6 +32,8 @@ func _ready() -> void:
 	editor._selected_edge = road
 	editor._update_info()
 	_check(panel._road_controls.visible and panel._advanced_controls.visible and panel._width_lock.visible, "road controls restored")
+	_check(panel._width_field.min_value == HudStyle.WIDTH_MIN, "road width minimum restored")
+	_check(not panel._width_field.editable, "road lane width lock restored")
 	_check(hud._tab_bar._buttons[RoadHUD.Tab.MARKINGS].visible, "road markings restored")
 	editor._selected_edge = -1
 	editor._selected_node = a

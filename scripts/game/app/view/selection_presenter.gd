@@ -657,7 +657,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		walk_mode = graph.edges[_selected_edge].is_sidewalk()
 	elif graph.nodes.has(_selected_node):
 		walk_mode = not graph.node_accepts_kind(_selected_node, RoadEdge.Kind.ROAD)
-	hud.set_sidewalk_mode(walk_mode)
+	hud.set_sidewalk_mode(walk_mode, _build_kind() == RoadEdge.Kind.SIDEWALK)
 	# @AI:WHY clear_junction_design pops the HUD toggle: the 3D edit mode must follow it
 	if _selected_node == -1 or not graph.nodes.has(_selected_node):
 		_guide_edit = false
@@ -761,7 +761,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 			hud.set_info("增节点: 点击道路在点击处插入节点")
 		elif _tool == RoadHUD.Tool.LINE:
 			if _replace_active:
-				hud.set_info("道路替换: 点击道路直接替换,或按住左键拖出选框批量替换\n只替换类型与标线,原位置、走向与曲线保持")
+				hud.set_info("单击替换一条路，拖框批量替换。松开左键应用，右键或 Esc 取消拖框")
 			elif _line_first.is_empty():
 				hud.set_info("手动画线: 点击青色顶点选起点,再点另一个顶点连线\n顶点涵盖过渡段与路口端面,类型与弧度在顶部可选\n悬停标线高亮,点击可快捷改类型\n右键或 Esc 取消")
 			else:

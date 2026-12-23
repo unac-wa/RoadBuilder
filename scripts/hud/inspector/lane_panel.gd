@@ -1103,7 +1103,7 @@ func _on_width_lock_changed(on: bool) -> void:
 	_lane_width_locked = on
 	_width_lock.set_pressed_no_signal(on)
 	_width_lock.queue_redraw()
-	_width_field.editable = not on
+	_width_field.editable = _walk_mode or not on
 
 
 # @AI:FN <=diagram.menu_requested ; right-click actions, remove disabled at MIN_LANES
@@ -1192,3 +1192,5 @@ func set_sidewalk_mode(on: bool) -> void:
 	_header_title.text = "人行道" if on else "车道横断面"
 	_width_title.text = "步行宽度" if on else "车道总宽"
 	_width_lock.visible = not on
+	_width_field.min_value = 1.0 if on else HudStyle.WIDTH_MIN
+	_width_field.editable = on or not _lane_width_locked

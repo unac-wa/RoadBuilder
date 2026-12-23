@@ -33,6 +33,7 @@ var _presets: Array[RoadPreset] = []
 
 # @AI:VAR preset actions: id of the card picked last, empty disables rename/delete
 var _selected_id := ""
+var _sidewalk_mode := false
 
 # @AI:VAR seed from the shell: hud.gd loads the cards first, the bar adopts the same array
 # @AI:INVARIANT a seeded array stays shared with the shell: a saved card lands on both sides
@@ -119,7 +120,7 @@ func _ramp_row(at_b: bool) -> HBoxContainer:
 
 
 func _show_ramp_options(on: bool) -> void:
-	%RampRows.visible = on and not %RampOptions.disabled
+	%RampRows.visible = on and not %RampOptions.disabled and not _sidewalk_mode
 	_relayout_deferred.call_deferred()
 
 
@@ -191,6 +192,7 @@ func _wire_rows() -> void:
 	_rename_cancel.pressed.connect(func() -> void: _rename_popup.hide())
 	_rename_ok.pressed.connect(_on_rename_confirmed)
 	_rename_edit.text_submitted.connect(func(_text: String) -> void: _on_rename_confirmed())
+	_rename_popup.popup_hide.connect(_rename_edit.release_focus)
 	# @AI:WHY blank press + wheel: the panel owns its empty area, same blur rule as the inspector
 	gui_input.connect(_on_bar_gui_input)
 
@@ -278,7 +280,6 @@ func set_mode(mode: int) -> void:
 	_mode_buttons[mode].button_pressed = true
 	%RampOptions.disabled = mode == BuildMode.Kind.TRANSITION
 	_sync_ramp_visibility()
-	_show_ramp_options(%RampOptions.button_pressed)
 
 
 # @AI:FN <=hud.gd:set_build_constraints ; mirror switches + field visibility
@@ -370,8 +371,9 @@ func _on_card_pressed(preset_id: String) -> void:
 # @AI:FN <=_refresh_cards, _on_card_pressed ; rename/delete need one picked card
 func _sync_preset_actions() -> void:
 	var picked := _find_preset(_selected_id)
-	_rename_button.disabled = picked == null
-	_delete_button.set_enabled(picked != null)
+	var editable := picked != null and picked.id != RoadPreset.SIDEWALK_ID
+	_rename_button.disabled = not editable
+	_delete_button.set_enabled(editable)
 
 
 # @AI:FN <=_sync_preset_actions, _on_rename_pressed, _on_delete_confirmed ; id lookup over the live list
@@ -448,9 +450,14 @@ func _on_preserve_toggled(on: bool) -> void:
 
 func _sync_ramp_visibility() -> void:
 	var picked := _find_preset(_selected_id)
-	var is_walk := picked != null and picked.kind == RoadEdge.Kind.SIDEWALK
+	var is_walk := _sidewalk_mode or (picked != null and picked.kind == RoadEdge.Kind.SIDEWALK)
 	%RampOptions.visible = not is_walk
 	if is_walk:
 		%RampRows.hide()
 	else:
 		_show_ramp_options(%RampOptions.button_pressed)
+
+
+func set_sidewalk_mode(on: bool) -> void:
+	_sidewalk_mode = on
+	_sync_ramp_visibility()

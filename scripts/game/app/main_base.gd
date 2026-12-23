@@ -85,8 +85,8 @@ const AUTOSAVE_BASE := "自动保存"
 
 # @AI:VAR undo/redo history: one transaction per click, one merged step per slider drag
 var _history := UndoHistory.new()
-var _bridge_preview := preload("res://scripts/game/app/build/bridge_preview.gd").new()
-var _buildings := preload("res://scripts/building/building_tool.gd").new()
+@onready var _bridge_preview := preload("res://scripts/game/app/build/bridge_preview.gd").new()
+@onready var _buildings := preload("res://scripts/building/building_tool.gd").new()
 
 # @AI:VAR unsaved flag: set by graph changes, cleared by a manual or automatic save
 var _has_unsaved := false
@@ -152,7 +152,7 @@ var _insert_position := RoadHUD.InsertPos.BELOW
 var _auto_pause := false
 var _handles_visible := true
 var _batch := preload("res://scripts/game/app/road_selection.gd").new()
-var _road_overlay := preload("res://scripts/game/app/gizmo/road_edit_overlay.gd").new()
+@onready var _road_overlay := preload("res://scripts/game/app/gizmo/road_edit_overlay.gd").new()
 # @AI:VAR drag mirror: the setter keeps builder.set_dragging in step with every input branch
 # @AI:WHY setter instead of call sites: main.gd clears this from four unrelated handlers
 var _dragging: bool = false:
@@ -900,6 +900,8 @@ func _resolve_arm_node(arm: Dictionary) -> int:
 # @AI:FN <=hud.road_preset_selected ; cache one template edge copied by every new road
 func _set_build_preset(preset: RoadPreset) -> void:
 	var next_kind := preset.kind if preset != null else RoadEdge.Kind.ROAD
+	if _topology != null and _tool == RoadHUD.Tool.BUILD:
+		_topology.build_kind = next_kind
 	if next_kind != _build_kind():
 		_reset_build_draft()
 		if _tool == RoadHUD.Tool.BUILD:

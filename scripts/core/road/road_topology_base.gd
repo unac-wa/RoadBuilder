@@ -351,7 +351,7 @@ func _inside_body(point: Vector3) -> bool:
 
 # @AI:FN <=_collect_crossings, edge_crossing ; XZ proper segment crossing, {} when none
 # @AI:SCHEMA seg_hit: t:float (0..1 along a->b) ; u:float (0..1 along c->d)
-func _segment_hit(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> Dictionary:
+func _segment_hit(a: Vector3, b: Vector3, c: Vector3, d: Vector3, include_start := false) -> Dictionary:
 	var hit := Geometry2DUtil.segment_intersection(
 		PointUtil.point_to_xz(a), PointUtil.point_to_xz(b),
 		PointUtil.point_to_xz(c), PointUtil.point_to_xz(d),
@@ -359,9 +359,10 @@ func _segment_hit(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> Dictionary:
 	)
 	if hit.kind != Geometry2DUtil.SegmentHit.Kind.POINT:
 		return {}
-	if hit.lambda <= 0.0 or hit.lambda >= 1.0:
+	# 采样折线使用左闭右开的相邻段，顶点交点归下一段，避免漏报和重复。
+	if hit.lambda >= 1.0 or hit.mu >= 1.0:
 		return {}
-	if hit.mu <= 0.0 or hit.mu >= 1.0:
+	if not include_start and (hit.lambda <= 0.0 or hit.mu <= 0.0):
 		return {}
 	return {"t": hit.lambda, "u": hit.mu}
 

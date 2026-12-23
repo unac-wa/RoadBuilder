@@ -99,6 +99,7 @@ var _blocks: Array[HudBlock] = []
 # @AI:VAR inspector pages: resolved and attached only when the card is first created
 var _inspector_blocks: Array[HudBlock] = []
 var _sidewalk_mode := false
+var _building_sidewalk := false
 var _inspector_card: HudInspectorCard
 var _surface_page: HudSurfacePanel
 var _markings_page: HudMarkingsPanel
@@ -179,6 +180,7 @@ func _bind_scene() -> void:
 	_marking_popup = %MarkingPopup as HudMarkingPopup
 	_junction_button = %JunctionMapButton as Button
 	_selection_box = %SelectionBox as ColorRect
+	_selection_box.draw.connect(_draw_selection_border)
 
 
 # @AI:FN <=_ready ; resolve the always-on blocks, the inspector pages wait for their card
@@ -431,9 +433,14 @@ func _set_hud_hidden(hidden: bool) -> void:
 		_release_input_focus()
 
 
+func is_editing_text() -> bool:
+	var focused := get_viewport().gui_get_focus_owner()
+	return focused is LineEdit or focused is TextEdit
+
+
 # @AI:FN engine key filter ; Tab toggles the whole HUD without touching 3D tools
 func _input(event: InputEvent) -> void:
-	if not event is InputEventKey or get_viewport().gui_get_focus_owner() is LineEdit:
+	if not event is InputEventKey or is_editing_text():
 		return
 	var key := event as InputEventKey
 	if is_junction_editor_open():
@@ -446,7 +453,7 @@ func _input(event: InputEvent) -> void:
 				_junction_editor.close()
 			get_viewport().set_input_as_handled()
 		return
-	if key.pressed and not key.echo and key.keycode == KEY_TAB:
+	if key.pressed and not key.echo and key.keycode == KEY_TAB and not (key.ctrl_pressed or key.alt_pressed or key.meta_pressed):
 		_toggle_hud_hidden()
 		get_viewport().set_input_as_handled()
 
@@ -454,7 +461,7 @@ func _input(event: InputEvent) -> void:
 # @AI:FN <=panel press, 3D click ; leave text edit mode when clicking HUD blank space
 func _release_input_focus() -> void:
 	var focused := get_viewport().gui_get_focus_owner()
-	if focused is LineEdit:
+	if focused is LineEdit or focused is TextEdit:
 		focused.release_focus()
 
 
@@ -475,9 +482,12 @@ func release_input_focus() -> void:
 # @AI:BLOCK tags=selection.box,overlay
 # @AI:FN <=main_input.gd:_begin_batch_pick ; show the rubber-band rect in viewport coordinates
 func show_selection_box(rect: Rect2) -> void:
-	_selection_box.position = rect.position
-	_selection_box.size = rect.size
+	move_selection_box(rect)
 	_selection_box.show()
+
+
+func _draw_selection_border() -> void:
+	_selection_box.draw_rect(Rect2(Vector2.ZERO, _selection_box.size), HudStyle.COLOR_ACCENT_HOVER, false, 2.0)
 
 
 # @AI:FN <=main_input.gd:_input ; follow the drag point
@@ -887,6 +897,8 @@ func add_build_preset(preset: RoadPreset) -> void:
 func _on_build_tool_changed(tool: int) -> void:
 	if tool == Tool.BUILD:
 		_ensure_build_bar()
+	elif _build_card != null:
+		_release_input_focus()
 	if _build_card != null:
 		_build_card.set_available(tool == Tool.BUILD)
 
@@ -909,6 +921,7 @@ func _ensure_build_bar() -> void:
 		_build_bar.preset_seed = _build_presets
 		_stack.add_child(_build_bar)
 	_build_bar.set_active_preset(_active_build_id)
+	_build_bar.set_sidewalk_mode(_building_sidewalk)
 	_build_bar.set_mode(_bar_mode)
 	if _bar_constraint != null:
 		_build_bar.set_constraints(_bar_constraint)
@@ -999,8 +1012,11 @@ func lane_insert_index() -> int:
 	return InsertPos.BELOW
 
 
-func set_sidewalk_mode(on: bool) -> void:
+func set_sidewalk_mode(on: bool, building_sidewalk := false) -> void:
 	_sidewalk_mode = on
+	_building_sidewalk = building_sidewalk
+	if _build_bar != null:
+		_build_bar.set_sidewalk_mode(building_sidewalk)
 	if _surface_page != null:
 		_surface_page.set_sidewalk_mode(on)
 	if _tab_bar != null and _selection_mode == SelectionMode.ROAD:

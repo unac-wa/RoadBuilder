@@ -24,7 +24,7 @@ static func from_edge(edge_id: int, source: RoadEdge, pos_a: Vector3, pos_b: Vec
 	var result := RoadPickSnapshot.new()
 	result.type_id = TYPE_ID
 	result.source_id = edge_id
-	result.label = "道路 #%d" % edge_id
+	result.label = ("人行道 #%d" if source.is_sidewalk() else "道路 #%d") % edge_id
 	result.edge = source.copy()
 	result.node_a = Vector3(pos_a.x, 0.0, pos_a.z)
 	result.node_b = Vector3(pos_b.x, 0.0, pos_b.z)
@@ -40,6 +40,8 @@ func template() -> RoadEdge:
 func status_text() -> String:
 	if edge == null:
 		return "未吸取"
+	if edge.is_sidewalk():
+		return "已吸取人行道 #%d · 宽 %.1f m · 长 %.1f m" % [source_id, edge.width, node_a.distance_to(node_b)]
 	return "已吸取道路 #%d · 宽 %.1f m · %d 车道 · 长 %.1f m" % [
 		source_id, edge.width, edge.lane_group.lane_count(), node_a.distance_to(node_b)]
 

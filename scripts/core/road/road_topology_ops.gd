@@ -469,7 +469,7 @@ func _collect_crossings(eid: int, a: Vector3, b: Vector3, skip_nodes: PackedInt3
 		var p0 := curve.points[i]
 		var p1 := curve.points[i + 1]
 		var seg_len := p0.distance_to(p1)
-		var hit := _segment_hit(a, b, p0, p1)
+		var hit := _segment_hit(a, b, p0, p1, true)
 		if not hit.is_empty():
 			var ta := float(hit["t"])
 			var s_hit := s + seg_len * float(hit["u"])
@@ -514,7 +514,7 @@ func _collect_curve_crossings(probe: CurveProbe, a: Vector3, b: Vector3, ahead: 
 		var p1 := curve.points[i + 1]
 		var s := probe.stations[i]
 		var seg_len := probe.stations[i + 1] - s
-		var hit := _segment_hit(a, b, p0, p1)
+		var hit := _segment_hit(a, b, p0, p1, true)
 		if not hit.is_empty():
 			var u := float(hit["u"])
 			var s_hit := s + seg_len * u

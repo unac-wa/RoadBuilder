@@ -34,7 +34,9 @@ func _ready() -> void:
 	topo.build_kind = RoadEdge.Kind.ROAD
 	_check(topo.segment_crossings(leg_start, leg_end, []).is_empty(), "different type crossing ignored")
 	topo.build_kind = RoadEdge.Kind.SIDEWALK
-	_check(topo.segment_crossings(leg_start, leg_end, []).size() == 1, "same type crossing detected")
+	_check(topo.segment_crossings(leg_start, leg_end, []).size() == 1, "straight leg crosses an existing sample vertex once")
+	var leg_samples := PackedVector3Array([leg_start, leg_start.lerp(leg_end, 0.5), leg_end])
+	_check(topo.curve_crossings(leg_samples, []).size() == 1, "sampled leg crosses an existing sample vertex once")
 	var table := LaneGraph.build(graph, _curve.bind(graph))
 	_check(not table.edge_nodes.has(sidewalk) and table.edge_nodes.has(road), "vehicle graph excludes sidewalk")
 	var snapshot := RoadState.from_dict(RoadState.capture(graph).to_dict())
@@ -66,9 +68,9 @@ func _curve(eid: int, graph: RoadGraph) -> CurveSample:
 	sample.start_dir = delta.normalized()
 	sample.end_dir = -sample.start_dir
 	sample.total = delta.length()
-	sample.points = PackedVector3Array([sample.p0, sample.p3])
-	sample.params = PackedFloat32Array([0.0, 1.0])
-	sample.cum = PackedFloat32Array([0.0, sample.total])
+	sample.points = PackedVector3Array([sample.p0, sample.p0.lerp(sample.p3, 0.5), sample.p3])
+	sample.params = PackedFloat32Array([0.0, 0.5, 1.0])
+	sample.cum = PackedFloat32Array([0.0, sample.total * 0.5, sample.total])
 	return sample
 
 

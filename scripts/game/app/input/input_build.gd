@@ -97,13 +97,15 @@ func _add_guide(guides: PackedVector2Array, camera: Camera3D, a: Vector3, b: Vec
 func _build_key(event: InputEventKey) -> bool:
 	if _tool != RoadHUD.Tool.BUILD or not _preview_origin().is_finite():
 		return false
-	if get_viewport().gui_get_focus_owner() is LineEdit or _radial_shown:
+	if hud.is_editing_text() or _radial_shown or hud.is_junction_editor_open():
 		return false
 	if _dimensions.active >= 0 and event.keycode == KEY_ESCAPE:
 		_dimensions.clear()
 		_hover_dirty = true
 		return true
 	if event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+		if event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+			return false
 		var viewport := get_viewport()
 		if viewport.gui_get_hovered_control() != null and not _dimensions.is_position_fixed():
 			return true
@@ -360,7 +362,13 @@ func _build_error(placement: BuildPlacement) -> String:
 	var point := placement.position
 	if _build_mode == BuildMode.Kind.TRANSITION and placement.arm.is_empty():
 		return "请选择同类型的路段或端点"
-	if origin.is_finite() and not _is_curve_control_step():
+	# Relaxing geometry checks must not turn incomplete input into a cursor placement.
+	var endpoint := origin.is_finite() and not _is_curve_control_step()
+	if _build_mode != BuildMode.Kind.TRANSITION and (not graph.relaxed_build or _dimensions.active >= 0):
+		var input_error := _dimensions.error(placement.requested.y, endpoint)
+		if not input_error.is_empty():
+			return input_error
+	if endpoint:
 		if placement.start != null and not placement.start.ramp_error.is_empty():
 			return "起点 · " + placement.start.ramp_error
 		if not placement.ramp_error.is_empty():
@@ -374,16 +382,14 @@ func _build_error(placement: BuildPlacement) -> String:
 		var right := template.sidewalk_right if template != null else _road_defaults.sidewalk_right
 		var half := _build_width() * 0.5
 		var ha := start.y if placement.start != null else _draft_start_height()
-		if SidewalkJoin.conflicts(graph, builder, path, _build_kind(), half + left, half + right, ha, point.y):
-			return "人行道与车行道路面重叠，请垂直接到路侧人行道外缘"
+		var nearby := _buildings.near_path(path, half + maxf(left, right))
+		var conflict := SidewalkJoin.placement_error(graph, builder, path, _build_kind(), half + left, half + right, ha, point.y, nearby)
+		if not conflict.is_empty():
+			return conflict
 	if graph.relaxed_build:
-		if _build_mode == BuildMode.Kind.TRANSITION and placement.arm.is_empty():
-			return "请选择已有路段或端点"
 		return ""
 	if _build_mode == BuildMode.Kind.TRANSITION:
 		var candidate := placement.arm
-		if candidate.is_empty():
-			return "请选择已有路段或端点"
 		if _transition_first.is_empty():
 			return ""
 		if _transition_first["edge"] == candidate["edge"] and (_transition_first["free"] or candidate["free"]):
@@ -401,10 +407,6 @@ func _build_error(placement: BuildPlacement) -> String:
 		if RoadGeometry.flat_distance(origin, point) < RoadGeometry.EPS:
 			return "起点与终点重合"
 		return ""
-	var endpoint := origin.is_finite() and not _is_curve_control_step()
-	var input_error := _dimensions.error(placement.requested.y, endpoint)
-	if not input_error.is_empty():
-		return input_error
 	if not origin.is_finite():
 		return ""
 	if _is_curve_control_step():
