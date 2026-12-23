@@ -1,5 +1,7 @@
 # RoadBuilder
 
+Warning: most of the project have been completed by AI(GPT & DS). If you hate AI, please think twice before trying it.
+
 简体中文 | [English](README.en.md)
 
 RoadBuilder 是基于 Godot 4.7 的三维道路与车道编辑器，包含程序化道路网格和交通模拟。
