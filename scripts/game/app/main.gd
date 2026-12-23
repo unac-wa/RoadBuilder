@@ -58,8 +58,9 @@ func _ready() -> void:
 	JunctionConfig.load_from_disk()
 	_setup_ground()
 	add_child(_buildings)
-	_buildings.setup(hud.building_panel, builder)
+	_buildings.setup(hud.building_panel, builder, graph)
 	_buildings.committed.connect(_on_buildings_committed)
+	_buildings.sidewalk_requested.connect(_start_sidewalk)
 	_history.buildings_restored.connect(_on_buildings_restored)
 	# @AI:WHY topology reads the builder curve cache: one split path for auto junction and tools
 	_topology = RoadTopology.new(graph, builder.get_edge_curve, builder.query_edges_near_segment)
@@ -108,8 +109,14 @@ func _notification(what: int) -> void:
 		_save_on_close()
 
 
-func _on_buildings_committed(before: Dictionary, after: Dictionary) -> void:
-	_history.record_buildings(before, after)
+func _start_sidewalk() -> void:
+	_set_tool(RoadHUD.Tool.BUILD)
+	_switch_build_mode(BuildMode.Kind.STRAIGHT)
+	_on_road_preset_selected(RoadPreset.SIDEWALK_ID)
+
+
+func _on_buildings_committed(before: Dictionary, after: Dictionary, road_before: Variant, road_after: Variant) -> void:
+	_history.record_buildings(before, after, road_before as RoadState, road_after as RoadState)
 	_mark_unsaved()
 	_sync_history_buttons()
 	_refresh_network_stats()
@@ -425,6 +432,7 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 	var guides := _build_guides(camera, origin, end)
 	var marker := Vector2.INF if camera.is_position_behind(end) else camera.unproject_position(end)
 	HudBuildBus.readout_changed.emit(level, caption, marker, {
+		"editing_dimensions": _dimensions.active >= 0,
 		"points": guides, "segments": labels, "centerline": centerline,
 		"metrics": metrics, "start": start_marker,
 	})

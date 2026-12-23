@@ -36,8 +36,10 @@ signal buildings_restored(data: Dictionary)
 class BuildingEdit:
 	var before: Dictionary
 	var after: Dictionary
+	var road_before: RoadState = null
+	var road_after: RoadState = null
 
-# Building edits move between stacks without rebuilding the road graph.
+# Building edits move between stacks; generated sidewalk edits carry road snapshots too.
 var _undo: Array[RefCounted] = []
 var _redo: Array[RefCounted] = []
 
@@ -99,12 +101,14 @@ func cancel() -> void:
 	_before = null
 
 
-func record_buildings(before: Dictionary, after: Dictionary) -> void:
+func record_buildings(before: Dictionary, after: Dictionary, road_before: RoadState = null, road_after: RoadState = null) -> void:
 	if before == after:
 		return
 	var edit := BuildingEdit.new()
 	edit.before = before.duplicate(true)
 	edit.after = after.duplicate(true)
+	edit.road_before = road_before
+	edit.road_after = road_after
 	_undo.append(edit)
 	if _undo.size() > MAX_DEPTH:
 		_undo.pop_front()
@@ -133,7 +137,11 @@ func _jump(from_stack: Array[RefCounted], to_stack: Array[RefCounted], graph: Ro
 	if state is BuildingEdit:
 		to_stack.append(state)
 		_reset_merge()
-		buildings_restored.emit((state.before if is_same(from_stack, _undo) else state.after).duplicate(true))
+		var undoing := is_same(from_stack, _undo)
+		var roads: RoadState = state.road_before if undoing else state.road_after
+		if roads != null:
+			roads.apply_to(graph, false)
+		buildings_restored.emit((state.before if undoing else state.after).duplicate(true))
 		return true
 	to_stack.append(RoadState.capture(graph))
 	_after_jump(state as RoadState, graph)

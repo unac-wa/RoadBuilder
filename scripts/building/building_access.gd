@@ -4,118 +4,203 @@ const Roads = preload("res://scripts/building/building_roads.gd")
 const Plan = preload("res://scripts/building/building_plan.gd")
 
 
-# Roads can cut an existing path after placement. Keep the original layout in the
-# document and split only its walkable graph when deriving the current connections.
+# Nearest-component broad phase over all spans of one block. Distances match
+# _distance_to_outer, and equal distances keep the lower component index.
+class SpanGrid:
+	const CELL := 16.0
+	var starts := PackedVector2Array()
+	var ends := PackedVector2Array()
+	var owners := PackedInt32Array()
+	var boxes: Array[Rect2] = []
+	var cells := {}
+	var marks := PackedInt32Array()
+	var stamp := 0
+	var min_cell := Vector2i.ZERO
+	var max_cell := Vector2i.ZERO
+
+	func _init(components: Array) -> void:
+		var first := true
+		for index in components.size():
+			for span in components[index].spans:
+				var a: Vector2 = span.outer_a_xz
+				var b: Vector2 = span.outer_b_xz
+				var id := starts.size()
+				starts.append(a)
+				ends.append(b)
+				owners.append(index)
+				var box := Rect2(a, b - a).abs()
+				boxes.append(box)
+				var lo := Vector2i((box.position / CELL).floor())
+				var hi := Vector2i((box.end / CELL).floor())
+				for cy in range(lo.y, hi.y + 1):
+					for cx in range(lo.x, hi.x + 1):
+						var key := Vector2i(cx, cy)
+						if not cells.has(key):
+							cells[key] = []
+						cells[key].append(id)
+				if first:
+					min_cell = lo
+					max_cell = hi
+					first = false
+				else:
+					min_cell = min_cell.min(lo)
+					max_cell = max_cell.max(hi)
+		marks.resize(starts.size())
+
+	func nearest_component(point: Vector2) -> int:
+		if starts.is_empty():
+			return -1
+		stamp += 1
+		var best := INF
+		var best_owner := -1
+		var home := Vector2i((point / CELL).floor())
+		var max_radius := maxi(
+			maxi(home.x - min_cell.x, max_cell.x - home.x),
+			maxi(home.y - min_cell.y, max_cell.y - home.y)
+		) + 2
+		for radius in range(0, max_radius + 1):
+			if radius > 0:
+				var inner_lo := Vector2((home.x - radius + 1) * CELL, (home.y - radius + 1) * CELL)
+				var inner_hi := Vector2((home.x + radius) * CELL, (home.y + radius) * CELL)
+				var gap := minf(minf(point.x - inner_lo.x, inner_hi.x - point.x),
+					minf(point.y - inner_lo.y, inner_hi.y - point.y))
+				if gap > best:
+					break
+			var x_first := home.x - radius
+			var x_last := home.x + radius
+			var y_first := home.y - radius
+			var y_last := home.y + radius
+			for cy in range(y_first, y_last + 1):
+				for cx in range(x_first, x_last + 1):
+					if radius > 0 and cx != x_first and cx != x_last and cy != y_first and cy != y_last:
+						continue
+					var cell_spans: Array = cells.get(Vector2i(cx, cy), [])
+					if cell_spans.is_empty():
+						continue
+					if best < INF:
+						var cell_lo_x := cx * CELL
+						var cell_lo_y := cy * CELL
+						var dx := maxf(maxf(cell_lo_x - point.x, point.x - (cell_lo_x + CELL)), 0.0)
+						var dy := maxf(maxf(cell_lo_y - point.y, point.y - (cell_lo_y + CELL)), 0.0)
+						if dx * dx + dy * dy > best * best:
+							continue
+					for id: int in cell_spans:
+						if marks[id] == stamp:
+							continue
+						marks[id] = stamp
+						var a := starts[id]
+						var b := ends[id]
+						var t := Geometry2DUtil.closest_param_on_segment(point, a, b)
+						var distance := point.distance_to(a.lerp(b, t))
+						var owner := owners[id]
+						if distance < best or (distance == best and (best_owner < 0 or owner < best_owner)):
+							best = distance
+							best_owner = owner
+		return best_owner
+
+
+# Generated walkways are road edges now: doors connect by proximity, and each
+# connected sidewalk component gets one street entry link.
 static func solve(data: Dictionary, roads: Dictionary) -> Dictionary:
-	var result := {"links": [], "connected": {}, "walks": []}
+	var result := {"links": [], "connected": {}}
+	var spatial := Roads.FrontageIndex.new(roads.get("sidewalks", []))
 	var blocked: Array[PackedVector2Array] = []
-	var occupants := {}
+	var blocked_bounds: Array[Rect2] = []
 	for row: Dictionary in data.buildings.values():
-		blocked.append(row.footprint)
-		if row.block_id >= 0:
-			var key := Vector2i(row.block_id, row.network)
-			if not occupants.has(key):
-				occupants[key] = {}
-			occupants[key][row.entrance] = row.id
+		var footprint: PackedVector2Array = row.footprint
+		blocked.append(footprint)
+		blocked_bounds.append(_bounds(footprint) if footprint.size() >= 3 else Rect2())
+	var blocked_index := Roads.ObstacleIndex.new(blocked, blocked_bounds)
+	var road_index := Roads.ObstacleIndex.new(roads.get("obstacles", []), roads.get("obstacle_bounds", []))
 	for row: Dictionary in data.buildings.values():
+		if row.block_id >= 0 and Roads.near_sidewalk(row.entrance, roads, Roads.DOOR_REACH, spatial):
+			result.connected[row.id] = true
+	for row: Dictionary in data.buildings.values():
+		if result.connected.has(row.id):
+			continue
+		var width := _width(data, row)
+		var link := Roads.connection(row.entrance, roads, blocked, width, spatial, road_index, blocked_index)
+		if link.is_empty():
+			continue
+		result.connected[row.id] = true
 		if row.block_id < 0:
-			_connect(result, [row.entrance], [row.id], roads, blocked, Plan.DEFAULT_SETTINGS.path_width)
-	for key: Vector2i in occupants:
-		var block: Dictionary = data.blocks[key.x]
+			link.users = [row.id]
+			link.width = width
+			link.kind = "door"
+			result.links.append(link)
+	for block: Dictionary in data.blocks.values():
+		var edges: Array = block.get("sidewalk_edges", [])
+		if edges.is_empty():
+			continue
 		var width: float = block.settings.path_width
-		var graph := _walkable(block.networks[key.y], width, roads, result.walks)
-		var visited := {}
-		for entrance: Vector2 in occupants[key]:
-			if visited.has(entrance) or not graph.has(entrance):
+		var components := Roads.sidewalk_components(roads, edges, width)
+		if components.is_empty():
+			continue
+		var users_by_component := _users_by_component(data, block, components, result.connected)
+		var street := Roads.without_edges(roads, edges)
+		var street_index := Roads.FrontageIndex.new(street.get("sidewalks", []))
+		var street_obstacles := Roads.ObstacleIndex.new(street.get("obstacles", []), street.get("obstacle_bounds", []))
+		for index in components.size():
+			var users: Array = users_by_component.get(index, [])
+			if users.is_empty():
 				continue
-			var users: Array[int] = []
-			var points: Array[Vector2] = [entrance]
-			visited[entrance] = true
-			var cursor := 0
-			while cursor < points.size():
-				var p := points[cursor]
-				cursor += 1
-				if occupants[key].has(p):
-					users.append(occupants[key][p])
-				for other: Vector2 in graph[p]:
-					if not visited.has(other):
-						visited[other] = true
-						points.append(other)
-			var junctions := points.filter(func(p: Vector2) -> bool: return not occupants[key].has(p))
-			_connect(result, junctions, users, roads, blocked, width)
+			var entry := _entry_link(block, components[index], street, blocked, width,
+				street_index, street_obstacles, blocked_index)
+			if entry.is_empty():
+				continue
+			entry.users = users
+			entry.width = width
+			entry.kind = "entry"
+			result.links.append(entry)
 	return result
 
 
-static func _walkable(network: Array, width: float, roads: Dictionary, walks: Array) -> Dictionary:
-	var graph := {}
-	var bounds: Array = roads.get("obstacle_bounds", [])
-	for line: PackedVector2Array in network:
-		var line_bounds := Rect2(line[0], Vector2.ZERO)
-		for point in line:
-			line_bounds = line_bounds.expand(point)
-		var query := line_bounds.grow(width * 0.5)
-		var candidates: Array[int] = []
-		for j in roads.obstacles.size():
-			if bounds.is_empty() or query.intersects(bounds[j], true):
-				candidates.append(j)
-		for i in range(1, line.size()):
-			var a := line[i - 1]
-			var b := line[i]
-			if a.is_equal_approx(b):
-				continue
-			var nearby: Array = []
-			var box := Rect2(a.min(b), (a - b).abs()).grow(width * 0.5)
-			for j in candidates:
-				if bounds.is_empty() or box.intersects(bounds[j], true):
-					nearby.append(roads.obstacles[j])
-			if not nearby.is_empty():
-				var strip := Plan.corridor(PackedVector2Array([a, b]), width)
-				if strip.is_empty() or not Plan.Layout.fits(strip[0], nearby, 0.0):
-					continue
-			if not graph.has(a):
-				graph[a] = []
-			if not graph.has(b):
-				graph[b] = []
-			graph[a].append(b)
-			graph[b].append(a)
-			walks.append({"a": a, "b": b, "width": width})
-	return graph
+static func _width(data: Dictionary, row: Dictionary) -> float:
+	if row.block_id >= 0 and data.blocks.has(row.block_id):
+		return data.blocks[row.block_id].settings.path_width
+	return Plan.DEFAULT_SETTINGS.path_width
 
 
-static func _connect(result: Dictionary, points: Array, users: Array, roads: Dictionary, blocked: Array, width: float) -> void:
-	if points.is_empty() or roads.sidewalks.is_empty():
-		return
-	# Try the nearest street-facing points first. Deep interior points cannot
-	# contribute a short road link and need no corridor collision queries.
-	var distances := {}
-	var search := Rect2(points[0], Vector2.ZERO)
-	for p: Vector2 in points:
-		search = search.expand(p)
-	search = search.grow(Roads.MAX_CONNECTION_DISTANCE)
-	var spans: Array = []
-	for span in roads.sidewalks:
-		var a := Vector2(span.outer_a.x, span.outer_a.z)
-		var b := Vector2(span.outer_b.x, span.outer_b.z)
-		if search.intersects(Rect2(a.min(b), (a - b).abs()), true):
-			spans.append(span)
-	for p: Vector2 in points:
-		var best := Roads.MAX_CONNECTION_DISTANCE * Roads.MAX_CONNECTION_DISTANCE
-		for span in spans:
-			var a := Vector2(span.outer_a.x, span.outer_a.z)
-			var b := Vector2(span.outer_b.x, span.outer_b.z)
-			var d := Geometry2D.get_closest_point_to_segment(p, a, b).distance_squared_to(p)
-			if d <= best:
-				best = d
-				distances[p] = d
-	var ordered := distances.keys()
-	ordered.sort_custom(func(a: Vector2, b: Vector2) -> bool: return distances[a] < distances[b])
-	for p: Vector2 in ordered:
-		var link := Roads.connection(p, roads, blocked, width)
-		if link.is_empty():
+static func _users_by_component(data: Dictionary, block: Dictionary, components: Array, connected: Dictionary) -> Dictionary:
+	var assigned := {}
+	var grid := SpanGrid.new(components)
+	for row: Dictionary in data.buildings.values():
+		if row.block_id != block.id or not connected.has(row.id):
 			continue
-		link.users = users
-		link.width = width
-		result.links.append(link)
-		for id in users:
-			result.connected[id] = true
-		return
+		var best_index := grid.nearest_component(row.entrance)
+		if best_index >= 0:
+			if not assigned.has(best_index):
+				assigned[best_index] = []
+			assigned[best_index].append(row.id)
+	return assigned
+
+
+static func _entry_link(block: Dictionary, component: Dictionary, street: Dictionary, blocked: Array,
+		width: float, spatial: Roads.FrontageIndex, street_obstacles: Roads.ObstacleIndex,
+		blocked_obstacles: Roads.ObstacleIndex) -> Dictionary:
+	if street.get("sidewalks", []).is_empty():
+		return {}
+	var center := _bounds(block.boundary).get_center()
+	var distances := {}
+	for point: Vector2 in component.candidates:
+		var best := spatial.nearest_outer(point, Roads.MAX_CONNECTION_DISTANCE)
+		if best <= Roads.MAX_CONNECTION_DISTANCE + Roads.EPS:
+			distances[point] = best
+	var ordered := distances.keys()
+	ordered.sort_custom(func(a: Vector2, b: Vector2) -> bool:
+		if is_equal_approx(distances[a], distances[b]):
+			return a.distance_squared_to(center) < b.distance_squared_to(center)
+		return distances[a] < distances[b]
+	)
+	for point: Vector2 in ordered:
+		var link := Roads.connection(point, street, blocked, width, spatial, street_obstacles, blocked_obstacles)
+		if not link.is_empty():
+			return link
+	return {}
+
+
+static func _bounds(polygon: PackedVector2Array) -> Rect2:
+	var bounds := Rect2(polygon[0], Vector2.ZERO)
+	for point in polygon:
+		bounds = bounds.expand(point)
+	return bounds

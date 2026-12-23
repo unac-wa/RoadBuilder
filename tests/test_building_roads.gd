@@ -22,6 +22,7 @@ func _run() -> void:
 	_add_road(graph, 80.0, 5.0)
 	_add_road(graph, 160.0, 0.0, 0.6, 0.6)
 	_add_road(graph, 240.0, 0.0, 0.0, 3.0)
+	graph.add_edge(graph.add_node(Vector3(-22, 0, 500), -0.2), graph.add_node(Vector3(22, 0, 500), 0.2))
 	var curved := _add_road(graph, 400.0)
 	graph.set_edge_curve(curved, Vector3(12, 0, 18), Vector3(-12, 0, 18))
 	var hub := graph.add_node(Vector3(0, 0, 320))
@@ -32,6 +33,8 @@ func _run() -> void:
 	await _settle(0)
 
 	var roads := BuildingRoads.capture(builder)
+	var sloped := BuildingRoads.connection(Vector2(0, 518), roads, [], PATH_WIDTH)
+	_check(not sloped.is_empty() and absf(sloped.rim[0].y - sloped.rim[-1].y) > 0.005, "纵坡接入口两端沿实际路缘取高程")
 	var front := BuildingRoads.connect_path(Vector2(0, 14), roads, [], PATH_WIDTH)
 	var back := BuildingRoads.connect_path(Vector2(0, -14), roads, [], PATH_WIDTH)
 	_check(front.size() == 2 and back.size() == 2, "同一路段两侧应分别接入各自的人行道")

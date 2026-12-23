@@ -1,178 +1,165 @@
-extends RefCounted
+extends "res://scripts/mesh/road/sidewalk_frontage.gd"
 
 const MAX_CONNECTION_DISTANCE := 24.0
 const MAX_HEIGHT_DIFFERENCE := 0.45
 const MAX_PATH_GRADE := 0.12
 const CURB_STEP_ALLOWANCE := MeshContext.CURB_HEIGHT + 0.02
 const MIN_FRONTAGE_WIDTH := 0.8
-const MAX_STRIP_QUADS := 12
-const EPS := 0.001
-const AREA_EPS := 0.0005
-
-
-class SidewalkSpan:
-	var inner_a: Vector3
-	var inner_b: Vector3
-	var outer_a: Vector3
-	var outer_b: Vector3
-	var before := 0.0
-	var after := 0.0
-	var length := 0.0
-	var run_first := 0
-	var run_last := 0
-
-	func _init(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
-		inner_a = a
-		inner_b = b
-		outer_a = d
-		outer_b = c
-		length = RoadGeometry.flat_distance(d, c)
+const DOOR_REACH := 2.25
+const PREVIEW_EDGE := -2
+const WELD_STEP := 0.01
 
 
 class PathCandidate:
 	var target: Vector3
 	var distance: float
 	var corridor: PackedVector2Array
+	var rim: PackedVector3Array
 	var order: int
 
-	func _init(endpoint: Vector3, span: float, polygon: PackedVector2Array, index: int) -> void:
+	func _init(endpoint: Vector3, span: float, polygon: PackedVector2Array, opening: PackedVector3Array, index: int) -> void:
 		target = endpoint
 		distance = span
 		corridor = polygon
+		rim = opening
 		order = index
 
 
-# Call at the end of a committed mesh publication, while all part rows agree.
-static func capture(builder: RoadMeshBuilder) -> Dictionary:
-	var obstacles: Array[PackedVector2Array] = []
-	var sidewalks: Array[SidewalkSpan] = []
-	if builder != null and builder.parts.ready:
-		var edge_ids := builder.parts.edge_parts.keys()
-		edge_ids.sort()
-		for eid: int in edge_ids:
-			var row: Dictionary = builder.parts.edge_parts[eid]
-			_capture_edge(row.get(MeshContext.LAYER_ASPHALT), obstacles, sidewalks, false)
-			_capture_edge(row.get(MeshContext.LAYER_SIDEWALK), obstacles, sidewalks, true)
-		var node_ids := builder.parts.node_parts.keys()
-		node_ids.sort()
-		for nid: int in node_ids:
-			var row: Dictionary = builder.parts.node_parts[nid]
-			_capture_node(row.get(MeshContext.LAYER_ASPHALT), obstacles)
-			_capture_node(row.get(MeshContext.LAYER_SIDEWALK), obstacles)
-	var obstacle_bounds: Array[Rect2] = []
-	for polygon in obstacles:
-		obstacle_bounds.append(_bounds(polygon))
-	return {"obstacles": obstacles, "sidewalks": sidewalks, "obstacle_bounds": obstacle_bounds}
+# Per-solve broad phase. Keep original indices and iteration order for openings
+# spanning several quads and for equal-distance tie breaks.
+class FrontageIndex:
+	const CELL := 24.0
+	var spans: Array
+	var cells := {}
+	var boxes: Array[Rect2] = []
+	var marks := PackedInt32Array()
+	var stamp := 0
+
+	func _init(spans: Array) -> void:
+		self.spans = spans
+		marks.resize(spans.size())
+		for i in spans.size():
+			var span: SidewalkSpan = spans[i]
+			var a := span.outer_a_xz
+			var b := span.outer_b_xz
+			var box := Rect2(a, b - a).abs()
+			boxes.append(box)
+			var lo := Vector2i((box.position / CELL).floor())
+			var hi := Vector2i((box.end / CELL).floor())
+			for y in range(lo.y, hi.y + 1):
+				for x in range(lo.x, hi.x + 1):
+					var key := Vector2i(x, y)
+					if not cells.has(key):
+						cells[key] = []
+					cells[key].append(i)
+
+	func nearby(point: Vector2, reach: float) -> Array:
+		stamp += 1
+		var result := []
+		var query := Rect2(point, Vector2.ZERO).grow(reach + EPS)
+		var lo := Vector2i((query.position / CELL).floor())
+		var hi := Vector2i((query.end / CELL).floor())
+		for y in range(lo.y, hi.y + 1):
+			for x in range(lo.x, hi.x + 1):
+				for i: int in cells.get(Vector2i(x, y), []):
+					if marks[i] == stamp:
+						continue
+					marks[i] = stamp
+					if boxes[i].intersects(query, true):
+						result.append(i)
+		result.sort()
+		return result
+
+	func nearest_outer(point: Vector2, reach: float) -> float:
+		stamp += 1
+		var best := INF
+		var query := Rect2(point, Vector2.ZERO).grow(reach + EPS)
+		var lo := Vector2i((query.position / CELL).floor())
+		var hi := Vector2i((query.end / CELL).floor())
+		for y in range(lo.y, hi.y + 1):
+			for x in range(lo.x, hi.x + 1):
+				for i: int in cells.get(Vector2i(x, y), []):
+					if marks[i] == stamp:
+						continue
+					marks[i] = stamp
+					if not boxes[i].intersects(query, true):
+						continue
+					var span: SidewalkSpan = spans[i]
+					var t := 0.0
+					if span.outer_len_sq > Geometry2DUtil.EPS * Geometry2DUtil.EPS:
+						t = clampf((point - span.outer_a_xz).dot(span.outer_ab_xz) / span.outer_len_sq, 0.0, 1.0)
+					var distance := point.distance_to(span.outer_a_xz.lerp(span.outer_b_xz, t))
+					if distance < best:
+						best = distance
+		return best
 
 
-# SurfaceBuilder retains the unindexed world vertices sent to the mesh publisher.
-static func _capture_edge(surface: SurfaceBuilder, obstacles: Array[PackedVector2Array], sidewalks: Array[SidewalkSpan], walkable: bool) -> void:
-	if surface == null:
-		return
-	var vertices := surface._verts
-	var normals := surface._normals
-	var run: Array[SidewalkSpan] = []
-	var index := 0
-	while index < vertices.size():
-		if normals[index].y <= 0.5:
-			index += 3
-			continue
-		var quad := _read_quad(vertices, normals, index)
-		if quad == null:
-			_finish_run(run, obstacles, sidewalks, walkable)
-			_append_triangle(obstacles, vertices[index], vertices[index + 1], vertices[index + 2])
-			index += 3
-			continue
-		if not run.is_empty() and (quad.inner_a != run[-1].inner_b or quad.outer_a != run[-1].outer_b):
-			_finish_run(run, obstacles, sidewalks, walkable)
-		run.append(quad)
-		index += 6
-	_finish_run(run, obstacles, sidewalks, walkable)
+# Per-solve obstacle broad phase. Query keeps the same bounds test as _collect_obstacles.
+class ObstacleIndex:
+	const CELL := 24.0
+	var polygons: Array
+	var boxes: Array[Rect2] = []
+	var cells := {}
+	var marks := PackedInt32Array()
+	var stamp := 0
 
+	func _init(source: Array, source_bounds: Array = []) -> void:
+		polygons = source
+		marks.resize(source.size())
+		for i in source.size():
+			var polygon: PackedVector2Array = source[i]
+			if polygon.size() < 3:
+				boxes.append(Rect2())
+				continue
+			var box: Rect2 = source_bounds[i] if i < source_bounds.size() else _polygon_bounds(polygon)
+			boxes.append(box)
+			var lo := Vector2i((box.position / CELL).floor())
+			var hi := Vector2i((box.end / CELL).floor())
+			for y in range(lo.y, hi.y + 1):
+				for x in range(lo.x, hi.x + 1):
+					var key := Vector2i(x, y)
+					if not cells.has(key):
+						cells[key] = []
+					cells[key].append(i)
 
-# An edge ribbon emits inner/inner/outer/outer quads. SurfaceBuilder may flip
-# each triangle but keeps its first vertex and the shared diagonal.
-static func _read_quad(vertices: PackedVector3Array, normals: PackedVector3Array, index: int) -> SidewalkSpan:
-	if index + 5 >= vertices.size() or normals[index + 3].y <= 0.5 or vertices[index] != vertices[index + 3]:
-		return null
-	var a := vertices[index]
-	var b := vertices[index + 1]
-	var c := vertices[index + 2]
-	var d := vertices[index + 4]
-	var last := vertices[index + 5]
-	if c != d and c != last:
-		var swap := c
-		c = b
-		b = swap
-	if c == d:
-		d = last
-	elif c != last:
-		return null
-	return SidewalkSpan.new(a, b, c, d)
+	func collect(query: Rect2, nearby: Array[PackedVector2Array], nearby_bounds: Array[Rect2]) -> void:
+		stamp += 1
+		var lo := Vector2i((query.position / CELL).floor())
+		var hi := Vector2i((query.end / CELL).floor())
+		for y in range(lo.y, hi.y + 1):
+			for x in range(lo.x, hi.x + 1):
+				for i: int in cells.get(Vector2i(x, y), []):
+					if marks[i] == stamp:
+						continue
+					marks[i] = stamp
+					if not boxes[i].intersects(query):
+						continue
+					var polygon: PackedVector2Array = polygons[i]
+					nearby.append(polygon)
+					nearby_bounds.append(boxes[i])
 
-
-static func _finish_run(run: Array[SidewalkSpan], obstacles: Array[PackedVector2Array], sidewalks: Array[SidewalkSpan], walkable: bool) -> void:
-	var total := 0.0
-	for quad in run:
-		quad.before = total
-		total += quad.length
-	if walkable:
-		var first_span := sidewalks.size()
-		for quad in run:
-			quad.after = total - quad.before - quad.length
-			if quad.length > EPS:
-				sidewalks.append(quad)
-		for index in range(first_span, sidewalks.size()):
-			sidewalks[index].run_first = first_span
-			sidewalks[index].run_last = sidewalks.size() - 1
-	for first in range(0, run.size(), MAX_STRIP_QUADS):
-		var last := mini(first + MAX_STRIP_QUADS, run.size()) - 1
-		var polygon := PackedVector2Array([_xz(run[first].inner_a)])
-		for index in range(first, last + 1):
-			polygon.append(_xz(run[index].inner_b))
-		polygon.append(_xz(run[last].outer_b))
-		for index in range(last, first - 1, -1):
-			polygon.append(_xz(run[index].outer_a))
-		if JunctionHull.is_simple(polygon) and _area(polygon) > AREA_EPS:
-			obstacles.append(polygon)
-			continue
-		# Degenerate or folded quads still contribute their projected surface triangles.
-		for index in range(first, last + 1):
-			var quad := run[index]
-			_append_triangle(obstacles, quad.inner_a, quad.inner_b, quad.outer_b)
-			_append_triangle(obstacles, quad.inner_a, quad.outer_b, quad.outer_a)
-	run.clear()
-
-
-static func _capture_node(surface: SurfaceBuilder, obstacles: Array[PackedVector2Array]) -> void:
-	if surface == null:
-		return
-	var vertices := surface._verts
-	var normals := surface._normals
-	for index in range(0, vertices.size(), 3):
-		if normals[index].y > 0.5:
-			_append_triangle(obstacles, vertices[index], vertices[index + 1], vertices[index + 2])
-
-
-static func _append_triangle(obstacles: Array[PackedVector2Array], a: Vector3, b: Vector3, c: Vector3) -> void:
-	var polygon := PackedVector2Array([_xz(a), _xz(b), _xz(c)])
-	if _area(polygon) > AREA_EPS:
-		obstacles.append(polygon)
+	static func _polygon_bounds(polygon: PackedVector2Array) -> Rect2:
+		var bounds := Rect2(polygon[0], Vector2.ZERO)
+		for point in polygon:
+			bounds = bounds.expand(point)
+		return bounds
 
 
 static func connect_path(origin: Vector2, roads: Dictionary, blocked: Array, width: float) -> PackedVector3Array:
 	return connection(origin, roads, blocked, width).get("path", PackedVector3Array())
 
 
-static func connection(origin: Vector2, roads: Dictionary, blocked: Array, width: float) -> Dictionary:
+static func connection(origin: Vector2, roads: Dictionary, blocked: Array, width: float,
+		spatial: FrontageIndex = null, road_obstacles: ObstacleIndex = null,
+		blocked_obstacles: ObstacleIndex = null) -> Dictionary:
 	if not origin.is_finite() or not is_finite(width) or width <= EPS:
 		return {}
 	var sidewalks: Array = roads.get("sidewalks", [])
 	var candidates: Array[PathCandidate] = []
-	for index in sidewalks.size():
+	for index in (spatial.nearby(origin, MAX_CONNECTION_DISTANCE) if spatial != null else range(sidewalks.size())):
 		var span: SidewalkSpan = sidewalks[index]
-		var along := Geometry2DUtil.closest_param_on_segment(origin, _xz(span.outer_a), _xz(span.outer_b))
-		var closest := _xz(span.outer_a.lerp(span.outer_b, along))
+		var along := Geometry2DUtil.closest_param_on_segment(origin, span.outer_a_xz, span.outer_b_xz)
+		var closest := span.outer_a_xz.lerp(span.outer_b_xz, along)
 		if origin.distance_squared_to(closest) > MAX_CONNECTION_DISTANCE * MAX_CONNECTION_DISTANCE:
 			continue
 		var candidate := _path_candidate(origin, sidewalks, width, index, along, candidates.size())
@@ -191,21 +178,24 @@ static func connection(origin: Vector2, roads: Dictionary, blocked: Array, width
 	var nearby: Array[PackedVector2Array] = []
 	var nearby_bounds: Array[Rect2] = []
 	var query := Rect2(origin, Vector2.ZERO).grow(MAX_CONNECTION_DISTANCE + width)
-	_collect_obstacles(roads.get("obstacles", []), roads.get("obstacle_bounds", []), query, nearby, nearby_bounds)
-	_collect_obstacles(blocked, [], query, nearby, nearby_bounds)
+	var road_index := road_obstacles if road_obstacles != null else ObstacleIndex.new(roads.get("obstacles", []), roads.get("obstacle_bounds", []))
+	var blocked_index := blocked_obstacles if blocked_obstacles != null else ObstacleIndex.new(blocked)
+	blocked_index.collect(query, nearby, nearby_bounds)
+	road_index.collect(query, nearby, nearby_bounds)
 	for candidate in candidates:
 		if _corridor_is_clear(candidate.corridor, nearby, nearby_bounds):
 			return {
 				"path": PackedVector3Array([Vector3(origin.x, 0.0, origin.y), candidate.target]),
 				"corridor": candidate.corridor,
+				"rim": candidate.rim,
 			}
 	return {}
 
 
 static func _path_candidate(origin: Vector2, sidewalks: Array, width: float, index: int, preferred: float, order: int) -> PathCandidate:
 	var span: SidewalkSpan = sidewalks[index]
-	var a := _xz(span.outer_a)
-	var b := _xz(span.outer_b)
+	var a := span.outer_a_xz
+	var b := span.outer_b_xz
 	var half_width := width * 0.5
 	var start := maxf(0.0, (half_width - span.before) / span.length)
 	var finish := minf(1.0, 1.0 - (half_width - span.after) / span.length)
@@ -213,13 +203,14 @@ static func _path_candidate(origin: Vector2, sidewalks: Array, width: float, ind
 		return null
 	var t := clampf(preferred, start, finish)
 	var target := span.outer_a.lerp(span.outer_b, t)
-	var delta := _xz(target) - origin
+	var target_xz := a.lerp(b, t)
+	var delta := target_xz - origin
 	var distance := delta.length()
 	if distance <= EPS or distance > MAX_CONNECTION_DISTANCE or not _height_is_reachable(target.y, distance):
 		return null
-	var axis := (b - a) / span.length
-	var inward := _xz(span.inner_a.lerp(span.inner_b, t) - target)
-	var lateral := axis.orthogonal()
+	var axis := span.axis_xz
+	var inward := span.inner_a_xz.lerp(span.inner_b_xz, t) - target_xz
+	var lateral := span.lateral_xz
 	if lateral.dot(inward) < 0.0:
 		lateral = -lateral
 	var direction := delta / distance
@@ -230,18 +221,28 @@ static func _path_candidate(origin: Vector2, sidewalks: Array, width: float, ind
 	var station := span.length * t
 	if end_half_width > minf(span.before + station, span.after + span.length - station) + EPS:
 		return null
-	if not _opening_is_walkable(sidewalks, index, span.before + station, end_half_width, width):
+	var rim := _opening(sidewalks, index, span.before + station, end_half_width, width)
+	if rim.size() < 2:
 		return null
 	var path_side := direction.orthogonal() * half_width
-	var rim_side := axis * end_half_width * signf(axis.dot(path_side))
-	if distance <= absf(direction.dot(rim_side)) + EPS:
+	if axis.dot(path_side) > 0.0:
+		rim.reverse()
+	var corridor := PackedVector2Array([origin - path_side, origin + path_side])
+	for vertex in rim:
+		var xz := Vector2(vertex.x, vertex.z)
+		var reach := direction.dot(xz - origin)
+		if reach <= EPS or not _height_is_reachable(vertex.y, reach):
+			return null
+		corridor.append(xz)
+	if not JunctionHull.is_simple(corridor):
 		return null
-	var endpoint := _xz(target)
-	var corridor := PackedVector2Array([origin - path_side, origin + path_side, endpoint + rim_side, endpoint - rim_side])
-	return PathCandidate.new(target, distance, corridor, order)
+	return PathCandidate.new(target, distance, corridor, rim, order)
 
 
-static func _opening_is_walkable(sidewalks: Array, index: int, station: float, half_opening: float, width: float) -> bool:
+# Keep every bend and grade break across the opening, including those on
+# neighbouring quads. A single height at the centre leaves corners floating.
+static func _opening(sidewalks: Array, index: int, station: float, half_opening: float, width: float) -> PackedVector3Array:
+	var rim := PackedVector3Array()
 	var span: SidewalkSpan = sidewalks[index]
 	var from := station - half_opening
 	var to := station + half_opening
@@ -252,32 +253,28 @@ static func _opening_is_walkable(sidewalks: Array, index: int, station: float, h
 		var part: SidewalkSpan = sidewalks[cursor]
 		if part.before >= to:
 			break
-		var axis := _xz(part.outer_b - part.outer_a) / part.length
-		var lateral := axis.orthogonal()
-		var start_width := lateral.dot(_xz(part.inner_a - part.outer_a))
-		var end_width := lateral.dot(_xz(part.inner_b - part.outer_b))
+		var start_width := part.start_width
+		var end_width := part.end_width
 		var start := clampf((from - part.before) / part.length, 0.0, 1.0)
 		var finish := clampf((to - part.before) / part.length, 0.0, 1.0)
 		var narrowest := minf(absf(lerpf(start_width, end_width, start)), absf(lerpf(start_width, end_width, finish)))
 		if narrowest + EPS < width:
-			return false
-	return true
+			return PackedVector3Array()
+		if rim.is_empty():
+			rim.append(part.outer_a.lerp(part.outer_b, start))
+		var end := part.outer_a.lerp(part.outer_b, finish)
+		if rim[-1].distance_to(end) <= EPS:
+			continue
+		if rim.size() > 1 and Geometry3D.get_closest_point_to_segment(rim[-1], rim[-2], end).distance_to(rim[-1]) < 0.0001:
+			rim[-1] = end
+		else:
+			rim.append(end)
+	return rim
 
 
 static func _height_is_reachable(height: float, distance: float) -> bool:
 	var difference := absf(height)
 	return difference <= MAX_HEIGHT_DIFFERENCE and difference <= maxf(CURB_STEP_ALLOWANCE, distance * MAX_PATH_GRADE)
-
-
-static func _collect_obstacles(polygons: Array, bounds: Array, query: Rect2, nearby: Array[PackedVector2Array], nearby_bounds: Array[Rect2]) -> void:
-	for index in polygons.size():
-		var polygon: PackedVector2Array = polygons[index]
-		if polygon.size() < 3:
-			continue
-		var box: Rect2 = bounds[index] if index < bounds.size() else _bounds(polygon)
-		if box.intersects(query):
-			nearby.append(polygon)
-			nearby_bounds.append(box)
 
 
 static func _corridor_is_clear(corridor: PackedVector2Array, obstacles: Array[PackedVector2Array], bounds: Array[Rect2]) -> bool:
@@ -297,22 +294,309 @@ static func template_angle(center: Vector2, roads: Dictionary, width: float) -> 
 	var best := MAX_CONNECTION_DISTANCE
 	var angle := 0.0
 	for span: SidewalkSpan in roads.sidewalks:
-		var a := _xz(span.outer_a)
-		var b := _xz(span.outer_b)
+		var a := span.outer_a_xz
+		var b := span.outer_b_xz
 		var t := Geometry2DUtil.closest_param_on_segment(center, a, b)
 		var target := span.outer_a.lerp(span.outer_b, t)
-		var delta := _xz(target) - center
+		var delta := a.lerp(b, t) - center
 		var distance := delta.length()
 		if distance >= best or not _height_is_reachable(target.y, distance):
 			continue
 		var axis := (b - a).normalized()
 		if axis.orthogonal().dot(delta) < 0.0:
 			axis = -axis
-		if axis.orthogonal().dot(_xz(span.inner_a.lerp(span.inner_b, t) - target)) < width - EPS:
+		if axis.orthogonal().dot(span.inner_a_xz.lerp(span.inner_b_xz, t) - a.lerp(b, t)) < width - EPS:
 			continue
 		best = distance
 		angle = axis.angle()
 	return angle
+
+
+static func without_edges(roads: Dictionary, excluded: Array) -> Dictionary:
+	var result := roads.duplicate()
+	if excluded.is_empty():
+		return result
+	var drop := {}
+	for eid in excluded:
+		drop[int(eid)] = true
+	var obstacles: Array[PackedVector2Array] = []
+	var bounds: Array[Rect2] = []
+	var owners := PackedInt32Array()
+	var src_obstacles: Array = roads.get("obstacles", [])
+	var src_bounds: Array = roads.get("obstacle_bounds", [])
+	var src_owners: PackedInt32Array = roads.get("obstacle_edges", PackedInt32Array())
+	for index in src_obstacles.size():
+		var owner := src_owners[index] if index < src_owners.size() else -1
+		if drop.has(owner):
+			continue
+		obstacles.append(src_obstacles[index])
+		bounds.append(src_bounds[index] if index < src_bounds.size() else _bounds(src_obstacles[index]))
+		owners.append(owner)
+	var sidewalks: Array[SidewalkSpan] = []
+	for span: SidewalkSpan in roads.get("sidewalks", []):
+		if not drop.has(span.edge):
+			sidewalks.append(span)
+	result["obstacles"] = obstacles
+	result["obstacle_bounds"] = bounds
+	result["obstacle_edges"] = owners
+	result["sidewalks"] = sidewalks
+	result.erase("_edge_spans")
+	return result
+
+
+# Virtual sidewalk spans for generated walk lines. Owners are an edge id or one per line.
+static func with_networks(roads: Dictionary, lines: Array, width: float, owner: Variant) -> Dictionary:
+	var result := roads.duplicate()
+	var obstacles: Array[PackedVector2Array] = []
+	obstacles.assign(roads.get("obstacles", []))
+	var bounds: Array[Rect2] = []
+	bounds.assign(roads.get("obstacle_bounds", []))
+	var owners := PackedInt32Array()
+	owners.append_array(roads.get("obstacle_edges", PackedInt32Array()))
+	var sidewalks: Array[SidewalkSpan] = []
+	sidewalks.assign(roads.get("sidewalks", []))
+	var half := width * 0.5
+	for line_index in lines.size():
+		var line: PackedVector2Array = lines[line_index]
+		if line.size() < 2:
+			continue
+		var line_owner := -1
+		if owner is Array:
+			var owner_list: Array = owner
+			line_owner = int(owner_list[line_index]) if line_index < owner_list.size() else -1
+		else:
+			line_owner = int(owner)
+		if line_owner == -1:
+			continue
+		for index in range(line.size() - 1):
+			var a := line[index]
+			var b := line[index + 1]
+			var delta := b - a
+			if delta.length() <= EPS:
+				continue
+			var side := delta.normalized().orthogonal() * half
+			var a1 := Vector3(a.x - side.x, 0.0, a.y - side.y)
+			var b1 := Vector3(b.x - side.x, 0.0, b.y - side.y)
+			var a2 := Vector3(a.x + side.x, 0.0, a.y + side.y)
+			var b2 := Vector3(b.x + side.x, 0.0, b.y + side.y)
+			var left := SidewalkSpan.new(a1, b1, b2, a2)
+			left.edge = line_owner
+			sidewalks.append(left)
+			var right := SidewalkSpan.new(a2, b2, b1, a1)
+			right.edge = line_owner
+			sidewalks.append(right)
+			for polygon in Geometry2D.offset_polyline(PackedVector2Array([a, b]), half, Geometry2D.JOIN_MITER, Geometry2D.END_BUTT):
+				if polygon.size() >= 3 and _area(polygon) > AREA_EPS:
+					obstacles.append(polygon)
+					bounds.append(_bounds(polygon))
+					owners.append(line_owner)
+		_add_preview_cap(sidewalks, line[0], line[0] - line[1], width, line_owner)
+		_add_preview_cap(sidewalks, line[line.size() - 1], line[line.size() - 1] - line[line.size() - 2], width, line_owner)
+	result["obstacles"] = obstacles
+	result["obstacle_bounds"] = bounds
+	result["obstacle_edges"] = owners
+	result["sidewalks"] = sidewalks
+	result.erase("_edge_spans")
+	return result
+
+
+static func _add_preview_cap(spans: Array[SidewalkSpan], point: Vector2, outward: Vector2, width: float, owner: int) -> void:
+	if outward.length() <= EPS:
+		return
+	var direction := outward.normalized()
+	var half := width * 0.5
+	var across := direction.orthogonal() * half
+	var c1 := point - across
+	var c2 := point + across
+	var inward := -direction * half
+	var cap := SidewalkSpan.new(
+		Vector3(c1.x + inward.x, 0.0, c1.y + inward.y),
+		Vector3(c2.x + inward.x, 0.0, c2.y + inward.y),
+		Vector3(c2.x, 0.0, c2.y),
+		Vector3(c1.x, 0.0, c1.y)
+	)
+	cap.edge = owner
+	spans.append(cap)
+
+
+static func near_sidewalk(point: Vector2, roads: Dictionary, reach := DOOR_REACH, spatial: FrontageIndex = null) -> bool:
+	var spans: Array = roads.get("sidewalks", [])
+	for i in (spatial.nearby(point, reach) if spatial != null and reach <= MAX_CONNECTION_DISTANCE else range(spans.size())):
+		var span: SidewalkSpan = spans[i]
+		var a := span.outer_a_xz
+		var b := span.outer_b_xz
+		var t := Geometry2DUtil.closest_param_on_segment(point, a, b)
+		if point.distance_to(a.lerp(b, t)) <= reach:
+			return true
+	return false
+
+
+static func reachable(point: Vector2, roads: Dictionary, blocked: Array, width: float, reach := DOOR_REACH) -> bool:
+	if near_sidewalk(point, roads, reach):
+		return true
+	return not connection(point, roads, blocked, width).is_empty()
+
+
+# Sidewalk spans grouped by owning edge in first-occurrence order. Shared by
+# components, paths and street copies; copies erase the cache when they rewrite spans.
+static func _edge_groups(roads: Dictionary) -> Dictionary:
+	if roads.has("_edge_spans"):
+		return roads["_edge_spans"]
+	var spans := {}
+	var order: Array[int] = []
+	for span: SidewalkSpan in roads.get("sidewalks", []):
+		if not spans.has(span.edge):
+			spans[span.edge] = []
+			order.append(span.edge)
+		spans[span.edge].append(span)
+	var cache := {"order": order, "spans": spans}
+	roads["_edge_spans"] = cache
+	return cache
+
+
+# Connected components of block-owned sidewalk edges, keyed by welded centreline points.
+static func sidewalk_components(roads: Dictionary, edges: Array, width: float) -> Array:
+	var owned := {}
+	for eid in edges:
+		owned[int(eid)] = true
+	var parent := {}
+	var spans_by_edge := {}
+	var edge_groups := _edge_groups(roads)
+	for eid: int in edge_groups.order:
+		if not owned.has(eid):
+			continue
+		var owned_spans: Array = edge_groups.spans[eid]
+		spans_by_edge[eid] = owned_spans
+		for span: SidewalkSpan in owned_spans:
+			if _is_side_span(span, width):
+				_union(parent, _weld(_center_a(span)), _weld(_center_b(span)))
+	if spans_by_edge.is_empty():
+		return []
+	var groups := {}
+	var seen_candidates := {}
+	for eid in spans_by_edge.keys():
+		var root := _edge_root(parent, spans_by_edge[eid], width)
+		if not groups.has(root):
+			groups[root] = {"edges": [], "spans": [], "candidates": []}
+			seen_candidates[root] = {}
+		groups[root].edges.append(eid)
+		var seen: Dictionary = seen_candidates[root]
+		for span: SidewalkSpan in spans_by_edge[eid]:
+			groups[root].spans.append(span)
+			var middle := _outer_midpoint(span)
+			if not seen.has(middle):
+				seen[middle] = true
+				groups[root].candidates.append(middle)
+	return groups.values()
+
+
+static func _edge_root(parent: Dictionary, spans: Array, width: float) -> Vector2i:
+	for span: SidewalkSpan in spans:
+		if _is_side_span(span, width):
+			return _find(parent, _weld(_center_a(span)))
+	return Vector2i.ZERO
+
+
+static func _find(parent: Dictionary, key: Vector2i) -> Vector2i:
+	if not parent.has(key):
+		parent[key] = key
+		return key
+	var root: Vector2i = key
+	while parent[root] != root:
+		root = parent[root]
+	var cursor := key
+	while parent[cursor] != root:
+		var next: Vector2i = parent[cursor]
+		parent[cursor] = root
+		cursor = next
+	return root
+
+
+static func _union(parent: Dictionary, a: Vector2i, b: Vector2i) -> void:
+	var root_a := _find(parent, a)
+	var root_b := _find(parent, b)
+	if root_a != root_b:
+		parent[root_b] = root_a
+
+
+static func _weld(point: Vector2) -> Vector2i:
+	return Vector2i(roundi(point.x / WELD_STEP), roundi(point.y / WELD_STEP))
+
+
+static func _is_side_span(span: SidewalkSpan, width: float) -> bool:
+	return (span.inner_a_xz - span.outer_a_xz).length() > width * 0.75
+
+
+static func _center_a(span: SidewalkSpan) -> Vector2:
+	return (span.inner_a_xz + span.outer_a_xz) * 0.5
+
+
+static func _center_b(span: SidewalkSpan) -> Vector2:
+	return (span.inner_b_xz + span.outer_b_xz) * 0.5
+
+
+static func _outer_midpoint(span: SidewalkSpan) -> Vector2:
+	return (span.outer_a_xz + span.outer_b_xz) * 0.5
+
+
+# Centreline polylines of block-owned sidewalk edges, merged from published spans.
+static func block_paths(roads: Dictionary, edges: Array, width: float) -> Array[PackedVector2Array]:
+	var owned := {}
+	for eid in edges:
+		owned[int(eid)] = true
+	var seen := {}
+	var chains: Array[PackedVector2Array] = []
+	var edge_groups := _edge_groups(roads)
+	for eid: int in edge_groups.order:
+		if not owned.has(eid):
+			continue
+		for span: SidewalkSpan in edge_groups.spans[eid]:
+			if not _is_side_span(span, width):
+				continue
+			var a := _center_a(span)
+			var b := _center_b(span)
+			if a.distance_to(b) <= EPS:
+				continue
+			var key := _segment_key(a, b)
+			if seen.has(key):
+				continue
+			seen[key] = true
+			var merged := false
+			for index in chains.size():
+				var chain := chains[index]
+				if chain[chain.size() - 1].distance_to(a) <= 0.05:
+					chain.append(b)
+					chains[index] = chain
+					merged = true
+					break
+				if chain[chain.size() - 1].distance_to(b) <= 0.05:
+					chain.append(a)
+					chains[index] = chain
+					merged = true
+					break
+				if chain[0].distance_to(b) <= 0.05:
+					var grown_back := PackedVector2Array([a])
+					grown_back.append_array(chain)
+					chains[index] = grown_back
+					merged = true
+					break
+				if chain[0].distance_to(a) <= 0.05:
+					var grown_front := PackedVector2Array([b])
+					grown_front.append_array(chain)
+					chains[index] = grown_front
+					merged = true
+					break
+			if not merged:
+				chains.append(PackedVector2Array([a, b]))
+	return chains
+
+
+static func _segment_key(a: Vector2, b: Vector2) -> Vector4i:
+	var ka := _weld(a)
+	var kb := _weld(b)
+	if ka.x > kb.x or (ka.x == kb.x and ka.y > kb.y):
+		return Vector4i(kb.x, kb.y, ka.x, ka.y)
+	return Vector4i(ka.x, ka.y, kb.x, kb.y)
 
 
 static func street_axis(boundary: PackedVector2Array, roads: Dictionary) -> Vector2:
@@ -322,8 +606,8 @@ static func street_axis(boundary: PackedVector2Array, roads: Dictionary) -> Vect
 	var best := MAX_CONNECTION_DISTANCE
 	var axis := Vector2.ZERO
 	for span: SidewalkSpan in roads.get("sidewalks", []):
-		var a := _xz(span.outer_a)
-		var b := _xz(span.outer_b)
+		var a := span.outer_a_xz
+		var b := span.outer_b_xz
 		if not Rect2(a.min(b), (b - a).abs()).grow(EPS).intersects(query):
 			continue
 		var tangent := (b - a) / span.length
@@ -342,21 +626,3 @@ static func street_axis(boundary: PackedVector2Array, roads: Dictionary) -> Vect
 			best = distance
 			axis = tangent
 	return -axis if axis.x < -EPS or (absf(axis.x) <= EPS and axis.y < 0.0) else axis
-
-
-static func _bounds(polygon: PackedVector2Array) -> Rect2:
-	var bounds := Rect2(polygon[0], Vector2.ZERO)
-	for point in polygon:
-		bounds = bounds.expand(point)
-	return bounds
-
-
-static func _area(polygon: PackedVector2Array) -> float:
-	var double_area := 0.0
-	for index in range(1, polygon.size() - 1):
-		double_area += (polygon[index] - polygon[0]).cross(polygon[index + 1] - polygon[0])
-	return absf(double_area) * 0.5
-
-
-static func _xz(point: Vector3) -> Vector2:
-	return Vector2(point.x, point.z)

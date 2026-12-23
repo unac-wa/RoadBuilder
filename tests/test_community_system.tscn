@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/main.tscn" id="1_main"]
+[ext_resource type="Script" path="res://tests/test_community_system.gd" id="2_test"]
+
+[node name="CommunityIntegration" instance=ExtResource("1_main")]
+script = ExtResource("2_test")
+spawn_demo_network = false
+log_enabled = false
