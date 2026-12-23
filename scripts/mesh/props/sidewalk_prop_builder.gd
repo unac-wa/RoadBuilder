@@ -23,7 +23,7 @@ const CELL_SIZE := 128.0
 # @AI:VAR rebuild throttle: one drag emits graph.changed dozens of times
 const REBUILD_MIN_INTERVAL_MSEC := 80
 # @AI:VAR hard cap on uploaded props: guards a pathological spacing value
-const MAX_PROPS := 20000
+const MAX_PROPS := 0
 # @AI:VAR culling: props follow the road plan (frustum + 1500m) and the engine range test
 const PROP_VIEW_RADIUS := 1500.0
 var view_radius := PROP_VIEW_RADIUS
