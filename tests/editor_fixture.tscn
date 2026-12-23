@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/main.tscn" id="1_main"]
+[ext_resource type="Script" path="res://tests/editor_fixture.gd" id="2_fixture"]
+
+[node name="EditorFixture" instance=ExtResource("1_main")]
+script = ExtResource("2_fixture")
+spawn_demo_network = false
+log_enabled = false

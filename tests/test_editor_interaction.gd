@@ -6,7 +6,7 @@ var _app: RoadBuilderInput
 
 func _ready() -> void:
 	get_viewport().size = Vector2i(1280, 720)
-	_app = preload("res://scenes/main.tscn").instantiate()
+	_app = preload("res://tests/editor_fixture.tscn").instantiate()
 	_app.log_enabled = false
 	_app.spawn_demo_network = false
 	add_child(_app)
@@ -15,9 +15,10 @@ func _ready() -> void:
 	_app._on_clear_requested()
 	var graph := _app.graph
 	var hud := _app.hud
-	_check(hud._perf_block.get_parent() == hud._main_block.top_strip, "performance readout belongs to top bar")
-	_check(hud._eyedropper_button.get_parent() == hud._main_card.content, "eyedropper follows tool panel")
-	var clear: SaveConfirmButton = hud._main_block._clear_button
+	var chrome := hud._chrome
+	_check(chrome.top_bar.is_ancestor_of(hud._perf_block), "performance readout belongs to top bar")
+	_check(chrome.tool_rail.is_ancestor_of(chrome.tool_rail._eyedropper_button), "eyedropper follows tool panel")
+	var clear: SaveConfirmButton = chrome.top_bar._clear_button
 	_check(clear.requires_confirmation and not clear.action_text.is_empty(), "destructive button loads scene settings")
 	clear.get_node("Action").pressed.emit()
 	_check(clear.get_node("Countdown").visible, "clear waits for confirmation")
@@ -29,7 +30,7 @@ func _ready() -> void:
 	hud._input(tab)
 	_check(not hud._stack.visible and hud._hide_button.is_visible_in_tree(), "Tab leaves restore button accessible")
 	hud._hide_button.pressed.emit()
-	_check(hud._stack.visible and hud._hide_button.get_parent() == hud._main_block.top_strip, "restore button returns to top bar")
+	_check(hud._stack.visible and hud._hide_button.get_parent() == chrome.hide_slot, "restore button returns to top bar")
 	var first := graph.add_node(Vector3.ZERO)
 	var second := graph.add_node(Vector3(80, 0, 0))
 	var third := graph.add_node(Vector3(160, 0, 0))
@@ -42,7 +43,7 @@ func _ready() -> void:
 	_app._selected_lane = 0
 	_app._update_info()
 	_app._update_markers()
-	_test_fold_config(hud)
+	_test_view_config(hud)
 	var road := graph.edges[a]
 	var initial := road.lane_group.lanes[0].width
 	HudLaneBus.preview_requested.emit(&"lane_width", 0, 4.0)
@@ -91,18 +92,20 @@ func _ready() -> void:
 		_app._wheel_edge = a
 		_app._lane_active = selected_lane
 		_app._apply_radial_action(wheel.current_action())
-		_check(_app.hud._marking_page.is_visible_in_tree(), "markings editor opens")
+		_check(_app.hud._markings_page.is_visible_in_tree(), "markings editor opens")
 		_check(not _app._lane_active and _app._selected_lane == 0, "markings clears lane highlight but keeps lane index")
 		_check(_app.builder._ctx.selected_lane_highlight == -1, "markings clears selected lane overlay")
 		wheel.close()
 	_app._on_lane_selected(0)
-	_app.hud._tab_bar._switch_tab(RoadHUD.Tab.MARKINGS)
+	_app.hud._tab_bar.show_tab(RoadHUD.Tab.MARKINGS)
 	_check(not _app._lane_active and _app.builder._ctx.selected_lane_highlight == -1, "markings tab clears lane highlight")
 	_app._on_lane_selected(0)
 	HudLaneBus.lane_markings_requested.emit(0)
 	_check(not _app._lane_active and _app.builder._ctx.selected_lane_highlight == -1, "lane menu clears lane highlight")
 	_check(_app.hud.is_markings_open(), "markings tab suppresses lane hover")
 	_test_radial_motion(a)
+	_test_toolbar(a)
+	await _test_replace_input(a, b)
 	_app._clear_selection()
 	var preset := RoadPreset.from_edge(graph.edges[a], "Test", RoadPreset.CATEGORY_CUSTOM)
 	_app._set_build_preset(preset)
@@ -125,6 +128,98 @@ func _ready() -> void:
 		await get_tree().process_frame
 	print("editor interaction: ALL PASS" if not _failures else "editor interaction: %d FAILURES" % _failures)
 	get_tree().quit(1 if _failures else 0)
+
+
+func _test_toolbar(edge: int) -> void:
+	var chrome := _app.hud._chrome
+	var view := chrome.view_bar
+	var rig := _app.camera_rig
+	var original := CameraPose.capture(rig)
+	view._zoom_in.pressed.emit()
+	_check(rig.distance < original.distance, "zoom button reaches camera")
+	view._zoom_out.pressed.emit()
+	_check(is_equal_approx(rig.distance, original.distance), "zoom buttons reverse each other")
+	view._view_menu.id_pressed.emit(HudViewBar.ViewAction.TOP_DOWN)
+	_check(is_equal_approx(rig.pitch, deg_to_rad(CameraRig.PITCH_MIN)), "top view reaches camera")
+	view._view_menu.id_pressed.emit(HudViewBar.ViewAction.PERSPECTIVE)
+	_check(is_equal_approx(rig.pitch, deg_to_rad(CameraRig.PITCH_DEFAULT)), "perspective reaches camera")
+	view._fit.pressed.emit()
+	_check(rig._focus_active and rig._focus_point.is_equal_approx(Vector3(80, 0, 0)), "fit frames both roads")
+	_app._selected_edge = edge
+	view._view_menu.id_pressed.emit(HudViewBar.ViewAction.FOCUS_SELECTED)
+	_check(rig._focus_point.is_equal_approx(Vector3(40, 0, 0)), "focus uses the selected road")
+	original.apply_to(rig)
+	var key := InputEventKey.new()
+	key.keycode = KEY_3
+	key.pressed = true
+	key.ctrl_pressed = true
+	get_viewport().push_input(key, true)
+	_check(_app._tool == RoadHUD.Tool.SELECT, "modified number does not switch to deletion")
+	chrome.action_bar._copy_button.pressed.emit()
+	var source := _app.graph.edges[edge]
+	_check(_app._tool == RoadHUD.Tool.BUILD and _app._road_template != null
+		and _app._road_template.width == source.width and _app._road_template.lane_group != source.lane_group,
+		"copy starts building from an independent template")
+	chrome.action_bar._copy_button.pressed.emit()
+	_check(_app._tool == RoadHUD.Tool.EYEDROPPER, "copy without a selection arms the eyedropper")
+
+
+func _test_replace_input(a: int, b: int) -> void:
+	var graph := _app.graph
+	var rig := _app.camera_rig
+	var pose := CameraPose.capture(rig)
+	var hud := _app.hud
+	hud._chrome.action_bar._replace_button.pressed.emit()
+	_app._replace_keep_width = false
+	_app._replace_preset = RoadPreset.from_edge(graph.edges[a], "Box", RoadPreset.CATEGORY_CUSTOM)
+	_app._replace_preset.width = 24.0
+	rig.set_pose(Vector3(80, 0, 0), 160.0, 0.35, -1.1)
+	for frame in 4:
+		await get_tree().process_frame
+	var camera := rig.get_camera()
+	var start := camera.unproject_position(Vector3(64, 0, -2))
+	var end := camera.unproject_position(Vector3(96, 0, 10))
+	var initial := Vector2(graph.edges[a].width, graph.edges[b].width)
+	var motion := InputEventMouseMotion.new()
+	motion.position = end
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	for cancel in ["escape", "right", "focus", "commit"]:
+		_mouse(start, MOUSE_BUTTON_LEFT, true)
+		get_viewport().push_input(motion, true)
+		_check(hud._selection_box.visible and graph.edges[a].width == initial.x,
+			"box drag previews without applying the pressed road")
+		match cancel:
+			"escape":
+				var escape := InputEventKey.new()
+				escape.keycode = KEY_ESCAPE
+				escape.pressed = true
+				get_viewport().push_input(escape, true)
+			"right":
+				_mouse(end, MOUSE_BUTTON_RIGHT, true)
+				_mouse(end, MOUSE_BUTTON_RIGHT, false)
+			"focus":
+				get_window().focus_exited.emit()
+		_mouse(end, MOUSE_BUTTON_LEFT, false)
+		_check(not hud._selection_box.visible and not _app._batch.box_start.is_finite(), "box gesture ends cleanly")
+		if cancel != "commit":
+			_check(graph.edges[a].width == initial.x and graph.edges[b].width == initial.y, "cancel leaves both roads intact")
+	_check(graph.edges[a].width == 24.0 and graph.edges[b].width == 24.0, "rotated box replaces both roads")
+	_app._history_undo()
+	_check(graph.edges[a].width == initial.x and graph.edges[b].width == initial.y, "one undo restores both roads")
+	_mouse(start, MOUSE_BUTTON_LEFT, true)
+	_mouse(start + Vector2.ONE, MOUSE_BUTTON_LEFT, false)
+	_check(graph.edges[a].width == 24.0 and graph.edges[b].width == initial.y, "small hand movement stays a single click")
+	_app._history_undo()
+	_app._set_tool(RoadHUD.Tool.SELECT)
+	pose.apply_to(rig)
+
+
+func _mouse(point: Vector2, index: MouseButton, pressed: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.position = point
+	event.button_index = index
+	event.pressed = pressed
+	get_viewport().push_input(event, true)
 
 
 func _test_radial_motion(edge: int) -> void:
@@ -160,17 +255,15 @@ func _test_radial_motion(edge: int) -> void:
 	_check(not wheel.visible, "release at center hides the wheel immediately")
 
 
-func _test_fold_config(hud: RoadHUD) -> void:
-	var tabs: HudTabBar = hud._tab_bar
-	var elevation_body := tabs.get_parent().get_node("ElevationPage/ElevationBody") as Control
+func _test_view_config(hud: RoadHUD) -> void:
+	var tabs := hud._tab_bar
 	var config := ConfigFile.new()
-	const KEY := "ElevationPage/ElevationBody"
-	config.set_value("inspector_groups", KEY, true)
+	config.set_value("inspector_groups", "view", RoadHUD.Tab.ELEVATION)
 	tabs.restore(config)
-	_check(elevation_body.visible, "old layout key restores elevation fold")
-	elevation_body.hide()
+	_check(hud._elevation_page.visible and tabs.current_tab() == RoadHUD.Tab.SURFACE, "elevation restores under the road tab")
+	tabs.show_tab(RoadHUD.Tab.SURFACE)
 	tabs.store(config)
-	_check(config.get_value("inspector_groups", KEY) == false, "fold updates the same layout key")
+	_check(config.get_value("inspector_groups", "view") == RoadHUD.Tab.SURFACE, "active inspector view persists")
 
 
 func _test_junction_buttons(graph: RoadGraph) -> void:

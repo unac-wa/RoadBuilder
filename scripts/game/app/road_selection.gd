@@ -42,10 +42,17 @@ func cancel_box() -> void:
 
 
 func finish_box(graph: RoadGraph, builder: RoadMeshBuilder, camera: Camera3D, point: Vector2) -> int:
-	var rect := Rect2(box_start, point - box_start).abs()
+	ids = edges_in_box(graph, builder, camera, point, ids)
 	cancel_box()
+	return ids[-1] if not ids.is_empty() else -1
+
+
+func edges_in_box(graph: RoadGraph, builder: RoadMeshBuilder, camera: Camera3D, point: Vector2,
+		existing := PackedInt32Array()) -> PackedInt32Array:
+	var rect := update_box(point)
+	var result := existing.duplicate()
 	for eid in graph.edges:
-		if ids.has(eid):
+		if existing.has(eid):
 			continue
 		var curve := builder.get_edge_curve(eid)
 		if curve == null:
@@ -57,10 +64,10 @@ func finish_box(graph: RoadGraph, builder: RoadMeshBuilder, camera: Camera3D, po
 				continue
 			var screen := camera.unproject_position(p)
 			if rect.has_point(screen) or (previous.is_finite() and _crosses_rect(rect, previous, screen)):
-				ids.append(eid)
+				result.append(eid)
 				break
 			previous = screen
-	return ids[-1] if not ids.is_empty() else -1
+	return result
 
 
 func mixed_fields(graph: RoadGraph, primary: int) -> MixedRoadFields:

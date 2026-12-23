@@ -35,7 +35,7 @@ static func convex_hull(points: PackedVector2Array) -> PackedVector2Array:
 
 # @AI:FN <=junction/junction_panel.gd:_loop_valid ; false when two non adjacent edges cross
 # @AI:WHY crossings are the fold signature of a reversed fillet: the panel would self shade
-# @AI:WHY inlined cross plus box reject: four static calls per pair measured ~1us, a 36 point loop has 600 pairs
+# @AI:WHY box reject plus reused hit: most of a 26 point strip has disjoint segment boxes
 static func is_simple(loop: PackedVector2Array) -> bool:
 	var count := loop.size()
 	if count < 3:
@@ -43,13 +43,21 @@ static func is_simple(loop: PackedVector2Array) -> bool:
 	for i in count:
 		var a0 := loop[i]
 		var a1 := loop[(i + 1) % count]
+		var a_lo_x := minf(a0.x, a1.x) - EPS
+		var a_hi_x := maxf(a0.x, a1.x) + EPS
+		var a_lo_y := minf(a0.y, a1.y) - EPS
+		var a_hi_y := maxf(a0.y, a1.y) + EPS
 		for j in range(i + 1, count):
 			# @AI:WHY shared vertex: adjacent edges always touch, only far pairs may cross
 			if j == (i + 1) % count or (j + 1) % count == i:
 				continue
 			var b0 := loop[j]
 			var b1 := loop[(j + 1) % count]
-			if Geometry2DUtil.segment_intersection(a0, a1, b0, b1, EPS).kind != Geometry2DUtil.SegmentHit.Kind.NONE:
+			if a_lo_x > maxf(b0.x, b1.x) + EPS or minf(b0.x, b1.x) - EPS > a_hi_x:
+				continue
+			if a_lo_y > maxf(b0.y, b1.y) + EPS or minf(b0.y, b1.y) - EPS > a_hi_y:
+				continue
+			if Geometry2DUtil.segments_intersect(a0, a1, b0, b1, EPS):
 				return false
 	return true
 

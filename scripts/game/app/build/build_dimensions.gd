@@ -19,14 +19,21 @@ func clear_planar_dimensions() -> void:
 
 
 func input(event: InputEventKey) -> bool:
+	var key := event.keycode
+	# Delete belongs to the active field even when it is already empty.
+	if active >= 0 and (key == KEY_DELETE or (event.ctrl_pressed and key == KEY_BACKSPACE)):
+		fields[active] = ""
+		return true
 	if event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
 		return false
-	var key := event.keycode
 	if key == KEY_TAB and active >= 0:
 		active = posmod(active + (-1 if event.shift_pressed else 1), fields.size())
 		return true
 	if key == KEY_BACKSPACE and active >= 0:
-		fields[active] = fields[active].left(-1)
+		if fields[active].is_empty() and active > 0:
+			active -= 1
+		else:
+			fields[active] = fields[active].left(-1)
 		return true
 	var digit := -1
 	if key >= KEY_0 and key <= KEY_9:
@@ -98,4 +105,4 @@ func caption() -> String:
 		var value := "—" if fields[i].is_empty() else fields[i]
 		var item := "%s %s" % [LABELS[i], value]
 		parts.append("【%s】" % item if active == i else item)
-	return "  ".join(parts) + "\nTab 切换    Enter 落点    Esc 取消输入"
+	return "  ".join(parts) + "\nTab 切换   Del 清本栏   Enter 落点   Esc 退出输入"

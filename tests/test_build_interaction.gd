@@ -1,14 +1,12 @@
 extends Node
 
-const MAIN_SCENE := preload("res://scenes/main.tscn")
+const MAIN_SCENE := preload("res://tests/editor_fixture.tscn")
 var _editor: RoadBuilderInput
 var _failures := 0
 
 
 func _ready() -> void:
 	_editor = MAIN_SCENE.instantiate()
-	_editor.spawn_demo_network = false
-	_editor.log_enabled = false
 	add_child(_editor)
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -17,6 +15,7 @@ func _ready() -> void:
 
 	_place(Vector3.ZERO)
 	_test_segment_preview()
+	_test_caption_size()
 	_check(_editor.graph.nodes.is_empty(), "first click keeps the graph unchanged")
 	_check(not _editor._history.can_undo(), "draft leaves undo empty")
 	_editor._on_tool_changed(RoadHUD.Tool.BUILD)
@@ -42,6 +41,7 @@ func _ready() -> void:
 	_check(_editor.graph.edges.size() == 1, "typed dimensions place the first road")
 	_check(_editor._chain_origin().is_equal_approx(Vector3(50.0, 0.0, 0.0)), "typed distance and bearing locate the endpoint")
 	_check(is_equal_approx(_editor.graph.get_node_height(_editor._chain_anchor), 3.0), "typed height difference is saved")
+	_test_dimension_corrections()
 
 	_editor._on_build_mode_changed(BuildMode.Kind.ARC)
 	_check(_editor._curve_points.size() == 1 and _editor._curve_points[0].is_equal_approx(Vector3(50.0, 0.0, 0.0)), "switching to arc keeps the endpoint")
@@ -155,6 +155,20 @@ func _test_segment_preview() -> void:
 		"leaving the ground clears the preview and annotations")
 	var hidden_metrics: Dictionary[String, String] = readout.get("_metrics")
 	_check(hidden_metrics.is_empty(), "hiding the preview clears the previous engineering measurements")
+
+
+func _test_caption_size() -> void:
+	var readout := preload("res://scenes/hud/build_readout.tscn").instantiate() as Control
+	readout.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	add_child(readout)
+	readout.size = Vector2(1280, 720)
+	var label := readout.get_node("Caption") as Label
+	var prompt := "直线 · 选择终点 · 数字方位 · 数字距离\n距离 m 42   【方位 ° 90】   高差 m —\nTab 切换   Del 清本栏   Enter 落点   Esc 退出输入"
+	for caption in [prompt, "选择起点", prompt]:
+		readout.call(&"display", caption, Color.WHITE, Vector2(800, 400), PackedVector2Array())
+		_check(is_equal_approx(label.size.y, label.get_minimum_size().y) and label.size.y < readout.size.y / 3,
+			"first and resized prompts measure wrapping at the current width")
+	readout.free()
 
 
 func _test_collision_and_capture() -> void:
@@ -416,11 +430,48 @@ func _place(point: Vector3) -> void:
 	_editor._end_edit("mouse")
 
 
-func _send_key(code: Key) -> void:
+func _send_key(code: Key, ctrl := false, shift := false) -> void:
 	var event := InputEventKey.new()
 	event.pressed = true
 	event.keycode = code
+	event.ctrl_pressed = ctrl
+	event.shift_pressed = shift
 	get_viewport().push_input(event, true)
+
+
+func _test_dimension_corrections() -> void:
+	if _editor.graph.edges.is_empty():
+		return
+	var dimensions := _editor._dimensions
+	var previous_selection := _editor._selected_edge
+	var selected: int = _editor.graph.edges.keys()[0]
+	_editor._selected_edge = selected
+	for code in [KEY_3, KEY_5, KEY_TAB, KEY_9, KEY_0, KEY_TAB, KEY_MINUS, KEY_2]:
+		_send_key(code)
+	_send_key(KEY_ENTER, true)
+	_check(_editor.graph.edges.size() == 1 and dimensions.is_position_fixed(), "Ctrl+Enter cannot accidentally place a segment")
+	_send_key(KEY_TAB, false, true)
+	_send_key(KEY_DELETE)
+	_check(dimensions.fields == PackedStringArray(["35", "", "-2"]), "Delete clears only the active dimension")
+	_check(_editor.graph.edges.has(selected), "Delete leaves the selected road intact during dimension entry")
+	_send_key(KEY_BACKSPACE)
+	_check(dimensions.active == 0 and dimensions.entered_distance() == 35.0, "Backspace in an empty field revisits the previous field without erasing it")
+	_send_key(KEY_BACKSPACE, true)
+	_check(dimensions.fields == PackedStringArray(["", "", "-2"]), "Ctrl+Backspace clears one dimension")
+	for code in [KEY_KP_2, KEY_KP_0, KEY_TAB, KEY_9, KEY_0, KEY_TAB, KEY_BACKSPACE]:
+		_send_key(code)
+	var text := TextEdit.new()
+	add_child(text)
+	text.grab_focus()
+	_send_key(KEY_ESCAPE)
+	_check(dimensions.fields == PackedStringArray(["20", "90", "-"]), "text input retains Escape while dimensions are active")
+	text.free()
+	HudBuildBus.relaxed_build_toggled.emit(true)
+	_send_key(KEY_KP_ENTER)
+	_check(_editor.graph.edges.size() == 1 and dimensions.active == 2, "incomplete entry preserves the draft even with relaxed geometry checks")
+	HudBuildBus.relaxed_build_toggled.emit(false)
+	_send_key(KEY_ESCAPE)
+	_editor._selected_edge = previous_selection
 
 
 func _test_build_elevation() -> void:

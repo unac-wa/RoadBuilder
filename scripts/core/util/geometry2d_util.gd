@@ -186,6 +186,37 @@ static func segment_intersection(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vect
 	return hit
 
 
+# @AI:FN <=junction_hull.is_simple ; boolean twin of segment_intersection_into, no hit record
+static func segments_intersect(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vector2, eps := 1e-6) -> bool:
+	var da := a1 - a0
+	var db := b1 - b0
+	var length_a := da.length()
+	var length_b := db.length()
+	if length_a <= eps or length_b <= eps:
+		return false
+	var denom := da.cross(db)
+	var offset := b0 - a0
+	if absf(denom) > eps * length_a * length_b:
+		var lambda := offset.cross(db) / denom
+		var mu := offset.cross(da) / denom
+		var lambda_slack := eps / length_a
+		var mu_slack := eps / length_b
+		if lambda < -lambda_slack or lambda > 1.0 + lambda_slack:
+			return false
+		if mu < -mu_slack or mu > 1.0 + mu_slack:
+			return false
+		return true
+	if absf(da.cross(offset)) / length_a > eps:
+		return false
+	var tail := b1 - a0
+	if absf(da.cross(tail)) / length_a > eps:
+		return false
+	var inv_len_a_sq := 1.0 / (length_a * length_a)
+	var param_0 := offset.dot(da) * inv_len_a_sq
+	var param_1 := tail.dot(da) * inv_len_a_sq
+	return maxf(param_0, param_1) >= 0.0 and minf(param_0, param_1) <= 1.0
+
+
 # @AI:FN <=junction_setback._polyline_hit, _polylines_cross_after ; allocation free variant reusing hit
 # @AI:INVARIANT writes hit exactly like segment_intersection ; returns hit.kind != NONE
 # @AI:INVARIANT near collinear distance keeps the EPS dead-line branch and cached da/offset

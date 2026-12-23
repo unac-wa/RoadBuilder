@@ -115,7 +115,10 @@ func _test_preset_seeds() -> void:
 	for preset in seeds:
 		_check(not preset.id.is_empty(), "seed carries an id")
 		_check(not preset.category.is_empty(), "seed carries a category")
-		_check(preset.lane_count() > 0, "seed carries lanes")
+		if preset.kind == RoadEdge.Kind.SIDEWALK:
+			_check(preset.lane_count() == 0, "independent sidewalk has no vehicle lanes")
+		else:
+			_check(preset.lane_count() > 0, "road seed carries lanes")
 
 
 # @AI:FN case: replacement swaps type and markings but never the curve
@@ -140,6 +143,7 @@ func _test_replace_keeps_curve() -> void:
 	_check(after.manual_curve, "replacement keeps the manual curve flag")
 	_check(is_equal_approx(after.width, width_before), "keep_width keeps the old width")
 	_check(after.lane_group.lane_count() == preset.lane_count(), "replacement writes the preset lanes")
+	graph.free()
 
 
 # @AI:FN case: box select catches roads by their drawn centreline
@@ -162,3 +166,4 @@ func _test_box_select() -> void:
 	_check(hit.has(curve_edge), "box catches the road inside it")
 	var miss := RoadReplace.edges_in_rect(graph, source, Rect2(Vector2(200.0, 200.0), Vector2(10.0, 10.0)))
 	_check(miss.is_empty(), "box far away catches nothing")
+	graph.free()
