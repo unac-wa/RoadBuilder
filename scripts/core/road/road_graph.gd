@@ -3,7 +3,7 @@ extends Node
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd,custom_marking_store.gd,transition_override_store.gd,junction_switch_store.gd,junction_design.gd,graph_adjacency.gd|callers=main.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,junction.height.gate,adjacency,incident,seam.key,dirty.set,delete.queue,id.alloc,weld.guard,scope,closure,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration,node.merge,junction.switch,crosswalk,traffic.light
+#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,junction.height.gate,adjacency,incident,seam.key,dirty.set,delete.queue,id.alloc,weld.guard,scope,closure,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration,node.merge,junction.switch,crosswalk,traffic.light,layer.height,pick
 # @AI:INVARIANT road width independent of lane widths; lane widths only drive markings
 # @AI:INVARIANT node positions stay planar(y=0); elevation lives in node_heights only
 # @AI:INVARIANT every mutation emits changed; mesh builder rebuilds via deferred flush
@@ -49,6 +49,11 @@ var edges: Dictionary[int, RoadEdge] = {}
 # @AI:VAR id -> elevation in metres; sparse, a missing key means ground level (0)
 # @AI:SCHEMA node_heights: nid:int -> float ; shared by every incident edge, so seams never crack
 var node_heights: Dictionary[int, float] = {}
+
+# @AI:VAR cached layer table: 0.0 plus distinct node heights ascending; dropped by every height write
+var _layer_heights_cache := PackedFloat32Array()
+var _layer_heights_valid := false
+var _layer_heights_count := 0
 
 # @AI:VAR per node sidewalk prop override: node id -> settings; a missing key follows the global record
 # @AI:SCHEMA node_prop_overrides: nid:int -> SidewalkPropSettings ; runtime keys stay int, never strings
@@ -185,6 +190,7 @@ func clear() -> void:
 	junctions.clear()
 	node_junction.clear()
 	node_heights.clear()
+	_invalidate_layer_heights()
 	_spatial.clear()
 	_adjacency.invalidate()
 	_custom.clear()
@@ -430,6 +436,7 @@ func add_node(pos: Vector3, height := 0.0) -> int:
 	_spatial.touch_node(self, id)
 	if not is_zero_approx(height):
 		node_heights[id] = clampf(height, HEIGHT_MIN, HEIGHT_MAX)
+		_invalidate_layer_heights()
 	Log.debug("node add id=%d pos=(%.1f, %.1f) height=%.2f" % [id, pos.x, pos.z, get_node_height(id)], "road_graph", "add_node")
 	_queue_guide_node(id)
 	# @AI:WHY no emit: a node without edges has no mesh, so the first build click stays free
@@ -439,6 +446,33 @@ func add_node(pos: Vector3, height := 0.0) -> int:
 # @AI:FN <=mesh builder elevation profile, HUD push, save ; 0 = ground level
 func get_node_height(nid: int) -> float:
 	return node_heights.get(nid, 0.0)
+
+
+# @AI:FN <=ground_probe.gd:surface_height ; distinct node heights plus the plan plane, ascending
+# @AI:WHY cached: every hover frame reads the layer table before the deck probes
+func layer_heights() -> PackedFloat32Array:
+	if _layer_heights_valid and node_heights.size() == _layer_heights_count:
+		return _layer_heights_cache
+	var heights := PackedFloat32Array([0.0])
+	for nid in node_heights:
+		var height := get_node_height(int(nid))
+		var known := false
+		for existing in heights:
+			if is_equal_approx(existing, height):
+				known = true
+				break
+		if not known:
+			heights.append(height)
+	heights.sort()
+	_layer_heights_cache = heights
+	_layer_heights_valid = true
+	_layer_heights_count = node_heights.size()
+	return _layer_heights_cache
+
+
+# @AI:FN <=height writers, clear, rebuild ; drops the cached layer table
+func _invalidate_layer_heights() -> void:
+	_layer_heights_valid = false
 
 
 # @AI:FN <=HUD height field -> main_ui.gd:_on_node_height_changed ; raises every incident edge
@@ -453,6 +487,7 @@ func set_node_height(nid: int, height: float) -> void:
 		node_heights.erase(nid)
 	else:
 		node_heights[nid] = clamped
+	_invalidate_layer_heights()
 	mark_node(nid)
 	if junction_of(nid) >= 0:
 		_mark_junction_group(nid)
@@ -586,6 +621,7 @@ func _forget_node(id: int) -> void:
 	_record_deleted_node(id)
 	_spatial.touch_node(self, id)
 	node_heights.erase(id)
+	_invalidate_layer_heights()
 	_transitions.forget_node(id)
 	node_prop_overrides.erase(id)
 	node_designs.erase(id)
@@ -1368,11 +1404,13 @@ func edge_length(edge_id: int) -> float:
 	return nodes[edge.a].distance_to(nodes[edge.b])
 
 
-# @AI:FN <=main.gd preview target, build snap, select/delete pick
+# @AI:FN <=main.gd preview target, build snap, select/delete pick ; spatial candidates, XZ distance
+# @AI:WHY spatial: a linear node scan per hover does not scale with a road grid
+# @AI:INVARIANT candidate order is insertion rank, mirrors the nodes dictionary order on ties
 func nearest_node(pos: Vector3, max_dist: float) -> int:
 	var best := -1
 	var best_d := max_dist
-	for nid in nodes:
+	for nid in spatial_nodes(pos, pos, max_dist):
 		# @AI:WHY flat: the cursor already sits on the aimed deck, its y must not eat the pick radius
 		var d := RoadGeometry.flat_distance(pos, nodes[nid])
 		if d < best_d:
@@ -1434,6 +1472,7 @@ func weld_node(from_id: int, to_id: int, allow_junction := false) -> bool:
 		var from_height := get_node_height(from_id)
 		if not is_zero_approx(from_height):
 			node_heights[to_id] = clampf(from_height, HEIGHT_MIN, HEIGHT_MAX)
+			_invalidate_layer_heights()
 	_forget_node(from_id)
 	if nodes.has(to_id):
 		_queue_junction_candidate(to_id)
@@ -1989,6 +2028,7 @@ func spatial_groups(a: Vector3, b: Vector3, margin: float) -> PackedInt32Array:
 # @AI:FN <=RoadState.apply_to ; explicit bulk replacement, independent of mesh rebuild.
 func reset_spatial_index() -> void:
 	_spatial.rebuild(self)
+	_invalidate_layer_heights()
 
 
 # @AI:FN <=external endpoint rewrites ; include both old and new endpoints.
@@ -2034,6 +2074,7 @@ func rebuild() -> void:
 	_pending_guide_nodes = PackedInt32Array()
 	_validate_junctions()
 	_adjacency.invalidate()
+	_invalidate_layer_heights()
 	Log.debug("graph rebuild nodes=%d edges=%d custom=%d groups=%d" % [nodes.size(), edges.size(), custom_markings.size(), junctions.size()], "road_graph", "rebuild")
 	_commit_all()
 

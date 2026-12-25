@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_marks|deps=context/mesh_context.gd,paint/mesh_edge_paint.gd,paint/mesh_node_paint.gd,seam_spec.gd,arm_info.gd,paint_sink.gd,signal_spec.gd,traffic_light_system.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd|callers=job/mesh_dispatch.gd,job/mesh_pipeline.gd,road_mesh_builder.gd|risk=5
-#@ai:tags=mesh,median,transition.marking,anchor,hover,highlight,pick,crosswalk,zebra,custom.line,bezier,traffic.light,seam,arm.face
+#@ai:tags=mesh,median,transition.marking,anchor,hover,highlight,pick,crosswalk,zebra,custom.line,bezier,traffic.light,seam,arm.face,anchor.grid,pick.bounds
 # @AI:INVARIANT hover state lives in the context: this part only reads and rewrites it
 # @AI:INVARIANT a hover change re-uploads the cyan layer only; no rebuild is triggered here
 # @AI:INVARIANT worker path: pick rows leave through MeshPaintJob.sink, the main thread merges them
@@ -64,6 +64,7 @@ const CROSSWALK_LINE_WIDTH := MeshContext.CROSSWALK_LINE_WIDTH
 const ZEBRA_STRIPE_LIMIT := MeshContext.ZEBRA_STRIPE_LIMIT
 const CROSSWALK_PICK_BIAS := MeshContext.CROSSWALK_PICK_BIAS
 const CUSTOM_PICK_BIAS := MeshContext.CUSTOM_PICK_BIAS
+const PICK_BOUND_MARGIN := MeshContext.PICK_BOUND_MARGIN
 
 
 # @AI:VAR median run record: face fractions plus source edge-lane identity
@@ -526,9 +527,11 @@ func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_poin
 		phase_advance = ctx.road_dash_advance(from_edge, from.edge, from_at_a, from.slot)
 		# @AI:WHY A-end seams run against the road: their phase must wind backwards
 		phase_sign = -1.0 if from_at_a else 1.0
-	# @AI:WHY cache before drawing: hovering and clicking need the polyline and both slots
+	# @AI:WHY cache before drawing: hovering and clicking need the polyline, its bounds and both slots
+	var band := MeshRibbon.transition_band_points(left_points, right_points, f0, f1, 0.0)
 	sink.transition_paints.append({
-		"points": MeshRibbon.transition_band_points(left_points, right_points, f0, f1, 0.0),
+		"points": band,
+		"bounds": CurveSample.flat_bounds_of(band),
 		"width": width,
 		"dashed": dash_len > 0.0,
 		"node": nid,
@@ -550,11 +553,10 @@ func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_poin
 		return
 	# @AI:WHY AUTO draws per paired row: patterns already expanded into separate strands
 	var painter := ctx.paint_builder(painters, auto_color)
-	var points := MeshRibbon.transition_band_points(left_points, right_points, f0, f1, 0.0)
 	if dash_len > 0.0:
-		_draw_transition_dashes(painter, points, width, dash_len, dash_period, phase_advance, phase_sign)
+		_draw_transition_dashes(painter, band, width, dash_len, dash_period, phase_advance, phase_sign)
 		return
-	MeshRibbon.draw_solid_polyline(painter, points, width)
+	MeshRibbon.draw_solid_polyline(painter, band, width)
 
 
 # @AI:FN <=_draw_transition_mark ; dashed seam in the start road's own phase, direction included
@@ -635,20 +637,9 @@ func _same_anchor(a: Dictionary, b: Dictionary) -> bool:
 
 
 # @AI:FN <=main.gd line tool ; nearest face vertex under the cursor, empty when none
+# @AI:WHY delegated: the flat anchor grid lives with the paint_anchors it indexes
 func pick_paint_anchor(point: Vector3, max_dist: float) -> Dictionary:
-	var best: Dictionary = {}
-	var best_distance := max_dist
-	for nid in ctx.paint_anchors:
-		var groups: Array = ctx.paint_anchors[nid]
-		for group in groups.size():
-			var group_entries: Array = groups[group]
-			for index in group_entries.size():
-				var pos: Vector3 = group_entries[index]["pos"]
-				var distance := RoadGeometry.flat_distance(point, pos)
-				if distance < best_distance:
-					best_distance = distance
-					best = {"node": nid, "group": group, "index": index, "pos": pos}
-	return best
+	return ctx.pick_paint_anchor(point, max_dist)
 
 
 # @AI:FN <=main.gd line tool ; two vertex picks become one painted link, repeat removes it
@@ -747,6 +738,10 @@ func pick_marking(point: Vector3, max_dist: float) -> PaintMark:
 			int(paint["node"]), int(paint["edge_a"]), int(paint["slot_a"]),
 			int(paint["edge_b"]), int(paint["slot_b"])) == RoadEdge.MarkingForm.NONE:
 			continue
+		# @AI:WHY bounds gate: flat AABB lower bound, the exact polyline walk stays the judge
+		var bounds: Rect2 = paint["bounds"]
+		if MeshContext.flat_rect_distance(point, bounds) >= best_distance + PICK_BOUND_MARGIN:
+			continue
 		var points: PackedVector3Array = paint["points"]
 		var distance := RoadCurveFrames.distance_to_polyline(point, points)
 		if distance >= best_distance:
@@ -772,6 +767,10 @@ func pick_marking(point: Vector3, max_dist: float) -> PaintMark:
 		best.slot = int(paint["slot"])
 		best.distance = distance
 	for paint in ctx.custom_paints:
+		# @AI:WHY bounds gate: the bias lowers the limit, a farther AABB can never win
+		var custom_bounds: Rect2 = paint["bounds"]
+		if MeshContext.flat_rect_distance(point, custom_bounds) >= best_distance + CUSTOM_PICK_BIAS + PICK_BOUND_MARGIN:
+			continue
 		var points: PackedVector3Array = paint["points"]
 		var distance := RoadCurveFrames.distance_to_polyline(point, points) - CUSTOM_PICK_BIAS
 		if distance >= best_distance:
@@ -801,9 +800,13 @@ func _crosswalk_distance(point: Vector3, paint: Dictionary) -> float:
 
 
 # @AI:FN <=pick_marking ; closest paintable slot of one edge, stop line included
+# @AI:WHY bounds gate: every slot ribbon sits within half_width + face offsets of the centreline AABB
 func _pick_edge_marking(eid: int, edge: RoadEdge, curve: CurveSample, point: Vector3, max_dist: float) -> PaintMark:
 	var best: PaintMark = null
 	var best_distance := max_dist
+	var reach := curve.half_width + absf(curve.offset_a) + absf(curve.offset_b)
+	if MeshContext.flat_rect_distance(point, curve.flat_bounds()) >= best_distance + reach + PICK_BOUND_MARGIN:
+		return best
 	var span := ctx.marking_span(curve, edge)
 	if span.y - span.x < MIN_MARKING_SEGMENT:
 		return best
@@ -1439,7 +1442,7 @@ func _build_custom_lines(white: Dictionary, yellow: Dictionary, orange: Dictiona
 		var points := _custom_line_points(a["pos"], b["pos"], a["dir"], b["dir"], ratio)
 		if points.size() < 2:
 			continue
-		ctx.custom_paints.append({"id": int(link["id"]), "points": points})
+		ctx.custom_paints.append({"id": int(link["id"]), "points": points, "bounds": CurveSample.flat_bounds_of(points)})
 		var form := int(link.get("form", RoadEdge.MarkingForm.SOLID))
 		if form == RoadEdge.MarkingForm.AUTO:
 			form = RoadEdge.MarkingForm.SOLID

@@ -102,6 +102,8 @@ var _eyedropper: EyedropperTool
 
 # @AI:VAR absorbed road template: build mode copies it for every new edge
 var _road_template: RoadEdge = null
+# @AI:VAR cached default bridge-preview template: width and sidewalks refreshed from _road_defaults per use
+var _preview_default_edge: RoadEdge = null
 
 # @AI:VAR build mode + constraints: every click path reads these two
 var _build_mode: int = BuildMode.Kind.STRAIGHT
@@ -135,6 +137,8 @@ var _segment_materials: Array[ShaderMaterial] = []
 
 # @AI:VAR graph surgery shared by auto junction, split tool and cross tool
 var _topology: RoadTopology
+# @AI:VAR cached chain tool: inputs refreshed on every _chain_tool call, no build state survives inside
+var _chain_tool_instance: ChainBuilder = null
 
 # @AI:VAR interaction state; _chain_anchor = continuous-build anchor node
 # @AI:WHY default SELECT: entering the app must never create geometry by a stray click
@@ -953,13 +957,19 @@ func _is_curve_mode() -> bool:
 # Reuse the same strip pool for subdivided lines and sampled curves.
 func _show_preview_segments(parts: Array[PackedVector3Array], camera: Camera3D) -> Array[Dictionary]:
 	var labels: Array[Dictionary] = []
+	_preview.hide()
+	if parts.is_empty():
+		for inst in _preview_segments:
+			inst.hide()
+		return labels
 	var width := _build_width() * PREVIEW_WIDTH_RATIO
 	var used := 0
 	var shift := 0.0
-	_preview.hide()
+	# @AI:WHY hoisted: the base material never changes inside the loop, only the per-segment colour copy does
+	var base_material := _preview.material_override as ShaderMaterial
 	for i in parts.size():
 		var points := parts[i]
-		var material := _preview.material_override as ShaderMaterial
+		var material := base_material
 		if parts.size() > 1:
 			var slot := i % BuildPreview.SEGMENT_COLORS.size()
 			var color: Color = BuildPreview.SEGMENT_COLORS[slot]
@@ -1013,15 +1023,17 @@ func _create_chain(from_node: int, to_node: int) -> int:
 	return _chain_tool().create_chain(from_node, to_node)
 
 
-# @AI:FN <=_create_chain ; one instance per build, owner callbacks keep the wiring one-way
+# @AI:FN <=_create_chain, main.gd:_refresh_build_ghost, input_build.gd:_build_curve ; cached instance, inputs refreshed per call
 # @AI:WHY edge_writer: _add_edge stays the single writer of new edges in this part
 func _chain_tool() -> ChainBuilder:
-	var tool := ChainBuilder.new()
+	if _chain_tool_instance == null:
+		_chain_tool_instance = ChainBuilder.new()
+		_chain_tool_instance.edge_writer = Callable(self, "_add_edge")
+	var tool := _chain_tool_instance
 	tool.graph = graph
 	tool.topology = _topology
 	tool.auto_junction = auto_junction
 	tool.half_width = _build_width() * 0.5
-	tool.edge_writer = Callable(self, "_add_edge")
 	return tool
 
 
@@ -1046,6 +1058,18 @@ func _build_width() -> float:
 	if _preset_edge != null:
 		return _preset_edge.width
 	return _road_template.width if _road_template != null else _road_defaults.width
+
+
+# @AI:FN <=main.gd:_refresh_build_ghost ; cached default template for the bridge preview
+# @AI:WHY cached: bridge_layer.preview only copies the template, it never writes it back
+func _preview_default_template() -> RoadEdge:
+	if _preview_default_edge == null:
+		_preview_default_edge = RoadEdge.new()
+		_preview_default_edge.lane_group = LaneGroup.make_default()
+	_preview_default_edge.width = _road_defaults.width
+	_preview_default_edge.sidewalk_left = _road_defaults.sidewalk_left
+	_preview_default_edge.sidewalk_right = _road_defaults.sidewalk_right
+	return _preview_default_edge
 
 
 # @AI:FN <=main_input.gd:_build_target, main_input.gd:_attach_fresh_node ; deck height meets the build height
@@ -1094,6 +1118,10 @@ var _draft_start_deck := NAN
 var _draft_axis := Vector3.ZERO
 var _preview_height_a := 0.0
 var _preview_height_b := 0.0
+# @AI:VAR reusable preview scratch: straight fallback path and skip list, refilled per ghost refresh
+# @AI:CONSTRAINT scratch buffers are read only by preview_segments: never retained past the call
+var _preview_path := PackedVector3Array()
+var _preview_skip := PackedInt32Array()
 
 
 func _has_build_draft() -> bool:

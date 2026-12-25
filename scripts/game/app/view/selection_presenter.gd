@@ -16,6 +16,8 @@ const MEMBER_LAYOUT_MIN_SPACING := 2.6
 const MEMBER_LAYOUT_OFFSET := 4.2
 const MEMBER_LAYOUT_OFFSET_STEP := 2.4
 const MEMBER_LAYOUT_ELEVATION_STEP := 2.2
+# @AI:WHY same 22 m spoke reach as marker_factory._make_member_button: a reused badge redraws it here
+const MEMBER_SPOKE_REACH := 22.0
 
 # @AI:VAR node dots: one batched MultiMeshInstance3D, transforms refilled per sync
 var _node_dot_batch: MultiMeshInstance3D
@@ -37,6 +39,11 @@ var _guide_link_mesh: MeshInstance3D
 var _guide_click_row: Dictionary = {}
 var _guide_hover_pos := Vector3.ZERO
 var _guide_hover_valid := false
+
+# @AI:VAR network stats cache: graph totals recomputed only after _on_graph_changed marks dirty
+var _stats_dirty := true
+var _stats_prefix := ""
+var _stats_text := ""
 
 
 
@@ -195,60 +202,127 @@ func _hide_curve_markers() -> void:
 	_ctrl_link_b.visible = false
 
 
+# @AI:BLOCK tags=gizmo.refresh,arm.handle,handle.reuse
 # @AI:FN <=_update_markers ; one slide gizmo per checked arm
 # @AI:INVARIANT handle centres derive from get_arm_face: they always sit on the drawn face
+# @AI:WHY reuse live gizmos: a node or arm drag refreshes every frame, freeing N nodes per frame stutters
 func _rebuild_arm_handles() -> void:
 	# @AI:WHY free() not queue_free(): stale gizmos must not linger one frame at old spots
 	_clear_hover_gizmo()
+	var entries: Array[ArmHandleData] = []
+	if _handles_visible and _tool == RoadHUD.Tool.SELECT and _selected_node != -1 and builder != null and graph.nodes.has(_selected_node):
+		for edge_id in _selected_arms:
+			if not graph.edges.has(edge_id):
+				continue
+			var face := builder.get_arm_face(_selected_node, edge_id)
+			if face == null:
+				continue
+			var at_b := _arm_at_b(_selected_node, edge_id)
+			# @AI:WHY anchor strips slide so the gizmo does not drift while slide changes
+			var anchor := face.center - face.left * face.lateral - face.outward * face.slide
+			var slide_pos := anchor + face.outward * (face.slide + ARM_SLIDE_GAP) + Vector3(0.0, ARM_HANDLE_LIFT, 0.0)
+			entries.append(ArmHandleData.new(edge_id, at_b, slide_pos, face))
+	if _can_reuse_arm_handles(entries):
+		for i in entries.size():
+			var data := entries[i]
+			var handle := _arm_handles[i]
+			handle.position = data.position
+			handle.rotation.y = atan2(data.face.outward.x, data.face.outward.z)
+			_arm_handle_data[i].position = data.position
+			_arm_handle_data[i].face = data.face
+		return
 	for handle in _arm_handles:
 		handle.free()
 	_arm_handles.clear()
 	_arm_handle_data.clear()
-	if not _handles_visible or _tool != RoadHUD.Tool.SELECT or _selected_node == -1 or builder == null:
-		return
-	if not graph.nodes.has(_selected_node):
-		return
-	for edge_id in _selected_arms:
-		if not graph.edges.has(edge_id):
-			continue
-		var face := builder.get_arm_face(_selected_node, edge_id)
-		if face == null:
-			continue
-		var at_b := _arm_at_b(_selected_node, edge_id)
-		# @AI:WHY anchor strips slide so the gizmo does not drift while slide changes
-		var anchor := face.center - face.left * face.lateral - face.outward * face.slide
-		var slide_pos := anchor + face.outward * (face.slide + ARM_SLIDE_GAP) + Vector3(0.0, ARM_HANDLE_LIFT, 0.0)
-		_arm_handles.append(_make_arm_handle("ArmSlide", _arm_mat_slide, slide_pos, face.outward))
-		_arm_handle_data.append(ArmHandleData.new(edge_id, at_b, slide_pos, face))
+	for data in entries:
+		_arm_handles.append(_make_arm_handle("ArmSlide", _arm_mat_slide, data.position, data.face.outward))
+		_arm_handle_data.append(data)
+
+
+# @AI:FN <=_rebuild_arm_handles ; same arm list and at_b flags keep the live gizmo nodes
+func _can_reuse_arm_handles(entries: Array[ArmHandleData]) -> bool:
+	if entries.size() != _arm_handles.size() or entries.size() != _arm_handle_data.size():
+		return false
+	for i in entries.size():
+		var existing := _arm_handle_data[i]
+		if existing.edge_id != entries[i].edge_id or existing.at_b != entries[i].at_b:
+			return false
+	return true
 
 
 # @AI:FN <=_update_markers ; one grab sphere per member node while a junction rep is selected
 # @AI:WHY free() not queue_free(): same rule as the arm handles, no one-frame ghost sphere
 # @AI:SYNC main.gd member drag: screen hit -> graph.move_node(member, ...), no drag state here
+# @AI:WHY reuse live badges: a junction drag refreshes every frame, rebuilding every badge per frame stutters
 func _rebuild_member_handles() -> void:
-	for handle in _member_handles:
-		handle.free()
-	_member_handles.clear()
-	_member_handle_ids.clear()
-	if not _handles_visible or _tool != RoadHUD.Tool.SELECT or not graph.nodes.has(_selected_node):
-		return
-	if not graph.is_junction_member(_selected_node):
+	_clear_hover_gizmo()
+	var wanted := _handles_visible and _tool == RoadHUD.Tool.SELECT and graph.nodes.has(_selected_node) and graph.is_junction_member(_selected_node)
+	if not wanted:
+		for handle in _member_handles:
+			handle.free()
+		_member_handles.clear()
+		_member_handle_ids.clear()
 		return
 	var members := graph.junction_members(_selected_node)
 	members.sort()
 	var layout := _member_handle_layout(members)
+	var junction_center := graph.junction_center(_selected_node)
+	junction_center.y += graph.get_node_height(_selected_node) + NODE_MARKER_LIFT + 0.12
+	# @AI:WHY collect first: an identical member list keeps the live nodes, only their spots move
+	var ids := PackedInt32Array()
+	var ordinals := PackedInt32Array()
+	var positions := PackedVector3Array()
+	var directions := PackedVector3Array()
 	for index in members.size():
 		var nid: int = members[index]
 		if not graph.nodes.has(nid):
 			continue
 		var road_direction := layout[nid] - graph.nodes[nid]
 		road_direction.y = 0.0
-		road_direction = road_direction.normalized()
-		var junction_center := graph.junction_center(_selected_node)
-		junction_center.y += graph.get_node_height(_selected_node) + NODE_MARKER_LIFT + 0.12
-		var dot := _make_member_button("MemberHandle", index, layout[nid], road_direction, junction_center)
+		ids.append(nid)
+		ordinals.append(index)
+		positions.append(layout[nid])
+		directions.append(road_direction.normalized())
+	var reuse := ids == _member_handle_ids and _member_handles.size() == ids.size()
+	if not reuse:
+		for handle in _member_handles:
+			handle.free()
+		_member_handles.clear()
+		_member_handle_ids.clear()
+	for index in ids.size():
+		if reuse:
+			_move_member_button(_member_handles[index], positions[index], directions[index], junction_center, int(ordinals[index]))
+			continue
+		var dot := _make_member_button("MemberHandle", int(ordinals[index]), positions[index], directions[index], junction_center)
 		_member_handles.append(dot)
-		_member_handle_ids.append(nid)
+		_member_handle_ids.append(int(ids[index]))
+
+
+# @AI:FN <=_rebuild_member_handles ; in-place move of a reused badge, spoke geometry follows the new frame
+# @AI:INVARIANT spoke vertices mirror marker_factory._make_member_button, relative to handle.position
+func _move_member_button(handle: Node3D, pos: Vector3, road_direction: Vector3, junction_center: Vector3, ordinal: int) -> void:
+	handle.position = pos
+	var index_label := handle.get_node_or_null("Index") as Label3D
+	if index_label != null:
+		var text := str(ordinal + 1)
+		if index_label.text != text:
+			index_label.text = text
+	var spoke := handle.get_node_or_null("JunctionSpoke") as MeshInstance3D
+	if spoke == null:
+		return
+	var mesh := spoke.mesh as ImmediateMesh
+	if mesh == null:
+		return
+	var button_anchor := Vector3(0, 0.25, 0)
+	var road_start := pos + road_direction.normalized() * MEMBER_SPOKE_REACH
+	mesh.clear_surfaces()
+	mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	mesh.surface_add_vertex(junction_center - pos)
+	mesh.surface_add_vertex(button_anchor)
+	mesh.surface_add_vertex(road_start - pos)
+	mesh.surface_add_vertex(button_anchor)
+	mesh.surface_end()
 
 
 func _member_handle_layout(members: PackedInt32Array) -> Dictionary[int, Vector3]:
@@ -328,41 +402,71 @@ func pick_member_handle_at(camera: Camera3D, screen: Vector2) -> int:
 # @AI:FN <=_update_markers ; one small sphere per lane endpoint while lane link edit is armed
 # @AI:INVARIANT rows come from the last mesh rebuild: every lane of this node has a dot
 # @AI:WHY 重建不能丢源: 连续连线时源球要在重建后继续高亮, 只按 (edge, lane) 迁移到新行
+# @AI:WHY reuse live dots: an identical (edge, lane) list only moves them, no node churn per refresh
 func _rebuild_guide_handles() -> void:
 	var previous := _guide_click_row
-	# @AI:WHY free() not queue_free(): same rule as the arm handles, no one-frame ghost dot
-	for handle in _guide_handles:
-		handle.free()
-	_guide_handles.clear()
-	_guide_handle_data.clear()
 	var wanted := _guide_edit and _tool == RoadHUD.Tool.SELECT and _selected_node != -1 and builder != null and graph.nodes.has(_selected_node)
 	# @AI:WHY 端点全清时点击源一起清: 悬空的源会高亮不存在的球
 	if not wanted:
+		for handle in _guide_handles:
+			handle.free()
+		_guide_handles.clear()
+		_guide_handle_data.clear()
 		_guide_click_row = {}
 		_guide_hover_valid = false
+		# @AI:WHY 源清空也要重建: 旧连线与预览线必须先被抹掉
+		_clear_guide_links()
+		return
+	var rows: Array[Dictionary] = []
+	for row in builder.get_junction_guide_points(_selected_node):
+		var base: Vector3 = row.get("pos", Vector3.ZERO) as Vector3
+		rows.append({
+			"edge": int(row.get("edge", -1)),
+			"lane": int(row.get("lane", -1)),
+			"pos": base + Vector3(0.0, GUIDE_HANDLE_LIFT, 0.0),
+			"dir": row.get("dir", Vector3.FORWARD) as Vector3,
+			"in": bool(row.get("in", true)),
+		})
+	var reuse := rows.size() == _guide_handles.size() and rows.size() == _guide_handle_data.size()
+	if reuse:
+		for i in rows.size():
+			if _guide_endpoint_key(_guide_handle_data[i]) != _guide_endpoint_key(rows[i]):
+				reuse = false
+				break
+	if reuse:
+		for i in rows.size():
+			_guide_handles[i].position = rows[i]["pos"] as Vector3
+			_guide_handle_data[i] = rows[i]
 	else:
-		_guide_click_row = {}
-		for row in builder.get_junction_guide_points(_selected_node):
-			var base: Vector3 = row.get("pos", Vector3.ZERO) as Vector3
-			var pos := base + Vector3(0.0, GUIDE_HANDLE_LIFT, 0.0)
-			_guide_handles.append(_make_guide_handle(pos))
-			_guide_handle_data.append({
-				"edge": int(row.get("edge", -1)),
-				"lane": int(row.get("lane", -1)),
-				"pos": pos,
-				"dir": row.get("dir", Vector3.FORWARD) as Vector3,
-				"in": bool(row.get("in", true)),
-			})
-		# @AI:WHY 端点还在就沿用: 新行带着重建后的 pos/dir/in
-		if not previous.is_empty():
-			var key := _guide_endpoint_key(previous)
-			for row in _guide_handle_data:
-				if _guide_endpoint_key(row) == key:
-					_guide_click_row = row.duplicate()
-					break
-	# @AI:WHY 源清空也要重建: 旧连线与预览线必须先被抹掉
+		# @AI:WHY free() not queue_free(): same rule as the arm handles, no one-frame ghost dot
+		for handle in _guide_handles:
+			handle.free()
+		_guide_handles.clear()
+		_guide_handle_data.clear()
+		for row in rows:
+			_guide_handles.append(_make_guide_handle(row["pos"] as Vector3))
+			_guide_handle_data.append(row)
+	_guide_click_row = {}
+	# @AI:WHY 端点还在就沿用: 新行带着重建后的 pos/dir/in
+	if not previous.is_empty():
+		var key := _guide_endpoint_key(previous)
+		for row in _guide_handle_data:
+			if _guide_endpoint_key(row) == key:
+				_guide_click_row = row.duplicate()
+				break
 	_apply_guide_materials()
 	_rebuild_guide_links()
+
+
+# @AI:FN <=_rebuild_guide_handles ; drops the hint wires when guide edit is off or no node is selected
+# @AI:WHY lazy mesh: a hidden batch never needs to exist before the first visible wire
+func _clear_guide_links() -> void:
+	if _guide_link_mesh == null:
+		return
+	var mesh := _guide_link_mesh.mesh as ImmediateMesh
+	if mesh != null:
+		mesh.clear_surfaces()
+	_guide_link_mesh.visible = false
 
 
 # @AI:FN <=_rebuild_guide_handles, set_guide_click_source ; 源蓝, 已连接橙, 可连接绿, 其余暗灰
@@ -667,6 +771,8 @@ func _update_info(reload_lanes: bool = true) -> void:
 	hud.set_preserve_curves(preserve_curves)
 	if _selected_edge != -1 and graph.edges.has(_selected_edge):
 		var edge := graph.edges[_selected_edge]
+		# @AI:WHY one chord read: the info line below reports the same distance
+		var edge_chord := graph.edge_length(_selected_edge)
 		_selected_arms.clear()
 		hud.set_selection_mode(RoadHUD.SelectionMode.ROAD)
 		hud.clear_junction_arms()
@@ -674,7 +780,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.set_values(edge.width, edge.sidewalk_left, edge.sidewalk_right)
 		hud.set_stop_solid_length(edge.stop_solid)
 		hud.set_elevation(graph.get_node_height(edge.a), graph.get_node_height(edge.b), edge.vertical_curve_a, edge.vertical_curve_b)
-		hud.set_edge_metrics(graph.edge_length(_selected_edge))
+		hud.set_edge_metrics(edge_chord)
 		hud.set_prop_context(edge.get_prop_override(), true)
 		hud.set_lane_offset(edge.lane_group.offset)
 		hud.set_markings(edge.marking_forms.duplicate(), edge.marking_patterns.duplicate(), edge.marking_colors.duplicate(), edge.lane_group.lane_count(), graph.junction_degree(edge.a) >= 3, graph.junction_degree(edge.b) >= 3)
@@ -689,10 +795,10 @@ func _update_info(reload_lanes: bool = true) -> void:
 			_sync_lane_highlight()
 			hud.set_bike_setbacks(edge.bike_setback_left, edge.bike_setback_right)
 		if edge.is_sidewalk():
-			hud.set_info("人行道 #%d · 宽 %.1f m\n起终点距离约 %.1f m" % [_selected_edge, edge.width, graph.edge_length(_selected_edge)])
+			hud.set_info("人行道 #%d · 宽 %.1f m\n起终点距离约 %.1f m" % [_selected_edge, edge.width, edge_chord])
 		else:
 			hud.set_info("已选中路段 #%d\n起终点距离约 %.1f m,共 %d 条车道" % [
-				_selected_edge, graph.edge_length(_selected_edge), edge.lane_group.lane_count(),
+				_selected_edge, edge_chord, edge.lane_group.lane_count(),
 			])
 	elif _selected_node != -1 and graph.nodes.has(_selected_node):
 		hud.set_selection_mode(RoadHUD.SelectionMode.JUNCTION)
@@ -792,30 +898,20 @@ func _update_info(reload_lanes: bool = true) -> void:
 	_refresh_network_stats()
 
 
-# @AI:BLOCK tags=stats,network,mileage
+# @AI:BLOCK tags=stats,network,mileage,stats.cache
 # @AI:FN <=_on_graph_changed, _update_info ; segments + mileage + junctions, selected leg appended
-# @AI:WHY curve arclength: straight node distance under-reports curved roads
+# @AI:WHY cached totals: every edit refreshes stats twice (graph.changed then _update_info), the graph pass is O(E+N)
+# @AI:WHY identical text skips the HUD push: a selection or tool switch must not re-emit the same label
 func _refresh_network_stats() -> void:
 	if hud == null:
 		return
 	# @AI:WHY skip mid-drag: the curve cache is cold while geometry moves, a per-frame resample would stutter
 	if _dragging or _dragging_member >= 0 or _dragging_handle != HandleId.NONE or _dragging_arm.is_active():
 		return
-	var total_length := 0.0
-	for eid in graph.edges:
-		var curve: CurveSample = builder.get_edge_curve(int(eid)) if builder != null else null
-		if curve != null:
-			total_length += curve.drawn_length()
-		else:
-			total_length += graph.edge_length(int(eid))
-	# @AI:WHY group members have physical degree 1: count the group once and skip every member
-	var junctions := graph.junctions.size()
-	for nid in graph.nodes:
-		if graph.is_junction_member(int(nid)):
-			continue
-		if graph.degree(int(nid)) >= 3:
-			junctions += 1
-	var text := "路网 %d 段 · %.2f km · 路口 %d" % [graph.edges.size(), total_length / 1000.0, junctions]
+	if _stats_dirty:
+		_stats_dirty = false
+		_stats_prefix = _network_stats_prefix()
+	var text := _stats_prefix
 	if not _buildings.is_empty():
 		text += " · 建筑 %d 栋" % _buildings.data.buildings.size()
 	if _selected_edge != -1 and graph.edges.has(_selected_edge):
@@ -830,7 +926,30 @@ func _refresh_network_stats() -> void:
 		text += "  ·  未保存"
 	if not _autosave_stamp.is_empty():
 		text += "  ·  自动保存 %s" % _autosave_stamp
+	if text == _stats_text:
+		return
+	_stats_text = text
 	hud.set_network_stats(text, _has_unsaved)
+
+
+# @AI:FN <=_refresh_network_stats ; whole-network totals, rebuilt only after _stats_dirty is set
+# @AI:WHY curve arclength: straight node distance under-reports curved roads
+func _network_stats_prefix() -> String:
+	var total_length := 0.0
+	for eid in graph.edges:
+		var curve: CurveSample = builder.get_edge_curve(int(eid)) if builder != null else null
+		if curve != null:
+			total_length += curve.drawn_length()
+		else:
+			total_length += graph.edge_length(int(eid))
+	# @AI:WHY group members have physical degree 1: count the group once and skip every member
+	var junctions := graph.junctions.size()
+	for nid in graph.nodes:
+		if graph.is_junction_member(int(nid)):
+			continue
+		if graph.degree(int(nid)) >= 3:
+			junctions += 1
+	return "路网 %d 段 · %.2f km · 路口 %d" % [graph.edges.size(), total_length / 1000.0, junctions]
 
 
 # @AI:BLOCK tags=junction.rows,junction.rep

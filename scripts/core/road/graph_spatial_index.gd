@@ -57,6 +57,10 @@ class Buckets:
 
 	func query(a: Vector3, b: Vector3, margin: float) -> PackedInt32Array:
 		var rect := cell_rect(a, b, margin)
+		if rect.size.x <= 0 or rect.size.y <= 0:
+			return PackedInt32Array()
+		if rect.get_area() == 1:
+			return _query_cell(rect.position)
 		var found: Dictionary[int, bool] = {}
 		if rect.get_area() > MAX_CELLS:
 			for key in cells:
@@ -66,14 +70,36 @@ class Buckets:
 		else:
 			for x in range(rect.position.x, rect.end.x):
 				for z in range(rect.position.y, rect.end.y):
-					for id in cells.get(Vector2i(x, z), {}):
+					var key := Vector2i(x, z)
+					if not cells.has(key):
+						continue
+					for id in cells[key]:
 						found[id] = true
 		for id in overflow:
 			if rect.intersects(overflow[id]):
 				found[id] = true
 		var ordered: Array = found.keys()
-		ordered.sort_custom(func(a_id: int, b_id: int) -> bool: return ranks[a_id] < ranks[b_id])
+		if ordered.size() > 1:
+			ordered.sort_custom(_rank_less)
 		return PackedInt32Array(ordered)
+
+
+	# @AI:FN <=query ; one-cell fast path: bucket ids need no dedup, overflow ids live in no bucket
+	func _query_cell(key: Vector2i) -> PackedInt32Array:
+		var ordered: Array = cells[key].keys() if cells.has(key) else []
+		if not overflow.is_empty():
+			var cell := Rect2i(key, Vector2i.ONE)
+			for id in overflow:
+				if cell.intersects(overflow[id]):
+					ordered.append(id)
+		if ordered.size() > 1:
+			ordered.sort_custom(_rank_less)
+		return PackedInt32Array(ordered)
+
+
+	# @AI:FN <=query, _query_cell ; ascending insertion rank, mirrors dictionary iteration ties
+	func _rank_less(a_id: int, b_id: int) -> bool:
+		return ranks[a_id] < ranks[b_id]
 
 
 	func cell_rect(a: Vector3, b: Vector3, margin: float) -> Rect2i:

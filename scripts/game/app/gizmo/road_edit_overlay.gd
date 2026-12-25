@@ -1,5 +1,9 @@
 extends Node3D
 
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
+#@ai:role=road_edit_overlay|deps=curve_sample.gd,road_edge.gd,road_graph.gd,road_geometry.gd|callers=main_base.gd:_road_overlay|risk=3
+#@ai:tags=gizmo,handle,overlay,projection,hover,drag,button
+# @AI:INVARIANT handle positions depend on camera pose, viewport size and anchors only
 # Only outlines and handles live here. The graph, physics and cars see the last commit.
 const TINT := Color("#ff891e")
 const HANDLE_INK := Color("#211811")
@@ -32,6 +36,14 @@ var previewing := false
 var _last_preview := 0
 var _stride := 1
 
+# @AI:VAR projection cache: skips the 8-handle pass while camera, viewport and anchors stay put
+var _proj_dirty := true
+var _proj_camera_id := 0
+var _proj_xform := Transform3D()
+var _proj_projection := Projection()
+var _proj_view_size := Vector2.ZERO
+var _proj_locked := false
+
 
 func _ready() -> void:
 	_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -62,6 +74,7 @@ func _ready() -> void:
 func clear() -> void:
 	_active = -1
 	previewing = false
+	_proj_dirty = true
 	_outline.clear_surfaces()
 	_handle_canvas.hide()
 	set_process(false)
@@ -87,6 +100,7 @@ func sync(curve: CurveSample, edge: RoadEdge, locked := false) -> void:
 	_handle_anchors[6] = curve.p0 + Vector3.UP * (curve.points[0].y + NODE_HANDLE_LIFT)
 	_handle_anchors[7] = curve.p3 + Vector3.UP * (curve.points[-1].y + NODE_HANDLE_LIFT)
 	_width_locked = locked
+	_proj_dirty = true
 	_handle_canvas.show()
 	set_process(true)
 	_process(0.0)
@@ -144,7 +158,21 @@ func _process(_delta: float) -> void:
 		_handle_canvas.queue_redraw()
 
 
+# @AI:FN <=_process, begin, curve_handle_at, node_handle_at ; project the 8 handles, cached by inputs
+# @AI:WHY cached: an idle frame reprojected every handle and rebuilt the node button candidate grid
 func _project_handles(camera: Camera3D) -> void:
+	var camera_id := camera.get_instance_id() if camera != null else 0
+	var xform := camera.global_transform if camera != null else Transform3D()
+	var projection := camera.get_camera_projection() if camera != null else Projection()
+	var view_size := get_viewport().get_visible_rect().size
+	if not _proj_dirty and camera_id == _proj_camera_id and view_size == _proj_view_size and _width_locked == _proj_locked and xform == _proj_xform and projection == _proj_projection:
+		return
+	_proj_dirty = false
+	_proj_camera_id = camera_id
+	_proj_view_size = view_size
+	_proj_locked = _width_locked
+	_proj_xform = xform
+	_proj_projection = projection
 	for i in FIELDS.size():
 		var position_2d := Vector2.INF
 		var available := (i >= 2 or not _width_locked) and camera != null and not camera.is_position_behind(_handle_anchors[i])
@@ -426,6 +454,7 @@ func preview_curve(curve: CurveSample, target: Vector3, at_a: bool) -> void:
 	_start_shape()
 	var index := PARAMETER_HANDLE_COUNT if at_a else PARAMETER_HANDLE_COUNT + 1
 	_handle_anchors[index] = target + Vector3.UP * (CURVE_HANDLE_LIFT + (curve.points[0].y if at_a else curve.points[-1].y))
+	_proj_dirty = true
 	_hovered = index if _active < 0 else _active
 	_project_handles(get_viewport().get_camera_3d())
 	_handle_canvas.queue_redraw()

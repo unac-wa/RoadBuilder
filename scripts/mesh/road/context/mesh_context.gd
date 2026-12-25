@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_context|deps=road_graph.gd,mesh_snapshot.gd,cache/mesh_part_cache.gd,cache/mesh_node_info_cache.gd,cache/mesh_sector_index.gd,roadspatial_index.gd,geometry/mesh_ribbon.gd,paint/mesh_marking_rules.gd,marking_catalog.gd|callers=road_mesh_builder.gd,job/mesh_pipeline.gd,job/mesh_dispatch.gd,paint/mesh_edge_paint.gd,paint/mesh_node_paint.gd,paint/mesh_marks.gd|risk=5
-#@ai:tags=mesh,context,constant,snap,paint.primitive,spatial,overlay,anchor,curve.cache,job.scope,layer.mask,delete.set
+#@ai:tags=mesh,context,constant,snap,paint.primitive,spatial,overlay,anchor,curve.cache,job.scope,layer.mask,delete.set,pick,grid,bounds
 # @AI:INVARIANT no part holds a RoadMeshBuilder reference: this file is the only shared cell
 # @AI:INVARIANT constants are defined here only, every part aliases them with const
 # @AI:CONSTRAINT packed arrays are never forwarded through a getter: direct member access only
@@ -182,6 +182,12 @@ const CROSSWALK_PICK_BIAS := 0.3
 # @AI:VAR custom pick bias: custom paint sits on top, so it wins ties against slot rows
 const CUSTOM_PICK_BIAS := 0.02
 
+# @AI:VAR pick bounds guard: AABB lower bounds skip only beyond this margin, the exact test still decides
+const PICK_BOUND_MARGIN := 0.01
+
+# @AI:VAR anchor pick grid cell, metres
+const ANCHOR_CELL := 4.0
+
 
 # @AI:FN <=main.gd line curve slider ; UI percent -> chord ratio with ease-in: 100 percent == 0.90
 static func curve_ratio_from_percent(percent: float) -> float:
@@ -322,8 +328,19 @@ var hover_anchor_ref: Dictionary = {}
 var pending_anchor_ref: Dictionary = {}
 var paint_anchors: Dictionary[int, Array] = {}
 # @AI:VAR custom paint pick cache: link id + drawn centreline, rebuilt with the custom layer
-# @AI:SCHEMA custom_paints[]: id:int ; points:PackedVector3Array
+# @AI:SCHEMA custom_paints[]: id:int ; points:PackedVector3Array ; bounds:Rect2
 var custom_paints: Array[Dictionary] = []
+
+# @AI:VAR anchor pick index: flat tables in paint_anchors order plus a 4m XZ grid over the anchors
+var _anchor_pos: PackedVector3Array = PackedVector3Array()
+var _anchor_node: PackedInt32Array = PackedInt32Array()
+var _anchor_group: PackedInt32Array = PackedInt32Array()
+var _anchor_index: PackedInt32Array = PackedInt32Array()
+# @AI:VAR cache guard: node keys in iteration order and the per-node groups array identities
+var _anchor_nids: PackedInt32Array = PackedInt32Array()
+var _anchor_refs: Array = []
+var _anchor_grid: Dictionary[Vector2i, PackedInt32Array] = {}
+var _anchor_valid := false
 
 # @AI:VAR custom line bulge: handle length as a fraction of the chord, HUD adjustable
 var custom_line_curve_ratio := CUSTOM_LINE_CURVE_RATIO
@@ -332,7 +349,7 @@ var custom_line_curve_ratio := CUSTOM_LINE_CURVE_RATIO
 var hover_paint: PaintMark = null
 
 # @AI:VAR transition paint cache: drawn polyline + both source slots, rebuilt every rebuild
-# @AI:SCHEMA transition_paints[]: node:int ; edge_a:int ; slot_a:int ; edge_b:int ; slot_b:int ; points:PackedVector3Array ; width:float ; dashed:bool
+# @AI:SCHEMA transition_paints[]: node:int ; edge_a:int ; slot_a:int ; edge_b:int ; slot_b:int ; points:PackedVector3Array ; width:float ; dashed:bool ; bounds:Rect2
 var transition_paints: Array[Dictionary] = []
 
 # @AI:VAR crosswalk paint cache: arm box + owning edge slot, rebuilt every rebuild
@@ -504,10 +521,18 @@ func query_edges_near_segment(a: Vector3, b: Vector3, margin: float) -> PackedIn
 	return spatial.query_segment(a, b, margin)
 
 
+# @AI:FN <=pick_edge_at, paint/mesh_marks.gd:_pick_edge_marking, pick_marking ; flat XZ distance to an AABB, zero inside
+static func flat_rect_distance(point: Vector3, rect: Rect2) -> float:
+	var dx := maxf(maxf(rect.position.x - point.x, point.x - rect.end.x), 0.0)
+	var dz := maxf(maxf(rect.position.y - point.z, point.z - rect.end.y), 0.0)
+	return sqrt(dx * dx + dz * dz)
+
+
 # @AI:FN <=main_input.gd select/delete/split/cross/replace, ground_probe.gd deck probe, road_pick_target.gd, arm_pick.gd ; centreline pick with asphalt allowance
 # @AI:VAR height: NAN = every deck ; a number = only the deck at that height
 # @AI:WHY hash prefilter: O(E) polyline scans per click do not scale with a road grid
 # @AI:WHY layer gate: an upper deck must not swallow a click aimed at the object below it
+# @AI:WHY bounds gate: a 24m cell reaches far past the polyline, the flat AABB rejects it in O(1)
 func pick_edge_at(point: Vector3, max_dist: float, height := NAN) -> int:
 	if graph == null:
 		return -1
@@ -520,14 +545,94 @@ func pick_edge_at(point: Vector3, max_dist: float, height := NAN) -> int:
 		var curve: CurveSample = edge_curves.get(eid)
 		if curve == null:
 			continue
+		var reach := max_dist + graph.edges[eid].width * 0.5
+		var bound := flat_rect_distance(point, curve.flat_bounds())
+		if bound > reach + PICK_BOUND_MARGIN or bound >= best_d + PICK_BOUND_MARGIN:
+			continue
 		var metrics := RoadCurveFrames.pick_metrics(point, curve.points)
-		if metrics.x > max_dist + graph.edges[eid].width * 0.5 or metrics.x >= best_d:
+		if metrics.x > reach or metrics.x >= best_d:
 			continue
 		if not is_nan(height) and absf(metrics.y - height) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
 			continue
 		best_d = metrics.x
 		best = eid
 	return best
+
+
+# @AI:BLOCK tags=anchor,pick,grid
+# @AI:FN <=paint/mesh_marks.gd:pick_paint_anchor ; nearest face vertex under the cursor, empty when none
+# @AI:WHY flat grid: every anchor of every node was scanned with a fresh dictionary per hover frame
+# @AI:INVARIANT ties keep the first anchor in paint_anchors iteration order
+func pick_paint_anchor(point: Vector3, max_dist: float) -> Dictionary:
+	if not _anchor_cache_matches():
+		_rebuild_anchor_cache()
+	var best := -1
+	var best_distance := max_dist
+	if max_dist > ANCHOR_CELL:
+		for i in _anchor_pos.size():
+			var distance := RoadGeometry.flat_distance(point, _anchor_pos[i])
+			if distance < best_distance:
+				best_distance = distance
+				best = i
+	else:
+		var lo := Vector2i(floori((point.x - max_dist) / ANCHOR_CELL), floori((point.z - max_dist) / ANCHOR_CELL))
+		var hi := Vector2i(floori((point.x + max_dist) / ANCHOR_CELL), floori((point.z + max_dist) / ANCHOR_CELL))
+		for cx in range(lo.x, hi.x + 1):
+			for cz in range(lo.y, hi.y + 1):
+				var key := Vector2i(cx, cz)
+				if not _anchor_grid.has(key):
+					continue
+				for i in _anchor_grid[key]:
+					var distance := RoadGeometry.flat_distance(point, _anchor_pos[i])
+					if distance < best_distance:
+						best_distance = distance
+						best = i
+					elif distance == best_distance and best >= 0 and i < best:
+						best = i
+	if best < 0:
+		return {}
+	return {"node": _anchor_node[best], "group": _anchor_group[best], "index": _anchor_index[best], "pos": _anchor_pos[best]}
+
+
+# @AI:FN <=pick_paint_anchor ; cheap guard: node keys and groups array identities must be unchanged
+func _anchor_cache_matches() -> bool:
+	if not _anchor_valid or paint_anchors.size() != _anchor_nids.size():
+		return false
+	var slot := 0
+	for nid in paint_anchors:
+		if _anchor_nids[slot] != nid or not is_same(_anchor_refs[slot], paint_anchors[nid]):
+			return false
+		slot += 1
+	return true
+
+
+# @AI:FN <=pick_paint_anchor ; rebuild the flat anchor tables and the XZ grid
+func _rebuild_anchor_cache() -> void:
+	_anchor_pos.clear()
+	_anchor_node.clear()
+	_anchor_group.clear()
+	_anchor_index.clear()
+	_anchor_nids.clear()
+	_anchor_refs.clear()
+	_anchor_grid.clear()
+	for nid in paint_anchors:
+		var groups: Array = paint_anchors[nid]
+		_anchor_nids.append(nid)
+		_anchor_refs.append(groups)
+		for group in groups.size():
+			var entries: Array = groups[group]
+			for index in entries.size():
+				var pos: Vector3 = entries[index]["pos"]
+				var slot := _anchor_pos.size()
+				_anchor_pos.append(pos)
+				_anchor_node.append(nid)
+				_anchor_group.append(group)
+				_anchor_index.append(index)
+				var key := Vector2i(floori(pos.x / ANCHOR_CELL), floori(pos.z / ANCHOR_CELL))
+				var bucket: PackedInt32Array = _anchor_grid.get(key, PackedInt32Array())
+				bucket.append(slot)
+				_anchor_grid[key] = bucket
+	_anchor_valid = true
 
 
 # @AI:BLOCK tags=spatial,pick,index

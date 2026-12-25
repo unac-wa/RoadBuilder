@@ -385,21 +385,26 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 	if origin.is_finite():
 		var start := _snap_point(origin)
 		var ghost := _build_preview_points(start, destination, placement.arm)
-		var path := ghost if not ghost.is_empty() else PackedVector3Array([start, destination])
-		var skip := PackedInt32Array()
-		for node in [_chain_anchor, _draft_start_node, placement.node]:
-			if node >= 0:
-				skip.append(node)
+		# @AI:WHY scratch buffers: preview_segments reads path and skip only, the call allocates its own output
+		var path := ghost
+		if path.is_empty():
+			_preview_path.resize(2)
+			_preview_path[0] = start
+			_preview_path[1] = destination
+			path = _preview_path
+		_preview_skip.clear()
+		if _chain_anchor >= 0:
+			_preview_skip.append(_chain_anchor)
+		if _draft_start_node >= 0:
+			_preview_skip.append(_draft_start_node)
+		if placement.node >= 0:
+			_preview_skip.append(placement.node)
 		var plan_cuts := reason.is_empty() and not _is_curve_control_step()
-		var parts := _chain_tool().preview_segments(path, skip, _preview_height_a, _preview_height_b, _build_mode, plan_cuts)
+		var parts := _chain_tool().preview_segments(path, _preview_skip, _preview_height_a, _preview_height_b, _build_mode, plan_cuts)
 		if plan_cuts:
 			var template := _preset_edge if _preset_edge != null else _road_template
 			if template == null:
-				template = RoadEdge.new()
-				template.lane_group = LaneGroup.make_default()
-				template.width = _road_defaults.width
-				template.sidewalk_left = _road_defaults.sidewalk_left
-				template.sidewalk_right = _road_defaults.sidewalk_right
+				template = _preview_default_template()
 			var first_port := placement.start.ramp if placement.start != null else null
 			var decks := builder.bridges.preview(parts, template, first_port, placement.ramp)
 			var note := _bridge_preview.show_plans(decks, graph)

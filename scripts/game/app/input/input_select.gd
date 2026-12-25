@@ -104,17 +104,27 @@ func _select_click(point: Vector3) -> void:
 
 # @AI:FN <=_select_click ; nearest node or junction centre inside the ring pick radius, -1 when none
 # @AI:WHY junction centre: the selected ring sits on the group centroid, not on any member node
+# @AI:WHY spatial candidates: a click must not sweep every node and every junction of a large network
+# @AI:INVARIANT same strict distance test and node-before-group order as nearest_node plus the group loop
 func _pick_select_node(point: Vector3) -> int:
 	var radius := maxf(node_pick, NODE_RING_OUTER + NODE_RING_PICK_MARGIN)
-	var best := graph.nearest_node(point, radius)
-	var best_distance := radius if best == -1 else RoadGeometry.flat_distance(point, graph.nodes[best])
-	for jid in graph.junctions:
+	var best := -1
+	var best_distance := radius
+	for nid in graph.spatial_nodes(point, point, radius):
+		var id := int(nid)
+		if not graph.nodes.has(id):
+			continue
+		var distance := RoadGeometry.flat_distance(point, graph.nodes[id])
+		if distance < best_distance:
+			best_distance = distance
+			best = id
+	for jid in graph.spatial_groups(point, point, radius):
 		var group := graph.junction_group(int(jid))
 		if group == null or not graph.nodes.has(group.rep):
 			continue
-		var distance := RoadGeometry.flat_distance(point, group.center)
-		if distance < best_distance:
-			best_distance = distance
+		var group_distance := RoadGeometry.flat_distance(point, group.center)
+		if group_distance < best_distance:
+			best_distance = group_distance
 			best = group.rep
 	return best
 

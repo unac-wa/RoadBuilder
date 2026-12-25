@@ -185,15 +185,18 @@ func _mark_unsaved() -> void:
 	_dirty_at_msec = Time.get_ticks_msec()
 
 
-# @AI:BLOCK tags=graph.changed,refresh
+# @AI:BLOCK tags=graph.changed,refresh,stats.cache
 # @AI:FN <=road_graph.gd:changed ; GC stale selection ids, then refresh markers
 # @AI:WHY selection may outlive its entity when remove_node cascades edges or clear runs
 func _on_graph_changed() -> void:
 	_hover_dirty = true
+	_stats_dirty = true
 	for i in range(_batch.ids.size() - 1, -1, -1):
 		if not graph.edges.has(_batch.ids[i]):
 			_batch.ids.remove_at(i)
-	Log.debug("graph changed nodes=%d edges=%d" % [graph.nodes.size(), graph.edges.size()], "main_ui", "_on_graph_changed")
+	# @AI:WHY level guard: skip the format when debug rows are filtered or logging is off
+	if Log.is_enabled() and Log._min_level <= Log.Level.DEBUG:
+		Log.debug("graph changed nodes=%d edges=%d" % [graph.nodes.size(), graph.edges.size()], "main_ui", "_on_graph_changed")
 	if _selected_node != -1 and not graph.nodes.has(_selected_node):
 		_selected_node = -1
 	if _selected_edge != -1 and not graph.edges.has(_selected_edge):

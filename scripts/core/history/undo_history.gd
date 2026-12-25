@@ -197,7 +197,7 @@ static func _same_state(a: RoadState, b: RoadState) -> bool:
 		if not b.nodes.has(nid) or a.nodes[nid] != b.nodes[nid]:
 			return false
 	for eid in a.edges:
-		if not b.edges.has(eid) or a.edges[eid].to_dict() != b.edges[eid].to_dict():
+		if not b.edges.has(eid) or not _same_edge(a.edges[eid], b.edges[eid]):
 			return false
 	for i in a.custom_markings.size():
 		if a.custom_markings[i] != b.custom_markings[i]:
@@ -254,5 +254,72 @@ static func _same_state(a: RoadState, b: RoadState) -> bool:
 		elif left_plan.to_dict() != right_plan.to_dict():
 			return false
 		if left_design.guide_overrides != right_design.guide_overrides:
+			return false
+	return true
+
+
+# @AI:FN <=_same_state ; field compare equals to_dict() != to_dict() without building the record
+# @AI:INVARIANT every key RoadEdge.to_dict writes is compared here
+static func _same_edge(a: RoadEdge, b: RoadEdge) -> bool:
+	if a.a != b.a or a.b != b.b or a.kind != b.kind:
+		return false
+	if a.width != b.width or a.sidewalk_left != b.sidewalk_left or a.sidewalk_right != b.sidewalk_right or a.stop_solid != b.stop_solid:
+		return false
+	if not _same_lane_group(a.lane_group, b.lane_group):
+		return false
+	if a.ctrl_a != b.ctrl_a or a.ctrl_b != b.ctrl_b or a.manual_curve != b.manual_curve:
+		return false
+	if a.tangent_start != b.tangent_start or a.tangent_end != b.tangent_end:
+		return false
+	if a.offset_a != b.offset_a or a.offset_b != b.offset_b or a.slide_a != b.slide_a or a.slide_b != b.slide_b:
+		return false
+	if a.crosswalk_length_a != b.crosswalk_length_a or a.crosswalk_length_b != b.crosswalk_length_b:
+		return false
+	if a.vertical_curve_a != b.vertical_curve_a or a.vertical_curve_b != b.vertical_curve_b:
+		return false
+	if a.bridge_piers != b.bridge_piers:
+		return false
+	if a.bike_setback_left != b.bike_setback_left or a.bike_setback_right != b.bike_setback_right:
+		return false
+	if not _same_sparse(a.marking_forms, b.marking_forms):
+		return false
+	if not _same_sparse(a.marking_colors, b.marking_colors):
+		return false
+	if not _same_sparse(a.marking_patterns, b.marking_patterns):
+		return false
+	# @AI:WHY optional props key: absent on both is equal, present on one side only is a change
+	if a.prop_override == null or b.prop_override == null:
+		return a.prop_override == b.prop_override
+	return a.prop_override.to_dict() == b.prop_override.to_dict()
+
+
+# @AI:FN <=_same_edge ; equals LaneGroup.to_dict() compare without building lane rows
+static func _same_lane_group(a: LaneGroup, b: LaneGroup) -> bool:
+	if a.offset != b.offset or a.speed_limits != b.speed_limits:
+		return false
+	if a.lanes.size() != b.lanes.size():
+		return false
+	for i in a.lanes.size():
+		var left := a.lanes[i]
+		var right := b.lanes[i]
+		if left.width != right.width or left.kind != right.kind or left.forward != right.forward:
+			return false
+		if left.setback != right.setback or left.arrow != right.arrow or left.arrow_size != right.arrow_size:
+			return false
+	return true
+
+
+# @AI:FN <=_same_edge ; flat-pair equality: same iteration order and same values
+# @AI:WHY order matters: RoadEdge._flat_pairs writes in dictionary order, an erase+re-add reorders the row
+static func _same_sparse(a: Dictionary[int, int], b: Dictionary[int, int]) -> bool:
+	if a.size() != b.size():
+		return false
+	if a.is_empty():
+		return true
+	var left_keys := a.keys()
+	if left_keys != b.keys():
+		return false
+	for slot in left_keys:
+		if a[slot] != b[slot]:
 			return false
 	return true

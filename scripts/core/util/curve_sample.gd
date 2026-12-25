@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=edge_curve_sample|deps=math_util.gd,curve_util.gd|callers=road_mesh_builder.gd|risk=4
-#@ai:tags=curve,sample,offset,dash,length,lateral.table,cache,bezier.param
+#@ai:tags=curve,sample,offset,dash,length,lateral.table,cache,bezier.param,bounds,pick
 # @AI:INVARIANT trim_* = arc hidden under junction hull; total includes both trims
 # @AI:INVARIANT offset_* stay constant at the face and ramp to 0 over OFFSET_BLEND
 
@@ -49,6 +49,9 @@ var inset_right_b := 0.0
 var _laterals := PackedVector3Array()
 var _stations := PackedFloat64Array()
 var _offsets := PackedFloat64Array()
+# @AI:VAR lazy flat XZ bounds: pick prefilters only, points stay final once published
+var _bounds := Rect2()
+var _bounds_valid := false
 
 
 # @AI:FN <=all sweep/marking callers ; drawn span between trims
@@ -116,6 +119,30 @@ func station_table() -> PackedFloat64Array:
 	if _stations.size() != points.size():
 		_build_offsets()
 	return _stations
+
+
+# @AI:FN <=context/mesh_context.gd:pick_edge_at, paint/mesh_marks.gd:_pick_edge_marking ; flat XZ AABB of points
+# @AI:INVARIANT points are final before the curve is published: bounds are cached once
+func flat_bounds() -> Rect2:
+	if not _bounds_valid:
+		_bounds = flat_bounds_of(points)
+		_bounds_valid = true
+	return _bounds
+
+
+# @AI:FN <=flat_bounds, paint/mesh_marks.gd:_draw_transition_mark, _build_custom_lines ; flat XZ AABB of a polyline
+static func flat_bounds_of(points: PackedVector3Array) -> Rect2:
+	if points.is_empty():
+		return Rect2()
+	var lo := Vector2(points[0].x, points[0].z)
+	var hi := lo
+	for i in range(1, points.size()):
+		var point := points[i]
+		lo.x = minf(lo.x, point.x)
+		lo.y = minf(lo.y, point.z)
+		hi.x = maxf(hi.x, point.x)
+		hi.y = maxf(hi.y, point.z)
+	return Rect2(lo, hi - lo)
 
 
 # @AI:FN <=offset_table, station_table ; one accumulation pass from s = 0

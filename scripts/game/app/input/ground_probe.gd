@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=input_probe|deps=point_hit.gd,road_graph.gd,road_mesh_builder.gd,road_geometry.gd,curve_util.gd,curve_sample.gd|callers=main_base.gd:_ground_point_at,main_base.gd:_snap_point,main_base.gd:_snap_target,build_snap.gd:settle|risk=3
-#@ai:tags=input,ray,ground,projection,snap,cursor,pick,height,gate,deck,layer,elevation
+#@ai:tags=input,ray,ground,projection,snap,cursor,pick,height,gate,deck,layer,elevation,layer.height
 # @AI:INVARIANT every helper is stateless: camera, graph and thresholds are passed in
 # @AI:WHY static: main_base.gd owns the scene state, the probe only converts coordinates
 
@@ -75,7 +75,7 @@ static func surface_height(camera: Camera3D, screen_pos: Vector2, graph: RoadGra
 	var direction := camera.project_ray_normal(screen_pos)
 	if absf(direction.y) < MIN_RAY_SLOPE:
 		return 0.0
-	var layers := _layer_heights(graph)
+	var layers := graph.layer_heights()
 	for i in range(layers.size() - 1, -1, -1):
 		var layer := layers[i]
 		var hit := _intersect_plane(origin, direction, layer)
@@ -86,22 +86,6 @@ static func surface_height(camera: Camera3D, screen_pos: Vector2, graph: RoadGra
 			return deck
 	# @AI:WHY 兜底: 坡度中段不在任何节点层上, 先按地面找路面再抬到该处的真实坡度
 	return _graded_deck(origin, direction, graph, builder, node_pick, edge_pick)
-
-
-# @AI:FN <=surface_height ; distinct node heights plus the plan plane, ascending
-static func _layer_heights(graph: RoadGraph) -> PackedFloat32Array:
-	var heights := PackedFloat32Array([0.0])
-	for nid in graph.node_heights:
-		var height := graph.get_node_height(int(nid))
-		var known := false
-		for existing in heights:
-			if is_equal_approx(existing, height):
-				known = true
-				break
-		if not known:
-			heights.append(height)
-	heights.sort()
-	return heights
 
 
 # @AI:FN <=surface_height, _graded_deck ; deck of the probed layer under the point, NAN when no deck is on it

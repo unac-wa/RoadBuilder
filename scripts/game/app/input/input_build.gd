@@ -78,8 +78,8 @@ func _build_guides(camera: Camera3D, origin: Vector3, end: Vector3) -> PackedVec
 	var axis := _build_baseline()
 	var span := clampf(origin.distance_to(end) * 1.2, 16.0, 150.0)
 	var side := Vector3.UP.cross(axis)
-	for anchor in [origin, end]:
-		_add_guide(guides, camera, anchor - axis * span, anchor + axis * span)
+	_add_guide(guides, camera, origin - axis * span, origin + axis * span)
+	_add_guide(guides, camera, end - axis * span, end + axis * span)
 	_add_guide(guides, camera, origin - side * span, origin + side * span)
 	return guides
 
@@ -374,9 +374,12 @@ func _build_error(placement: BuildPlacement) -> String:
 		if not placement.ramp_error.is_empty():
 			return "终点 · " + placement.ramp_error
 		var start := placement.start.position if placement.start != null else origin
-		var path := _build_preview_points(_snap_point(start), _snap_point(point), placement.arm)
+		# @AI:WHY hoisted: the fallback chord reuses the same snapped ends, _snap_point is pure
+		var snap_start := _snap_point(start)
+		var snap_end := _snap_point(point)
+		var path := _build_preview_points(snap_start, snap_end, placement.arm)
 		if path.is_empty():
-			path = PackedVector3Array([_snap_point(start), _snap_point(point)])
+			path = PackedVector3Array([snap_start, snap_end])
 		var template := _preset_edge if _preset_edge != null else _road_template
 		var left := template.sidewalk_left if template != null else _road_defaults.sidewalk_left
 		var right := template.sidewalk_right if template != null else _road_defaults.sidewalk_right

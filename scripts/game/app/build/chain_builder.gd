@@ -5,7 +5,7 @@ extends RefCounted
 #@ai:role=chain_builder|deps=road_graph.gd,road_topology.gd,road_geometry.gd|callers=main_base.gd:_create_chain,main_base.gd:_cleanup_junction_ends,main_input.gd:_build_click|risk=4
 #@ai:tags=build,chain,junction,weld,subdivide,stub,clearance,crossing,group.entry,seam.pair,near.cleanup
 # @AI:INVARIANT edge creation stays in the owner: edge_writer is the only writer of new edges
-# @AI:INVARIANT one instance per build click: nothing is cached between builds
+# @AI:INVARIANT inputs only: main_base refreshes graph/topology/auto_junction/half_width per call, no state survives a call
 
 # @AI:VAR inputs: the owner wires these right before a build
 var graph: RoadGraph
@@ -62,6 +62,10 @@ func preview_segments(points: PackedVector3Array, skip_nodes: PackedInt32Array, 
 			stops.append({"ta": hit["ta"], "point": point, "height": graph.get_node_height(nid), "node": nid})
 	stops.append({"ta": 1.0, "point": to_pos, "height": height_b})
 	stops.sort_custom(_entry_less)
+	# @AI:WHY one scratch copy: skip_nodes stays read only, the two stop nodes are overwritten per interval
+	var skip := skip_nodes.duplicate()
+	var tail := skip_nodes.size()
+	skip.resize(tail + 2)
 	for i in range(stops.size() - 1):
 		var a: Vector3 = stops[i]["point"]
 		var b: Vector3 = stops[i + 1]["point"]
@@ -71,9 +75,8 @@ func preview_segments(points: PackedVector3Array, skip_nodes: PackedInt32Array, 
 		b.y = 0.0
 		if a.distance_to(b) <= RoadGeometry.EPS:
 			continue
-		var skip := skip_nodes.duplicate()
-		skip.append(int(stops[i].get("node", -1)))
-		skip.append(int(stops[i + 1].get("node", -1)))
+		skip[tail] = int(stops[i].get("node", -1))
+		skip[tail + 1] = int(stops[i + 1].get("node", -1))
 		if _has_node_on_leg(a, b, ha, hb, skip, true):
 			continue
 		var count := _subdivision_count(a.distance_to(b))
