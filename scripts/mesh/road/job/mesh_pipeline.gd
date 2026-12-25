@@ -11,6 +11,7 @@ extends RefCounted
 # @AI:INVARIANT a chunk upload carries a layer mask: only the invalidated layers of that chunk recompose
 # @AI:SIGNAL rebuild_finished ; emitted at the end of _finish_rebuild, the facade re-emits mesh_rebuilt
 # @AI:CONNECT road_mesh_builder.gd:setup connects rebuild_finished -> _on_rebuild_finished
+# @AI:SYNC road_graph.gd:take_dirty,take_deleted ; scoped dirty schema feeds _begin_rebuild
 
 # @AI:VAR injected collaborators: shared context, job record, flow parts and the mesh parts
 var ctx: MeshContext
@@ -185,7 +186,7 @@ func _begin_rebuild() -> void:
 	var geometry_scope := job.all or not job.edges.is_empty() or not job.nodes.is_empty() or not job.face_nodes.is_empty()
 	if geometry_scope:
 		ctx.info_cache.dirty = true
-	job.custom = job.all or _custom_links_touched()
+	job.custom = job.all or bool(dirty.get("custom", false)) or _custom_links_touched()
 	Log.debug("mesh rebuild begin edges=%d nodes=%d all=%s" % [job.edges.size(), job.nodes.size(), str(job.all)], "road_mesh_builder", "_begin_rebuild")
 	job.phase = MeshJob.RebuildPhase.COLLECT
 
@@ -341,20 +342,18 @@ func _drop_node_scope(nid: int) -> void:
 
 # @AI:FN <=_begin_rebuild ; custom links resolve node anchors: any touched node needs the pass
 # @AI:WHY skipped pass keeps the previous custom layers: they are separate from the base layers
+# @AI:WHY deleted anchor: a cascade delete or undo can drop a node a link still points at
 func _custom_links_touched() -> bool:
-	if job.nodes.is_empty() and job.edges.is_empty() and job.face_nodes.is_empty():
-		# @AI:WHY short circuit: a paint or decal job cannot move a custom link anchor
-		# @AI:WHY deleted anchor: a cascade delete can drop a node a link still points at
-		for link in ctx.graph.custom_markings:
-			for key in ["a", "b"]:
-				var vertex: Dictionary = link[key]
-				if not ctx.graph.nodes.has(int(vertex.get("node", -1))):
-					return true
-		return false
+	var geometry_scope := not job.nodes.is_empty() or not job.edges.is_empty() or not job.face_nodes.is_empty()
 	for link in ctx.graph.custom_markings:
 		for key in ["a", "b"]:
 			var vertex: Dictionary = link[key]
 			var nid := int(vertex.get("node", -1))
+			if not ctx.graph.nodes.has(nid):
+				return true
+			# @AI:WHY short circuit: a paint or decal job cannot move a custom link anchor
+			if not geometry_scope:
+				continue
 			if job.nodes.has(nid) or job.face_nodes.has(nid):
 				return true
 			for eid in ctx.graph.incident_edges(nid):

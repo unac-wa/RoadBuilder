@@ -24,10 +24,12 @@ extends RefCounted
 # @AI:WHY key not physical id: one junction group must present a single junction to lights and arms
 # @AI:INVARIANT directed edge state = (edge_id << 32) | exit_node, the only routing state here
 # @AI:INVARIANT version grows on every rebuild and dirty_edges lists what the last patch touched
+# @AI:INVARIANT dirty_keys lists the port keys the last patch rebuilt, empty after a full pass
 # @AI:INVARIANT every id is range checked by the queries, so a consumer never indexes a stale row
 # @AI:CONSTRAINT no mesh, no Node, no file access, no Log dependency (must run under --script)
 # @AI:CONSTRAINT the incremental path never scans the whole lane table: only the guard is O(edges)
-# @AI:WHY no live_lanes repair: the guard rejects any lane count change, so a row never loses validity
+# @AI:WHY no live_lanes repair on the plain path: the guard rejects any lane count change, so a row never loses validity
+# @AI:IMPL structural patch: a small edge add or delete grows or clears only the rows of the delta
 # @AI:SYNC docs/01_architecture/模拟架构.md:5.2
 
 # @AI:VAR slot field width: 5 bits, so one edge carries at most MAX_SLOTS lanes
@@ -83,8 +85,12 @@ static var _serial := 0
 var version := 0
 
 # @AI:VAR edges whose rows the last rebuild touched, empty after a full pass
-# @AI:INVARIANT a superset of the dirty edge ids: the arms of a dirty node are listed too
+# @AI:INVARIANT a superset of the dirty edge ids: the arms of a dirty node and deleted edges are listed too
 var dirty_edges := PackedInt32Array()
+
+# @AI:VAR port keys whose bucket the last patch rebuilt, empty after a full pass
+# @AI:WHY separate from dirty_edges: a signal plan and a spawn lane hang on a key, not on an edge
+var dirty_keys := PackedInt32Array()
 
 # @AI:VAR table size: max lane id + 1, unused ids keep length 0
 var total_lanes := 0
@@ -182,9 +188,11 @@ var boundary_forms: Dictionary[int, Dictionary] = {}
 
 # @AI:VAR structural snapshot of the last build, the only thing the incremental guard compares
 # @AI:WHY edge_slots is the per edge lane snapshot: the guard compares the slot list against it
+# @AI:WHY edge_ids: the structural diff baseline, an added or deleted edge is found by set difference
 var _edge_count := 0
 var _node_count := -1
 var _max_edge := 0
+var _edge_ids: Dictionary[int, bool] = {}
 
 
 # @AI:INNER one junction arm, only used while ranking a node port list at build time

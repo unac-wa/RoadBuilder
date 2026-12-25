@@ -3,12 +3,17 @@ extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_snapshot|deps=road_graph.gd,road_edge.gd,graph_serializer.gd|callers=session_snapshot.gd|risk=2
-#@ai:tags=save,road.snapshot,serialize,deep.copy,node.props,prop.override,junction.prop,node.height,roundtrip,transitions,junction.design,guide.line,channelization,wait.area,junction.group,migration,junction.switch,crosswalk,traffic.light
+#@ai:tags=save,road.snapshot,serialize,deep.copy,node.props,prop.override,junction.prop,node.height,roundtrip,transitions,junction.design,guide.line,channelization,wait.area,junction.group,migration,junction.switch,crosswalk,traffic.light,diff,incremental,undo.scope
 # @AI:INVARIANT capture and apply both deep-copy: the snapshot never shares objects with RoadGraph
 # @AI:INVARIANT ids are preserved so paint seam keys and custom anchors keep resolving
 # @AI:INVARIANT junction ids survive apply_to: the groups are written back, never re-created
+# @AI:INVARIANT apply_diff_to installs the same payload as apply_to and only marks the changed ids
 # @AI:HAZARD apply never trusts the file: edges rebuild through RoadEdge.from_dict
 # @AI:SYNC graph_serializer.gd:seam_rows,flag_rows,link_rows,custom_rows ; sparse paint rows are encoded there
+
+# @AI:VAR diff fallback: a wider change rebuilds the whole graph like apply_to
+const DIFF_EDGE_LIMIT := 256
+const DIFF_NODE_LIMIT := 256
 
 # @AI:VAR frozen copy of the graph payload: topology, sparse paint, custom links
 var nodes: Dictionary[int, Vector3] = {}
@@ -77,6 +82,36 @@ static func capture(graph: RoadGraph) -> RoadState:
 func apply_to(graph: RoadGraph, migrate_legacy := true) -> void:
 	if graph == null:
 		return
+	_install_into(graph)
+	graph.restore_ids(counters)
+	if migrate_legacy and junctions.is_empty() and JunctionConfig.migration_enabled:
+		graph.migrate_legacy_junctions()
+	graph.reset_spatial_index()
+	# @AI:WHY reset: a load replaces every object, an old delete record must not evict a restored id
+	graph.clear_deleted_queue()
+	graph.rebuild()
+
+
+# @AI:BLOCK tags=diff,incremental,undo.scope
+# @AI:FN <=undo_history.gd:_jump,_after_jump,rollback ; incremental install: only the changed ids are marked dirty
+# @AI:WHY scoped: undo/redo used to mark_all and rebuild every edge, node and panel of the network
+# @AI:INVARIANT the delete queue is kept: removed ids must reach the mesh cache eviction, a restored id is skipped
+func apply_diff_to(graph: RoadGraph, migrate_legacy := false) -> void:
+	if graph == null:
+		return
+	var scope := _diff_scope(graph)
+	if bool(scope["all"]) or (migrate_legacy and junctions.is_empty() and JunctionConfig.migration_enabled):
+		apply_to(graph, migrate_legacy)
+		return
+	_install_into(graph)
+	graph.restore_ids(counters, false)
+	graph.reset_spatial_index()
+	graph.commit_diff(scope)
+
+
+# @AI:FN <=apply_to, apply_diff_to ; copies the snapshot payload into the live graph
+# @AI:INVARIANT ids are written as is; counters and the dirty commit stay with the caller
+func _install_into(graph: RoadGraph) -> void:
 	graph.nodes.clear()
 	graph.edges.clear()
 	graph.node_heights.clear()
@@ -101,13 +136,159 @@ func apply_to(graph: RoadGraph, migrate_legacy := true) -> void:
 	graph.node_designs = _copy_design_map(node_designs, graph.nodes)
 	graph.last_curve_edge = last_curve_edge
 	_install_junctions(graph)
-	graph.restore_ids(counters)
-	if migrate_legacy and junctions.is_empty() and JunctionConfig.migration_enabled:
-		graph.migrate_legacy_junctions()
-	graph.reset_spatial_index()
-	# @AI:WHY reset: a load replaces every object, an old delete record must not evict a restored id
-	graph.clear_deleted_queue()
-	graph.rebuild()
+
+
+# @AI:FN <=apply_diff_to ; compares the live graph against this snapshot, returns the dirty scope
+# @AI:SCHEMA scope: all:bool ; structural:bool ; custom:bool ; deleted_edges:PackedInt32Array ; deleted_nodes:PackedInt32Array ; seed_nodes:PackedInt32Array ; seed_edges:PackedInt32Array ; face_nodes:PackedInt32Array ; paint_edges:PackedInt32Array ; decal_edges:PackedInt32Array ; node_marks:PackedInt32Array ; switch_keys:PackedInt32Array
+# @AI:WHY field classes: paint-only rows mark the marking layers, decal-only arrows mark the stickers, anything else rebuilds the edge
+# @AI:HAZARD a wide diff falls back to all: a missing mark would leave stale geometry on screen
+func _diff_scope(graph: RoadGraph) -> Dictionary:
+	var structural := false
+	var custom := false
+	var deleted_edges: Dictionary[int, bool] = {}
+	var deleted_nodes: Dictionary[int, bool] = {}
+	var seed_nodes: Dictionary[int, bool] = {}
+	var seed_edges: Dictionary[int, bool] = {}
+	var face_nodes: Dictionary[int, bool] = {}
+	var paint_edges: Dictionary[int, bool] = {}
+	var decal_edges: Dictionary[int, bool] = {}
+	var node_marks: Dictionary[int, bool] = {}
+	var switch_keys: Dictionary[int, bool] = {}
+	for nid in graph.nodes:
+		if not nodes.has(nid):
+			deleted_nodes[nid] = true
+			structural = true
+	for nid in nodes:
+		var live_pos: Variant = graph.nodes.get(nid)
+		if live_pos == null:
+			seed_nodes[nid] = true
+			structural = true
+			continue
+		if live_pos != nodes[nid] or graph.get_node_height(nid) != float(node_heights.get(nid, 0.0)):
+			seed_nodes[nid] = true
+	for eid in graph.edges:
+		if edges.has(eid):
+			continue
+		deleted_edges[eid] = true
+		structural = true
+		var dead: RoadEdge = graph.edges[eid]
+		seed_nodes[dead.a] = true
+		seed_nodes[dead.b] = true
+	for eid in edges:
+		var target: RoadEdge = edges[eid]
+		var live: RoadEdge = graph.edges.get(eid)
+		if live == null:
+			seed_edges[eid] = true
+			seed_nodes[target.a] = true
+			seed_nodes[target.b] = true
+			structural = true
+			continue
+		if same_edge(live, target):
+			continue
+		if same_edge_paint(live, target):
+			paint_edges[eid] = true
+		elif same_edge_decal(live, target):
+			decal_edges[eid] = true
+		else:
+			seed_edges[eid] = true
+			if live.a != target.a or live.b != target.b:
+				seed_nodes[live.a] = true
+				seed_nodes[live.b] = true
+				seed_nodes[target.a] = true
+				seed_nodes[target.b] = true
+	var target_groups: Dictionary[int, JunctionGroup] = {}
+	for group in junctions:
+		if group != null:
+			target_groups[group.id] = group
+	for jid in graph.junctions:
+		var old_group: JunctionGroup = graph.junctions[jid]
+		if old_group == null:
+			continue
+		var new_group: JunctionGroup = target_groups.get(jid)
+		if new_group == null:
+			structural = true
+			for member in old_group.members:
+				seed_nodes[member] = true
+			continue
+		if old_group.to_row() != new_group.to_row():
+			structural = true
+			for member in old_group.members:
+				seed_nodes[member] = true
+			for member in new_group.members:
+				seed_nodes[member] = true
+	for jid in target_groups:
+		if graph.junctions.has(jid):
+			continue
+		structural = true
+		for member in target_groups[jid].members:
+			seed_nodes[member] = true
+	var design_keys: Dictionary[int, bool] = {}
+	for nid in graph.node_designs:
+		design_keys[nid] = true
+	for nid in node_designs:
+		design_keys[nid] = true
+	var target_designs := _copy_design_map(node_designs, nodes)
+	for nid in design_keys:
+		if not same_design(graph.node_designs.get(nid), target_designs.get(nid)):
+			node_marks[nid] = true
+	var prop_keys: Dictionary[int, bool] = {}
+	for nid in graph.node_prop_overrides:
+		prop_keys[nid] = true
+	for nid in node_props:
+		prop_keys[nid] = true
+	var target_props := _copy_prop_map(node_props, nodes)
+	for nid in prop_keys:
+		if not same_props(graph.node_prop_overrides.get(nid), target_props.get(nid)):
+			node_marks[nid] = true
+	_diff_map(graph.transition_markings, transition_markings, face_nodes)
+	_diff_map(graph.transition_colors, transition_colors, face_nodes)
+	_diff_map(graph.transition_patterns, transition_patterns, face_nodes)
+	_diff_map(graph.transition_medians, transition_medians, face_nodes)
+	_diff_map(graph.transition_median_pairs, transition_median_pairs, face_nodes)
+	_diff_map(graph.junction_crosswalks, junction_crosswalks, switch_keys)
+	_diff_map(graph.junction_lights, junction_lights, switch_keys)
+	if custom_markings.size() != graph.custom_markings.size():
+		custom = true
+	else:
+		for i in custom_markings.size():
+			if custom_markings[i] != graph.custom_markings[i]:
+				custom = true
+				break
+	var edge_count := deleted_edges.size() + seed_edges.size() + paint_edges.size() + decal_edges.size()
+	var node_count := deleted_nodes.size() + seed_nodes.size() + face_nodes.size() + node_marks.size()
+	var all := edge_count > DIFF_EDGE_LIMIT or node_count > DIFF_NODE_LIMIT
+	return {
+		"all": all,
+		"structural": structural,
+		"custom": custom,
+		"deleted_edges": _packed_keys(deleted_edges),
+		"deleted_nodes": _packed_keys(deleted_nodes),
+		"seed_nodes": _packed_keys(seed_nodes),
+		"seed_edges": _packed_keys(seed_edges),
+		"face_nodes": _packed_keys(face_nodes),
+		"paint_edges": _packed_keys(paint_edges),
+		"decal_edges": _packed_keys(decal_edges),
+		"node_marks": _packed_keys(node_marks),
+		"switch_keys": _packed_keys(switch_keys),
+	}
+
+
+# @AI:FN <=_diff_scope ; record every key whose stored value differs on either side
+static func _diff_map(live: Dictionary, target: Dictionary, dirty: Dictionary[int, bool]) -> void:
+	for nid in live:
+		if not target.has(nid) or live[nid] != target[nid]:
+			dirty[int(nid)] = true
+	for nid in target:
+		if not live.has(nid) or live[nid] != target[nid]:
+			dirty[int(nid)] = true
+
+
+# @AI:FN <=_diff_scope ; set keys -> packed id list
+static func _packed_keys(source: Dictionary) -> PackedInt32Array:
+	var result := PackedInt32Array()
+	for key in source:
+		result.append(int(key))
+	return result
 
 
 # @AI:FN <=apply_to ; writes the saved groups and their node map back, ids untouched
@@ -469,3 +650,114 @@ static func _read_counters(raw: Variant) -> PackedInt32Array:
 	for i in mini(rows.size(), 4):
 		result[i] = maxi(int(rows[i]), 1)
 	return result
+
+
+# @AI:BLOCK tags=compare,diff,edge.fields
+# @AI:FN <=_diff_scope, undo_history.gd:_same_edge ; field compare equals to_dict() != to_dict() without building the record
+# @AI:INVARIANT every key RoadEdge.to_dict writes is compared here
+static func same_edge(a: RoadEdge, b: RoadEdge) -> bool:
+	return _same_edge_fields(a, b, true, true)
+
+
+# @AI:FN <=_diff_scope ; true when only the marking form, colour or pattern rows differ
+static func same_edge_paint(a: RoadEdge, b: RoadEdge) -> bool:
+	return _same_edge_fields(a, b, false, true)
+
+
+# @AI:FN <=_diff_scope ; true when only the lane arrow or arrow size differs
+static func same_edge_decal(a: RoadEdge, b: RoadEdge) -> bool:
+	return _same_edge_fields(a, b, true, false)
+
+
+# @AI:FN <=same_edge, same_edge_paint, same_edge_decal ; shared field walk with optional marking and arrow groups
+static func _same_edge_fields(a: RoadEdge, b: RoadEdge, compare_markings: bool, compare_arrows: bool) -> bool:
+	if a.a != b.a or a.b != b.b or a.kind != b.kind:
+		return false
+	if a.width != b.width or a.sidewalk_left != b.sidewalk_left or a.sidewalk_right != b.sidewalk_right or a.stop_solid != b.stop_solid:
+		return false
+	if not _same_lane_group(a.lane_group, b.lane_group, compare_arrows):
+		return false
+	if a.ctrl_a != b.ctrl_a or a.ctrl_b != b.ctrl_b or a.manual_curve != b.manual_curve:
+		return false
+	if a.tangent_start != b.tangent_start or a.tangent_end != b.tangent_end:
+		return false
+	if a.offset_a != b.offset_a or a.offset_b != b.offset_b or a.slide_a != b.slide_a or a.slide_b != b.slide_b:
+		return false
+	if a.crosswalk_length_a != b.crosswalk_length_a or a.crosswalk_length_b != b.crosswalk_length_b:
+		return false
+	if a.vertical_curve_a != b.vertical_curve_a or a.vertical_curve_b != b.vertical_curve_b:
+		return false
+	if a.bridge_piers != b.bridge_piers:
+		return false
+	if a.bike_setback_left != b.bike_setback_left or a.bike_setback_right != b.bike_setback_right:
+		return false
+	if compare_markings:
+		if not _same_sparse(a.marking_forms, b.marking_forms):
+			return false
+		if not _same_sparse(a.marking_colors, b.marking_colors):
+			return false
+		if not _same_sparse(a.marking_patterns, b.marking_patterns):
+			return false
+	# @AI:WHY optional props key: absent on both is equal, present on one side only is a change
+	if a.prop_override == null or b.prop_override == null:
+		return a.prop_override == b.prop_override
+	return a.prop_override.to_dict() == b.prop_override.to_dict()
+
+
+# @AI:FN <=_same_edge_fields ; equals LaneGroup.to_dict() compare without building lane rows
+static func _same_lane_group(a: LaneGroup, b: LaneGroup, compare_arrows: bool) -> bool:
+	if a.offset != b.offset or a.speed_limits != b.speed_limits:
+		return false
+	if a.lanes.size() != b.lanes.size():
+		return false
+	for i in a.lanes.size():
+		var left := a.lanes[i]
+		var right := b.lanes[i]
+		if left.width != right.width or left.kind != right.kind or left.forward != right.forward:
+			return false
+		if left.setback != right.setback:
+			return false
+		if compare_arrows and (left.arrow != right.arrow or left.arrow_size != right.arrow_size):
+			return false
+	return true
+
+
+# @AI:FN <=_same_edge_fields ; flat-pair equality: same iteration order and same values
+# @AI:WHY order matters: RoadEdge._flat_pairs writes in dictionary order, an erase+re-add reorders the row
+static func _same_sparse(a: Dictionary[int, int], b: Dictionary[int, int]) -> bool:
+	if a.size() != b.size():
+		return false
+	if a.is_empty():
+		return true
+	var left_keys := a.keys()
+	if left_keys != b.keys():
+		return false
+	for slot in left_keys:
+		if a[slot] != b[slot]:
+			return false
+	return true
+
+
+# @AI:FN <=_diff_scope, undo_history.gd:_same_state ; null on both is equal, field walk otherwise
+static func same_design(a: JunctionDesign, b: JunctionDesign) -> bool:
+	if a == null or b == null:
+		return a == b
+	if a.channelization != b.channelization:
+		return false
+	if a.wait_areas != b.wait_areas or a.wait_controls != b.wait_controls:
+		return false
+	var left_plan := a.signal_plan
+	var right_plan := b.signal_plan
+	if left_plan == null or right_plan == null:
+		if left_plan != right_plan:
+			return false
+	elif left_plan.to_dict() != right_plan.to_dict():
+		return false
+	return a.guide_overrides == b.guide_overrides
+
+
+# @AI:FN <=_diff_scope, undo_history.gd:_same_state ; null on both is equal, settings walk otherwise
+static func same_props(a: SidewalkPropSettings, b: SidewalkPropSettings) -> bool:
+	if a == null or b == null:
+		return a == b
+	return a.to_dict() == b.to_dict()

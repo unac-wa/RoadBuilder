@@ -3,12 +3,12 @@ extends Node
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=road_graph_model|deps=road_edge.gd,road_defaults.gd,lane.gd,lane_group.gd,road_geometry.gd,sidewalk_prop_settings.gd,custom_marking_store.gd,transition_override_store.gd,junction_switch_store.gd,junction_design.gd,graph_adjacency.gd|callers=main.gd,road_mesh_builder.gd|risk=4
-#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,junction.height.gate,adjacency,incident,seam.key,dirty.set,delete.queue,id.alloc,weld.guard,scope,closure,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration,node.merge,junction.switch,crosswalk,traffic.light,layer.height,pick
+#@ai:tags=graph,edge,node,lane.group,marking.store,custom.line,signal,prop,sidewalk.tree,node.props,junction.prop,node.band,node.height,elevation,junction.height.gate,adjacency,incident,seam.key,dirty.set,delete.queue,id.alloc,weld.guard,scope,closure,junction.design,guide.line,channelization,wait.area,junction.group,junction.member,legacy.migration,node.merge,junction.switch,crosswalk,traffic.light,layer.height,pick,diff,incremental
 # @AI:INVARIANT road width independent of lane widths; lane widths only drive markings
 # @AI:INVARIANT node positions stay planar(y=0); elevation lives in node_heights only
 # @AI:INVARIANT every mutation emits changed; mesh builder rebuilds via deferred flush
 # @AI:INVARIANT every changed.emit is preceded by mark_all/mark_edge/mark_node/mark_node_face/commit_scoped
-# @AI:INVARIANT structural edits(clear/restore/bulk) mark_all; remove/weld/explode use commit_scoped
+# @AI:INVARIANT whole graph replacement(clear/rebuild/load) mark_all; remove/weld/explode/undo use commit_scoped or commit_diff
 # @AI:INVARIANT add_edge scopes the job to its own edge, its two ends and every touched junction arm
 # @AI:INVARIANT explode only visits candidates queued by edge additions and welds, never all nodes
 # @AI:INVARIANT every removed edge or node id is recorded once in the delete queue until a consumer takes it
@@ -18,7 +18,7 @@ extends Node
 # @AI:WHY the paint maps live in stores: this class owns topology, signals and the dirty set only
 # @AI:SYNC custom_marking_store.gd:links ; transition_override_store.gd:markings,colors,patterns,medians,pairs ; junction_switch_store.gd:crosswalks,lights
 
-signal changed  # @AI:SIG emit=_commit_all,_commit_node,_commit_node_face,_commit_edge,commit_scoped,set_junction_crosswalk,set_junction_lights,move_node,set_node_height,move_junction,set_edge_param,toggle_junction_guide_override,seed_pending_transition_guides,set_marking_form,set_marking_color,set_marking_pattern,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,edit_lane_shape,reorder_lane,set_lane_arrow,set_lane_arrow_size,_insert_lane,remove_lane,apply_road_presets,merge_nodes ; connect=main.gd:_ready,road_mesh_builder.gd:setup
+signal changed  # @AI:SIG emit=_commit_all,_commit_node,_commit_node_face,_commit_edge,_commit_custom,commit_scoped,commit_diff,set_junction_crosswalk,set_junction_lights,move_node,set_node_height,move_junction,set_edge_param,toggle_junction_guide_override,seed_pending_transition_guides,set_marking_form,set_marking_color,set_marking_pattern,set_edge_end_offset,set_edge_curve,reset_edge_curve,set_edge_tangents,edit_lane_shape,reorder_lane,set_lane_arrow,set_lane_arrow_size,_insert_lane,remove_lane,apply_road_presets ; connect=main.gd:_ready,road_mesh_builder.gd:setup
 
 # @AI:VAR custom link bulge default, percent of chord; stored per link so links never share a curve
 const DEFAULT_CUSTOM_CURVE := 50.0
@@ -166,6 +166,8 @@ var _dirty_decal := false
 var _dirty_decal_edges: PackedInt32Array = PackedInt32Array()
 # @AI:VAR paint-only marker: rebuild the marking layers of these edges, keep every other part
 var _dirty_paint_edges: PackedInt32Array = PackedInt32Array()
+# @AI:VAR custom layer marker: repaint the custom line overlay only, geometry stays cached
+var _dirty_custom := false
 
 # @AI:VAR delete queue: ids the mesh pipeline must evict from its caches, take-and-clear
 # @AI:SCHEMA deleted: edges:PackedInt32Array ; nodes:PackedInt32Array, dedup, order irrelevant
@@ -178,6 +180,8 @@ var _deleted_nodes: PackedInt32Array = PackedInt32Array()
 var _sim_dirty_edges: PackedInt32Array = PackedInt32Array()
 var _sim_dirty_nodes: PackedInt32Array = PackedInt32Array()
 var _sim_dirty_all := true
+# @AI:VAR structural marker: an edge, node or group membership changed since the last sim consume
+var _sim_structural := false
 
 
 # @AI:BLOCK tags=graph.reset,custom.line.crud,anchor.identity
@@ -210,7 +214,7 @@ func clear() -> void:
 # @AI:FN <=main.gd line tool ; returns the new link id, emits changed
 func add_custom_marking(a: Dictionary, b: Dictionary, form: int, color: int = RoadEdge.MarkingColor.AUTO, pattern: int = RoadEdge.MarkingPattern.AUTO, curve: float = DEFAULT_CUSTOM_CURVE) -> int:
 	var id := _custom.add(a, b, form, color, pattern, curve)
-	_commit_all()
+	_commit_custom()
 	return id
 
 
@@ -218,21 +222,21 @@ func add_custom_marking(a: Dictionary, b: Dictionary, form: int, color: int = Ro
 func remove_custom_marking(id: int) -> void:
 	if not _custom.remove(id):
 		return
-	_commit_all()
+	_commit_custom()
 
 
 # @AI:FN <=main.gd paint popup ; form index == RoadEdge.MarkingForm
 func set_custom_marking_form(id: int, form: int) -> void:
 	if not _custom.set_form(id, form):
 		return
-	_commit_all()
+	_commit_custom()
 
 
 # @AI:FN <=main.gd paint popup ; colour index == RoadEdge.MarkingColor
 func set_custom_marking_color(id: int, color: int) -> void:
 	if not _custom.set_color(id, color):
 		return
-	_commit_all()
+	_commit_custom()
 
 
 # @AI:FN <=main.gd line click toggle ; undirected endpoint match, -1 = not linked
@@ -264,7 +268,7 @@ func get_custom_marking_pattern(id: int) -> int:
 func set_custom_marking_pattern(id: int, pattern: int) -> void:
 	if not _custom.set_pattern(id, pattern):
 		return
-	_commit_all()
+	_commit_custom()
 
 
 # @AI:FN <=main.gd paint popup ; curve percent of one link, default when absent
@@ -276,7 +280,7 @@ func get_custom_marking_curve(id: int) -> float:
 func set_custom_marking_curve(id: int, curve: float) -> void:
 	if not _custom.set_curve(id, curve, DEFAULT_CUSTOM_CURVE):
 		return
-	_commit_all()
+	_commit_custom()
 
 
 # @AI:BLOCK tags=transition.override,seam.key
@@ -414,17 +418,20 @@ func _mark_junction_switch(nid: int) -> void:
 
 
 # @AI:BLOCK tags=junction.marking.clear,transition.override,custom.line
-# @AI:FN <=marking_popup.gd:_on_junction_markings_clear_requested ; one mark_all + one emit for the whole wipe
+# @AI:FN <=marking_popup.gd:_on_junction_markings_clear_requested ; one scoped dirty set + one emit for the whole wipe
 # @AI:INVARIANT crosswalk slots are never touched here: they can only be hidden, not deleted
 func clear_junction_markings(node_id: int, seam_keys: PackedStringArray = PackedStringArray()) -> void:
 	if not nodes.has(node_id):
 		return
-	var dirty := _transitions.mark_seams_none(node_id, seam_keys)
-	if _custom.drop_for_node(node_id):
-		dirty = true
-	if not dirty:
+	var seam_dirty := _transitions.mark_seams_none(node_id, seam_keys)
+	var custom_dirty := _custom.drop_for_node(node_id)
+	if not seam_dirty and not custom_dirty:
 		return
-	_commit_all()
+	if seam_dirty:
+		mark_node_face(node_id)
+	if custom_dirty:
+		mark_custom()
+	changed.emit()
 
 
 # @AI:BLOCK tags=node.crud,edge.crud,face.offset,curve,node.height,elevation
@@ -611,7 +618,18 @@ func remove_junction(jid: int) -> void:
 		if nodes.has(nid):
 			_forget_node(nid)
 	Log.info("group=%d rep=%d edges=%d nodes=%d" % [jid, group.rep, doomed.size(), group.members.size()], "junction", "remove_junction")
-	_commit_all()
+	var seed_nodes := PackedInt32Array()
+	for nid in touched:
+		if nodes.has(nid) and not seed_nodes.has(nid):
+			seed_nodes.append(nid)
+	var seed_edges := PackedInt32Array()
+	for nid in seed_nodes:
+		if junction_of(nid) >= 0:
+			refresh_junction(junction_of(nid))
+		for inc in incident_edges(nid):
+			if not seed_edges.has(inc):
+				seed_edges.append(inc)
+	commit_scoped(seed_nodes, seed_edges)
 
 
 # @AI:FN <=remove_node, remove_edge_cascade, remove_junction, weld_node ; drops one node and its junction side data
@@ -1757,9 +1775,18 @@ func merge_nodes(first: int, second: int) -> int:
 		return -1
 	group.merged = true
 	refresh_junction(jid)
-	mark_all()
+	var seed_nodes := PackedInt32Array()
+	var seed_edges := PackedInt32Array()
+	for member in group.members:
+		if not nodes.has(member):
+			continue
+		if not seed_nodes.has(member):
+			seed_nodes.append(member)
+		for inc in incident_edges(member):
+			if not seed_edges.has(inc):
+				seed_edges.append(inc)
 	Log.info("node merge %d+%d -> group=%d rep=%d members=%d panel=%d" % [first, second, jid, group.rep, group.member_count(), group.panel_members.size()], "junction", "merge_nodes")
-	changed.emit()
+	commit_scoped(seed_nodes, seed_edges)
 	return group.rep
 
 
@@ -2051,9 +2078,10 @@ func id_counters() -> PackedInt32Array:
 	return PackedInt32Array([_next_node, _next_edge, _custom.next_id, _next_junction])
 
 
-# @AI:FN <=road_state.gd:apply_to ; stored counters win, max id + 1 is the floor
+# @AI:FN <=road_state.gd:apply_to,apply_diff_to ; stored counters win, max id + 1 is the floor
 # @AI:INVARIANT 3 entry counters are a legacy save: the junction counter starts from the group table
-func restore_ids(saved: PackedInt32Array) -> void:
+# @AI:VAR mark_dirty: false on a scoped diff, the caller commits its own dirty set
+func restore_ids(saved: PackedInt32Array, mark_dirty := true) -> void:
 	if saved.size() < 3:
 		return
 	_next_node = maxi(int(saved[0]), _max_id(nodes) + 1)
@@ -2064,7 +2092,8 @@ func restore_ids(saved: PackedInt32Array) -> void:
 	else:
 		_next_junction = maxi(_next_junction, _max_id(junctions) + 1)
 	Log.debug("ids restored node=%d edge=%d custom=%d junction=%d" % [_next_node, _next_edge, _custom.next_id, _next_junction], "road_graph", "restore_ids")
-	mark_all()
+	if mark_dirty:
+		mark_all()
 
 
 # @AI:FN <=road_state.gd:apply_to ; one changed emit after an external bulk write
@@ -2145,6 +2174,11 @@ func mark_edge_paint(eid: int) -> void:
 	mark_sim_edge(eid)
 
 
+# @AI:FN <=add_custom_marking, remove_custom_marking, set_custom_marking_form, set_custom_marking_color, set_custom_marking_pattern, set_custom_marking_curve, clear_junction_markings, commit_diff ; custom line overlay only
+func mark_custom() -> void:
+	_dirty_custom = true
+
+
 # @AI:FN <=mark_edge, lane arrow setters ; sim-only, the mesh geometry does not read this data
 func mark_sim_edge(eid: int) -> void:
 	if eid < 0:
@@ -2188,6 +2222,13 @@ func _commit_node_face(nid: int) -> void:
 	changed.emit()
 
 
+# @AI:FN <=add_custom_marking, remove_custom_marking, set_custom_marking_form, set_custom_marking_color, set_custom_marking_pattern, set_custom_marking_curve ; custom layer mark + changed broadcast
+# @AI:WHY pair: store classes never emit, the graph is the single notification source
+func _commit_custom() -> void:
+	mark_custom()
+	changed.emit()
+
+
 # @AI:FN <=set_edge_prop_override, set_crosswalk_length, set_lane_offset, set_lane_width, set_lane_setback, set_bike_setback, set_lane_forward, reverse_lane_group, set_lane_kind, set_lane_speed, set_lane_speeds, apply_lane_preset ; edge mark + changed broadcast
 # @AI:WHY pair: store classes never emit, the graph is the single notification source
 func _commit_edge(eid: int) -> void:
@@ -2218,9 +2259,86 @@ func commit_scoped(seed_nodes: PackedInt32Array, seed_edges: PackedInt32Array) -
 			mark_node(nid)
 		mark_sim_node(nid)
 	_mark_affected_scope(seed_edges)
-	# @AI:WHY sim stays whole: structural count changes force a full lane table rebuild anyway
-	_sim_dirty_all = true
+	# @AI:WHY structural flag not all: the sim patches the added or removed ids instead of a full rebuild
+	_sim_structural = true
 	changed.emit()
+
+
+# @AI:FN <=road_state.gd:apply_diff_to ; one scoped dirty commit after an external incremental write
+# @AI:SCHEMA scope: all:bool ; structural:bool ; custom:bool ; deleted_edges:PackedInt32Array ; deleted_nodes:PackedInt32Array ; seed_nodes:PackedInt32Array ; seed_edges:PackedInt32Array ; face_nodes:PackedInt32Array ; paint_edges:PackedInt32Array ; decal_edges:PackedInt32Array ; node_marks:PackedInt32Array ; switch_keys:PackedInt32Array
+# @AI:INVARIANT seed nodes expand to their live incident edges so the junction closure matches commit_scoped
+# @AI:INVARIANT a recorded deletion is kept for the mesh delete queue; restored ids are skipped by the live map check
+# @AI:WHY scoped: undo/redo used to mark_all and rebuild every edge, node and panel of the network
+func commit_diff(scope: Dictionary) -> void:
+	_pending_junction_nodes = PackedInt32Array()
+	_pending_guide_nodes = PackedInt32Array()
+	# @AI:WHY before validate: prune_junction reads degree, the cache still points at the old edge map
+	_adjacency.invalidate()
+	_validate_junctions()
+	_invalidate_layer_heights()
+	if bool(scope.get("all", false)):
+		mark_all()
+		changed.emit()
+		return
+	for eid in scope.get("deleted_edges", PackedInt32Array()):
+		_record_deleted_edge(int(eid))
+	for nid in scope.get("deleted_nodes", PackedInt32Array()):
+		_record_deleted_node(int(nid))
+	var closure_edges := PackedInt32Array()
+	for eid in scope.get("seed_edges", PackedInt32Array()):
+		var live_eid := int(eid)
+		if edges.has(live_eid) and not closure_edges.has(live_eid):
+			closure_edges.append(live_eid)
+	for nid in scope.get("seed_nodes", PackedInt32Array()):
+		var live_nid := int(nid)
+		if not nodes.has(live_nid):
+			continue
+		mark_node_face(live_nid)
+		if not is_junction_member(live_nid):
+			mark_node(live_nid)
+		mark_sim_node(live_nid)
+		for inc in incident_edges(live_nid):
+			if not closure_edges.has(inc):
+				closure_edges.append(inc)
+	_mark_affected_scope(closure_edges)
+	for nid in scope.get("face_nodes", PackedInt32Array()):
+		if nodes.has(int(nid)):
+			mark_node_face(int(nid))
+	for nid in scope.get("node_marks", PackedInt32Array()):
+		if nodes.has(int(nid)):
+			mark_node(int(nid))
+	for key in scope.get("switch_keys", PackedInt32Array()):
+		_mark_switch_key(int(key))
+	for eid in scope.get("paint_edges", PackedInt32Array()):
+		if edges.has(int(eid)):
+			mark_edge_paint(int(eid))
+	for eid in scope.get("decal_edges", PackedInt32Array()):
+		if edges.has(int(eid)):
+			mark_decal(int(eid))
+			mark_sim_edge(int(eid))
+	if bool(scope.get("custom", false)):
+		mark_custom()
+	if bool(scope.get("structural", false)):
+		_sim_structural = true
+	changed.emit()
+
+
+# @AI:FN <=commit_diff ; mirror _mark_junction_switch for a stored switch key
+# @AI:WHY negative key: a grouped junction flag maps back to its group id
+func _mark_switch_key(key: int) -> void:
+	if key >= 0:
+		if nodes.has(key):
+			_mark_junction_switch(key)
+		return
+	var group := junction_group(-key - 1)
+	if group == null:
+		return
+	if group.has_panel():
+		mark_node(group.rep)
+	for member in group.members:
+		mark_sim_node(member)
+		if not group.panel_members.has(member):
+			mark_node(member)
 
 
 # @AI:FN <=_commit_edge_added, weld_node ; queue a node whose degree may reach the explode threshold
@@ -2294,15 +2412,15 @@ func set_bridge_piers(eid: int, stations: PackedFloat32Array) -> void:
 
 
 # @AI:FN =>mesh builder:_begin_rebuild ; take-and-clear, one frame of writes merges
-# @AI:SCHEMA dirty: all:bool ; edges:PackedInt32Array ; nodes:PackedInt32Array ; face_nodes:PackedInt32Array ; paint_edges:PackedInt32Array ; decal:bool ; decal_edges:PackedInt32Array
+# @AI:SCHEMA dirty: all:bool ; edges:PackedInt32Array ; nodes:PackedInt32Array ; face_nodes:PackedInt32Array ; paint_edges:PackedInt32Array ; decal:bool ; decal_edges:PackedInt32Array ; custom:bool
 # @AI:INVARIANT empty scope escalates to all: an unscoped rebuild must never guess
-# @AI:INVARIANT a decal-only or paint-only marker keeps the scope non-empty, so the job stays narrow
+# @AI:INVARIANT a decal-only, paint-only or custom-only marker keeps the scope non-empty, so the job stays narrow
 # @AI:WHY deleted ids keep all=false: a delete-only job only evicts caches and uploads dirty chunks
-# @AI:SYNC road_mesh_builder.gd:_begin_rebuild
+# @AI:SYNC road_mesh_builder.gd:_begin_rebuild ; job/mesh_pipeline.gd:_begin_rebuild
 func take_dirty() -> Dictionary:
 	var all := _dirty_all or (
 		_dirty_edges.is_empty() and _dirty_nodes.is_empty() and _dirty_face_nodes.is_empty()
-		and _dirty_paint_edges.is_empty() and not _dirty_decal
+		and _dirty_paint_edges.is_empty() and not _dirty_decal and not _dirty_custom
 		and _deleted_edges.is_empty() and _deleted_nodes.is_empty()
 	)
 	var result := {
@@ -2313,6 +2431,7 @@ func take_dirty() -> Dictionary:
 		"paint_edges": _dirty_paint_edges,
 		"decal": _dirty_decal,
 		"decal_edges": _dirty_decal_edges,
+		"custom": _dirty_custom,
 	}
 	_dirty_edges = PackedInt32Array()
 	_dirty_nodes = PackedInt32Array()
@@ -2321,11 +2440,12 @@ func take_dirty() -> Dictionary:
 	_dirty_all = false
 	_dirty_decal = false
 	_dirty_decal_edges = PackedInt32Array()
+	_dirty_custom = false
 	return result
 
 
 # @AI:BLOCK tags=delete.queue,cache.evict
-# @AI:FN <=remove_node, remove_junction, remove_edge, remove_edge_cascade ; idempotent record of one dead edge
+# @AI:FN <=remove_node, remove_junction, remove_edge, remove_edge_cascade, commit_diff ; idempotent record of one dead edge
 # @AI:WHY queue instead of a scan: the pipeline evicts exactly these ids, a plain edit scans nothing
 func _record_deleted_edge(eid: int) -> void:
 	if eid < 0 or _deleted_edges.has(eid):
@@ -2353,20 +2473,25 @@ func take_deleted() -> Dictionary:
 
 
 # @AI:FN <=clear, road_state.gd:apply_to ; a replaced graph owns no pending deletion
+# @AI:INVARIANT apply_diff_to keeps the queue: the mesh validates restored ids against the live map
 func clear_deleted_queue() -> void:
 	_deleted_edges = PackedInt32Array()
 	_deleted_nodes = PackedInt32Array()
 
 
 # @AI:FN =>sim_world:_consume_dirty ; take-and-clear, the mesh keeps its own scope
+# @AI:SCHEMA sim_dirty: all:bool ; edges:PackedInt32Array ; nodes:PackedInt32Array ; structural:bool
 # @AI:WHY no empty-escalates-to-all: a quiet frame must not rebuild the lane table
+# @AI:WHY structural: an edge, node or group membership change lets the sim patch incrementally instead of rebuilding all
 func take_sim_dirty() -> Dictionary:
 	var result := {
 		"all": _sim_dirty_all,
 		"edges": _sim_dirty_edges,
 		"nodes": _sim_dirty_nodes,
+		"structural": _sim_structural,
 	}
 	_sim_dirty_edges = PackedInt32Array()
 	_sim_dirty_nodes = PackedInt32Array()
 	_sim_dirty_all = false
+	_sim_structural = false
 	return result

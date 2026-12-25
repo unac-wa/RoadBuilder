@@ -189,11 +189,15 @@ func sync(dt: float = 0.0) -> void:
 		_last_rows = rows
 	var cam := _camera_position()
 	var lod := cam.is_finite()
+	var lanes := sim.lanes
+	var total := lanes.total_lanes
+	var lengths := lanes.length
 	var used := 0
 	var shifted := live != _last_used
 	for id in rows:
 		var lane := vehicles.lane[id]
-		if lane < 0:
+		# @AI:WHY cleared row: a car on a deleted edge is released at the next step, skip it until then
+		if lane < 0 or lane >= total or lengths[lane] <= 0.0:
 			continue
 		if used >= MAX_INSTANCES:
 			break
@@ -266,6 +270,10 @@ func _sync_table() -> void:
 		dirty[edge_id] = true
 		_curves.erase(edge_id)
 	for lane: int in _geoms.keys():
+		# @AI:WHY invalid first: a deleted edge clears its rows, so its lane keeps no usable geometry
+		if not lanes.is_valid(lane):
+			_geoms.erase(lane)
+			continue
 		if dirty.has(lanes.edge_id_of[lane]):
 			_geoms.erase(lane)
 			continue

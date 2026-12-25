@@ -44,6 +44,10 @@ var hold := PackedFloat32Array()
 # @AI:VAR per node: lanes whose barrier depends on that junction light, built once per lane table
 var _node_lanes: Dictionary[int, PackedInt32Array] = {}
 
+# @AI:VAR per lane id: junction whose barrier list holds this lane, -1 when not indexed
+# @AI:WHY reverse index: a dirty edge unindexes its old lanes in O(slots), never scans every junction
+var _lane_node := PackedInt32Array()
+
 # @AI:VAR per node: lamp signature currently applied, missing or stale means the node must be rebuilt
 var _node_sig: Dictionary[int, int] = {}
 
@@ -69,30 +73,25 @@ func setup(lanes: LaneGraph) -> void:
 
 
 # @AI:FN <=sim_world rebuild ; cheap barrier update after a lane table patch
-# @AI:WHY invalidate, not rebuild: a parameter edit keeps every lane in its junction group, only the
-# @AI:WHY stop line distance moved, so the next tick rewrites just those junctions
-# @AI:WHY membership check: a flipped lane or a moved endpoint would leave a stale group, then full index
+# @AI:WHY incremental index: a parameter edit or a small edge delta unindexes and reindexes only its own
+# @AI:WHY lanes, so a grown table never pays a full lane sweep, the next tick rewrites just those junctions
+# @AI:WHY fallback: a missing index or a shrunk table still goes through setup, a fresh table has no dirty edges
 func refresh(lanes: LaneGraph) -> void:
 	if lanes == null:
 		_release_all()
 		return
-	if lanes.dirty_edges.is_empty() or lanes.total_lanes != _index_total:
+	if lanes.dirty_edges.is_empty() or lanes.total_lanes < _index_total or _index_total < 0:
 		setup(lanes)
 		return
+	_ensure(lanes.total_lanes)
+	_index_total = lanes.total_lanes
+	for edge_id in lanes.dirty_edges:
+		_unindex_edge(edge_id)
 	for edge_id in lanes.dirty_edges:
 		var ends: Vector2i = lanes.edge_nodes.get(edge_id, Vector2i(-1, -1))
-		_node_sig.erase(ends.x)
-		_node_sig.erase(ends.y)
-		for slot in lanes.edge_slots.get(edge_id, PackedInt32Array()):
-			var lane_id := LaneGraph.encode(edge_id, slot)
-			# @AI:WHY skip: a lane without a line or an arm is never indexed, the next tick writes it as free
-			if lanes.stop_line_of(lane_id) < 0.0 or lanes.arm_index[lane_id] < 0:
-				continue
-			var node_lanes: PackedInt32Array = _node_lanes.get(lanes.exit_node[lane_id], PackedInt32Array())
-			if node_lanes.has(lane_id):
-				continue
-			setup(lanes)
-			return
+		_invalidate(ends.x)
+		_invalidate(ends.y)
+		_index_edge(lanes, edge_id)
 	_index_version = lanes.version
 
 
@@ -157,6 +156,7 @@ func _build_index(lanes: LaneGraph) -> void:
 	_ensure(_index_total)
 	clear()
 	_node_lanes.clear()
+	_lane_node.fill(-1)
 	for lane_id in _index_total:
 		if not lanes.is_valid(lane_id):
 			continue
@@ -168,6 +168,59 @@ func _build_index(lanes: LaneGraph) -> void:
 		var node_lanes: PackedInt32Array = _node_lanes.get(node, PackedInt32Array())
 		node_lanes.append(lane_id)
 		_node_lanes[node] = node_lanes
+		_lane_node[lane_id] = node
+
+
+# @AI:BLOCK tags=index,lane.node,incremental ; move one edge in and out of the junction lane lists
+# @AI:FN <=refresh ; drop every indexed lane of one edge and release its barrier row
+# @AI:WHY release: the lane id may be reused by a restored edge, a stale stop line would leak into it
+func _unindex_edge(edge_id: int) -> void:
+	for slot in LaneGraph.MAX_SLOTS:
+		var lane_id := LaneGraph.encode(edge_id, slot)
+		if lane_id < 0 or lane_id >= _lane_node.size():
+			continue
+		var node := _lane_node[lane_id]
+		if node < 0:
+			continue
+		_lane_node[lane_id] = -1
+		var list: PackedInt32Array = _node_lanes.get(node, PackedInt32Array())
+		var at := list.find(lane_id)
+		if at >= 0:
+			list.remove_at(at)
+		if list.is_empty():
+			_node_lanes.erase(node)
+		else:
+			_node_lanes[node] = list
+		stop_s[lane_id] = NO_BARRIER
+		inner_stop_s[lane_id] = NO_BARRIER
+		wait_signal[lane_id] = SignalController.STATE_NONE
+		hard[lane_id] = 0
+		_invalidate(node)
+
+
+# @AI:FN <=refresh ; add the stop line lanes of one edge to their exit junction
+# @AI:WHY skip: a lane without a line or an arm is never indexed, the next tick writes it as free
+func _index_edge(lanes: LaneGraph, edge_id: int) -> void:
+	for slot in lanes.edge_slots.get(edge_id, PackedInt32Array()):
+		var lane_id := LaneGraph.encode(edge_id, slot)
+		if not lanes.is_valid(lane_id):
+			continue
+		if lanes.stop_line_of(lane_id) < 0.0 or lanes.arm_index[lane_id] < 0:
+			continue
+		var node := lanes.exit_node[lane_id]
+		if node < 0 or _lane_node[lane_id] == node:
+			continue
+		var node_lanes: PackedInt32Array = _node_lanes.get(node, PackedInt32Array())
+		node_lanes.append(lane_id)
+		_node_lanes[node] = node_lanes
+		_lane_node[lane_id] = node
+		_invalidate(node)
+
+
+# @AI:FN <=refresh, _unindex_edge, _index_edge ; force the next tick to rewrite this junction's rows
+func _invalidate(node: int) -> void:
+	if node >= 0:
+		_node_sig.erase(node)
 
 
 # @AI:FN <=tick ; one junction worth of rows, called only when its lamp signature moved
@@ -206,17 +259,28 @@ func _release_all() -> void:
 	clear()
 
 
-# @AI:FN <=setup, _build_index ; resize only when the lane table changed, so no per frame allocation
+# @AI:FN <=setup, _build_index, refresh ; extend the columns for a grown lane table, old rows stay untouched
+# @AI:WHY range: hold is a pure function of the lane id, so only the new tail needs a fill
 func _ensure(total: int) -> void:
-	if stop_s.size() == total and wait_signal.size() == total and hard.size() == total and hold.size() == total:
+	var have := stop_s.size()
+	if have == total and inner_stop_s.size() == total and wait_signal.size() == total and hard.size() == total and hold.size() == total and _lane_node.size() == total:
 		return
 	stop_s.resize(total)
 	inner_stop_s.resize(total)
 	wait_signal.resize(total)
 	hard.resize(total)
 	hold.resize(total)
-	for lane_id in total:
+	_lane_node.resize(total)
+	if total < have:
+		_lane_node.fill(-1)
+		return
+	for lane_id in range(have, total):
+		stop_s[lane_id] = NO_BARRIER
+		inner_stop_s[lane_id] = NO_BARRIER
+		wait_signal[lane_id] = SignalController.STATE_NONE
+		hard[lane_id] = 0
 		hold[lane_id] = _hold_for(lane_id)
+		_lane_node[lane_id] = -1
 
 
 # @AI:FN <=_ensure ; stable pseudo random park gap, the same lane keeps the same gap every rebuild

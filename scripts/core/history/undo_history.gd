@@ -3,12 +3,12 @@ extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=undo.history|deps=road_state.gd,road_graph.gd|callers=main.gd,main_ui.gd,main_base.gd|risk=3
-#@ai:tags=undo,redo,history,transaction,merge.window,merge.whitelist,slider.drag,snapshot,undo.stack,redo.stack,junction.design
+#@ai:tags=undo,redo,history,transaction,merge.window,merge.whitelist,slider.drag,snapshot,undo.stack,redo.stack,junction.design,diff,incremental
 # History stores detached road snapshots or building edits in chronological order.
 # @AI:INVARIANT begin is idempotent: a nested begin must not overwrite the transaction start
 # @AI:INVARIANT undo/redo always leaves _before null: no half-open transaction survives a jump
 # @AI:INVARIANT only MERGE_TAGS may collapse inside the window, every other commit pushes its own step
-# @AI:HAZARD apply_to rebuilds the whole graph: callers must refresh markers/selection afterwards
+# @AI:HAZARD apply_diff_to marks only the changed scope: callers must still refresh markers/selection afterwards
 
 # @AI:VAR depth cap: an unbounded stack would keep every past road network alive
 const MAX_DEPTH := 60
@@ -140,7 +140,7 @@ func _jump(from_stack: Array[RefCounted], to_stack: Array[RefCounted], graph: Ro
 		var undoing := is_same(from_stack, _undo)
 		var roads: RoadState = state.road_before if undoing else state.road_after
 		if roads != null:
-			roads.apply_to(graph, false)
+			roads.apply_diff_to(graph, false)
 		buildings_restored.emit((state.before if undoing else state.after).duplicate(true))
 		return true
 	to_stack.append(RoadState.capture(graph))
@@ -150,7 +150,7 @@ func _jump(from_stack: Array[RefCounted], to_stack: Array[RefCounted], graph: Ro
 
 # @AI:FN <=_jump ; shared install path so both directions reset the merge bookkeeping
 func _after_jump(state: RoadState, graph: RoadGraph) -> void:
-	state.apply_to(graph, false)
+	state.apply_diff_to(graph, false)
 	_reset_merge()
 
 
@@ -222,104 +222,18 @@ static func _same_state(a: RoadState, b: RoadState) -> bool:
 	for nid in a.node_props:
 		if not b.node_props.has(nid):
 			return false
-		var left_settings: SidewalkPropSettings = a.node_props[nid]
-		var right_settings: SidewalkPropSettings = b.node_props[nid]
-		if left_settings == null or right_settings == null:
-			if left_settings != right_settings:
-				return false
-			continue
-		if left_settings.to_dict() != right_settings.to_dict():
+		if not RoadState.same_props(a.node_props[nid], b.node_props[nid]):
 			return false
 	if a.node_designs.size() != b.node_designs.size():
 		return false
 	for nid in a.node_designs:
 		if not b.node_designs.has(nid):
 			return false
-		var left_design: JunctionDesign = a.node_designs[nid]
-		var right_design: JunctionDesign = b.node_designs[nid]
-		if left_design == null or right_design == null:
-			if left_design != right_design:
-				return false
-			continue
-		# @AI:WHY field compare: == walks dictionaries and arrays by value, no deep copy needed
-		if left_design.channelization != right_design.channelization:
-			return false
-		if left_design.wait_areas != right_design.wait_areas or left_design.wait_controls != right_design.wait_controls:
-			return false
-		var left_plan := left_design.signal_plan
-		var right_plan := right_design.signal_plan
-		if left_plan == null or right_plan == null:
-			if left_plan != right_plan:
-				return false
-		elif left_plan.to_dict() != right_plan.to_dict():
-			return false
-		if left_design.guide_overrides != right_design.guide_overrides:
+		if not RoadState.same_design(a.node_designs[nid], b.node_designs[nid]):
 			return false
 	return true
 
 
-# @AI:FN <=_same_state ; field compare equals to_dict() != to_dict() without building the record
-# @AI:INVARIANT every key RoadEdge.to_dict writes is compared here
+# @AI:FN <=_same_state ; shared field compare with road_state.gd:_diff_scope
 static func _same_edge(a: RoadEdge, b: RoadEdge) -> bool:
-	if a.a != b.a or a.b != b.b or a.kind != b.kind:
-		return false
-	if a.width != b.width or a.sidewalk_left != b.sidewalk_left or a.sidewalk_right != b.sidewalk_right or a.stop_solid != b.stop_solid:
-		return false
-	if not _same_lane_group(a.lane_group, b.lane_group):
-		return false
-	if a.ctrl_a != b.ctrl_a or a.ctrl_b != b.ctrl_b or a.manual_curve != b.manual_curve:
-		return false
-	if a.tangent_start != b.tangent_start or a.tangent_end != b.tangent_end:
-		return false
-	if a.offset_a != b.offset_a or a.offset_b != b.offset_b or a.slide_a != b.slide_a or a.slide_b != b.slide_b:
-		return false
-	if a.crosswalk_length_a != b.crosswalk_length_a or a.crosswalk_length_b != b.crosswalk_length_b:
-		return false
-	if a.vertical_curve_a != b.vertical_curve_a or a.vertical_curve_b != b.vertical_curve_b:
-		return false
-	if a.bridge_piers != b.bridge_piers:
-		return false
-	if a.bike_setback_left != b.bike_setback_left or a.bike_setback_right != b.bike_setback_right:
-		return false
-	if not _same_sparse(a.marking_forms, b.marking_forms):
-		return false
-	if not _same_sparse(a.marking_colors, b.marking_colors):
-		return false
-	if not _same_sparse(a.marking_patterns, b.marking_patterns):
-		return false
-	# @AI:WHY optional props key: absent on both is equal, present on one side only is a change
-	if a.prop_override == null or b.prop_override == null:
-		return a.prop_override == b.prop_override
-	return a.prop_override.to_dict() == b.prop_override.to_dict()
-
-
-# @AI:FN <=_same_edge ; equals LaneGroup.to_dict() compare without building lane rows
-static func _same_lane_group(a: LaneGroup, b: LaneGroup) -> bool:
-	if a.offset != b.offset or a.speed_limits != b.speed_limits:
-		return false
-	if a.lanes.size() != b.lanes.size():
-		return false
-	for i in a.lanes.size():
-		var left := a.lanes[i]
-		var right := b.lanes[i]
-		if left.width != right.width or left.kind != right.kind or left.forward != right.forward:
-			return false
-		if left.setback != right.setback or left.arrow != right.arrow or left.arrow_size != right.arrow_size:
-			return false
-	return true
-
-
-# @AI:FN <=_same_edge ; flat-pair equality: same iteration order and same values
-# @AI:WHY order matters: RoadEdge._flat_pairs writes in dictionary order, an erase+re-add reorders the row
-static func _same_sparse(a: Dictionary[int, int], b: Dictionary[int, int]) -> bool:
-	if a.size() != b.size():
-		return false
-	if a.is_empty():
-		return true
-	var left_keys := a.keys()
-	if left_keys != b.keys():
-		return false
-	for slot in left_keys:
-		if a[slot] != b[slot]:
-			return false
-	return true
+	return RoadState.same_edge(a, b)

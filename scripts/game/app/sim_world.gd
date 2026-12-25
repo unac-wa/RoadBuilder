@@ -329,11 +329,14 @@ func rebuild(dirty: Dictionary = {}) -> void:
 	_needs_build = false
 	var full := lanes.dirty_edges.is_empty()
 	crossing.refresh(lanes)
-	_rebuild_signals()
+	_rebuild_signals(full)
 	crossing.tick(lanes, signals)
 	if full or not lanes.ramps.is_empty():
 		_rebuild_spawn_lanes()
 		_rebuild_sinks()
+	else:
+		_refresh_spawn_lanes()
+		_refresh_sinks()
 	# @AI:WHY drop routes on rebuild: an edge may be gone, replanning at the next lane end is cheap
 	routes.clear()
 	_clear_routes()
@@ -341,6 +344,7 @@ func rebuild(dirty: Dictionary = {}) -> void:
 
 # @AI:FN <=step ; consume the sim side of the graph dirty set, never the mesh side
 # @AI:WHY deferred: a drag marks dirty every frame, the burst then rebuilds once and keeps the rest for later
+# @AI:WHY structural: an add or delete carries stale ids in edges and nodes, so it must always reach rebuild
 func _consume_dirty() -> void:
 	if _needs_build:
 		if not _take_rebuild():
@@ -360,7 +364,7 @@ func _consume_dirty() -> void:
 	var dirty: Dictionary = graph.take_sim_dirty()
 	var edges: PackedInt32Array = dirty.get("edges", PackedInt32Array())
 	var nodes: PackedInt32Array = dirty.get("nodes", PackedInt32Array())
-	if not dirty.get("all", false) and edges.is_empty() and nodes.is_empty():
+	if not dirty.get("all", false) and not bool(dirty.get("structural", false)) and edges.is_empty() and nodes.is_empty():
 		return
 	if not _take_rebuild():
 		_pending_dirty = dirty
@@ -377,38 +381,74 @@ func _take_rebuild() -> bool:
 	return true
 
 
-# @AI:FN <=rebuild ; restore custom plans before falling back to defaults
-func _rebuild_signals() -> void:
-	for node in _signal_nodes:
-		signals.remove_plan(node)
-	_signal_nodes = PackedInt32Array()
-	_drop_stale_signal_overrides()
-	if not _signals_enabled or lanes == null:
-		return
-	for node in lanes.ports:
-		if lanes.arm_count(node) < SIGNAL_MIN_ARMS or lanes.ramps.has(node):
-			continue
-		if not _junction_lights_on(node):
-			continue
-		if graph.has_method("get_junction_design"):
-			var design := graph.get_junction_design(node) as JunctionDesign
-			if design != null and design.signal_plan != null:
-				var custom := design.signal_plan.duplicate_plan()
-				custom.node_id = node
-				signals.set_plan(custom)
-				_signal_nodes.append(node)
+# @AI:FN <=rebuild, set_signals_enabled ; restore custom plans before falling back to defaults
+# @AI:WHY incremental: a port key whose arms, ramp or switch did not move keeps its plan, only touched keys pay
+# @AI:INVARIANT _signal_nodes holds exactly the keys signals has a plan for, signal_statuses reads it
+func _rebuild_signals(full := true) -> void:
+	if full or not _signals_enabled or lanes == null:
+		for node in _signal_nodes:
+			signals.remove_plan(node)
+		_signal_nodes = PackedInt32Array()
+		_drop_stale_signal_overrides()
+		if not _signals_enabled or lanes == null:
+			return
+		for node in lanes.ports:
+			if not _signal_eligible(node):
 				continue
-		var angles := PackedFloat32Array()
-		for angle in lanes.arm_angles(node):
-			angles.append(rad_to_deg(angle))
-		var plan := SignalPlan.make_default(node, angles)
-		for phase in plan.phases:
-			phase["green"] = SIGNAL_GREEN
-			phase["yellow"] = SIGNAL_YELLOW
-			phase["all_red"] = SIGNAL_ALL_RED
-		_apply_signal_overrides(node, plan)
-		signals.set_plan(plan)
-		_signal_nodes.append(node)
+			_install_signal_plan(node)
+			_signal_nodes.append(node)
+		return
+	_drop_stale_signal_overrides()
+	var affected := {}
+	for key in lanes.dirty_keys:
+		affected[key] = true
+	for edge_id in lanes.dirty_edges:
+		var ends: Vector2i = lanes.edge_nodes.get(edge_id, Vector2i(-1, -1))
+		if ends.x >= 0:
+			affected[ends.x] = true
+		if ends.y >= 0:
+			affected[ends.y] = true
+	var kept := PackedInt32Array()
+	for node in _signal_nodes:
+		if affected.has(node) or not _signal_eligible(node):
+			signals.remove_plan(node)
+			continue
+		kept.append(node)
+	_signal_nodes = kept
+	for node: int in affected:
+		if not _signal_eligible(node):
+			continue
+		_install_signal_plan(node)
+		if not _signal_nodes.has(node):
+			_signal_nodes.append(node)
+
+
+# @AI:FN <=_rebuild_signals ; a junction key gets a plan only with enough arms, no ramp and lights on
+func _signal_eligible(node: int) -> bool:
+	if lanes.arm_count(node) < SIGNAL_MIN_ARMS or lanes.ramps.has(node):
+		return false
+	return _junction_lights_on(node)
+
+
+# @AI:FN <=_rebuild_signals ; stored custom plan first, default plan from the arm angles second
+func _install_signal_plan(node: int) -> void:
+	if graph.has_method("get_junction_design"):
+		var design := graph.get_junction_design(node) as JunctionDesign
+		if design != null and design.signal_plan != null:
+			var custom := design.signal_plan.duplicate_plan()
+			custom.node_id = node
+			signals.set_plan(custom)
+			return
+	var angles := PackedFloat32Array()
+	for angle in lanes.arm_angles(node):
+		angles.append(rad_to_deg(angle))
+	var plan := SignalPlan.make_default(node, angles)
+	for phase in plan.phases:
+		phase["green"] = SIGNAL_GREEN
+		phase["yellow"] = SIGNAL_YELLOW
+		phase["all_red"] = SIGNAL_ALL_RED
+	_apply_signal_overrides(node, plan)
+	signals.set_plan(plan)
 
 
 # @AI:FN <=_rebuild_signals ; graph is duck typed, a missing query keeps the auto plan
@@ -453,20 +493,51 @@ func _graph_has_node(node: int) -> bool:
 	return false
 
 
+# @AI:BLOCK tags=spawn,sink,incremental ; inflow lanes and route sinks, maintained per dirty edge
 # @AI:FN <=rebuild ; a lane with no continuation is a destination for the route planner
+# @AI:WHY edge sweep: the old lane sweep paid total_lanes, a sparse table is mostly unused ids
 func _rebuild_sinks() -> void:
 	_sinks = PackedInt32Array()
 	if lanes == null:
 		return
-	var seen := {}
-	for lane_id in lanes.total_lanes:
-		if not lanes.is_valid(lane_id) or lanes.next_of(lane_id) >= 0:
-			continue
-		var edge_id: int = lanes.edge_id_of[lane_id]
-		if seen.has(edge_id):
-			continue
-		seen[edge_id] = true
-		_sinks.append(edge_id)
+	for edge_id in _sorted_edge_ids():
+		if _edge_is_sink(edge_id):
+			_sinks.append(edge_id)
+
+
+# @AI:FN <=_rebuild_sinks, _rebuild_spawn_lanes ; edge ids with a lane row, ascending like a lane id sweep
+func _sorted_edge_ids() -> PackedInt32Array:
+	var ids := PackedInt32Array()
+	if lanes == null:
+		return ids
+	for edge_id in lanes.edge_slots:
+		ids.append(int(edge_id))
+	ids.sort()
+	return ids
+
+
+# @AI:FN <=_rebuild_sinks, _refresh_sinks ; true when this edge owns a drivable lane with no continuation
+func _edge_is_sink(edge_id: int) -> bool:
+	for slot in lanes.edge_slots.get(edge_id, PackedInt32Array()):
+		var lane_id := LaneGraph.encode(edge_id, slot)
+		if lanes.is_valid(lane_id) and lanes.next_of(lane_id) < 0:
+			return true
+	return false
+
+
+# @AI:FN <=rebuild ; patch the sink list in place, only dirty edges can gain or lose a dead end
+# @AI:WHY ascending order: _ensure_route picks from this list by index, so the order must match a full sweep
+func _refresh_sinks() -> void:
+	if lanes == null:
+		_sinks = PackedInt32Array()
+		return
+	for edge_id in lanes.dirty_edges:
+		var at := _sinks.find(edge_id)
+		if at >= 0:
+			_sinks.remove_at(at)
+	for edge_id in lanes.dirty_edges:
+		if _edge_is_sink(edge_id):
+			_sinks = _insert_sorted(_sinks, edge_id)
 
 
 # @AI:FN <=rebuild ; a rebuilt table invalidates every cached route id
@@ -721,16 +792,69 @@ func _rebuild_spawn_lanes() -> void:
 	_spawn_through = PackedInt32Array()
 	if lanes == null:
 		return
-	for lane_id in lanes.total_lanes:
-		if not lanes.is_valid(lane_id):
+	for edge_id in _sorted_edge_ids():
+		for slot in lanes.edge_slots.get(edge_id, PackedInt32Array()):
+			var lane_id := LaneGraph.encode(edge_id, slot)
+			if not lanes.is_valid(lane_id):
+				continue
+			var node := lanes.entry_node[lane_id]
+			if node < 0 or _degree(node) != 1:
+				continue
+			_spawn_lanes.append(lane_id)
+			# @AI:WHY split the pool: a car spawned on a lane with no onward link would vanish immediately
+			if lanes.next_of(lane_id) >= 0:
+				_spawn_through.append(lane_id)
+
+
+# @AI:FN <=rebuild ; patch the inflow lists in place, only lanes of dirty edges can gain or lose a source
+# @AI:WHY ascending order: spawn_one picks from the pool by hash index, so the order must match a full sweep
+func _refresh_spawn_lanes() -> void:
+	if lanes == null:
+		_spawn_lanes = PackedInt32Array()
+		_spawn_through = PackedInt32Array()
+		return
+	var dirty := {}
+	for edge_id in lanes.dirty_edges:
+		dirty[edge_id] = true
+	_spawn_lanes = _drop_edges(_spawn_lanes, dirty)
+	_spawn_through = _drop_edges(_spawn_through, dirty)
+	for edge_id in lanes.dirty_edges:
+		for slot in lanes.edge_slots.get(edge_id, PackedInt32Array()):
+			var lane_id := LaneGraph.encode(edge_id, slot)
+			if not lanes.is_valid(lane_id):
+				continue
+			var node := lanes.entry_node[lane_id]
+			if node < 0 or _degree(node) != 1:
+				continue
+			_spawn_lanes = _insert_sorted(_spawn_lanes, lane_id)
+			if lanes.next_of(lane_id) >= 0:
+				_spawn_through = _insert_sorted(_spawn_through, lane_id)
+
+
+# @AI:FN <=_refresh_spawn_lanes ; lanes whose edge is not dirty keep their slot in the inflow list
+static func _drop_edges(list: PackedInt32Array, dirty: Dictionary) -> PackedInt32Array:
+	var kept := PackedInt32Array()
+	for lane_id in list:
+		if dirty.has(LaneGraph.edge_of(lane_id)):
 			continue
-		var node := lanes.entry_node[lane_id]
-		if node < 0 or _degree(node) != 1:
-			continue
-		_spawn_lanes.append(lane_id)
-		# @AI:WHY split the pool: a car spawned on a lane with no onward link would vanish immediately
-		if lanes.next_of(lane_id) >= 0:
-			_spawn_through.append(lane_id)
+		kept.append(lane_id)
+	return kept
+
+
+# @AI:FN <=_refresh_sinks, _refresh_spawn_lanes ; keep a lane or edge id list ascending, like a full sweep
+static func _insert_sorted(list: PackedInt32Array, value: int) -> PackedInt32Array:
+	var lo := 0
+	var hi := list.size()
+	while lo < hi:
+		var mid := (lo + hi) >> 1
+		if list[mid] < value:
+			lo = mid + 1
+		else:
+			hi = mid
+	if lo < list.size() and list[lo] == value:
+		return list
+	list.insert(lo, value)
+	return list
 
 
 # @AI:FN <=_rebuild_spawn_lanes ; road degree, 0 when the source cannot answer
