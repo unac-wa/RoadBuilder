@@ -2126,7 +2126,8 @@ func _lane_at(edge_id: int, lane_index: int) -> Lane:
 
 # @AI:BLOCK tags=dirty.set,runtime,rebuild.scope
 # @AI:FN <=mesh builder, sim world ; dedup append to both sets, never emits changed
-func mark_edge(eid: int) -> void:
+# @AI:WHY mark_faces: a direct edge edit reshapes both end seams; a swept junction arm keeps its far face cached
+func mark_edge(eid: int, mark_faces := true) -> void:
 	if edges.has(eid):
 		_spatial.touch_edge(self, edges[eid])
 	if eid < 0:
@@ -2134,6 +2135,12 @@ func mark_edge(eid: int) -> void:
 	if not _dirty_edges.has(eid):
 		_dirty_edges.append(eid)
 	mark_sim_edge(eid)
+	if not mark_faces:
+		return
+	var edge: RoadEdge = edges.get(eid)
+	if edge != null:
+		mark_node_face(edge.a)
+		mark_node_face(edge.b)
 
 
 # @AI:FN <=mesh builder, sim world ; dedup append to both sets, never emits changed
@@ -2390,8 +2397,9 @@ func _mark_affected_scope(seed_edges: PackedInt32Array) -> void:
 			else:
 				for inc in incident_edges(nid):
 					affected[inc] = true
+	# @AI:WHY no far faces: seed endpoints already carry a face mark, secondary arms only re-cut their near end
 	for eid in affected:
-		mark_edge(eid)
+		mark_edge(eid, false)
 
 
 # @AI:FN <=set_edge_curve, reset_edge_curve, set_edge_tangents, set_edge_end_offset, set_edge_param ; one-edge seed of the junction closure

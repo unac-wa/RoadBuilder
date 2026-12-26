@@ -445,6 +445,30 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 	# @AI:VAR pass 1: raw trims + hull corners; no face is placed yet
 	var corners_by_node: Dictionary[int, PackedVector3Array] = {}
 	var raw_trim: Dictionary[int, Vector2] = {}
+	# @AI:WHY far trim seed: a swept arm keeps its far panel cached, setback reads its budget from the cached trim
+	var scope_set: Dictionary[int, bool] = {}
+	for nid in scope:
+		scope_set[nid] = true
+	for nid in scope:
+		var seed_node: NodeInfo = info[nid]
+		for arm in seed_node.arms:
+			var seed_curve: CurveSample = curves.get(arm.edge_id)
+			if seed_curve == null:
+				continue
+			var far_nid := seed_curve.b if arm.at_a else seed_curve.a
+			var far_rep := render_owner(far_nid)
+			if far_rep == nid or scope_set.has(far_rep):
+				continue
+			var far_owner: NodeInfo = info.get(far_rep)
+			if far_owner == null:
+				continue
+			var far_trim := far_owner.get_trim(arm.edge_id)
+			var seed_pair: Vector2 = raw_trim.get(arm.edge_id, Vector2.ZERO)
+			if arm.at_a:
+				seed_pair.y = far_trim
+			else:
+				seed_pair.x = far_trim
+			raw_trim[arm.edge_id] = seed_pair
 	for nid in scope:
 		var node: NodeInfo = info[nid]
 		for arm in node.arms:
@@ -641,12 +665,14 @@ func _info_scope_reps() -> PackedInt32Array:
 	var seeds := PackedInt32Array()
 	seeds.append_array(job.nodes)
 	seeds.append_array(job.face_nodes)
-	for eid in job.edges:
-		var edge: RoadEdge = ctx.graph.edges.get(eid)
-		if edge == null:
-			return PackedInt32Array()
-		seeds.append(edge.a)
-		seeds.append(edge.b)
+	# @AI:WHY no edge endpoint sweep: graph face marks own every reshaped panel, swept arms read cached far trims
+	if seeds.is_empty() and not job.edges.is_empty():
+		for eid in job.edges:
+			var edge: RoadEdge = ctx.graph.edges.get(eid)
+			if edge == null:
+				return PackedInt32Array()
+			seeds.append(edge.a)
+			seeds.append(edge.b)
 	if seeds.is_empty():
 		return PackedInt32Array()
 	var reps := PackedInt32Array()

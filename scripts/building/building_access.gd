@@ -99,11 +99,22 @@ class SpanGrid:
 		return best_owner
 
 
+# @AI:BLOCK tags=access.solve,frontage,obstacle,index
 # Generated walkways are road edges now: doors connect by proximity, and each
 # connected sidewalk component gets one street entry link.
+# @AI:WHY excluded set: block entry queries skip own walk edges without copying the road network
 static func solve(data: Dictionary, roads: Dictionary) -> Dictionary:
 	var result := {"links": [], "connected": {}}
-	var spatial := Roads.FrontageIndex.new(roads.get("sidewalks", []))
+	var cache: Dictionary = roads.get("_access_cache", {})
+	if not cache.has("spatial"):
+		cache["spatial"] = Roads.FrontageIndex.new(roads.get("sidewalks", []))
+		cache["road_index"] = Roads.ObstacleIndex.new(roads.get("obstacles", []),
+			roads.get("obstacle_bounds", []), roads.get("obstacle_edges", PackedInt32Array()))
+		cache["blocks"] = {}
+		roads["_access_cache"] = cache
+	var spatial: Roads.FrontageIndex = cache["spatial"]
+	var road_index: Roads.ObstacleIndex = cache["road_index"]
+	var block_cache: Dictionary = cache["blocks"]
 	var blocked: Array[PackedVector2Array] = []
 	var blocked_bounds: Array[Rect2] = []
 	for row: Dictionary in data.buildings.values():
@@ -111,7 +122,6 @@ static func solve(data: Dictionary, roads: Dictionary) -> Dictionary:
 		blocked.append(footprint)
 		blocked_bounds.append(_bounds(footprint) if footprint.size() >= 3 else Rect2())
 	var blocked_index := Roads.ObstacleIndex.new(blocked, blocked_bounds)
-	var road_index := Roads.ObstacleIndex.new(roads.get("obstacles", []), roads.get("obstacle_bounds", []))
 	for row: Dictionary in data.buildings.values():
 		if row.block_id >= 0 and Roads.near_sidewalk(row.entrance, roads, Roads.DOOR_REACH, spatial):
 			result.connected[row.id] = true
@@ -119,7 +129,8 @@ static func solve(data: Dictionary, roads: Dictionary) -> Dictionary:
 		if result.connected.has(row.id):
 			continue
 		var width := _width(data, row)
-		var link := Roads.connection(row.entrance, roads, blocked, width, spatial, road_index, blocked_index)
+		var link := Roads.connection(row.entrance, roads, blocked, width, spatial, road_index,
+			blocked_index, row.footprint)
 		if link.is_empty():
 			continue
 		result.connected[row.id] = true
@@ -128,24 +139,42 @@ static func solve(data: Dictionary, roads: Dictionary) -> Dictionary:
 			link.width = width
 			link.kind = "door"
 			result.links.append(link)
+	var block_rows := {}
+	for row: Dictionary in data.buildings.values():
+		if row.block_id >= 0 and result.connected.has(row.id):
+			if not block_rows.has(row.block_id):
+				block_rows[row.block_id] = []
+			block_rows[row.block_id].append(row)
 	for block: Dictionary in data.blocks.values():
 		var edges: Array = block.get("sidewalk_edges", [])
 		if edges.is_empty():
 			continue
 		var width: float = block.settings.path_width
-		var components := Roads.sidewalk_components(roads, edges, width)
+		var key := hash(edges) ^ hash(width)
+		var entry_cache: Dictionary = block_cache.get(block.id, {})
+		if entry_cache.get("key", 0) != key:
+			var excluded := {}
+			for eid in edges:
+				excluded[int(eid)] = true
+			entry_cache = {
+				"key": key,
+				"spatial": spatial.with_excluded(excluded),
+				"road_index": road_index.with_excluded(excluded),
+				"components": Roads.sidewalk_components(roads, edges, width),
+			}
+			block_cache[block.id] = entry_cache
+		var components: Array = entry_cache["components"]
 		if components.is_empty():
 			continue
-		var users_by_component := _users_by_component(data, block, components, result.connected)
-		var street := Roads.without_edges(roads, edges)
-		var street_index := Roads.FrontageIndex.new(street.get("sidewalks", []))
-		var street_obstacles := Roads.ObstacleIndex.new(street.get("obstacles", []), street.get("obstacle_bounds", []))
+		var users_by_component := _users_by_component(block_rows.get(block.id, []), components)
+		var block_spatial: Roads.FrontageIndex = entry_cache["spatial"]
+		var block_road: Roads.ObstacleIndex = entry_cache["road_index"]
 		for index in components.size():
 			var users: Array = users_by_component.get(index, [])
 			if users.is_empty():
 				continue
-			var entry := _entry_link(block, components[index], street, blocked, width,
-				street_index, street_obstacles, blocked_index)
+			var entry := _entry_link(block, components[index], roads, blocked, width,
+				block_spatial, block_road, blocked_index)
 			if entry.is_empty():
 				continue
 			entry.users = users
@@ -161,12 +190,10 @@ static func _width(data: Dictionary, row: Dictionary) -> float:
 	return Plan.DEFAULT_SETTINGS.path_width
 
 
-static func _users_by_component(data: Dictionary, block: Dictionary, components: Array, connected: Dictionary) -> Dictionary:
+static func _users_by_component(rows: Array, components: Array) -> Dictionary:
 	var assigned := {}
 	var grid := SpanGrid.new(components)
-	for row: Dictionary in data.buildings.values():
-		if row.block_id != block.id or not connected.has(row.id):
-			continue
+	for row: Dictionary in rows:
 		var best_index := grid.nearest_component(row.entrance)
 		if best_index >= 0:
 			if not assigned.has(best_index):
@@ -175,9 +202,9 @@ static func _users_by_component(data: Dictionary, block: Dictionary, components:
 	return assigned
 
 
-static func _entry_link(block: Dictionary, component: Dictionary, street: Dictionary, blocked: Array,
-		width: float, spatial: Roads.FrontageIndex, street_obstacles: Roads.ObstacleIndex,
-		blocked_obstacles: Roads.ObstacleIndex) -> Dictionary:
+static func _entry_link(block: Dictionary, component: Dictionary, street: Dictionary,
+		blocked: Array, width: float, spatial: Roads.FrontageIndex,
+		street_obstacles: Roads.ObstacleIndex, blocked_obstacles: Roads.ObstacleIndex) -> Dictionary:
 	if street.get("sidewalks", []).is_empty():
 		return {}
 	var center := _bounds(block.boundary).get_center()
@@ -193,7 +220,8 @@ static func _entry_link(block: Dictionary, component: Dictionary, street: Dictio
 		return distances[a] < distances[b]
 	)
 	for point: Vector2 in ordered:
-		var link := Roads.connection(point, street, blocked, width, spatial, street_obstacles, blocked_obstacles)
+		var link := Roads.connection(point, street, blocked, width, spatial,
+			street_obstacles, blocked_obstacles)
 		if not link.is_empty():
 			return link
 	return {}

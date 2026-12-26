@@ -3,7 +3,7 @@ extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=mesh_pipeline|deps=context/mesh_context.gd,context/mesh_job.gd,context/mesh_paint_job.gd,job/mesh_dispatch.gd,mesh_snapshot.gd,mesh_task.gd,upload/mesh_sector_publisher.gd,upload/mesh_lod_planner.gd,paint/mesh_edge_paint.gd,paint/mesh_node_paint.gd,paint/mesh_marks.gd|callers=road_mesh_builder.gd|risk=5
-#@ai:tags=rebuild,staged,dirty.scope,scope,prune,freeze,selection,decal,paint.fallback,upload,compose,signal,delete.queue,layer.mask
+#@ai:tags=rebuild,staged,dirty.scope,scope,prune,freeze,selection,decal,paint.fallback,upload,compose,signal,delete.queue,layer.mask,pending.check
 # @AI:INVARIANT every upload composes cached clean parts + this job parts; no part is dropped
 # @AI:INVARIANT part cache and anchor tables are cleared only on an all=true job
 # @AI:INVARIANT the facade owns the Node children: this part only uploads through injected layers
@@ -41,6 +41,14 @@ var _rebuild_on_next_change := false
 var _previous_info: Dictionary[int, NodeInfo] = {}
 var _previous_tangents: Dictionary[int, Dictionary] = {}
 var _previous_seams: Dictionary[int, bool] = {}
+
+
+# @AI:VAR confirm-frame surface check record: one worker owns one node or edge validation
+class PendingSurfaceCheck:
+	extends RefCounted
+	var nid := -1
+	var eid := -1
+	var error := ""
 
 # @AI:FN <=set_selected_edge, _finish_rebuild ; rebuild the selection layer alone
 func flush_selection() -> void:
@@ -200,7 +208,7 @@ func _collect_all_scope() -> void:
 
 
 # @AI:FN <=_begin_rebuild incremental branch ; dirty ids expanded by exactly one hop
-# @AI:INVARIANT an edge edit reaches its two faces, a node edit reaches every incident edge, never twice
+# @AI:INVARIANT direct edge edits reach both endpoint faces, swept junction arms only their own edge
 # @AI:WHY no second hop here: road_graph._mark_affected_scope already feeds every junction arm as a dirty edge
 func _merge_dirty_scope(dirty: Dictionary) -> void:
 	# @AI:WHY live filter: a deleted id in the scope made _info_scope_reps bail out to a full collect
@@ -216,13 +224,7 @@ func _merge_dirty_scope(dirty: Dictionary) -> void:
 			job.nodes.append(live_nid)
 	for nid in dirty["face_nodes"]:
 		_add_face_node(int(nid))
-	# @AI:WHY face only: a bent curve reshapes its own road, the neighbour sweeps stay cached
-	for eid in job.edges:
-		var edge: RoadEdge = ctx.graph.edges.get(eid)
-		if edge == null:
-			continue
-		_add_face_node(edge.a)
-		_add_face_node(edge.b)
+	# @AI:WHY no edge endpoint sweep: graph mark_edge already adds faces for direct edits, swept arms keep far panels cached
 	# @AI:WHY one hop: a moved node reshapes every road touching it, and nothing further out
 	for nid in job.nodes:
 		for inc in ctx.graph.incident_edges(nid):
@@ -536,6 +538,9 @@ static func pending_connection_error(graph: RoadGraph, check_bridges := Callable
 	return check._check_pending_surfaces()
 
 
+# @AI:BLOCK tags=pending.check,confirm.surface,worker
+# @AI:FN <=pending_connection_error ; node then edge surface checks, deterministic first error
+# @AI:WHY workers: confirm must not serialize the same node/edge surface builds the rebuild repeats
 func _check_pending_surfaces() -> String:
 	marks = MeshMarks.new()
 	marks.ctx = ctx
@@ -543,30 +548,57 @@ func _check_pending_surfaces() -> String:
 	edge_paint.ctx = ctx
 	marks.edge_paint = edge_paint
 	node_paint.marks = marks
-	var paint := MeshPaintJob.new()
-	paint.setup(ctx, job.info, PaintSink.new())
+	var checks: Array[PendingSurfaceCheck] = []
 	for nid in job.info:
 		var node: NodeInfo = job.info[nid]
 		if not node.is_junction():
 			continue
-		node_paint.build_node(paint, nid)
-		var error := MeshDispatch.structural_surface_error("节点 #%d 的连接" % nid, paint.take_parts(), ctx.snap.relaxed_build, node_paint.is_sidewalk_node(node))
-		if not error.is_empty():
-			return error
-		paint.layers.clear()
+		var node_check := PendingSurfaceCheck.new()
+		node_check.nid = nid
+		checks.append(node_check)
 	for eid in job.edges:
-		var curve := node_paint.sample_edge(eid, job.info, false)
-		if curve == null or not MeshDispatch.edge_feeds_connection(ctx, curve):
-			continue
-		var asphalt := SurfaceBuilder.new()
-		var sidewalk := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
-		edge_paint.build_edge_surface(eid, curve, asphalt, sidewalk)
-		var error := MeshDispatch.structural_surface_error("路段 #%d" % eid, {
-			MeshContext.LAYER_ASPHALT: asphalt, MeshContext.LAYER_SIDEWALK: sidewalk,
-		}, ctx.snap.relaxed_build, ctx.snap_edge(eid).is_sidewalk())
-		if not error.is_empty():
-			return error
+		var edge_check := PendingSurfaceCheck.new()
+		edge_check.eid = eid
+		checks.append(edge_check)
+	if checks.is_empty():
+		return ""
+	if checks.size() > 1:
+		var task_ids := PackedInt64Array()
+		for check in checks:
+			task_ids.append(WorkerThreadPool.add_task(_run_pending_surface_check.bind(check), false, "road_mesh_pending_check"))
+		for i in checks.size():
+			if task_ids[i] >= 0:
+				WorkerThreadPool.wait_for_task_completion(task_ids[i])
+			else:
+				_run_pending_surface_check(checks[i])
+	else:
+		_run_pending_surface_check(checks[0])
+	for check in checks:
+		if not check.error.is_empty():
+			return check.error
 	return ""
+
+
+func _run_pending_surface_check(check: PendingSurfaceCheck) -> void:
+	if check.nid >= 0:
+		var node: NodeInfo = job.info.get(check.nid)
+		if node == null:
+			return
+		var paint := MeshPaintJob.new()
+		paint.setup(ctx, job.info, PaintSink.new())
+		node_paint.build_node(paint, check.nid)
+		check.error = MeshDispatch.structural_surface_error("节点 #%d 的连接" % check.nid, paint.take_parts(), ctx.snap.relaxed_build, node_paint.is_sidewalk_node(node))
+		return
+	var eid := check.eid
+	var curve := node_paint.sample_edge(eid, job.info, false)
+	if curve == null or not MeshDispatch.edge_feeds_connection(ctx, curve):
+		return
+	var asphalt := SurfaceBuilder.new()
+	var sidewalk := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
+	edge_paint.build_edge_surface(eid, curve, asphalt, sidewalk)
+	check.error = MeshDispatch.structural_surface_error("路段 #%d" % eid, {
+		MeshContext.LAYER_ASPHALT: asphalt, MeshContext.LAYER_SIDEWALK: sidewalk,
+	}, ctx.snap.relaxed_build, ctx.snap_edge(eid).is_sidewalk())
 
 
 func _connection_error() -> String:
